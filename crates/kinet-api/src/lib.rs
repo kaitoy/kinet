@@ -4,7 +4,7 @@ pub mod error;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -46,11 +46,20 @@ fn build_cors_layer(origins: &[String]) -> Option<CorsLayer> {
 
     let parsed: Vec<HeaderValue> = origins
         .iter()
-        .filter_map(|origin| match origin.parse::<HeaderValue>() {
-            Ok(val) => Some(val),
-            Err(err) => {
-                tracing::warn!(origin = %origin, error = %err, "ignoring invalid CORS origin");
-                None
+        .filter_map(|origin| {
+            let trimmed = origin.trim();
+            if trimmed.is_empty() || trimmed == "*" {
+                if trimmed == "*" {
+                    tracing::warn!("ignoring wildcard '*' CORS origin with credentials enabled");
+                }
+                return None;
+            }
+            match trimmed.parse::<HeaderValue>() {
+                Ok(val) => Some(val),
+                Err(err) => {
+                    tracing::warn!(origin = %origin, error = %err, "ignoring invalid CORS origin");
+                    None
+                }
             }
         })
         .collect();
@@ -58,7 +67,24 @@ fn build_cors_layer(origins: &[String]) -> Option<CorsLayer> {
     if parsed.is_empty() {
         None
     } else {
-        Some(CorsLayer::new().allow_origin(parsed).allow_credentials(true))
+        Some(
+            CorsLayer::new()
+                .allow_origin(parsed)
+                .allow_methods([
+                    Method::GET,
+                    Method::POST,
+                    Method::PUT,
+                    Method::PATCH,
+                    Method::DELETE,
+                    Method::OPTIONS,
+                ])
+                .allow_headers([
+                    header::AUTHORIZATION,
+                    header::CONTENT_TYPE,
+                    header::ACCEPT,
+                ])
+                .allow_credentials(true),
+        )
     }
 }
 

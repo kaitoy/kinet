@@ -1,5 +1,7 @@
 use std::str::FromStr;
 
+use axum::http::HeaderValue;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("missing required environment variable: {0}")]
@@ -66,15 +68,7 @@ impl Config {
         }
 
         let cookie_secure = parse_or_default(&lookup, "COOKIE_SECURE", false)?;
-        let cors_allowed_origins = optional_non_empty(&lookup, "CORS_ALLOWED_ORIGINS")
-            .map(|raw| {
-                raw.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToString::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let cors_allowed_origins = parse_cors_origins(&lookup)?;
 
         Ok(Self {
             database_url,
@@ -148,4 +142,33 @@ where
         }),
         None => Ok(default),
     }
+}
+
+fn parse_cors_origins<F>(lookup: &F) -> Result<Vec<String>, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let Some(raw) = optional_non_empty(lookup, "CORS_ALLOWED_ORIGINS") else {
+        return Ok(Vec::new());
+    };
+
+    let mut origins = Vec::new();
+    for entry in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if entry == "*" {
+            return Err(ConfigError::InvalidValue {
+                name: "CORS_ALLOWED_ORIGINS",
+                reason: "wildcard '*' is not permitted when CORS credentials are enabled"
+                    .to_string(),
+            });
+        }
+        entry
+            .parse::<HeaderValue>()
+            .map_err(|err| ConfigError::InvalidValue {
+                name: "CORS_ALLOWED_ORIGINS",
+                reason: format!("invalid origin header value '{entry}': {err}"),
+            })?;
+        origins.push(entry.to_string());
+    }
+
+    Ok(origins)
 }

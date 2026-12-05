@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{header, Request, StatusCode};
 use axum::response::IntoResponse;
 use http_body_util::BodyExt;
 use kinet_api::config::{Config, ConfigError};
@@ -185,6 +185,122 @@ fn config_from_lookup_parses_defaults_and_rejects_invalid_values() {
         invalid,
         Err(ConfigError::InvalidValue { name: "PORT", .. })
     ));
+}
+
+#[test]
+fn config_from_lookup_rejects_wildcard_and_invalid_cors_origins() {
+    let wildcard = HashMap::from([
+        ("DATABASE_URL", "postgres://kinet:kinet@localhost:5432/kinet"),
+        ("CORS_ALLOWED_ORIGINS", "http://localhost:5173, *"),
+    ]);
+    let err = Config::from_lookup(|k| wildcard.get(k).map(|v| (*v).to_string())).unwrap_err();
+    assert!(matches!(
+        err,
+        ConfigError::InvalidValue {
+            name: "CORS_ALLOWED_ORIGINS",
+            ..
+        }
+    ));
+
+    let invalid_header = HashMap::from([
+        ("DATABASE_URL", "postgres://kinet:kinet@localhost:5432/kinet"),
+        ("CORS_ALLOWED_ORIGINS", "https://valid.local,https://bad\norigin"),
+    ]);
+    let err =
+        Config::from_lookup(|k| invalid_header.get(k).map(|v| (*v).to_string())).unwrap_err();
+    assert!(matches!(
+        err,
+        ConfigError::InvalidValue {
+            name: "CORS_ALLOWED_ORIGINS",
+            ..
+        }
+    ));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx::PgPool) {
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.cors_allowed_origins = vec!["http://localhost:5173".to_string()];
+    let app = build_router(AppState {
+        pool,
+        config: Arc::new(config),
+    });
+
+    let preflight = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/healthz")
+                .header(header::ORIGIN, "http://localhost:5173")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "PATCH")
+                .header(
+                    header::ACCESS_CONTROL_REQUEST_HEADERS,
+                    "authorization, content-type",
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(preflight.status(), StatusCode::OK);
+    let headers = preflight.headers();
+    assert_eq!(
+        headers
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("http://localhost:5173")
+    );
+    assert_eq!(
+        headers
+            .get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+            .and_then(|v| v.to_str().ok()),
+        Some("true")
+    );
+
+    let allow_methods = headers
+        .get(header::ACCESS_CONTROL_ALLOW_METHODS)
+        .and_then(|v| v.to_str().ok())
+        .expect("missing Access-Control-Allow-Methods header");
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+        assert!(
+            allow_methods.contains(method),
+            "expected {method} in Access-Control-Allow-Methods, got {allow_methods:?}"
+        );
+    }
+
+    let allow_headers = headers
+        .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
+        .and_then(|v| v.to_str().ok())
+        .expect("missing Access-Control-Allow-Headers header")
+        .to_ascii_lowercase();
+    for hdr in ["authorization", "content-type", "accept"] {
+        assert!(
+            allow_headers.contains(hdr),
+            "expected {hdr} in Access-Control-Allow-Headers, got {allow_headers:?}"
+        );
+    }
+
+    let disallowed = app
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/healthz")
+                .header(header::ORIGIN, "https://evil.example")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        disallowed
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none(),
+        "disallowed origin must not receive Access-Control-Allow-Origin"
+    );
 }
 
 #[tokio::test]
