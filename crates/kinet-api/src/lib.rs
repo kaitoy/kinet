@@ -2,6 +2,7 @@ pub mod auth;
 pub mod config;
 pub mod domain;
 pub mod error;
+pub mod portal;
 pub mod sync;
 pub mod tickets;
 
@@ -36,6 +37,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .merge(auth::routes::router())
+        .merge(portal::router())
         .merge(sync::router())
         .merge(tickets::router())
         .with_state(state)
