@@ -1,0 +1,418 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider } from '../../auth/AuthContext';
+import { clearAuthSession, setAccessToken } from '../../shared/api';
+import type { TicketCommentRecord, TicketRecord } from '../../shared/types';
+import PortalApp from '../PortalApp';
+import { PortalCreateTicket } from '../PortalCreateTicket';
+import { PortalTicketDetail } from '../PortalTicketDetail';
+import { PortalTicketList } from '../PortalTicketList';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function makeInquiryTicket(overrides: Partial<TicketRecord<'inquiry'>> = {}): TicketRecord<'inquiry'> {
+  return {
+    id: '01950000-0000-7000-8000-000000000201',
+    ticket_key: 'INQ-12',
+    ticket_type: 'inquiry',
+    title: 'VPN certificate renewal steps',
+    description: 'How do I renew my client VPN certificate before expiry?',
+    status: 'new',
+    priority: 'medium',
+    requester_id: '01950000-0000-7000-8000-000000000020',
+    requester_email: 'alice@kinet.local',
+    requester_name: 'Alice Requester',
+    assignee_id: null,
+    details: {
+      category: 'vpn',
+      channel: 'portal',
+    },
+    version: 1,
+    is_archived: false,
+    created_at: '2026-12-05T08:00:00Z',
+    updated_at: '2026-12-05T08:00:00Z',
+    closed_at: null,
+    ...overrides,
+  };
+}
+
+function makeRequestTicket(overrides: Partial<TicketRecord<'request'>> = {}): TicketRecord<'request'> {
+  return {
+    id: '01950000-0000-7000-8000-000000000202',
+    ticket_key: 'REQ-8',
+    ticket_type: 'request',
+    title: 'Grant staging GitHub repo access',
+    description: 'Need write access for Q4 release prep.',
+    status: 'in_progress',
+    priority: 'high',
+    requester_id: '01950000-0000-7000-8000-000000000020',
+    requester_email: 'alice@kinet.local',
+    requester_name: 'Alice Requester',
+    assignee_id: '01950000-0000-7000-8000-000000000010',
+    details: {
+      request_category: 'access',
+      target_system: 'github',
+      requested_due_at: '2026-12-10',
+    },
+    version: 2,
+    is_archived: false,
+    created_at: '2026-12-05T07:00:00Z',
+    updated_at: '2026-12-05T09:15:00Z',
+    closed_at: null,
+    ...overrides,
+  };
+}
+
+function makeComment(overrides: Partial<TicketCommentRecord> = {}): TicketCommentRecord {
+  return {
+    id: '01950000-0000-7000-8000-000000000301',
+    ticket_id: '01950000-0000-7000-8000-000000000201',
+    author_id: '01950000-0000-7000-8000-000000000010',
+    author_display_name: 'Ops Support',
+    visibility: 'public',
+    body: 'Could you share which OS version you are running?',
+    is_archived: false,
+    created_at: '2026-12-05T08:30:00Z',
+    updated_at: '2026-12-05T08:30:00Z',
+    ...overrides,
+  };
+}
+
+describe('Requester Portal UI', () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    clearAuthSession();
+    setAccessToken('portal-test-token');
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearAuthSession();
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('restricts creation to inquiry and request only', async () => {
+    const onCreated = vi.fn();
+    const onCancel = vi.fn();
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/portal/tickets' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        expect(body).toEqual({
+          ticket_type: 'request',
+          title: 'Provision Okta SSO app',
+          description: 'Need SSO enabled for internal analytics.',
+          priority: 'high',
+          details: {
+            request_category: 'access',
+            target_system: 'okta',
+            requested_due_at: '2026-12-15',
+          },
+        });
+        return jsonResponse(
+          makeRequestTicket({
+            id: '01950000-0000-7000-8000-000000000299',
+            ticket_key: 'REQ-99',
+            title: body.title,
+            description: body.description,
+            priority: body.priority,
+            status: 'new',
+            details: body.details,
+          }),
+          201,
+        );
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    render(<PortalCreateTicket onCreated={onCreated} onCancel={onCancel} />);
+
+    const typeSelect = screen.getByLabelText(/ticket type/i) as HTMLSelectElement;
+    const optionValues = Array.from(typeSelect.options).map((opt) => opt.value);
+    expect(optionValues).toEqual(['inquiry', 'request']);
+    expect(optionValues).not.toContain('incident');
+    expect(optionValues).not.toContain('change_request');
+    expect(optionValues).not.toContain('problem');
+    expect(optionValues).not.toContain('release');
+
+    // Inquiry mode shows category field.
+    expect(screen.getByLabelText(/^category$/i)).toBeTruthy();
+
+    // Switch to Request mode and verify request-specific fields + ISO-8601 validation.
+    fireEvent.change(typeSelect, { target: { value: 'request' } });
+    expect(screen.getByLabelText(/request category/i)).toBeTruthy();
+    expect(screen.getByLabelText(/target system/i)).toBeTruthy();
+    const dueInput = screen.getByLabelText(/requested due at/i);
+
+    fireEvent.change(screen.getByLabelText(/title/i), {
+      target: { value: 'Provision Okta SSO app' },
+    });
+    fireEvent.change(screen.getByLabelText(/description/i), {
+      target: { value: 'Need SSO enabled for internal analytics.' },
+    });
+    fireEvent.change(screen.getByLabelText(/priority/i), { target: { value: 'high' } });
+    fireEvent.change(screen.getByLabelText(/request category/i), {
+      target: { value: 'access' },
+    });
+    fireEvent.change(screen.getByLabelText(/target system/i), { target: { value: 'okta' } });
+    fireEvent.change(dueInput, { target: { value: 'next-tuesday' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /submit ticket/i }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.change(dueInput, { target: { value: '2026-12-15' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit ticket/i }));
+
+    await waitFor(() => {
+      expect(onCreated).toHaveBeenCalledTimes(1);
+    });
+    expect(onCreated.mock.calls[0][0].ticket_key).toBe('REQ-99');
+  });
+
+  it('shows Cancel button only when status is new and invokes cancel endpoint', async () => {
+    const newTicket = makeInquiryTicket({ status: 'new' });
+    const inProgressTicket = makeRequestTicket({ status: 'in_progress' });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === `/api/v1/portal/tickets/${newTicket.id}` && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({ ticket: newTicket, comments: [] });
+      }
+      if (url === `/api/v1/portal/tickets/${newTicket.id}/cancel` && init?.method === 'POST') {
+        return jsonResponse({
+          ...newTicket,
+          status: 'cancelled',
+          version: 2,
+          closed_at: '2026-12-05T10:00:00Z',
+          updated_at: '2026-12-05T10:00:00Z',
+        });
+      }
+      if (
+        url === `/api/v1/portal/tickets/${inProgressTicket.id}` &&
+        (!init?.method || init.method === 'GET')
+      ) {
+        return jsonResponse({ ticket: inProgressTicket, comments: [] });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const onTicketUpdated = vi.fn();
+    const { rerender } = render(
+      <PortalTicketDetail
+        ticketId={inProgressTicket.id}
+        onBack={vi.fn()}
+        onTicketUpdated={onTicketUpdated}
+      />,
+    );
+
+    await screen.findByRole('heading', { name: inProgressTicket.title });
+    expect(screen.queryByRole('button', { name: /cancel ticket/i })).toBeNull();
+
+    rerender(
+      <PortalTicketDetail
+        ticketId={newTicket.id}
+        onBack={vi.fn()}
+        onTicketUpdated={onTicketUpdated}
+      />,
+    );
+
+    await screen.findByRole('heading', { name: newTicket.title });
+    const cancelBtn = screen.getByRole('button', { name: /cancel ticket/i });
+    expect(cancelBtn).toBeTruthy();
+
+    fireEvent.click(cancelBtn);
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            url === `/api/v1/portal/tickets/${newTicket.id}/cancel` && init?.method === 'POST',
+        ),
+      ).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /cancel ticket/i })).toBeNull();
+    });
+    expect(screen.getByText(/^cancelled$/i)).toBeTruthy();
+    expect(onTicketUpdated).toHaveBeenCalledWith(
+      expect.objectContaining({ id: newTicket.id, status: 'cancelled' }),
+    );
+  });
+
+  it('submits public reply and reflects auto-resumed status from waiting_on_requester to in_progress', async () => {
+    const waitingTicket = makeInquiryTicket({ status: 'waiting_on_requester' });
+    const initialComment = makeComment({ ticket_id: waitingTicket.id });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (
+        url === `/api/v1/portal/tickets/${waitingTicket.id}` &&
+        (!init?.method || init.method === 'GET')
+      ) {
+        return jsonResponse({ ticket: waitingTicket, comments: [initialComment] });
+      }
+      if (url === `/api/v1/portal/tickets/${waitingTicket.id}/comments` && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        expect(body).toEqual({ body: 'I am running macOS 15.2.' });
+        return jsonResponse(
+          {
+            comment: {
+              id: '01950000-0000-7000-8000-000000000302',
+              ticket_id: waitingTicket.id,
+              author_id: '01950000-0000-7000-8000-000000000020',
+              author_display_name: 'Alice Requester',
+              visibility: 'public',
+              body: body.body,
+              is_archived: false,
+              created_at: '2026-12-05T10:15:00Z',
+              updated_at: '2026-12-05T10:15:00Z',
+            },
+            ticket_status: 'in_progress',
+          },
+          201,
+        );
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const onTicketUpdated = vi.fn();
+    render(
+      <PortalTicketDetail
+        ticketId={waitingTicket.id}
+        onBack={vi.fn()}
+        onTicketUpdated={onTicketUpdated}
+      />,
+    );
+
+    await screen.findByRole('heading', { name: waitingTicket.title });
+    expect(screen.getByText(/waiting on requester/i)).toBeTruthy();
+    expect(screen.getByText(initialComment.body)).toBeTruthy();
+
+    const replyBox = screen.getByLabelText(/reply/i) as HTMLTextAreaElement;
+    fireEvent.change(replyBox, { target: { value: 'I am running macOS 15.2.' } });
+    fireEvent.click(screen.getByRole('button', { name: /send reply/i }));
+
+    expect(await screen.findByText('I am running macOS 15.2.')).toBeTruthy();
+    expect(screen.getByText(/^in progress$/i)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toMatch(/in progress/i);
+    expect(replyBox.value).toBe('');
+    expect(onTicketUpdated).toHaveBeenCalledWith(
+      expect.objectContaining({ id: waitingTicket.id, status: 'in_progress' }),
+    );
+  });
+
+  it('renders ticket list items with status, key, title, type badge, priority, and updated date', () => {
+    const tickets = [makeInquiryTicket(), makeRequestTicket()];
+    const onSelectTicket = vi.fn();
+    const onNewTicket = vi.fn();
+
+    render(
+      <PortalTicketList
+        tickets={tickets}
+        loading={false}
+        error={null}
+        onSelectTicket={onSelectTicket}
+        onNewTicket={onNewTicket}
+      />,
+    );
+
+    const list = screen.getByRole('list');
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+
+    expect(within(items[0]).getByText('INQ-12')).toBeTruthy();
+    expect(within(items[0]).getByText('VPN certificate renewal steps')).toBeTruthy();
+    expect(within(items[0]).getByText('Inquiry')).toBeTruthy();
+    expect(within(items[0]).getByText('New')).toBeTruthy();
+    expect(within(items[0]).getByText('Medium')).toBeTruthy();
+
+    expect(within(items[1]).getByText('REQ-8')).toBeTruthy();
+    expect(within(items[1]).getByText('Grant staging GitHub repo access')).toBeTruthy();
+    expect(within(items[1]).getByText('Request')).toBeTruthy();
+    expect(within(items[1]).getByText('In Progress')).toBeTruthy();
+    expect(within(items[1]).getByText('High')).toBeTruthy();
+
+    fireEvent.click(within(items[1]).getByRole('button'));
+    expect(onSelectTicket).toHaveBeenCalledWith(tickets[1].id);
+
+    fireEvent.click(screen.getByRole('button', { name: /new request \/ inquiry/i }));
+    expect(onNewTicket).toHaveBeenCalledTimes(1);
+  });
+
+  it('navigates across list, create, and detail flows inside PortalApp', async () => {
+    const existing = makeInquiryTicket();
+    const created = makeRequestTicket({
+      id: '01950000-0000-7000-8000-000000000255',
+      ticket_key: 'REQ-55',
+      title: 'Laptop replacement',
+      status: 'new',
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'portal-test-token',
+          token_type: 'Bearer',
+          expires_in: 900,
+          user: {
+            id: '01950000-0000-7000-8000-000000000020',
+            display_name: 'Alice Requester',
+            email: 'alice@kinet.local',
+            role: 'requester',
+          },
+        });
+      }
+      if (url === '/api/v1/portal/tickets' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({ items: [existing] });
+      }
+      if (url === '/api/v1/portal/tickets' && init?.method === 'POST') {
+        return jsonResponse(created, 201);
+      }
+      if (url === `/api/v1/portal/tickets/${created.id}`) {
+        return jsonResponse({ ticket: created, comments: [] });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/portal']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/portal/*" element={<PortalApp />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('INQ-12')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /new request \/ inquiry/i }));
+    fireEvent.change(await screen.findByLabelText(/ticket type/i), {
+      target: { value: 'request' },
+    });
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: 'Laptop replacement' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit ticket/i }));
+
+    expect(await screen.findByRole('heading', { name: 'Laptop replacement' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /cancel ticket/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /back to my tickets/i }));
+    expect(await screen.findByText('INQ-12')).toBeTruthy();
+  });
+});
