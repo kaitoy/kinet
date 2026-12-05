@@ -78,11 +78,16 @@ const users = new Table(
   },
 );
 
+const ops_meta = Table.createLocalOnly({
+  value: column.text,
+});
+
 export const AppSchema = new Schema({
   tickets,
   ticket_comments,
   ticket_links,
   users,
+  ops_meta,
 });
 
 export type Database = (typeof AppSchema)['types'];
@@ -90,3 +95,4 @@ export type TicketsRow = Database['tickets'];
 export type TicketCommentsRow = Database['ticket_comments'];
 export type TicketLinksRow = Database['ticket_links'];
 export type UsersRow = Database['users'];
+export type OpsMetaRow = Database['ops_meta'];

@@ -1,5 +1,5 @@
 import type { CommonPowerSyncDatabase, CrudEntry, CrudTransaction } from '@powersync/common';
-import { UpdateType } from '@powersync/common';
+import { UpdateType, queryResultWithoutRows } from '@powersync/common';
 import { PowerSyncContext } from '@powersync/react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
@@ -7,7 +7,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import { ApiClientError, clearAuthSession } from '../../shared/api';
-import OpsApp, { getOpsDatabase, useOpsConnector } from '../OpsApp';
+import OpsApp, {
+  LAST_OPERATOR_META_ID,
+  ensureOperatorDatabaseSession,
+  getOpsDatabase,
+  useOpsConnector,
+} from '../OpsApp';
 import { KinetPowerSyncConnector, type SyncRejectEvent } from '../sync/connector';
 import {
   addCommentOptimistic,
@@ -401,16 +406,21 @@ describe('KinetPowerSyncConnector', () => {
 });
 
 describe('AppSchema', () => {
-  it('defines all four synced tables matching sync-rules.yaml and tracks previous values on tickets and comments', () => {
+  it('defines all four synced tables matching sync-rules.yaml, tracks previous values, and includes local-only ops_meta', () => {
     expect(() => AppSchema.validate()).not.toThrow();
 
     const tableByName = new Map(AppSchema.tables.map((t) => [t.name, t]));
     expect(Array.from(tableByName.keys()).sort()).toEqual([
+      'ops_meta',
       'ticket_comments',
       'ticket_links',
       'tickets',
       'users',
     ]);
+
+    const opsMeta = tableByName.get('ops_meta')!;
+    expect(opsMeta.localOnly).toBe(true);
+    expect(opsMeta.columns.map((c) => c.name)).toEqual(['value']);
 
     const tickets = tableByName.get('tickets')!;
     expect(tickets.trackPrevious).toBe(true);
@@ -760,5 +770,160 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
     expect(clearSpy).toHaveBeenCalled();
     expect(OpsApp).toBeDefined();
     expect(useOpsConnector).toBeDefined();
+  });
+
+  it('ensureOperatorDatabaseSession clears persisted OPFS data before connect when reloading as a different operator and preserves it for same operator', async () => {
+    const persistedMeta = new Map<string, string | null>([[LAST_OPERATOR_META_ID, 'operator-a']]);
+    let persistedTickets = [{ id: 't1', title: 'Operator A cached ticket' }];
+    let persistedCrudQueue = [{ id: 1, table: 'tickets' }];
+    const callOrder: string[] = [];
+
+    const mockDb = {
+      waitForReady: vi.fn(async () => undefined),
+      getOptional: vi.fn(async (sql: string, params?: unknown[]) => {
+        if (sql.includes('FROM ops_meta')) {
+          const key = String(params?.[0] ?? '');
+          return persistedMeta.has(key) ? { value: persistedMeta.get(key) ?? null } : null;
+        }
+        return null;
+      }),
+      execute: vi.fn(async (sql: string, params?: unknown[]) => {
+        if (sql.startsWith('INSERT INTO ops_meta')) {
+          persistedMeta.set(String(params?.[0]), (params?.[1] as string | null) ?? null);
+        } else if (sql.startsWith('UPDATE ops_meta')) {
+          persistedMeta.set(String(params?.[1]), (params?.[0] as string | null) ?? null);
+        }
+        return {
+          rowsAffected: 1,
+          insertId: undefined,
+          rows: { _array: [], length: 0, item: () => undefined },
+        };
+      }),
+      disconnectAndClear: vi.fn(async () => {
+        callOrder.push('disconnectAndClear');
+        persistedMeta.clear();
+        persistedTickets = [];
+        persistedCrudQueue = [];
+      }),
+      connect: vi.fn(async () => {
+        callOrder.push('connect');
+        // Verify pending ps_crud from previous operator is already wiped before connect() runs.
+        expect(persistedTickets).toEqual([]);
+        expect(persistedCrudQueue).toEqual([]);
+        expect(persistedMeta.get(LAST_OPERATOR_META_ID)).toBe('operator-b');
+      }),
+    } as unknown as CommonPowerSyncDatabase;
+
+    const connector = new KinetPowerSyncConnector({ ensureFreshToken: async () => 'tok-b' });
+
+    // Cross-reload switch: Operator A closed tab without signing out, then Operator B logs in.
+    await ensureOperatorDatabaseSession(mockDb, connector, 'operator-b');
+    expect(callOrder).toEqual(['disconnectAndClear', 'connect']);
+    expect(persistedMeta.get(LAST_OPERATOR_META_ID)).toBe('operator-b');
+
+    // Same-operator reload: Operator B reloads the page; OPFS cache must NOT be cleared.
+    callOrder.length = 0;
+    persistedTickets = [{ id: 't2', title: 'Operator B cached ticket' }];
+    persistedCrudQueue = [{ id: 2, table: 'tickets' }];
+    mockDb.connect = vi.fn(async () => {
+      callOrder.push('connect');
+    });
+
+    await ensureOperatorDatabaseSession(mockDb, connector, 'operator-b');
+    expect(callOrder).toEqual(['connect']);
+    expect(mockDb.disconnectAndClear).toHaveBeenCalledTimes(1);
+    expect(persistedTickets).toHaveLength(1);
+    expect(persistedCrudQueue).toHaveLength(1);
+  });
+
+  it('OpsApp clears persisted OPFS data before connect when reloaded as a different operator and skips clear on same-operator reload', async () => {
+    const db = getOpsDatabase();
+    const persistedMeta = new Map<string, string | null>([[LAST_OPERATOR_META_ID, '01950000-0000-7000-8000-000000000010']]);
+    const events: string[] = [];
+
+    vi.spyOn(db, 'getOptional').mockImplementation((async (sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM ops_meta')) {
+        const key = String(params?.[0] ?? '');
+        return persistedMeta.has(key) ? { value: persistedMeta.get(key) ?? null } : null;
+      }
+      return null;
+    }) as typeof db.getOptional);
+
+    vi.spyOn(db, 'execute').mockImplementation((async (sql: string, params?: unknown[]) => {
+      if (sql.startsWith('INSERT INTO ops_meta')) {
+        persistedMeta.set(String(params?.[0]), (params?.[1] as string | null) ?? null);
+      } else if (sql.startsWith('UPDATE ops_meta')) {
+        persistedMeta.set(String(params?.[1]), (params?.[0] as string | null) ?? null);
+      }
+      return queryResultWithoutRows({ rowsAffected: 1 });
+    }) as typeof db.execute);
+
+    const clearSpy = vi.spyOn(db, 'disconnectAndClear').mockImplementation(async () => {
+      events.push('disconnectAndClear');
+      persistedMeta.clear();
+    });
+    const connectSpy = vi.spyOn(db, 'connect').mockImplementation(async () => {
+      events.push(`connect:${persistedMeta.get(LAST_OPERATOR_META_ID)}`);
+    });
+
+    // 1. Reload as Operator B while persisted ops_meta still belongs to Operator A.
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse(
+          {
+            access_token: 'ops-b-token',
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: {
+              id: '01950000-0000-7000-8000-000000000020',
+              display_name: 'Operator B',
+              email: 'ops-b@kinet.local',
+              role: 'operator',
+            },
+          },
+          200,
+        );
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/ops'] },
+        createElement(App),
+      ),
+    );
+
+    await screen.findByRole('heading', { name: /operator workbench/i });
+    await waitFor(() => {
+      expect(events).toEqual([
+        'disconnectAndClear',
+        'connect:01950000-0000-7000-8000-000000000020',
+      ]);
+    });
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(connectSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Simulate page reload as Operator B again -> must preserve OPFS DB without disconnectAndClear.
+    cleanup();
+    clearAuthSession();
+    events.length = 0;
+
+    render(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/ops'] },
+        createElement(App),
+      ),
+    );
+
+    await screen.findByRole('heading', { name: /operator workbench/i });
+    await waitFor(() => {
+      expect(events).toEqual(['connect:01950000-0000-7000-8000-000000000020']);
+    });
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(connectSpy).toHaveBeenCalledTimes(2);
   });
 });

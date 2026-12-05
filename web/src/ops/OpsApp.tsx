@@ -1,13 +1,81 @@
 import { PowerSyncContext, useStatus } from '@powersync/react';
-import { PowerSyncDatabase, WASQLiteVFS } from '@powersync/web';
+import {
+  PowerSyncDatabase,
+  WASQLiteVFS,
+  type CommonPowerSyncDatabase,
+  type PowerSyncBackendConnector,
+} from '@powersync/web';
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { TICKET_KEY_PREFIXES, TICKET_TYPES, TICKET_TYPE_LABELS } from '../shared/types';
 import { KinetPowerSyncConnector } from './sync/connector';
 import { AppSchema } from './sync/schema';
 
+export const LAST_OPERATOR_META_ID = 'last_operator_id';
+
 let opsDatabaseSingleton: PowerSyncDatabase | null = null;
-let lastConnectedOperatorId: string | null = null;
+let lifecycleChain: Promise<void> = Promise.resolve();
+
+function enqueueLifecycle<T>(task: () => Promise<T>): Promise<T> {
+  const next = lifecycleChain.then(task, task);
+  lifecycleChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+/**
+ * Ensures OPFS local SQLite state and pending `ps_crud` mutations are cleared whenever
+ * the authenticated operator differs from the last persisted operator ID in `ops_meta`
+ * (including across full page reloads where sign-out was skipped), then connects PowerSync.
+ */
+export async function ensureOperatorDatabaseSession(
+  db: CommonPowerSyncDatabase,
+  connector: PowerSyncBackendConnector,
+  operatorId: string,
+  isCancelled?: () => boolean,
+): Promise<void> {
+  await db.waitForReady();
+  if (isCancelled?.()) {
+    return;
+  }
+
+  const stored = await db.getOptional<{ value: string | null }>(
+    'SELECT value FROM ops_meta WHERE id = ?',
+    [LAST_OPERATOR_META_ID],
+  );
+  if (isCancelled?.()) {
+    return;
+  }
+
+  if (stored?.value && stored.value !== operatorId) {
+    await db.disconnectAndClear();
+    if (isCancelled?.()) {
+      return;
+    }
+    await db.execute('INSERT INTO ops_meta (id, value) VALUES (?, ?)', [
+      LAST_OPERATOR_META_ID,
+      operatorId,
+    ]);
+  } else if (!stored) {
+    await db.execute('INSERT INTO ops_meta (id, value) VALUES (?, ?)', [
+      LAST_OPERATOR_META_ID,
+      operatorId,
+    ]);
+  } else if (stored.value !== operatorId) {
+    await db.execute('UPDATE ops_meta SET value = ? WHERE id = ?', [
+      operatorId,
+      LAST_OPERATOR_META_ID,
+    ]);
+  }
+
+  if (isCancelled?.()) {
+    return;
+  }
+
+  await db.connect(connector);
+}
 
 function canUseOpfsWorkers(): boolean {
   return (
@@ -127,36 +195,27 @@ export default function OpsApp() {
   useEffect(() => {
     let cancelled = false;
 
-    async function syncLifecycle() {
-      if (user?.role !== 'operator') {
-        lastConnectedOperatorId = null;
-        await db.disconnectAndClear().catch(() => undefined);
-        return;
-      }
-
-      if (lastConnectedOperatorId !== null && lastConnectedOperatorId !== user.id) {
-        await db.disconnectAndClear().catch(() => undefined);
-      }
-
-      if (cancelled) {
-        return;
-      }
-
-      lastConnectedOperatorId = user.id;
-      await db.connect(connector).catch(() => undefined);
+    if (user?.role !== 'operator') {
+      void enqueueLifecycle(() => db.disconnectAndClear().catch(() => undefined));
+      return () => {
+        cancelled = true;
+      };
     }
 
-    void syncLifecycle();
+    void enqueueLifecycle(() =>
+      ensureOperatorDatabaseSession(db, connector, user.id, () => cancelled).catch(
+        () => undefined,
+      ),
+    );
 
     return () => {
       cancelled = true;
-      void db.disconnect().catch(() => undefined);
+      void enqueueLifecycle(() => db.disconnect().catch(() => undefined));
     };
   }, [user?.id, user?.role, db, connector]);
 
   const handleSignOut = useCallback(async () => {
-    lastConnectedOperatorId = null;
-    await db.disconnectAndClear().catch(() => undefined);
+    await enqueueLifecycle(() => db.disconnectAndClear().catch(() => undefined));
     await logout().catch(() => undefined);
   }, [db, logout]);
 
