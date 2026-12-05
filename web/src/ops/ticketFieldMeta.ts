@@ -1,0 +1,322 @@
+import {
+  TICKET_STATUSES,
+  TICKET_TYPES,
+  type TicketType,
+} from '../shared/types';
+
+export interface DetailFieldSpec {
+  key: string;
+  label: string;
+  kind: 'enum' | 'text' | 'textarea' | 'iso8601';
+  options?: readonly string[];
+  placeholder?: string;
+}
+
+export const TICKET_DETAIL_FIELDS: Record<TicketType, readonly DetailFieldSpec[]> = {
+  incident: [
+    {
+      key: 'severity',
+      label: 'Severity',
+      kind: 'enum',
+      options: ['sev1', 'sev2', 'sev3', 'sev4'],
+    },
+    {
+      key: 'impact',
+      label: 'Impact',
+      kind: 'text',
+      placeholder: 'Affected customer workflows or scope',
+    },
+    {
+      key: 'affected_service',
+      label: 'Affected Service',
+      kind: 'text',
+      placeholder: 'e.g. checkout-api',
+    },
+    {
+      key: 'detected_at',
+      label: 'Detected At',
+      kind: 'iso8601',
+      placeholder: '2026-12-05T09:00:00Z',
+    },
+    {
+      key: 'mitigated_at',
+      label: 'Mitigated At',
+      kind: 'iso8601',
+      placeholder: '2026-12-05T09:30:00Z',
+    },
+    {
+      key: 'resolved_at',
+      label: 'Resolved At',
+      kind: 'iso8601',
+      placeholder: '2026-12-05T10:00:00Z',
+    },
+  ],
+  change_request: [
+    {
+      key: 'change_type',
+      label: 'Change Type',
+      kind: 'enum',
+      options: ['standard', 'normal', 'emergency'],
+    },
+    {
+      key: 'risk_level',
+      label: 'Risk Level',
+      kind: 'enum',
+      options: ['low', 'medium', 'high'],
+    },
+    {
+      key: 'planned_start_at',
+      label: 'Planned Start At',
+      kind: 'text',
+      placeholder: '2026-12-06T01:00:00Z',
+    },
+    {
+      key: 'planned_end_at',
+      label: 'Planned End At',
+      kind: 'text',
+      placeholder: '2026-12-06T02:00:00Z',
+    },
+    {
+      key: 'rollback_plan',
+      label: 'Rollback Plan',
+      kind: 'textarea',
+      placeholder: 'Steps to safely revert if verification fails',
+    },
+  ],
+  inquiry: [
+    {
+      key: 'category',
+      label: 'Category',
+      kind: 'text',
+      placeholder: 'e.g. billing, access, vpn',
+    },
+    {
+      key: 'channel',
+      label: 'Channel',
+      kind: 'enum',
+      options: ['portal', 'email', 'chat', 'phone'],
+    },
+  ],
+  problem: [
+    {
+      key: 'affected_service',
+      label: 'Affected Service',
+      kind: 'text',
+      placeholder: 'e.g. auth-api',
+    },
+    {
+      key: 'root_cause',
+      label: 'Root Cause',
+      kind: 'textarea',
+      placeholder: 'Confirmed underlying cause',
+    },
+    {
+      key: 'workaround',
+      label: 'Workaround',
+      kind: 'textarea',
+      placeholder: 'Temporary mitigation for operators',
+    },
+  ],
+  release: [
+    {
+      key: 'version_tag',
+      label: 'Version Tag',
+      kind: 'text',
+      placeholder: 'e.g. v1.4.2',
+    },
+    {
+      key: 'environment',
+      label: 'Environment',
+      kind: 'text',
+      placeholder: 'e.g. production',
+    },
+    {
+      key: 'planned_release_at',
+      label: 'Planned Release At',
+      kind: 'text',
+      placeholder: '2026-12-07T10:00:00Z',
+    },
+    {
+      key: 'released_at',
+      label: 'Released At',
+      kind: 'text',
+      placeholder: '2026-12-07T10:15:00Z',
+    },
+    {
+      key: 'release_notes',
+      label: 'Release Notes',
+      kind: 'textarea',
+      placeholder: 'Summary of included changes and verification notes',
+    },
+  ],
+  request: [
+    {
+      key: 'request_category',
+      label: 'Request Category',
+      kind: 'text',
+      placeholder: 'e.g. access, hardware, account',
+    },
+    {
+      key: 'target_system',
+      label: 'Target System',
+      kind: 'text',
+      placeholder: 'e.g. github, okta, aws',
+    },
+    {
+      key: 'requested_due_at',
+      label: 'Requested Due At',
+      kind: 'text',
+      placeholder: '2026-12-10',
+    },
+  ],
+};
+
+export const ALL_TICKET_STATUSES: readonly string[] = Array.from(
+  new Set(TICKET_TYPES.flatMap((type) => TICKET_STATUSES[type])),
+);
+
+export function formatSnakeLabel(value: string): string {
+  return value
+    .split('_')
+    .map((part) => (part.length > 0 ? part[0].toUpperCase() + part.slice(1) : part))
+    .join(' ');
+}
+
+export function formatRelativeTime(isoTimestamp: string): string {
+  const timestampMs = Date.parse(isoTimestamp);
+  if (Number.isNaN(timestampMs)) {
+    return isoTimestamp;
+  }
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
+  if (diffSeconds < 60) {
+    return 'just now';
+  }
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) {
+    return `${diffMinutes}m ago`;
+  }
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) {
+    return `${diffHours}h ago`;
+  }
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) {
+    return `${diffDays}d ago`;
+  }
+  return new Date(timestampMs).toISOString().slice(0, 10);
+}
+
+export function formatTimestamp(isoTimestamp: string | null | undefined): string {
+  if (!isoTimestamp) {
+    return '—';
+  }
+  const parsed = Date.parse(isoTimestamp);
+  if (Number.isNaN(parsed)) {
+    return isoTimestamp;
+  }
+  return new Date(parsed).toLocaleString();
+}
+
+const ISO8601_DATE_OR_DATETIME_RE =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+
+export function isValidIso8601Input(raw: string): boolean {
+  if (!ISO8601_DATE_OR_DATETIME_RE.test(raw)) {
+    return false;
+  }
+  return !Number.isNaN(Date.parse(raw));
+}
+
+export function buildDetailsDraft(
+  ticketType: TicketType,
+  details?: Record<string, unknown> | null,
+): Record<string, string> {
+  const draft: Record<string, string> = {};
+  for (const field of TICKET_DETAIL_FIELDS[ticketType]) {
+    const raw = details?.[field.key];
+    draft[field.key] = typeof raw === 'string' ? raw : '';
+  }
+  return draft;
+}
+
+export function buildDetailsUpdatePatch(
+  ticketType: TicketType,
+  draft: Record<string, string>,
+): { details: Record<string, string | null>; error: string | null } {
+  const details: Record<string, string | null> = {};
+  for (const field of TICKET_DETAIL_FIELDS[ticketType]) {
+    const trimmed = (draft[field.key] ?? '').trim();
+    if (!trimmed) {
+      details[field.key] = null;
+      continue;
+    }
+    if (field.kind === 'iso8601' && !isValidIso8601Input(trimmed)) {
+      return {
+        details: {},
+        error: `${field.label} must be a valid ISO-8601 date or timestamp (e.g. 2026-12-05T09:00:00Z).`,
+      };
+    }
+    details[field.key] = trimmed;
+  }
+  return { details, error: null };
+}
+
+export function buildDetailsCreatePayload(
+  ticketType: TicketType,
+  draft: Record<string, string>,
+): { details: Record<string, string>; error: string | null } {
+  const details: Record<string, string> = {};
+  for (const field of TICKET_DETAIL_FIELDS[ticketType]) {
+    const trimmed = (draft[field.key] ?? '').trim();
+    if (!trimmed) {
+      continue;
+    }
+    if (field.kind === 'iso8601' && !isValidIso8601Input(trimmed)) {
+      return {
+        details: {},
+        error: `${field.label} must be a valid ISO-8601 date or timestamp (e.g. 2026-12-05T09:00:00Z).`,
+      };
+    }
+    details[field.key] = trimmed;
+  }
+  return { details, error: null };
+}
+
+export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    return true;
+  }
+  return Boolean(target.closest('dialog[open]'));
+}
+
+export function syncModalDialogOpen(dialog: HTMLDialogElement | null, open: boolean): void {
+  if (!dialog) {
+    return;
+  }
+  if (open) {
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else {
+      dialog.setAttribute('open', '');
+    }
+    return;
+  }
+
+  if (typeof dialog.close === 'function') {
+    if (dialog.open) {
+      dialog.close();
+      dialog.returnValue = '';
+    }
+  } else {
+    dialog.removeAttribute('open');
+  }
+}

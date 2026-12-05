@@ -5,11 +5,32 @@ import {
   type CommonPowerSyncDatabase,
   type PowerSyncBackendConnector,
 } from '@powersync/web';
-import { createContext, useCallback, useContext, useEffect, useMemo } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { TICKET_KEY_PREFIXES, TICKET_TYPES, TICKET_TYPE_LABELS } from '../shared/types';
+import type { TicketRecord, TicketType } from '../shared/types';
+import { ArchiveSearchView } from './components/ArchiveSearchView';
+import { CommandPalette } from './components/CommandPalette';
+import { ConflictToast } from './components/ConflictToast';
+import { CreateTicketModal } from './components/CreateTicketModal';
+import { TicketDetail } from './components/TicketDetail';
+import { TicketList } from './components/TicketList';
 import { KinetPowerSyncConnector } from './sync/connector';
+import {
+  useActiveTickets,
+  useTicketDetail,
+  useUsersDirectory,
+  type TicketListFilters,
+} from './sync/queries';
 import { AppSchema } from './sync/schema';
+import { isEditableKeyboardTarget } from './ticketFieldMeta';
 
 export const LAST_OPERATOR_META_ID = 'last_operator_id';
 
@@ -137,45 +158,201 @@ function OpsSyncStatusBadge() {
 
 function OpsWorkspaceShell({ onSignOut }: { onSignOut: () => Promise<void> }) {
   const { user } = useAuth();
+  const connector = useOpsConnector();
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [filters, setFilters] = useState<TicketListFilters>({});
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [reopenedFallback, setReopenedFallback] = useState<TicketRecord | null>(null);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [createInitialType, setCreateInitialType] = useState<TicketType>('incident');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  const { tickets, isLoading: listLoading } = useActiveTickets(filters);
+  const { users, usersById, operators } = useUsersDirectory();
+  const detail = useTicketDetail(selectedTicketId);
+
+  useEffect(() => {
+    if (detail.ticket && reopenedFallback && detail.ticket.id === reopenedFallback.id) {
+      setReopenedFallback(null);
+    }
+  }, [detail.ticket, reopenedFallback]);
+
+  useEffect(() => {
+    if (!selectedTicketId && tickets.length > 0) {
+      setSelectedTicketId(tickets[0].id);
+    }
+  }, [selectedTicketId, tickets]);
+
+  useEffect(() => {
+    function handleWorkspaceShortcut(event: KeyboardEvent) {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+        return;
+      }
+      if (createModalOpen || paletteOpen || archiveOpen) {
+        return;
+      }
+      if (isEditableKeyboardTarget(event.target)) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      if (key === 'c') {
+        event.preventDefault();
+        setCreateInitialType('incident');
+        setCreateModalOpen(true);
+      } else if (event.key === '/') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    }
+
+    window.addEventListener('keydown', handleWorkspaceShortcut);
+    return () => {
+      window.removeEventListener('keydown', handleWorkspaceShortcut);
+    };
+  }, [archiveOpen, createModalOpen, paletteOpen]);
+
+  const activeTicket =
+    detail.ticket ??
+    (reopenedFallback && reopenedFallback.id === selectedTicketId ? reopenedFallback : null);
 
   return (
     <div className="app-shell">
       <a href="#ops-heading" className="skip-link visually-hidden">
         Skip to main content
       </a>
+
       <header className="app-header">
         <div className="app-header-brand">
-          <span>kinet</span>
+          <h1 id="ops-heading" className="ops-brand-heading" tabIndex={-1}>
+            Operator Workbench
+          </h1>
           <span className="role-badge">{user?.role ?? 'operator'}</span>
           <OpsSyncStatusBadge />
         </div>
+
         <nav aria-label="Operator workspace" className="app-header-nav">
+          <button
+            type="button"
+            className="btn btn-primary ops-btn-compact"
+            onClick={() => {
+              setCreateInitialType('incident');
+              setCreateModalOpen(true);
+            }}
+          >
+            New Ticket
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary ops-btn-compact"
+            aria-pressed={archiveOpen}
+            onClick={() => setArchiveOpen((prev) => !prev)}
+          >
+            {archiveOpen ? 'Active Queue' : 'Archive Search'}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary ops-btn-compact"
+            onClick={() => setPaletteOpen(true)}
+          >
+            Commands (Ctrl+K)
+          </button>
+
           <span className="app-user-meta">
             {user?.display_name} ({user?.email})
           </span>
-          <button type="button" className="btn btn-secondary" onClick={() => void onSignOut()}>
+
+          <button
+            type="button"
+            className="btn btn-secondary ops-btn-compact"
+            onClick={() => void onSignOut()}
+          >
             Sign Out
           </button>
         </nav>
       </header>
-      <main id="ops-main" className="app-main">
-        <section className="shell-panel" aria-labelledby="ops-heading">
-          <h1 id="ops-heading" tabIndex={-1}>
-            Operator Workbench
-          </h1>
-          <p>
-            Authenticated operator workspace shell ready for local-first sync and ticket
-            management across all six ITSM ticket classifications.
-          </p>
-          <ul className="shell-list">
-            {TICKET_TYPES.map((type) => (
-              <li key={type}>
-                <strong>{TICKET_TYPE_LABELS[type]}</strong> ({TICKET_KEY_PREFIXES[type]})
-              </li>
-            ))}
-          </ul>
-        </section>
+
+      <main id="ops-main" className="ops-main">
+        {archiveOpen ? (
+          <ArchiveSearchView
+            operators={operators}
+            usersById={usersById}
+            currentUserId={user?.id ?? ''}
+            onBackToActive={() => setArchiveOpen(false)}
+            onTicketReopened={(reopenedTicket) => {
+              setReopenedFallback(reopenedTicket);
+              setSelectedTicketId(reopenedTicket.id);
+              setArchiveOpen(false);
+            }}
+          />
+        ) : (
+          <div className="ops-split-pane">
+            <TicketList
+              tickets={tickets}
+              selectedTicketId={selectedTicketId}
+              onSelectTicket={(id) => setSelectedTicketId(id)}
+              filters={filters}
+              onFiltersChange={setFilters}
+              operators={operators}
+              usersById={usersById}
+              isLoading={listLoading}
+              keyboardNavigationEnabled={!createModalOpen && !paletteOpen}
+              searchInputRef={searchInputRef}
+            />
+
+            <TicketDetail
+              ticket={activeTicket}
+              comments={detail.comments}
+              links={detail.links}
+              currentUserId={user?.id ?? ''}
+              operators={operators}
+              usersById={usersById}
+              activeTickets={tickets}
+              isLoading={detail.isLoading}
+              onSelectTicket={(id) => setSelectedTicketId(id)}
+            />
+          </div>
+        )}
       </main>
+
+      <CreateTicketModal
+        open={createModalOpen}
+        onClose={() => setCreateModalOpen(false)}
+        initialTicketType={createInitialType}
+        users={users}
+        operators={operators}
+        currentUserId={user?.id ?? ''}
+        onCreated={(newId) => {
+          setArchiveOpen(false);
+          setSelectedTicketId(newId);
+        }}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) {
+            setCreateModalOpen(false);
+          }
+          setPaletteOpen(nextOpen);
+        }}
+        tickets={tickets}
+        onSelectTicket={(id) => {
+          setArchiveOpen(false);
+          setSelectedTicketId(id);
+        }}
+        onCreateTicket={(ticketType) => {
+          setCreateInitialType(ticketType);
+          setCreateModalOpen(true);
+        }}
+        onOpenArchive={() => setArchiveOpen(true)}
+      />
+
+      <ConflictToast connector={connector} suppressed={createModalOpen || paletteOpen} />
     </div>
   );
 }
