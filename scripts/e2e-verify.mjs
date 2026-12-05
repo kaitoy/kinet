@@ -1,0 +1,726 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+
+const WEB_URL = (process.env.KINET_WEB_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+const API_URL = (process.env.KINET_API_URL ?? 'http://localhost:8080').replace(/\/+$/, '');
+const OPERATOR_EMAIL = process.env.KINET_OPERATOR_EMAIL ?? 'ops@kinet.local';
+const OPERATOR_PASSWORD = process.env.KINET_OPERATOR_PASSWORD ?? 'kinet-e2e-operator-pw';
+
+let monotonicCounter = 0;
+let lastTimestampMs = 0;
+
+function uuidv7() {
+  let now = Date.now();
+  if (now <= lastTimestampMs) {
+    monotonicCounter += 1;
+    if (monotonicCounter > 0x0fff) {
+      now = lastTimestampMs + 1;
+      monotonicCounter = 0;
+    }
+  } else {
+    lastTimestampMs = now;
+    monotonicCounter = randomBytes(2).readUInt16BE(0) & 0x0fff;
+  }
+
+  const bytes = randomBytes(16);
+  // 48-bit big-endian Unix ms timestamp
+  const tsHi = Math.floor(now / 0x10000);
+  const tsLo = now & 0xffff;
+  bytes.writeUInt32BE(tsHi >>> 0, 0);
+  bytes.writeUInt16BE(tsLo, 4);
+  // Version 7 (0111) + 12-bit monotonic sequence
+  bytes[6] = 0x70 | ((monotonicCounter >>> 8) & 0x0f);
+  bytes[7] = monotonicCounter & 0xff;
+  // RFC 9562 variant (10xx)
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+  const hex = bytes.toString('hex');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20, 32),
+  ].join('-');
+}
+
+function decodeJwt(token) {
+  const parts = token.split('.');
+  assert.equal(parts.length, 3, 'JWT must contain header.payload.signature');
+  const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+  const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  return { header, payload };
+}
+
+async function requestJson(url, options = {}) {
+  const headers = new Headers(options.headers ?? {});
+  if (options.token) {
+    headers.set('Authorization', `Bearer ${options.token}`);
+  }
+  let body = options.body;
+  if (body !== undefined && typeof body !== 'string') {
+    body = JSON.stringify(body);
+    if (!headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+  }
+
+  const res = await fetch(url, {
+    method: options.method ?? 'GET',
+    headers,
+    body,
+    signal: options.signal ?? AbortSignal.timeout(15_000),
+  });
+
+  const text = await res.text();
+  let json = null;
+  if (text.length > 0) {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+  }
+  return { status: res.status, headers: res.headers, text, json };
+}
+
+async function readPowerSyncLines(url, token, { maxLines = 200, timeoutMs = 10_000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('PowerSync stream read timeout')), timeoutMs);
+
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'application/x-ndjson',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        buckets: [],
+        include_checksum: true,
+        client_id: uuidv7(),
+        parameters: {},
+        streams: { include_defaults: true, subscriptions: [] },
+      }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      return { status: res.status, headers: res.headers, lines: [], rawError: text };
+    }
+
+    assert.ok(res.body, 'PowerSync stream response must have a readable body');
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const lines = [];
+
+    while (lines.length < maxLines) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIdx = buffer.indexOf('\n');
+      while (newlineIdx !== -1) {
+        const rawLine = buffer.slice(0, newlineIdx).trim();
+        buffer = buffer.slice(newlineIdx + 1);
+        if (rawLine.length > 0) {
+          lines.push(JSON.parse(rawLine));
+          if (lines.length >= maxLines) {
+            break;
+          }
+        }
+        newlineIdx = buffer.indexOf('\n');
+      }
+      if (lines.some((line) => 'checkpoint_complete' in line)) {
+        break;
+      }
+    }
+
+    await reader.cancel().catch(() => {});
+    return { status: res.status, headers: res.headers, lines, rawError: null };
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+const STATIC_IMPORT_RE =
+  /(?:^|[;}\n\r])\s*(?:import(?:\s*\{[^}]*\}\s*from\s*|\s*\*\s*as\s+[\w$]+\s*from\s*|\s+[\w$]+(?:\s*,\s*(?:\{[^}]*\}|\*\s*as\s+[\w$]+))?\s*from\s*|\s*)|export(?:\s*\{[^}]*\}\s*from\s*|\s*\*(?:\s*as\s+[\w$]+)?\s*from\s*))["'](\.[^"']+)["']/g;
+
+function extractStaticRelativeImports(code) {
+  const imports = [];
+  STATIC_IMPORT_RE.lastIndex = 0;
+  let match;
+  while ((match = STATIC_IMPORT_RE.exec(code)) !== null) {
+    imports.push(match[1]);
+  }
+  return imports;
+}
+
+function stripViteMapDeps(code) {
+  return code.replace(/const\s+__vite__mapDeps\s*=[^;]+;/g, '');
+}
+
+async function fetchReachableJsGraph(entryAssetPaths) {
+  const visited = new Map();
+  const queue = [...entryAssetPaths];
+
+  while (queue.length > 0) {
+    const assetPath = queue.shift();
+    if (visited.has(assetPath)) {
+      continue;
+    }
+
+    const res = await fetch(`${WEB_URL}${assetPath}`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert.equal(res.status, 200, `Expected 200 fetching asset ${assetPath}, got ${res.status}`);
+    const contentType = res.headers.get('content-type') ?? '';
+    assert.match(
+      contentType,
+      /javascript|ecmascript/,
+      `Expected JS content-type for ${assetPath}, got ${contentType}`,
+    );
+
+    const code = await res.text();
+    visited.set(assetPath, code);
+
+    for (const rel of extractStaticRelativeImports(code)) {
+      const resolvedUrl = new URL(rel, `${WEB_URL}${assetPath}`);
+      if (!visited.has(resolvedUrl.pathname)) {
+        queue.push(resolvedUrl.pathname);
+      }
+    }
+  }
+
+  return visited;
+}
+
+async function run() {
+  const runId = `${Date.now()}-${randomBytes(3).toString('hex')}`;
+  console.log(`Starting kinet full-stack E2E verification (runId=${runId}) against ${WEB_URL}`);
+
+  // ---------------------------------------------------------------------------
+  // 1. Health, Readiness & JWKS
+  // ---------------------------------------------------------------------------
+  const healthProxy = await requestJson(`${WEB_URL}/healthz`);
+  assert.equal(healthProxy.status, 200, 'GET /healthz via Nginx must return 200');
+  assert.equal(healthProxy.json?.status, 'ok');
+
+  const readyProxy = await requestJson(`${WEB_URL}/readyz`);
+  assert.equal(readyProxy.status, 200, 'GET /readyz via Nginx must return 200');
+  assert.equal(readyProxy.json?.status, 'ready');
+
+  const healthDirect = await requestJson(`${API_URL}/healthz`);
+  assert.equal(healthDirect.status, 200, 'Direct API GET /healthz must return 200');
+  assert.equal(healthDirect.json?.status, 'ok');
+
+  const jwksRes = await requestJson(`${WEB_URL}/.well-known/jwks.json`);
+  assert.equal(jwksRes.status, 200, 'GET /.well-known/jwks.json must return 200');
+  assert.ok(Array.isArray(jwksRes.json?.keys) && jwksRes.json.keys.length >= 1, 'JWKS must contain at least one key');
+  const primaryJwk = jwksRes.json.keys[0];
+  assert.equal(primaryJwk.kty, 'RSA');
+  assert.equal(primaryJwk.alg, 'RS256');
+  assert.equal(primaryJwk.use, 'sig');
+  assert.ok(typeof primaryJwk.kid === 'string' && primaryJwk.kid.length > 0);
+  assert.ok(typeof primaryJwk.n === 'string' && primaryJwk.n.length > 100);
+  assert.ok(typeof primaryJwk.e === 'string' && primaryJwk.e.length > 0);
+  console.log('[PASS 1/7] Health, readiness, and RSA JWKS verified');
+
+  // ---------------------------------------------------------------------------
+  // 2. Operator Login & Live PowerSync Streaming (via non-buffering Nginx)
+  // ---------------------------------------------------------------------------
+  const opLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
+    method: 'POST',
+    body: { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD },
+  });
+  assert.equal(opLogin.status, 200, `Operator login failed: ${opLogin.text}`);
+  const operatorToken = opLogin.json?.access_token;
+  assert.ok(typeof operatorToken === 'string' && operatorToken.length > 0);
+  assert.equal(opLogin.json?.user?.role, 'operator');
+  const opCookie = opLogin.headers.get('set-cookie') ?? '';
+  assert.match(opCookie, /kinet_refresh=/, 'Login must set HttpOnly kinet_refresh cookie');
+
+  const decodedOp = decodeJwt(operatorToken);
+  assert.equal(decodedOp.header.alg, 'RS256');
+  assert.ok(
+    jwksRes.json.keys.some((k) => k.kid === decodedOp.header.kid),
+    'Operator JWT kid must match published JWKS',
+  );
+  assert.equal(decodedOp.payload.kinet_role, 'operator');
+  assert.ok(decodedOp.payload.aud.includes('kinet-api'));
+  assert.ok(decodedOp.payload.aud.includes('kinet-powersync'));
+
+  const unauthStream = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, null, {
+    maxLines: 1,
+    timeoutMs: 5_000,
+  });
+  assert.equal(unauthStream.status, 401, 'Unauthenticated PowerSync /sync/stream must return 401');
+
+  const opStream = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, operatorToken, {
+    maxLines: 5,
+    timeoutMs: 8_000,
+  });
+  assert.equal(opStream.status, 200, `Operator PowerSync stream failed: ${opStream.rawError}`);
+  assert.ok(opStream.lines.length >= 1, 'Expected immediate NDJSON checkpoint line through Nginx proxy');
+  const opCheckpoint = opStream.lines.find((line) => 'checkpoint' in line)?.checkpoint;
+  assert.ok(opCheckpoint, 'PowerSync stream must deliver a checkpoint frame');
+  const hasOperatorBucket = (checkpoint) =>
+    Array.isArray(checkpoint.buckets) &&
+    checkpoint.buckets.some(
+      (bucket) => typeof bucket.bucket === 'string' && bucket.bucket.includes('operator_active'),
+    );
+
+  assert.ok(
+    hasOperatorBucket(opCheckpoint),
+    `Operator checkpoint must include operator_active bucket; got ${JSON.stringify(opCheckpoint)}`,
+  );
+  console.log('[PASS 2/7] Operator RS256 login & live PowerSync streaming via Nginx verified');
+
+  // ---------------------------------------------------------------------------
+  // 3. Concurrent Edit Check (Disjoint Auto-Merge + Same-Field 409 Conflict)
+  // ---------------------------------------------------------------------------
+  const incidentId = uuidv7();
+  const createInc = await requestJson(`${WEB_URL}/api/v1/sync/upload`, {
+    method: 'POST',
+    token: operatorToken,
+    body: {
+      request_id: uuidv7(),
+      ops: [
+        {
+          op: 'PUT',
+          table: 'tickets',
+          id: incidentId,
+          data: {
+            ticket_type: 'incident',
+            title: `E2E Checkout 502 Outage ${runId}`,
+            description: 'Gateway returning 502 on payment callback',
+            status: 'new',
+            priority: 'medium',
+            requester_email: 'oncall@example.com',
+            details: {
+              severity: 'sev2',
+              affected_service: 'checkout',
+            },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(createInc.status, 200, `Incident creation failed: ${createInc.text}`);
+  assert.equal(createInc.json?.ok, true);
+  const incKey = createInc.json?.ticket_keys?.[incidentId];
+  assert.ok(typeof incKey === 'string' && incKey.startsWith('INC-'), `Expected INC-* key, got ${incKey}`);
+
+  // Server edit #1 (v1 -> v2): priority medium -> high
+  const patchPriority = await requestJson(`${WEB_URL}/api/v1/sync/upload`, {
+    method: 'POST',
+    token: operatorToken,
+    body: {
+      request_id: uuidv7(),
+      ops: [
+        {
+          op: 'PATCH',
+          table: 'tickets',
+          id: incidentId,
+          expected_version: 1,
+          previous: { version: 1, priority: 'medium' },
+          data: { priority: 'high' },
+        },
+      ],
+    },
+  });
+  assert.equal(patchPriority.status, 200, `Priority PATCH failed: ${patchPriority.text}`);
+
+  // Disjoint stale client edit (expected_version 1 -> v3): details.severity sev2 -> sev1
+  const patchDisjointDetails = await requestJson(`${WEB_URL}/api/v1/sync/upload`, {
+    method: 'POST',
+    token: operatorToken,
+    body: {
+      request_id: uuidv7(),
+      ops: [
+        {
+          op: 'PATCH',
+          table: 'tickets',
+          id: incidentId,
+          expected_version: 1,
+          previous: {
+            version: 1,
+            details: JSON.stringify({ severity: 'sev2', affected_service: 'checkout' }),
+          },
+          data: {
+            details: {
+              severity: 'sev1',
+              affected_service: 'checkout',
+            },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(
+    patchDisjointDetails.status,
+    200,
+    `Disjoint PATCH must auto-merge cleanly, got ${patchDisjointDetails.status}: ${patchDisjointDetails.text}`,
+  );
+
+  const mergedDetail = await requestJson(`${WEB_URL}/api/v1/tickets/${incidentId}`, {
+    token: operatorToken,
+  });
+  assert.equal(mergedDetail.status, 200);
+  assert.equal(mergedDetail.json?.ticket?.version, 3);
+  assert.equal(mergedDetail.json?.ticket?.priority, 'high');
+  assert.equal(mergedDetail.json?.ticket?.details?.severity, 'sev1');
+  assert.equal(mergedDetail.json?.ticket?.details?.affected_service, 'checkout');
+
+  // Same-field stale collision (expected_version 1, priority medium -> urgent vs server high)
+  const patchConflict = await requestJson(`${WEB_URL}/api/v1/sync/upload`, {
+    method: 'POST',
+    token: operatorToken,
+    body: {
+      request_id: uuidv7(),
+      ops: [
+        {
+          op: 'PATCH',
+          table: 'tickets',
+          id: incidentId,
+          expected_version: 1,
+          previous: { version: 1, priority: 'medium' },
+          data: { priority: 'urgent' },
+        },
+      ],
+    },
+  });
+  assert.equal(patchConflict.status, 409, `Same-field collision must return 409, got ${patchConflict.status}`);
+  assert.equal(patchConflict.json?.error, 'conflict');
+  assert.ok(Array.isArray(patchConflict.json?.conflicts));
+  const priorityConflict = patchConflict.json.conflicts.find((c) => c.field === 'priority');
+  assert.ok(priorityConflict, '409 payload must report priority field conflict');
+  assert.equal(priorityConflict.server_value, 'high');
+  assert.equal(priorityConflict.client_value, 'urgent');
+  console.log(`[PASS 3/7] Concurrent edits verified on ${incKey} (disjoint merge + 409 conflict)`);
+
+  // ---------------------------------------------------------------------------
+  // 4. Shadow-Requester Auto-Linking
+  // ---------------------------------------------------------------------------
+  const inquiryId = uuidv7();
+  const aliceCanonicalEmail = `e2e-alice-${runId}@example.com`;
+  const aliceMessyEmail = ` E2E-Alice-${runId}@Example.COM `;
+  const alicePassword = 'alice-e2e-password-123';
+
+  const createInq = await requestJson(`${WEB_URL}/api/v1/sync/upload`, {
+    method: 'POST',
+    token: operatorToken,
+    body: {
+      request_id: uuidv7(),
+      ops: [
+        {
+          op: 'PUT',
+          table: 'tickets',
+          id: inquiryId,
+          data: {
+            ticket_type: 'inquiry',
+            title: `E2E Shadow Inquiry ${runId}`,
+            description: 'Need billing statement export',
+            status: 'new',
+            priority: 'medium',
+            requester_id: null,
+            requester_email: aliceMessyEmail,
+            requester_name: 'Alice E2E',
+            details: {
+              category: 'billing',
+              channel: 'email',
+            },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(createInq.status, 200, `Inquiry creation failed: ${createInq.text}`);
+  const inqKey = createInq.json?.ticket_keys?.[inquiryId];
+  assert.ok(typeof inqKey === 'string' && inqKey.startsWith('INQ-'), `Expected INQ-* key, got ${inqKey}`);
+
+  const preLinkDetail = await requestJson(`${WEB_URL}/api/v1/tickets/${inquiryId}`, {
+    token: operatorToken,
+  });
+  assert.equal(preLinkDetail.status, 200);
+  assert.equal(preLinkDetail.json?.ticket?.requester_id, null);
+  assert.equal(preLinkDetail.json?.ticket?.requester_email, aliceCanonicalEmail);
+
+  const createAlice = await requestJson(`${WEB_URL}/api/v1/admin/users`, {
+    method: 'POST',
+    token: operatorToken,
+    body: {
+      email: aliceCanonicalEmail,
+      display_name: 'Alice E2E',
+      password: alicePassword,
+      role: 'requester',
+    },
+  });
+  assert.equal(createAlice.status, 201, `Creating requester user failed: ${createAlice.text}`);
+  const aliceId = createAlice.json?.id;
+  assert.ok(typeof aliceId === 'string' && aliceId.length > 0);
+
+  const aliceLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
+    method: 'POST',
+    body: { email: aliceCanonicalEmail, password: alicePassword },
+  });
+  assert.equal(aliceLogin.status, 200, `Alice login failed: ${aliceLogin.text}`);
+  assert.equal(aliceLogin.json?.user?.role, 'requester');
+  const aliceToken = aliceLogin.json?.access_token;
+  assert.ok(typeof aliceToken === 'string' && aliceToken.length > 0);
+
+  const aliceList = await requestJson(`${WEB_URL}/api/v1/portal/tickets`, {
+    token: aliceToken,
+  });
+  assert.equal(aliceList.status, 200, `Portal ticket list failed: ${aliceList.text}`);
+  const linkedTicket = aliceList.json?.items?.find((t) => t.id === inquiryId);
+  assert.ok(linkedTicket, 'Alice must see her shadow-linked Inquiry in /api/v1/portal/tickets');
+  assert.equal(linkedTicket.ticket_key, inqKey);
+  assert.equal(linkedTicket.requester_id, aliceId);
+
+  // Verify PowerSync sync-rules isolation: requester JWT must NEVER receive operator_active bucket
+  const aliceStream = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, aliceToken, {
+    maxLines: 3,
+    timeoutMs: 6_000,
+  });
+  assert.equal(aliceStream.status, 200);
+  const aliceCheckpoint = aliceStream.lines.find((line) => 'checkpoint' in line)?.checkpoint;
+  assert.ok(aliceCheckpoint, 'Requester PowerSync stream should return checkpoint');
+  assert.equal(
+    hasOperatorBucket(aliceCheckpoint),
+    false,
+    `Requester JWT must NEVER receive operator_active PowerSync bucket; got ${JSON.stringify(aliceCheckpoint)}`,
+  );
+  assert.equal(
+    aliceStream.lines.some(
+      (line) => 'data' in line && typeof line.data?.bucket === 'string' && line.data.bucket.includes('operator_active'),
+    ),
+    false,
+    'Requester JWT must NEVER receive operator_active data rows',
+  );
+  console.log(`[PASS 4/7] Shadow-requester auto-linking & sync isolation verified on ${inqKey}`);
+
+  // ---------------------------------------------------------------------------
+  // 5. Requester Isolation (Public-only comments + 403 on operator endpoints)
+  // ---------------------------------------------------------------------------
+  const pubCommentId = uuidv7();
+  const intCommentId = uuidv7();
+  const secretInternalBody = `INTERNAL_ONLY_SECRET_${runId}`;
+  const publicBody = `Public update for Alice ${runId}`;
+
+  const postComments = await requestJson(`${WEB_URL}/api/v1/sync/upload`, {
+    method: 'POST',
+    token: operatorToken,
+    body: {
+      request_id: uuidv7(),
+      ops: [
+        {
+          op: 'PUT',
+          table: 'ticket_comments',
+          id: pubCommentId,
+          data: {
+            ticket_id: inquiryId,
+            visibility: 'public',
+            body: publicBody,
+          },
+        },
+        {
+          op: 'PUT',
+          table: 'ticket_comments',
+          id: intCommentId,
+          data: {
+            ticket_id: inquiryId,
+            visibility: 'internal',
+            body: secretInternalBody,
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(postComments.status, 200, `Adding comments failed: ${postComments.text}`);
+
+  const alicePortalDetail = await requestJson(`${WEB_URL}/api/v1/portal/tickets/${inquiryId}`, {
+    token: aliceToken,
+  });
+  assert.equal(alicePortalDetail.status, 200, `Portal detail failed: ${alicePortalDetail.text}`);
+  assert.equal(alicePortalDetail.json?.comments?.length, 1, 'Portal must return ONLY 1 public comment');
+  assert.equal(alicePortalDetail.json.comments[0].id, pubCommentId);
+  assert.equal(alicePortalDetail.json.comments[0].visibility, 'public');
+  assert.equal(alicePortalDetail.json.comments[0].body, publicBody);
+  assert.equal(
+    alicePortalDetail.text.includes(secretInternalBody),
+    false,
+    'Internal comment text must never appear in portal response',
+  );
+  assert.equal(
+    alicePortalDetail.text.includes(intCommentId),
+    false,
+    'Internal comment ID must never appear in portal response',
+  );
+
+  const forbiddenSearch = await requestJson(`${WEB_URL}/api/v1/tickets/search`, {
+    token: aliceToken,
+  });
+  assert.equal(forbiddenSearch.status, 403, 'Requester must receive 403 on /api/v1/tickets/search');
+
+  const forbiddenUpload = await requestJson(`${WEB_URL}/api/v1/sync/upload`, {
+    method: 'POST',
+    token: aliceToken,
+    body: { ops: [] },
+  });
+  assert.equal(forbiddenUpload.status, 403, 'Requester must receive 403 on /api/v1/sync/upload');
+
+  const hiddenIncident = await requestJson(`${WEB_URL}/api/v1/portal/tickets/${incidentId}`, {
+    token: aliceToken,
+  });
+  assert.equal(hiddenIncident.status, 404, 'Requester must not access operator incident via portal');
+  console.log('[PASS 5/7] Requester isolation (public-only comments & 403/404 boundaries) verified');
+
+  // ---------------------------------------------------------------------------
+  // 6. Search (include_archived=true), Close & Reopen + Audit Log
+  // ---------------------------------------------------------------------------
+  const searchRes = await requestJson(
+    `${WEB_URL}/api/v1/tickets/search?q=${encodeURIComponent(incKey)}&include_archived=true`,
+    { token: operatorToken },
+  );
+  assert.equal(searchRes.status, 200, `Ticket search failed: ${searchRes.text}`);
+  assert.ok(
+    searchRes.json?.items?.some((item) => item.id === incidentId && item.ticket_key === incKey),
+    'Search with include_archived=true must find the incident by ticket_key',
+  );
+
+  const closeRes = await requestJson(`${WEB_URL}/api/v1/sync/upload`, {
+    method: 'POST',
+    token: operatorToken,
+    body: {
+      request_id: uuidv7(),
+      ops: [
+        {
+          op: 'PATCH',
+          table: 'tickets',
+          id: incidentId,
+          expected_version: 3,
+          previous: { version: 3, status: 'new' },
+          data: { status: 'closed' },
+        },
+      ],
+    },
+  });
+  assert.equal(closeRes.status, 200, `Closing ticket failed: ${closeRes.text}`);
+
+  const closedDetail = await requestJson(`${WEB_URL}/api/v1/tickets/${incidentId}`, {
+    token: operatorToken,
+  });
+  assert.equal(closedDetail.status, 200);
+  assert.equal(closedDetail.json?.ticket?.status, 'closed');
+  assert.ok(closedDetail.json?.ticket?.closed_at, 'closed_at must be populated on close');
+
+  const reopenRes = await requestJson(`${WEB_URL}/api/v1/tickets/${incidentId}/reopen`, {
+    method: 'POST',
+    token: operatorToken,
+  });
+  assert.equal(reopenRes.status, 200, `Reopen failed: ${reopenRes.text}`);
+  assert.equal(reopenRes.json?.status, 'in_progress');
+  assert.equal(reopenRes.json?.closed_at, null);
+  assert.equal(reopenRes.json?.is_archived, false);
+
+  const auditRes = await requestJson(`${WEB_URL}/api/v1/tickets/${incidentId}/audit-logs`, {
+    token: operatorToken,
+  });
+  assert.equal(auditRes.status, 200, `Audit logs fetch failed: ${auditRes.text}`);
+  assert.ok(
+    auditRes.json?.items?.some((entry) => entry.action === 'reopened'),
+    'Audit logs must contain an entry with action "reopened"',
+  );
+
+  // Confirm live logical replication streams the reopened incident to PowerSync operator_active
+  let replicatedIncident = false;
+  for (let attempt = 0; attempt < 10 && !replicatedIncident; attempt += 1) {
+    const streamSnap = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, operatorToken, {
+      maxLines: 200,
+      timeoutMs: 8_000,
+    });
+    assert.equal(streamSnap.status, 200);
+    replicatedIncident = streamSnap.lines.some(
+      (line) =>
+        'data' in line &&
+        typeof line.data?.bucket === 'string' &&
+        line.data.bucket.includes('operator_active') &&
+        Array.isArray(line.data.data) &&
+        line.data.data.some(
+          (row) => row.object_type === 'tickets' && row.object_id === incidentId,
+        ),
+    );
+    if (!replicatedIncident) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  }
+  assert.ok(
+    replicatedIncident,
+    `PowerSync operator_active stream must replicate reopened ticket ${incKey} (${incidentId})`,
+  );
+  console.log('[PASS 6/7] Search (include_archived=true), close, reopen, audit log & live replication verified');
+
+  // ---------------------------------------------------------------------------
+  // 7. Static SPA & Portal Bundle Isolation (Served by kinet-web Nginx)
+  // ---------------------------------------------------------------------------
+  const rootRes = await fetch(`${WEB_URL}/`, { signal: AbortSignal.timeout(10_000) });
+  assert.equal(rootRes.status, 200, 'GET / from kinet-web must return 200');
+  assert.match(rootRes.headers.get('content-type') ?? '', /text\/html/);
+  const rootHtml = await rootRes.text();
+  assert.match(rootHtml, /<div id="root"><\/div>/);
+
+  const portalRouteRes = await fetch(`${WEB_URL}/portal`, { signal: AbortSignal.timeout(10_000) });
+  assert.equal(portalRouteRes.status, 200, 'SPA fallback GET /portal must return 200 HTML');
+  assert.match(portalRouteRes.headers.get('content-type') ?? '', /text\/html/);
+
+  const entryMatch = rootHtml.match(/src="(\/assets\/index-[^"]+\.js)"/);
+  assert.ok(entryMatch, `index.html must reference /assets/index-*.js; got:\n${rootHtml}`);
+  const entryAssetPath = entryMatch[1];
+
+  const entryGraph = await fetchReachableJsGraph([entryAssetPath]);
+  const entryCode = entryGraph.get(entryAssetPath);
+  assert.ok(entryCode, 'Entry bundle code must be loaded');
+
+  const portalMatch = entryCode.match(/assets\/PortalApp-[^"']+\.js/);
+  assert.ok(portalMatch, 'Entry chunk must lazily reference assets/PortalApp-*.js');
+  const portalAssetPath = `/${portalMatch[0]}`;
+
+  const opsMatch = entryCode.match(/assets\/OpsApp-[^"']+\.js/);
+  assert.ok(opsMatch, 'Entry chunk must lazily reference assets/OpsApp-*.js');
+
+  const portalGraph = await fetchReachableJsGraph([portalAssetPath]);
+  for (const [assetPath, code] of new Map([...entryGraph, ...portalGraph])) {
+    assert.doesNotMatch(
+      assetPath,
+      /powersync|wa-sqlite|WASQLite|OpsApp/i,
+      `Portal/entry static graph must not import ${assetPath}`,
+    );
+    const sanitized = assetPath === entryAssetPath ? stripViteMapDeps(code) : code;
+    assert.doesNotMatch(sanitized, /powersync/i, `${assetPath} must not reference powersync`);
+    assert.doesNotMatch(sanitized, /wa-sqlite/i, `${assetPath} must not reference wa-sqlite`);
+    assert.equal(sanitized.includes('WASQLite'), false, `${assetPath} must not reference WASQLite`);
+    if (assetPath !== entryAssetPath) {
+      assert.doesNotMatch(sanitized, /OpsApp/, `${assetPath} must not reference OpsApp`);
+    }
+  }
+  console.log(
+    `[PASS 7/7] Static SPA (${entryAssetPath}) & portal bundle isolation (${portalAssetPath}) verified`,
+  );
+  console.log('ALL 7 E2E CHECKS PASSED');
+}
+
+run().catch((err) => {
+  console.error('E2E verification FAILED:', err);
+  process.exitCode = 1;
+});
