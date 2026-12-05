@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod config;
 pub mod domain;
 pub mod error;
@@ -14,6 +15,7 @@ use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::auth::jwt::JwtService;
 use crate::config::Config;
 
 /// Shared application state injected into Axum request handlers.
@@ -21,6 +23,7 @@ use crate::config::Config;
 pub struct AppState {
     pub pool: PgPool,
     pub config: Arc<Config>,
+    pub jwt: Arc<JwtService>,
 }
 
 /// Build the primary HTTP router for the kinet API.
@@ -30,6 +33,7 @@ pub fn build_router(state: AppState) -> Router {
     let mut router = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .merge(auth::routes::router())
         .with_state(state)
         .layer(TraceLayer::new_for_http());
 

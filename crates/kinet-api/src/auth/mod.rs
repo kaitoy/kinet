@@ -1,0 +1,166 @@
+pub mod jwt;
+pub mod middleware;
+pub mod password;
+pub mod routes;
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::error::ApiError;
+
+pub use jwt::JwtService;
+pub use middleware::{AuthUser, OperatorUser, RequesterUser};
+
+/// Authorization role assigned to kinet users and embedded in JWT claims.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Operator,
+    Requester,
+}
+
+impl Role {
+    /// Return the wire/database string representation of this role.
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::Requester => "requester",
+        }
+    }
+
+    /// Parse a role identifier (`"operator"` or `"requester"`).
+    pub fn parse(s: &str) -> Result<Self, ApiError> {
+        match s {
+            "operator" => Ok(Self::Operator),
+            "requester" => Ok(Self::Requester),
+            _ => Err(ApiError::Validation(format!("invalid role: {s}"))),
+        }
+    }
+}
+
+impl fmt::Display for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Role {
+    type Err = ApiError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+    }
+}
+
+/// Normalize an email address for case-insensitive matching and storage.
+pub fn normalize_email(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
+/// Atomically link any shadow-requester tickets whose normalized email matches the user.
+pub async fn link_shadow_tickets_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    email: &str,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE tickets
+         SET requester_id = $1, updated_at = NOW()
+         WHERE requester_id IS NULL
+           AND lower(trim(requester_email)) = lower(trim($2))",
+    )
+    .bind(user_id)
+    .bind(email)
+    .execute(&mut **tx)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Create or update an active local operator account and link any matching shadow tickets.
+pub async fn seed_operator(
+    pool: &PgPool,
+    email: &str,
+    display_name: &str,
+    password_plain: &str,
+) -> anyhow::Result<Uuid> {
+    let normalized_email = normalize_email(email);
+    let trimmed_name = display_name.trim();
+    if normalized_email.is_empty() || !normalized_email.contains('@') {
+        anyhow::bail!("valid email is required");
+    }
+    if trimmed_name.is_empty() {
+        anyhow::bail!("display name must not be empty");
+    }
+    password::validate_password_input(password_plain)?;
+
+    let password_hash = password::hash_password_async(password_plain.to_string()).await?;
+    let mut tx = pool.begin().await?;
+
+    let existing_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM users WHERE lower(trim(email)) = $1 FOR UPDATE")
+            .bind(&normalized_email)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+    let user_id = if let Some(id) = existing_id {
+        sqlx::query(
+            "UPDATE users
+             SET display_name = $2,
+                 email = $3,
+                 role = 'operator',
+                 is_active = TRUE,
+                 updated_at = NOW()
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(trimmed_name)
+        .bind(&normalized_email)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO user_credentials (user_id, password_hash)
+             VALUES ($1, $2)
+             ON CONFLICT (user_id) DO UPDATE
+             SET password_hash = EXCLUDED.password_hash,
+                 updated_at = NOW()",
+        )
+        .bind(id)
+        .bind(&password_hash)
+        .execute(&mut *tx)
+        .await?;
+
+        id
+    } else {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO users (id, display_name, email, role, is_active)
+             VALUES ($1, $2, $3, 'operator', TRUE)",
+        )
+        .bind(id)
+        .bind(trimmed_name)
+        .bind(&normalized_email)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO user_credentials (user_id, password_hash)
+             VALUES ($1, $2)",
+        )
+        .bind(id)
+        .bind(&password_hash)
+        .execute(&mut *tx)
+        .await?;
+
+        id
+    };
+
+    link_shadow_tickets_tx(&mut tx, user_id, &normalized_email).await?;
+    tx.commit().await?;
+
+    Ok(user_id)
+}

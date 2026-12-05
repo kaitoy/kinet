@@ -1,0 +1,705 @@
+mod common;
+
+use std::collections::HashSet;
+
+use axum::http::{Method, StatusCode};
+use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+use kinet_api::auth::jwt::JwtService;
+use kinet_api::auth::{seed_operator, Role};
+use kinet_api::config::Config;
+use rand::rngs::OsRng;
+use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
+use rsa::RsaPrivateKey;
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+
+#[derive(Debug, Deserialize)]
+struct VerifiedClaims {
+    sub: String,
+    iss: String,
+    aud: Vec<String>,
+    kinet_role: String,
+    iat: usize,
+    exp: usize,
+    jti: String,
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn login_issues_rs256_jwt_verifiable_by_jwks_and_rotates_refresh_cookie(
+    pool: sqlx::PgPool,
+) {
+    let (app, state) = common::test_app(pool.clone());
+    let ops_id = seed_operator(&pool, "ops@example.com", "Ops Lead", "OpsPassword123!")
+        .await
+        .expect("seed operator should succeed");
+
+    // 1. Login issues RS256 access_token + HttpOnly kinet_refresh cookie
+    let login_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "email": "ops@example.com",
+            "password": "OpsPassword123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, headers, login_body) = common::read_response_json(login_resp).await;
+    assert_eq!(status, StatusCode::OK, "login body: {login_body}");
+    assert_eq!(login_body["token_type"], "Bearer");
+    assert_eq!(login_body["expires_in"], 900);
+    assert_eq!(login_body["user"]["id"], ops_id.to_string());
+    assert_eq!(login_body["user"]["email"], "ops@example.com");
+    assert_eq!(login_body["user"]["display_name"], "Ops Lead");
+    assert_eq!(login_body["user"]["role"], "operator");
+
+    let access_token = login_body["access_token"]
+        .as_str()
+        .expect("missing access_token")
+        .to_string();
+
+    let set_cookies = common::extract_set_cookies(&headers);
+    let raw_cookie_header = set_cookies
+        .iter()
+        .find(|c| c.starts_with("kinet_refresh="))
+        .expect("expected Set-Cookie with kinet_refresh=");
+    assert!(raw_cookie_header.contains("HttpOnly"));
+    assert!(raw_cookie_header.contains("SameSite=Lax"));
+    assert!(raw_cookie_header.contains("Path=/api/v1/auth"));
+    assert!(!raw_cookie_header.contains("; Secure"));
+
+    let refresh_cookie_1 = common::extract_cookie_value(&headers, "kinet_refresh")
+        .expect("kinet_refresh value should exist");
+    assert!(!refresh_cookie_1.is_empty());
+
+    // 2. Fetch /.well-known/jwks.json and cryptographically verify JWT using JWK n/e
+    let jwks_resp = common::send_request(
+        &app,
+        Method::GET,
+        "/.well-known/jwks.json",
+        None,
+        None,
+        None,
+    )
+    .await;
+    let (jwks_status, _, jwks_body) = common::read_response_json(jwks_resp).await;
+    assert_eq!(jwks_status, StatusCode::OK);
+
+    let jwt_header = decode_header(&access_token).expect("valid JWT header");
+    assert_eq!(jwt_header.alg, Algorithm::RS256);
+    let token_kid = jwt_header.kid.expect("JWT header must include kid");
+
+    let keys = jwks_body["keys"].as_array().expect("jwks keys array");
+    let matching_jwk = keys
+        .iter()
+        .find(|k| k["kid"].as_str() == Some(token_kid.as_str()))
+        .expect("JWKS must contain key matching token kid");
+    assert_eq!(matching_jwk["kty"], "RSA");
+    assert_eq!(matching_jwk["use"], "sig");
+    assert_eq!(matching_jwk["alg"], "RS256");
+
+    let n = matching_jwk["n"].as_str().expect("JWK modulus n");
+    let e = matching_jwk["e"].as_str().expect("JWK exponent e");
+    assert!(!n.contains('=') && !n.contains('+') && !n.contains('/'));
+    assert!(!e.contains('=') && !e.contains('+') && !e.contains('/'));
+
+    let decoding_key =
+        DecodingKey::from_rsa_components(n, e).expect("valid RSA components in JWK");
+    let mut validation = Validation::new(Algorithm::RS256);
+    validation.set_issuer(&["kinet-api"]);
+    validation.set_audience(&["kinet-api"]);
+    let verified = decode::<VerifiedClaims>(&access_token, &decoding_key, &validation)
+        .expect("JWT signature & kinet-api audience must verify using JWKS n/e");
+
+    // Also verify PowerSync audience independently
+    let mut ps_validation = Validation::new(Algorithm::RS256);
+    ps_validation.set_issuer(&["kinet-api"]);
+    ps_validation.set_audience(&["kinet-powersync"]);
+    decode::<VerifiedClaims>(&access_token, &decoding_key, &ps_validation)
+        .expect("JWT must also verify for kinet-powersync audience");
+
+    assert_eq!(verified.claims.sub, ops_id.to_string());
+    assert_eq!(verified.claims.iss, "kinet-api");
+    let auds: HashSet<&str> = verified.claims.aud.iter().map(String::as_str).collect();
+    assert!(auds.contains("kinet-api"));
+    assert!(auds.contains("kinet-powersync"));
+    assert_eq!(verified.claims.kinet_role, "operator");
+    assert!(!verified.claims.jti.is_empty());
+    assert!(verified.claims.exp > verified.claims.iat);
+    assert!(verified.claims.exp - verified.claims.iat <= 900);
+
+    // 3. GET /api/v1/auth/me with and without Bearer
+    let me_unauth =
+        common::send_request(&app, Method::GET, "/api/v1/auth/me", None, None, None).await;
+    assert_eq!(me_unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let me_auth = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/auth/me",
+        None,
+        Some(&format!("Bearer {access_token}")),
+        None,
+    )
+    .await;
+    let (me_status, _, me_body) = common::read_response_json(me_auth).await;
+    assert_eq!(me_status, StatusCode::OK);
+    assert_eq!(me_body["id"], ops_id.to_string());
+    assert_eq!(me_body["email"], "ops@example.com");
+    assert_eq!(me_body["display_name"], "Ops Lead");
+    assert_eq!(me_body["role"], "operator");
+    assert_eq!(me_body["is_active"], true);
+
+    // 4. Refresh rotates cookie and issues new access token
+    let refresh_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={refresh_cookie_1}")),
+    )
+    .await;
+    let (refresh_status, refresh_headers, refresh_body) =
+        common::read_response_json(refresh_resp).await;
+    assert_eq!(refresh_status, StatusCode::OK, "refresh body: {refresh_body}");
+    let rotated_access_token = refresh_body["access_token"]
+        .as_str()
+        .expect("refreshed access_token");
+    let verified_user = state
+        .jwt
+        .verify_access_token(rotated_access_token)
+        .expect("rotated access token must verify");
+    assert_eq!(verified_user.user_id, ops_id);
+    assert_eq!(verified_user.role, Role::Operator);
+
+    let refresh_cookie_2 = common::extract_cookie_value(&refresh_headers, "kinet_refresh")
+        .expect("rotated kinet_refresh cookie");
+    assert_ne!(refresh_cookie_2, refresh_cookie_1);
+
+    // 5. Reuse detection: replaying OLD revoked cookie returns 401 AND revokes all active tokens
+    let replay_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={refresh_cookie_1}")),
+    )
+    .await;
+    assert_eq!(replay_resp.status(), StatusCode::UNAUTHORIZED);
+
+    let active_after_reuse: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(ops_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        active_after_reuse, 0,
+        "reuse detection must revoke all active refresh tokens for the user"
+    );
+
+    let victim_cookie_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={refresh_cookie_2}")),
+    )
+    .await;
+    assert_eq!(victim_cookie_resp.status(), StatusCode::UNAUTHORIZED);
+
+    // 6. Logout revokes refresh token, clears cookie, and subsequent refresh fails with 401
+    let relogin_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "email": "ops@example.com",
+            "password": "OpsPassword123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (_, relogin_headers, _) = common::read_response_json(relogin_resp).await;
+    let refresh_cookie_3 =
+        common::extract_cookie_value(&relogin_headers, "kinet_refresh").unwrap();
+
+    let logout_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/logout",
+        None,
+        None,
+        Some(&format!("kinet_refresh={refresh_cookie_3}")),
+    )
+    .await;
+    assert_eq!(logout_resp.status(), StatusCode::NO_CONTENT);
+    let logout_set_cookies = common::extract_set_cookies(logout_resp.headers());
+    let cleared = logout_set_cookies
+        .iter()
+        .find(|c| c.starts_with("kinet_refresh="))
+        .expect("logout must set clearing cookie");
+    assert!(cleared.contains("Max-Age=0"));
+
+    let after_logout_refresh = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={refresh_cookie_3}")),
+    )
+    .await;
+    assert_eq!(after_logout_refresh.status(), StatusCode::UNAUTHORIZED);
+}
+
+// Review Focus #1: Shadow requester email normalization & multi-ticket auto-linking
+#[sqlx::test(migrations = "./migrations")]
+async fn first_login_auto_links_all_shadow_requester_tickets_case_insensitively(
+    pool: sqlx::PgPool,
+) {
+    let (app, _state) = common::test_app(pool.clone());
+
+    let shadow_t1 = Uuid::now_v7();
+    let shadow_t2 = Uuid::now_v7();
+    let other_shadow = Uuid::now_v7();
+
+    sqlx::query(
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email, requester_name)
+         VALUES
+           ($1, 'INQ-1', 'inquiry', 'VPN issue', 'new', ' Alice@Example.COM ', 'Alice'),
+           ($2, 'REQ-1', 'request', 'Laptop setup', 'new', 'alice@example.com', 'Alice'),
+           ($3, 'INQ-2', 'inquiry', 'Other user ticket', 'new', 'bob@example.com', 'Bob')",
+    )
+    .bind(shadow_t1)
+    .bind(shadow_t2)
+    .bind(other_shadow)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Create Alice directly in DB without auto-linking first to test login-time linking explicitly
+    let alice_id = common::create_local_user(
+        &pool,
+        "alice@example.com",
+        "Alice Requester",
+        "AlicePass123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let linked_before: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM tickets WHERE requester_id = $1")
+            .bind(alice_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(linked_before, 0);
+
+    // Login with padded mixed-case email
+    let login_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "email": "  ALICE@example.com  ",
+            "password": "AlicePass123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, _, login_body) = common::read_response_json(login_resp).await;
+    assert_eq!(status, StatusCode::OK, "login body: {login_body}");
+    assert_eq!(login_body["user"]["role"], "requester");
+
+    let req1: Option<Uuid> =
+        sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
+            .bind(shadow_t1)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let req2: Option<Uuid> =
+        sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
+            .bind(shadow_t2)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let req_other: Option<Uuid> =
+        sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
+            .bind(other_shadow)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    assert_eq!(req1, Some(alice_id));
+    assert_eq!(req2, Some(alice_id));
+    assert_eq!(req_other, None);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn admin_users_enforces_operator_role_and_normalizes_email(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops@example.com",
+        "Operator",
+        "OpsPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let req_id = common::create_local_user(
+        &pool,
+        "requester@example.com",
+        "Requester",
+        "ReqPass123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    // Seed shadow ticket for Carol to verify admin-creation-time auto-linking too
+    let carol_shadow_ticket = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email)
+         VALUES ($1, 'INQ-99', 'inquiry', 'Access request', 'new', ' Carol@Example.COM ')",
+    )
+    .bind(carol_shadow_ticket)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let payload = json!({
+        "email": "  CAROL@Example.Com  ",
+        "display_name": "Carol User",
+        "password": "CarolPassword123!",
+        "role": "requester"
+    });
+
+    // Unauthenticated -> 401
+    let unauth = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/users",
+        Some(payload.clone()),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    // Requester -> 403 Forbidden
+    let req_bearer = common::bearer_for(&state, req_id, Role::Requester);
+    let forbidden = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/users",
+        Some(payload.clone()),
+        Some(&req_bearer),
+        None,
+    )
+    .await;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+
+    // Operator -> 201 Created, normalized email, and shadow ticket linked
+    let ops_bearer = common::bearer_for(&state, ops_id, Role::Operator);
+    let created = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/users",
+        Some(payload),
+        Some(&ops_bearer),
+        None,
+    )
+    .await;
+    let (created_status, _, created_body) = common::read_response_json(created).await;
+    assert_eq!(
+        created_status,
+        StatusCode::CREATED,
+        "created body: {created_body}"
+    );
+    assert_eq!(created_body["email"], "carol@example.com");
+    assert_eq!(created_body["display_name"], "Carol User");
+    assert_eq!(created_body["role"], "requester");
+    let carol_id = Uuid::parse_str(created_body["id"].as_str().unwrap()).unwrap();
+
+    let linked_requester: Option<Uuid> =
+        sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
+            .bind(carol_shadow_ticket)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(linked_requester, Some(carol_id));
+
+    // Duplicate email (case-insensitive) -> 409 or 400
+    let duplicate = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/users",
+        Some(json!({
+            "email": "carol@EXAMPLE.com",
+            "display_name": "Carol Dup",
+            "password": "AnotherPassword123!",
+            "role": "requester"
+        })),
+        Some(&ops_bearer),
+        None,
+    )
+    .await;
+    assert!(
+        duplicate.status() == StatusCode::CONFLICT
+            || duplicate.status() == StatusCode::BAD_REQUEST,
+        "expected 409 or 400 for duplicate email, got {}",
+        duplicate.status()
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn login_rejects_invalid_credentials_and_inactive_users_and_honors_secure_cookie(
+    pool: sqlx::PgPool,
+) {
+    let mut cfg = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    cfg.cookie_secure = true;
+    let (app, _state) = common::test_app_with_config(pool.clone(), cfg);
+
+    common::create_local_user(
+        &pool,
+        "active@example.com",
+        "Active User",
+        "CorrectPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    common::create_local_user(
+        &pool,
+        "disabled@example.com",
+        "Disabled User",
+        "DisabledPass123!",
+        Role::Requester,
+        false,
+    )
+    .await;
+
+    // Wrong password -> 401
+    let wrong_pw = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "active@example.com", "password": "WrongPassword!" })),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(wrong_pw.status(), StatusCode::UNAUTHORIZED);
+
+    // Unknown user -> 401
+    let unknown = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "nobody@example.com", "password": "CorrectPass123!" })),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
+
+    // Inactive user with valid password -> 403 Forbidden
+    let inactive = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "disabled@example.com", "password": "DisabledPass123!" })),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(inactive.status(), StatusCode::FORBIDDEN);
+
+    // Valid login sets Secure attribute when config.cookie_secure is true
+    let ok = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "active@example.com", "password": "CorrectPass123!" })),
+        None,
+        None,
+    )
+    .await;
+    let (status, headers, _) = common::read_response_json(ok).await;
+    assert_eq!(status, StatusCode::OK);
+    let set_cookie = common::extract_set_cookies(&headers)
+        .into_iter()
+        .find(|c| c.starts_with("kinet_refresh="))
+        .unwrap();
+    assert!(
+        set_cookie.contains("; Secure"),
+        "expected Secure flag on cookie: {set_cookie}"
+    );
+}
+
+#[test]
+fn jwt_service_supports_pem_keys_rotation_and_rejects_invalid_tokens() {
+    let mut rng = OsRng;
+    let old_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+    let new_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+
+    let old_priv_pem = old_key
+        .to_pkcs8_pem(LineEnding::LF)
+        .unwrap()
+        .to_string();
+    let old_pub_pem = old_key
+        .to_public_key()
+        .to_public_key_pem(LineEnding::LF)
+        .unwrap();
+    let new_priv_pem = new_key
+        .to_pkcs8_pem(LineEnding::LF)
+        .unwrap()
+        .to_string();
+
+    let old_svc = JwtService::from_pem(&old_priv_pem, "key-old", "kinet-api".into(), 900, None)
+        .expect("old JwtService from_pem");
+    let new_svc = JwtService::from_pem(
+        &new_priv_pem,
+        "key-new",
+        "kinet-api".into(),
+        900,
+        Some(&old_pub_pem),
+    )
+    .expect("new JwtService with secondary key");
+
+    let jwks = new_svc.jwks_json();
+    let keys = jwks["keys"].as_array().unwrap();
+    assert_eq!(keys.len(), 2, "JWKS must expose primary and secondary keys");
+    assert!(keys.iter().any(|k| k["kid"] == "key-new"));
+
+    let uid = Uuid::now_v7();
+    let old_token = old_svc.issue_access_token(uid, Role::Operator).unwrap();
+    let new_token = new_svc.issue_access_token(uid, Role::Requester).unwrap();
+
+    let verified_old = new_svc
+        .verify_access_token(&old_token)
+        .expect("secondary public key should verify old token during rotation");
+    assert_eq!(verified_old.user_id, uid);
+    assert_eq!(verified_old.role, Role::Operator);
+
+    let verified_new = new_svc
+        .verify_access_token(&new_token)
+        .expect("primary key should verify new token");
+    assert_eq!(verified_new.user_id, uid);
+    assert_eq!(verified_new.role, Role::Requester);
+
+    // Wrong issuer rejected
+    let other_issuer = JwtService::from_pem(&new_priv_pem, "key-new", "evil-iss".into(), 900, None)
+        .unwrap();
+    let wrong_iss_token = other_issuer.issue_access_token(uid, Role::Operator).unwrap();
+    assert!(new_svc.verify_access_token(&wrong_iss_token).is_err());
+
+    // Tampered token rejected
+    let mut parts: Vec<String> = new_token.split('.').map(ToString::to_string).collect();
+    parts[2] = "AAAA".to_string();
+    assert!(new_svc.verify_access_token(&parts.join(".")).is_err());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn refresh_rejects_expired_token_deactivated_user_and_parses_multi_cookie_header(
+    pool: sqlx::PgPool,
+) {
+    let (app, _state) = common::test_app(pool.clone());
+    let uid = seed_operator(&pool, "  Ops@Example.COM ", "Ops Initial", "PassOne123!")
+        .await
+        .unwrap();
+    // Idempotent re-seed updates operator password & name without duplicating user
+    let uid_again = seed_operator(&pool, "ops@example.com", "Ops Updated", "PassTwo123!")
+        .await
+        .unwrap();
+    assert_eq!(uid, uid_again);
+
+    let login_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "ops@example.com", "password": "PassTwo123!" })),
+        None,
+        None,
+    )
+    .await;
+    let (login_status, login_headers, login_body) = common::read_response_json(login_resp).await;
+    assert_eq!(login_status, StatusCode::OK);
+    assert_eq!(login_body["user"]["display_name"], "Ops Updated");
+    let cookie = common::extract_cookie_value(&login_headers, "kinet_refresh").unwrap();
+
+    // Multi-cookie Cookie header works on refresh
+    let refresh_ok = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("other=foo; kinet_refresh={cookie}; theme=dark")),
+    )
+    .await;
+    let (r_status, r_headers, _) = common::read_response_json(refresh_ok).await;
+    assert_eq!(r_status, StatusCode::OK);
+    let cookie2 = common::extract_cookie_value(&r_headers, "kinet_refresh").unwrap();
+
+    // Force-expire the active refresh token in DB -> refresh returns 401
+    sqlx::query("UPDATE refresh_tokens SET expires_at = NOW() - INTERVAL '1 minute' WHERE user_id = $1 AND revoked_at IS NULL")
+        .bind(uid)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let expired_refresh = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={cookie2}")),
+    )
+    .await;
+    assert_eq!(expired_refresh.status(), StatusCode::UNAUTHORIZED);
+
+    // Log in again, then deactivate user -> refresh returns 401 and revokes active tokens
+    let login2 = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "ops@example.com", "password": "PassTwo123!" })),
+        None,
+        None,
+    )
+    .await;
+    let (_, h2, _) = common::read_response_json(login2).await;
+    let cookie3 = common::extract_cookie_value(&h2, "kinet_refresh").unwrap();
+
+    sqlx::query("UPDATE users SET is_active = FALSE WHERE id = $1")
+        .bind(uid)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let deactivated_refresh = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={cookie3}")),
+    )
+    .await;
+    assert_eq!(deactivated_refresh.status(), StatusCode::UNAUTHORIZED);
+}

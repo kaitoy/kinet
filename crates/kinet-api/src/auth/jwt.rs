@@ -1,0 +1,318 @@
+use anyhow::{anyhow, Context};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use chrono::Utc;
+use jsonwebtoken::{decode, decode_header, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
+use rand::rngs::OsRng;
+use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
+use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, LineEnding};
+use rsa::traits::PublicKeyParts;
+use rsa::{RsaPrivateKey, RsaPublicKey};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::auth::{AuthUser, Role};
+use crate::error::ApiError;
+
+pub const KINET_API_AUDIENCE: &str = "kinet-api";
+pub const KINET_POWERSYNC_AUDIENCE: &str = "kinet-powersync";
+pub const MAX_ACCESS_TTL_SECS: u64 = 900;
+
+/// JWT claims embedded in RS256 access tokens issued by kinet.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccessTokenClaims {
+    pub sub: String,
+    pub iss: String,
+    pub aud: Vec<String>,
+    pub kinet_role: String,
+    pub iat: u64,
+    pub exp: u64,
+    pub jti: String,
+}
+
+#[derive(Clone)]
+struct VerificationKey {
+    kid: String,
+    n_b64: String,
+    e_b64: String,
+    decoding_key: DecodingKey,
+}
+
+impl VerificationKey {
+    fn from_public_key(public_key: &RsaPublicKey, kid: String) -> Result<Self, anyhow::Error> {
+        let n_b64 = URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be());
+        let e_b64 = URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be());
+        let decoding_key = DecodingKey::from_rsa_components(&n_b64, &e_b64)
+            .context("failed to build RSA decoding key from JWK components")?;
+        Ok(Self {
+            kid,
+            n_b64,
+            e_b64,
+            decoding_key,
+        })
+    }
+
+    fn to_jwk_value(&self) -> Value {
+        json!({
+            "kty": "RSA",
+            "use": "sig",
+            "alg": "RS256",
+            "kid": self.kid,
+            "n": self.n_b64,
+            "e": self.e_b64,
+        })
+    }
+}
+
+/// RS256 JWT issuer, verifier, and RFC 7517 JWKS provider.
+pub struct JwtService {
+    issuer: String,
+    access_ttl_secs: u64,
+    encoding_key: EncodingKey,
+    primary: VerificationKey,
+    secondary: Option<VerificationKey>,
+}
+
+impl JwtService {
+    /// Construct a `JwtService` from an RSA private key PEM and optional secondary public key PEM for rotation.
+    pub fn from_pem(
+        private_pem: &str,
+        kid: &str,
+        issuer: String,
+        access_ttl_secs: u64,
+        secondary_public_pem: Option<&str>,
+    ) -> Result<Self, anyhow::Error> {
+        let kid = kid.trim();
+        if kid.is_empty() {
+            anyhow::bail!("JWT key id (kid) must not be empty");
+        }
+        let issuer = issuer.trim().to_string();
+        if issuer.is_empty() {
+            anyhow::bail!("JWT issuer must not be empty");
+        }
+        if access_ttl_secs == 0 || access_ttl_secs > MAX_ACCESS_TTL_SECS {
+            anyhow::bail!("JWT access TTL must be between 1 and {MAX_ACCESS_TTL_SECS} seconds");
+        }
+
+        let private_key = parse_rsa_private_pem(private_pem)?;
+        if private_key.size() * 8 < 2048 {
+            anyhow::bail!("RSA private key must be at least 2048 bits");
+        }
+
+        let pkcs8_pem = private_key
+            .to_pkcs8_pem(LineEnding::LF)
+            .context("failed to encode RSA private key as PKCS#8 PEM")?;
+        let encoding_key = EncodingKey::from_rsa_pem(pkcs8_pem.as_bytes())
+            .context("failed to initialize RS256 encoding key")?;
+
+        let primary_pub = RsaPublicKey::from(&private_key);
+        let primary = VerificationKey::from_public_key(&primary_pub, kid.to_string())?;
+
+        let secondary = match secondary_public_pem {
+            Some(pem) if !pem.trim().is_empty() => {
+                let sec_pub = parse_rsa_public_pem(pem)?;
+                let sec_kid = compute_jwk_kid(&sec_pub);
+                let sec_key = VerificationKey::from_public_key(&sec_pub, sec_kid)?;
+                if sec_key.n_b64 == primary.n_b64 && sec_key.e_b64 == primary.e_b64 {
+                    None
+                } else {
+                    Some(sec_key)
+                }
+            }
+            _ => None,
+        };
+
+        Ok(Self {
+            issuer,
+            access_ttl_secs,
+            encoding_key,
+            primary,
+            secondary,
+        })
+    }
+
+    /// Generate an ephemeral 2048-bit RS256 keypair for tests and local development.
+    pub fn generate_ephemeral(issuer: String, access_ttl_secs: u64) -> Result<Self, anyhow::Error> {
+        let private_key = RsaPrivateKey::new(&mut OsRng, 2048)
+            .context("failed to generate ephemeral 2048-bit RSA keypair")?;
+        let public_key = RsaPublicKey::from(&private_key);
+        let kid = compute_jwk_kid(&public_key);
+        let pem = private_key
+            .to_pkcs8_pem(LineEnding::LF)
+            .context("failed to encode ephemeral RSA private key")?;
+        Self::from_pem(&pem, &kid, issuer, access_ttl_secs, None)
+    }
+
+    /// Compute a deterministic RFC 7638 JWK thumbprint `kid` for a private key PEM.
+    pub fn kid_for_private_pem(private_pem: &str) -> Result<String, anyhow::Error> {
+        let private_key = parse_rsa_private_pem(private_pem)?;
+        let public_key = RsaPublicKey::from(&private_key);
+        Ok(compute_jwk_kid(&public_key))
+    }
+
+    /// Verify that a configured public key PEM matches the active signing keypair.
+    pub fn validate_public_pem_matches(&self, public_pem: &str) -> Result<(), anyhow::Error> {
+        let public_key = parse_rsa_public_pem(public_pem)?;
+        let n_b64 = URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be());
+        let e_b64 = URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be());
+        if n_b64 != self.primary.n_b64 || e_b64 != self.primary.e_b64 {
+            anyhow::bail!("JWT_PUBLIC_KEY_PEM does not match JWT_PRIVATE_KEY_PEM");
+        }
+        Ok(())
+    }
+
+    /// Sign a short-lived RS256 access token carrying both `kinet-api` and `kinet-powersync` audiences.
+    pub fn issue_access_token(&self, user_id: Uuid, role: Role) -> Result<String, ApiError> {
+        let now = Utc::now().timestamp();
+        let iat = u64::try_from(now)
+            .map_err(|_| ApiError::Internal(anyhow!("system clock before unix epoch")))?;
+        let exp = iat + self.access_ttl_secs;
+
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some(self.primary.kid.clone());
+
+        let claims = AccessTokenClaims {
+            sub: user_id.to_string(),
+            iss: self.issuer.clone(),
+            aud: vec![
+                KINET_API_AUDIENCE.to_string(),
+                KINET_POWERSYNC_AUDIENCE.to_string(),
+            ],
+            kinet_role: role.as_str().to_string(),
+            iat,
+            exp,
+            jti: Uuid::now_v7().to_string(),
+        };
+
+        encode(&header, &claims, &self.encoding_key)
+            .map_err(|err| ApiError::Internal(anyhow!("failed to sign access token: {err}")))
+    }
+
+    /// Verify an RS256 access token's signature, expiry, issuer, and `kinet-api` audience.
+    pub fn verify_access_token(&self, token: &str) -> Result<AuthUser, ApiError> {
+        let header = decode_header(token).map_err(|_| ApiError::Unauthorized)?;
+        if header.alg != Algorithm::RS256 {
+            return Err(ApiError::Unauthorized);
+        }
+        let kid = header.kid.as_deref().ok_or(ApiError::Unauthorized)?;
+
+        let decoding_key = if kid == self.primary.kid {
+            &self.primary.decoding_key
+        } else if let Some(sec) = &self.secondary {
+            // Secondary key fallback allows zero-downtime rotation even when explicit custom `kid` values are supplied.
+            &sec.decoding_key
+        } else {
+            return Err(ApiError::Unauthorized);
+        };
+
+        let mut validation = Validation::new(Algorithm::RS256);
+        validation.leeway = 0;
+        validation.validate_exp = true;
+        validation.set_issuer(&[&self.issuer]);
+        validation.set_audience(&[KINET_API_AUDIENCE]);
+
+        let token_data = decode::<AccessTokenClaims>(token, decoding_key, &validation)
+            .map_err(|_| ApiError::Unauthorized)?;
+
+        let user_id =
+            Uuid::parse_str(&token_data.claims.sub).map_err(|_| ApiError::Unauthorized)?;
+        let role =
+            Role::parse(&token_data.claims.kinet_role).map_err(|_| ApiError::Unauthorized)?;
+
+        Ok(AuthUser { user_id, role })
+    }
+
+    /// Build the RFC 7517 JSON Web Key Set containing active and optional secondary verification keys.
+    pub fn jwks_json(&self) -> Value {
+        let mut keys = vec![self.primary.to_jwk_value()];
+        if let Some(sec) = &self.secondary {
+            keys.push(sec.to_jwk_value());
+        }
+        json!({ "keys": keys })
+    }
+}
+
+fn normalize_pem(pem: &str) -> String {
+    pem.trim().replace("\\n", "\n")
+}
+
+fn parse_rsa_private_pem(pem: &str) -> Result<RsaPrivateKey, anyhow::Error> {
+    let normalized = normalize_pem(pem);
+    RsaPrivateKey::from_pkcs8_pem(&normalized)
+        .or_else(|_| RsaPrivateKey::from_pkcs1_pem(&normalized))
+        .context("failed to parse RSA private key PEM (expected PKCS#8 or PKCS#1)")
+}
+
+fn parse_rsa_public_pem(pem: &str) -> Result<RsaPublicKey, anyhow::Error> {
+    let normalized = normalize_pem(pem);
+    RsaPublicKey::from_public_key_pem(&normalized)
+        .or_else(|_| RsaPublicKey::from_pkcs1_pem(&normalized))
+        .context("failed to parse RSA public key PEM (expected SPKI or PKCS#1)")
+}
+
+fn compute_jwk_kid(public_key: &RsaPublicKey) -> String {
+    let n = URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be());
+    let e = URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be());
+    let canonical = format!(r#"{{"e":"{e}","kty":"RSA","n":"{n}"}}"#);
+    let digest = Sha256::digest(canonical.as_bytes());
+    URL_SAFE_NO_PAD.encode(&digest[..16])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsa::pkcs1::EncodeRsaPrivateKey;
+    use rsa::pkcs8::EncodePublicKey;
+
+    #[test]
+    fn parses_both_pkcs1_and_pkcs8_pems_and_rejects_expired_or_wrong_audience_tokens() {
+        let key = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+        let pkcs1_pem = key.to_pkcs1_pem(LineEnding::LF).unwrap().to_string();
+        let pub_pem = key
+            .to_public_key()
+            .to_public_key_pem(LineEnding::LF)
+            .unwrap();
+
+        let kid = JwtService::kid_for_private_pem(&pkcs1_pem).unwrap();
+        let svc = JwtService::from_pem(&pkcs1_pem, &kid, "kinet-api".into(), 900, None).unwrap();
+        svc.validate_public_pem_matches(&pub_pem).unwrap();
+
+        // Expired token rejected
+        let past = u64::try_from(Utc::now().timestamp() - 60).unwrap();
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some(kid.clone());
+        let expired_claims = AccessTokenClaims {
+            sub: Uuid::now_v7().to_string(),
+            iss: "kinet-api".to_string(),
+            aud: vec![KINET_API_AUDIENCE.to_string()],
+            kinet_role: "operator".to_string(),
+            iat: past - 60,
+            exp: past,
+            jti: Uuid::now_v7().to_string(),
+        };
+        let expired_tok = encode(&header, &expired_claims, &svc.encoding_key).unwrap();
+        assert!(matches!(
+            svc.verify_access_token(&expired_tok),
+            Err(ApiError::Unauthorized)
+        ));
+
+        // Token missing kinet-api audience rejected even with valid signature
+        let future = u64::try_from(Utc::now().timestamp() + 300).unwrap();
+        let wrong_aud_claims = AccessTokenClaims {
+            sub: Uuid::now_v7().to_string(),
+            iss: "kinet-api".to_string(),
+            aud: vec![KINET_POWERSYNC_AUDIENCE.to_string()],
+            kinet_role: "operator".to_string(),
+            iat: future - 300,
+            exp: future,
+            jti: Uuid::now_v7().to_string(),
+        };
+        let wrong_aud_tok = encode(&header, &wrong_aud_claims, &svc.encoding_key).unwrap();
+        assert!(matches!(
+            svc.verify_access_token(&wrong_aud_tok),
+            Err(ApiError::Unauthorized)
+        ));
+    }
+}

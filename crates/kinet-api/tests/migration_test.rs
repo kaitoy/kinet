@@ -5,6 +5,7 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use axum::response::IntoResponse;
 use http_body_util::BodyExt;
+use kinet_api::auth::jwt::JwtService;
 use kinet_api::config::{Config, ConfigError};
 use kinet_api::error::{ApiError, FieldConflict};
 use kinet_api::{build_router, AppState};
@@ -120,7 +121,11 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
 #[sqlx::test(migrations = "./migrations")]
 async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
     let config = Arc::new(Config::for_test("postgres://kinet:kinet@localhost:5432/kinet"));
-    let app = build_router(AppState { pool, config });
+    let jwt = Arc::new(
+        JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
+            .unwrap(),
+    );
+    let app = build_router(AppState { pool, config, jwt });
 
     let health_resp = app
         .clone()
@@ -221,9 +226,14 @@ fn config_from_lookup_rejects_wildcard_and_invalid_cors_origins() {
 async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx::PgPool) {
     let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
     config.cors_allowed_origins = vec!["http://localhost:5173".to_string()];
+    let jwt = Arc::new(
+        JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
+            .unwrap(),
+    );
     let app = build_router(AppState {
         pool,
         config: Arc::new(config),
+        jwt,
     });
 
     let preflight = app
