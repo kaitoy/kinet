@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: kinet
+      POSTGRES_USER: kinet
+      POSTGRES_PASSWORD: kinet
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_replication_slots=10
+      - -c
+      - max_wal_senders=10
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-replication.sql:/docker-entrypoint-initdb.d/init-replication.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kinet -d kinet"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres-powersync-storage:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: powersync_storage
+      POSTGRES_USER: powersync
+      POSTGRES_PASSWORD: powersync
+    volumes:
+      - powersync_storage_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U powersync -d powersync_storage"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  powersync:
+    image: journeyapps/powersync-service:latest
+    restart: unless-stopped
+    command: ["start", "-r", "unified"]
+    ports:
+      - "${POWERSYNC_PORT:-8081}:8080"
+    volumes:
+      - ./infra/powersync/powersync.yaml:/config/powersync.yaml:ro
+      - ./infra/powersync/sync-rules.yaml:/config/sync-rules.yaml:ro
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/powersync.yaml
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-powersync-storage:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  powersync_storage_data:

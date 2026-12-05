@@ -1,0 +1,105 @@
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+/// Field-level optimistic locking collision reported on HTTP 409 responses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldConflict {
+    pub field: String,
+    pub server_value: serde_json::Value,
+    pub client_value: serde_json::Value,
+}
+
+/// Unified HTTP API error type converted into JSON error envelopes.
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    #[error("unauthorized")]
+    Unauthorized,
+    #[error("forbidden")]
+    Forbidden,
+    #[error("not found")]
+    NotFound,
+    #[error("validation error: {0}")]
+    Validation(String),
+    #[error("method not allowed: {0}")]
+    MethodNotAllowed(String),
+    #[error("conflict")]
+    Conflict { fields: Vec<FieldConflict> },
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+}
+
+impl From<sqlx::Error> for ApiError {
+    fn from(err: sqlx::Error) -> Self {
+        Self::Internal(anyhow::Error::new(err))
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({
+                    "error": "unauthorized",
+                    "message": "Unauthorized"
+                })),
+            )
+                .into_response(),
+            Self::Forbidden => (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "forbidden",
+                    "message": "Forbidden"
+                })),
+            )
+                .into_response(),
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                Json(json!({
+                    "error": "not_found",
+                    "message": "Not found"
+                })),
+            )
+                .into_response(),
+            Self::Validation(message) => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": "validation_error",
+                    "message": message
+                })),
+            )
+                .into_response(),
+            Self::MethodNotAllowed(message) => (
+                StatusCode::METHOD_NOT_ALLOWED,
+                Json(json!({
+                    "error": "method_not_allowed",
+                    "message": message
+                })),
+            )
+                .into_response(),
+            Self::Conflict { fields } => (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": "conflict",
+                    "message": "Conflict",
+                    "conflicts": fields
+                })),
+            )
+                .into_response(),
+            Self::Internal(err) => {
+                tracing::error!(error = ?err, "internal server error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "error": "internal_error",
+                        "message": "Internal server error"
+                    })),
+                )
+                    .into_response()
+            }
+        }
+    }
+}
