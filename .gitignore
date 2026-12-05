@@ -1,0 +1,24 @@
+# Superpowers & worktrees
+.superpowers/
+.worktrees/
+
+# Rust
+/target/
+**/target/
+Cargo.lock
+
+# Node / Web
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# OS / Editor
+.DS_Store
+Thumbs.db
