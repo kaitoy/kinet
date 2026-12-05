@@ -1,0 +1,118 @@
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::Json;
+use serde_json::{json, Map, Value};
+use uuid::Uuid;
+
+use crate::auth::OperatorUser;
+use crate::domain::TicketType;
+use crate::error::ApiError;
+use crate::tickets::{TicketRecord, TICKET_COLUMNS};
+use crate::AppState;
+
+#[derive(Debug, sqlx::FromRow)]
+struct ReopenLockRow {
+    ticket_type: String,
+    status: String,
+    is_archived: bool,
+}
+
+/// Reopen a closed or archived ticket, restoring it, its comments, and connected links to active sync.
+pub async fn handle_reopen(
+    State(state): State<AppState>,
+    OperatorUser(operator): OperatorUser,
+    Path(ticket_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let request_id = headers
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    let mut tx = state.pool.begin().await?;
+
+    let row: ReopenLockRow = sqlx::query_as(
+        "SELECT ticket_type, status, is_archived
+         FROM tickets
+         WHERE id = $1
+         FOR UPDATE",
+    )
+    .bind(ticket_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+
+    let ticket_type = TicketType::parse(&row.ticket_type)?;
+    if !ticket_type.is_closed_status(&row.status) {
+        return Err(ApiError::Validation(format!(
+            "ticket is already in open status '{}'",
+            row.status
+        )));
+    }
+
+    let target_status = ticket_type.reopen_target_status();
+    let update_sql = format!(
+        "UPDATE tickets
+         SET status = $2,
+             closed_at = NULL,
+             is_archived = FALSE,
+             version = version + 1,
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING {TICKET_COLUMNS}"
+    );
+    let updated_ticket: TicketRecord = sqlx::query_as(&update_sql)
+        .bind(ticket_id)
+        .bind(target_status)
+        .fetch_one(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "UPDATE ticket_comments
+         SET is_archived = FALSE
+         WHERE ticket_id = $1 AND is_archived = TRUE",
+    )
+    .bind(ticket_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE ticket_links
+         SET is_archived = FALSE
+         WHERE (source_ticket_id = $1 OR target_ticket_id = $1) AND is_archived = TRUE",
+    )
+    .bind(ticket_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let mut diffs = Map::new();
+    diffs.insert(
+        "status".to_string(),
+        json!({ "before": row.status, "after": target_status }),
+    );
+    if row.is_archived {
+        diffs.insert(
+            "is_archived".to_string(),
+            json!({ "before": true, "after": false }),
+        );
+    }
+
+    sqlx::query(
+        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
+         VALUES ($1, $2, $3, 'reopened', $4, $5)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(ticket_id)
+    .bind(operator.user_id)
+    .bind(Value::Object(diffs))
+    .bind(request_id.as_deref())
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok((StatusCode::OK, Json(updated_ticket)))
+}

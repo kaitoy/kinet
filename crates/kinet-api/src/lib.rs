@@ -3,6 +3,7 @@ pub mod config;
 pub mod domain;
 pub mod error;
 pub mod sync;
+pub mod tickets;
 
 use std::sync::Arc;
 
@@ -36,6 +37,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/readyz", get(readyz))
         .merge(auth::routes::router())
         .merge(sync::router())
+        .merge(tickets::router())
         .with_state(state)
         .layer(TraceLayer::new_for_http());
 

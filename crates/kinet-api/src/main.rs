@@ -64,6 +64,10 @@ async fn main() -> anyhow::Result<()> {
                 .parse()
                 .context("invalid bind address")?;
 
+            let archive_handle = kinet_api::tickets::spawn_archive_scheduler(
+                pool.clone(),
+                config.archive_after_days,
+            );
             let app = build_router(AppState { pool, config, jwt });
             let listener = TcpListener::bind(addr)
                 .await
@@ -71,12 +75,15 @@ async fn main() -> anyhow::Result<()> {
 
             tracing::info!(%addr, "kinet-api listening");
 
-            axum::serve(listener, app)
+            let serve_result = axum::serve(listener, app)
                 .with_graceful_shutdown(shutdown_signal())
                 .await
-                .context("server terminated with error")?;
+                .context("server terminated with error");
 
-            Ok(())
+            archive_handle.abort();
+            let _ = archive_handle.await;
+
+            serve_result
         }
     }
 }
