@@ -12,6 +12,7 @@ use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
 use rsa::RsaPrivateKey;
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -702,4 +703,129 @@ async fn refresh_rejects_expired_token_deactivated_user_and_parses_multi_cookie_
     )
     .await;
     assert_eq!(deactivated_refresh.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn retrying_expired_refresh_token_does_not_revoke_other_active_sessions(
+    pool: sqlx::PgPool,
+) {
+    let (app, _state) = common::test_app(pool.clone());
+    let uid = common::create_local_user(
+        &pool,
+        "multi-tab@example.com",
+        "Multi Tab User",
+        "MultiTabPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+
+    // Login session 1
+    let login_1 = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "multi-tab@example.com", "password": "MultiTabPass123!" })),
+        None,
+        None,
+    )
+    .await;
+    let (status_1, headers_1, _) = common::read_response_json(login_1).await;
+    assert_eq!(status_1, StatusCode::OK);
+    let session_1_cookie = common::extract_cookie_value(&headers_1, "kinet_refresh").unwrap();
+
+    // Login session 2 (independent active session for same user)
+    let login_2 = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "multi-tab@example.com", "password": "MultiTabPass123!" })),
+        None,
+        None,
+    )
+    .await;
+    let (status_2, headers_2, _) = common::read_response_json(login_2).await;
+    assert_eq!(status_2, StatusCode::OK);
+    let session_2_cookie = common::extract_cookie_value(&headers_2, "kinet_refresh").unwrap();
+
+    // Naturally expire only session 1 (without revoking it)
+    let session_1_hash = hex::encode(Sha256::digest(session_1_cookie.as_bytes()));
+    let updated = sqlx::query(
+        "UPDATE refresh_tokens
+         SET expires_at = NOW() - INTERVAL '5 minutes'
+         WHERE token_hash = $1",
+    )
+    .bind(&session_1_hash)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+
+    // Presenting the expired cookie twice returns 401 both times
+    for attempt in 1..=2 {
+        let expired_resp = common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/auth/refresh",
+            None,
+            None,
+            Some(&format!("kinet_refresh={session_1_cookie}")),
+        )
+        .await;
+        assert_eq!(
+            expired_resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "expired refresh attempt {attempt} must return 401"
+        );
+    }
+
+    // Session 2 MUST still be valid and able to refresh
+    let session_2_refresh = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={session_2_cookie}")),
+    )
+    .await;
+    let (s2_status, s2_headers, _) = common::read_response_json(session_2_refresh).await;
+    assert_eq!(
+        s2_status,
+        StatusCode::OK,
+        "retrying an expired token must not revoke unrelated active sessions"
+    );
+    let session_2_rotated = common::extract_cookie_value(&s2_headers, "kinet_refresh").unwrap();
+
+    // Replaying actually rotated (revoked) session_2_cookie MUST trigger reuse detection & revoke session_2_rotated
+    let replay_rotated = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={session_2_cookie}")),
+    )
+    .await;
+    assert_eq!(replay_rotated.status(), StatusCode::UNAUTHORIZED);
+
+    let after_reuse = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={session_2_rotated}")),
+    )
+    .await;
+    assert_eq!(after_reuse.status(), StatusCode::UNAUTHORIZED);
+
+    let remaining_active: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()",
+    )
+    .bind(uid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining_active, 0);
 }

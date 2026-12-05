@@ -71,12 +71,8 @@ struct UserProfileResponse {
 }
 
 #[derive(Debug, sqlx::FromRow)]
-struct LoginUserRow {
+struct LoginCredentialsRow {
     id: Uuid,
-    display_name: String,
-    email: String,
-    role: String,
-    is_active: bool,
     password_hash: String,
 }
 
@@ -114,26 +110,40 @@ async fn login(
         return Err(ApiError::Validation("email must not be empty".to_string()));
     }
 
-    let mut tx = state.pool.begin().await?;
-    let user: Option<LoginUserRow> = sqlx::query_as(
-        "SELECT u.id, u.display_name, u.email, u.role, u.is_active, c.password_hash
+    // Perform credential lookup and CPU-bound Argon2id verification before opening a DB transaction or locking rows.
+    let creds: Option<LoginCredentialsRow> = sqlx::query_as(
+        "SELECT u.id, c.password_hash
          FROM users u
          JOIN user_credentials c ON c.user_id = u.id
-         WHERE lower(trim(u.email)) = $1
-         FOR UPDATE OF u",
+         WHERE lower(trim(u.email)) = $1",
     )
     .bind(&email)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some(creds) = creds else {
+        return Err(ApiError::Unauthorized);
+    };
+
+    let valid_password = password::verify_password_async(req.password, creds.password_hash).await?;
+    if !valid_password {
+        return Err(ApiError::Unauthorized);
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let user: Option<UserRow> = sqlx::query_as(
+        "SELECT id, display_name, email, role, is_active
+         FROM users
+         WHERE id = $1
+         FOR UPDATE",
+    )
+    .bind(creds.id)
     .fetch_optional(&mut *tx)
     .await?;
 
     let Some(user) = user else {
         return Err(ApiError::Unauthorized);
     };
-
-    let valid_password = password::verify_password_async(req.password, user.password_hash).await?;
-    if !valid_password {
-        return Err(ApiError::Unauthorized);
-    }
 
     if !user.is_active {
         return Err(ApiError::Forbidden);
@@ -204,11 +214,6 @@ async fn refresh(
     }
 
     if row.expires_at <= Utc::now() {
-        sqlx::query("UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL")
-            .bind(row.id)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
         return Err(ApiError::Unauthorized);
     }
 
