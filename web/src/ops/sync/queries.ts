@@ -1,0 +1,394 @@
+import { useMemo } from 'react';
+import { useQuery } from '@powersync/react';
+import type {
+  CommentVisibility,
+  LinkType,
+  Priority,
+  TicketCommentRecord,
+  TicketDetailsByType,
+  TicketLinkRecord,
+  TicketRecord,
+  TicketStatus,
+  TicketType,
+  UserRecord,
+  UserRole,
+} from '../../shared/types';
+
+export interface TicketListFilters {
+  ticketType?: TicketType | 'all' | '';
+  status?: string | 'all' | '';
+  assigneeId?: string | 'unassigned' | 'all' | '';
+  priority?: Priority | 'all' | '';
+  search?: string;
+}
+
+export interface TicketLinkWithPeer extends TicketLinkRecord {
+  direction: 'outgoing' | 'incoming';
+  peer_ticket_id: string;
+  peer_ticket_key: string;
+  peer_title: string;
+  peer_ticket_type?: TicketType;
+  peer_status?: string;
+}
+
+export interface ActiveTicketsResult {
+  tickets: TicketRecord[];
+  isLoading: boolean;
+  error?: Error;
+}
+
+export interface TicketDetailResult {
+  ticket: TicketRecord | null;
+  comments: TicketCommentRecord[];
+  links: TicketLinkWithPeer[];
+  isLoading: boolean;
+  error?: Error;
+}
+
+export interface UsersDirectoryResult {
+  users: UserRecord[];
+  usersById: Map<string, UserRecord>;
+  operators: UserRecord[];
+  isLoading: boolean;
+  error?: Error;
+}
+
+export interface SqliteTicketRow {
+  id: string;
+  ticket_key: string;
+  ticket_type: string;
+  title: string;
+  description: string | null;
+  status: string;
+  priority: string;
+  requester_id: string | null;
+  requester_email: string | null;
+  requester_name: string | null;
+  assignee_id: string | null;
+  details: string | null;
+  version: number | null;
+  created_at: string;
+  updated_at: string;
+  closed_at: string | null;
+}
+
+export interface SqliteCommentRow {
+  id: string;
+  ticket_id: string;
+  author_id: string;
+  author_display_name: string | null;
+  visibility: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SqliteLinkRow {
+  id: string;
+  source_ticket_id: string;
+  target_ticket_id: string;
+  link_type: string;
+  created_by: string;
+  created_at: string;
+  direction: 'outgoing' | 'incoming';
+  peer_ticket_id: string;
+  peer_ticket_key: string | null;
+  peer_title: string | null;
+  peer_ticket_type: string | null;
+  peer_status: string | null;
+}
+
+export interface SqliteUserRow {
+  id: string;
+  display_name: string;
+  email: string;
+  role: string;
+  is_active: number | boolean | null;
+  updated_at: string;
+}
+
+const TICKET_ROW_COMPARATOR = {
+  keyBy: (row: SqliteTicketRow) => row.id,
+  compareBy: (row: SqliteTicketRow) => JSON.stringify(row),
+};
+
+const TICKET_SELECT_COLUMNS = `
+  id,
+  ticket_key,
+  ticket_type,
+  title,
+  description,
+  status,
+  priority,
+  requester_id,
+  requester_email,
+  requester_name,
+  assignee_id,
+  details,
+  version,
+  created_at,
+  updated_at,
+  closed_at
+`;
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (match) => `\\${match}`);
+}
+
+function parseDetailsJson<T extends TicketType>(raw: string | null): TicketDetailsByType[T] {
+  if (!raw) {
+    return {} as TicketDetailsByType[T];
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as TicketDetailsByType[T];
+    }
+  } catch {
+    // Fall back to empty details object if local JSON is malformed.
+  }
+  return {} as TicketDetailsByType[T];
+}
+
+export function mapTicketRow(row: SqliteTicketRow): TicketRecord {
+  const ticketType = row.ticket_type as TicketType;
+  return {
+    id: row.id,
+    ticket_key: row.ticket_key,
+    ticket_type: ticketType,
+    title: row.title,
+    description: row.description ?? '',
+    status: row.status as TicketStatus<typeof ticketType>,
+    priority: row.priority as Priority,
+    requester_id: row.requester_id,
+    requester_email: row.requester_email,
+    requester_name: row.requester_name,
+    assignee_id: row.assignee_id,
+    details: parseDetailsJson(row.details),
+    version: typeof row.version === 'number' ? row.version : Number(row.version ?? 1),
+    is_archived: false,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    closed_at: row.closed_at,
+  };
+}
+
+export function mapCommentRow(row: SqliteCommentRow): TicketCommentRecord {
+  return {
+    id: row.id,
+    ticket_id: row.ticket_id,
+    author_id: row.author_id,
+    author_display_name: row.author_display_name ?? undefined,
+    visibility: row.visibility as CommentVisibility,
+    body: row.body,
+    is_archived: false,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export function mapLinkRow(row: SqliteLinkRow): TicketLinkWithPeer {
+  return {
+    id: row.id,
+    source_ticket_id: row.source_ticket_id,
+    target_ticket_id: row.target_ticket_id,
+    link_type: row.link_type as LinkType,
+    created_by: row.created_by,
+    is_archived: false,
+    created_at: row.created_at,
+    direction: row.direction,
+    peer_ticket_id: row.peer_ticket_id,
+    peer_ticket_key: row.peer_ticket_key ?? 'ARCHIVED',
+    peer_title: row.peer_title ?? 'Archived or unsynced ticket',
+    peer_ticket_type: (row.peer_ticket_type as TicketType | null) ?? undefined,
+    peer_status: row.peer_status ?? undefined,
+  };
+}
+
+export function mapUserRow(row: SqliteUserRow): UserRecord {
+  return {
+    id: row.id,
+    display_name: row.display_name,
+    email: row.email,
+    role: row.role as UserRole,
+    is_active: Boolean(row.is_active),
+    updated_at: row.updated_at,
+  };
+}
+
+export function buildActiveTicketsQuery(filters: TicketListFilters = {}): {
+  sql: string;
+  params: string[];
+} {
+  const clauses: string[] = [];
+  const params: string[] = [];
+
+  if (filters.ticketType && filters.ticketType !== 'all') {
+    clauses.push('ticket_type = ?');
+    params.push(filters.ticketType);
+  }
+
+  if (filters.status && filters.status !== 'all') {
+    clauses.push('status = ?');
+    params.push(filters.status);
+  }
+
+  if (filters.priority && filters.priority !== 'all') {
+    clauses.push('priority = ?');
+    params.push(filters.priority);
+  }
+
+  if (filters.assigneeId === 'unassigned') {
+    clauses.push('assignee_id IS NULL');
+  } else if (filters.assigneeId && filters.assigneeId !== 'all') {
+    clauses.push('assignee_id = ?');
+    params.push(filters.assigneeId);
+  }
+
+  const trimmedSearch = filters.search?.trim();
+  if (trimmedSearch) {
+    const pattern = `%${escapeLikePattern(trimmedSearch.toLowerCase())}%`;
+    clauses.push(
+      `(LOWER(ticket_key) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(title) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(COALESCE(requester_email, '')) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(COALESCE(requester_name, '')) LIKE ? ESCAPE '\\')`,
+    );
+    params.push(pattern, pattern, pattern, pattern, pattern);
+  }
+
+  const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  return {
+    sql: `SELECT ${TICKET_SELECT_COLUMNS} FROM tickets ${whereClause} ORDER BY updated_at DESC, id DESC`,
+    params,
+  };
+}
+
+export function useActiveTickets(filters: TicketListFilters = {}): ActiveTicketsResult {
+  const { sql, params } = useMemo(
+    () => buildActiveTicketsQuery(filters),
+    [
+      filters.ticketType,
+      filters.status,
+      filters.priority,
+      filters.assigneeId,
+      filters.search,
+    ],
+  );
+
+  const result = useQuery<SqliteTicketRow>(sql, params, {
+    rowComparator: TICKET_ROW_COMPARATOR,
+  });
+
+  const tickets = useMemo(() => result.data.map(mapTicketRow), [result.data]);
+
+  return {
+    tickets,
+    isLoading: result.isLoading,
+    error: result.error,
+  };
+}
+
+const SINGLE_TICKET_SQL = `SELECT ${TICKET_SELECT_COLUMNS} FROM tickets WHERE id = ? LIMIT 1`;
+
+const TICKET_COMMENTS_SQL = `
+  SELECT
+    c.id,
+    c.ticket_id,
+    c.author_id,
+    u.display_name AS author_display_name,
+    c.visibility,
+    c.body,
+    c.created_at,
+    c.updated_at
+  FROM ticket_comments c
+  LEFT JOIN users u ON u.id = c.author_id
+  WHERE c.ticket_id = ?
+  ORDER BY c.created_at ASC, c.id ASC
+`;
+
+const TICKET_LINKS_SQL = `
+  SELECT
+    l.id,
+    l.source_ticket_id,
+    l.target_ticket_id,
+    l.link_type,
+    l.created_by,
+    l.created_at,
+    CASE WHEN l.source_ticket_id = ? THEN 'outgoing' ELSE 'incoming' END AS direction,
+    CASE WHEN l.source_ticket_id = ? THEN l.target_ticket_id ELSE l.source_ticket_id END AS peer_ticket_id,
+    peer.ticket_key AS peer_ticket_key,
+    peer.title AS peer_title,
+    peer.ticket_type AS peer_ticket_type,
+    peer.status AS peer_status
+  FROM ticket_links l
+  LEFT JOIN tickets peer
+    ON peer.id = CASE
+      WHEN l.source_ticket_id = ? THEN l.target_ticket_id
+      ELSE l.source_ticket_id
+    END
+  WHERE l.source_ticket_id = ? OR l.target_ticket_id = ?
+  ORDER BY l.created_at ASC, l.id ASC
+`;
+
+export function useTicketDetail(id: string | null): TicketDetailResult {
+  const active = id !== null && id.length > 0;
+  const singleParams = useMemo(() => (active ? [id] : []), [active, id]);
+  const linkParams = useMemo(() => (active ? [id, id, id, id, id] : []), [active, id]);
+
+  const ticketResult = useQuery<SqliteTicketRow>(SINGLE_TICKET_SQL, singleParams, { active });
+  const commentsResult = useQuery<SqliteCommentRow>(TICKET_COMMENTS_SQL, singleParams, { active });
+  const linksResult = useQuery<SqliteLinkRow>(TICKET_LINKS_SQL, linkParams, { active });
+
+  const ticket = useMemo(
+    () => (active && ticketResult.data.length > 0 ? mapTicketRow(ticketResult.data[0]) : null),
+    [active, ticketResult.data],
+  );
+  const comments = useMemo(
+    () => (active ? commentsResult.data.map(mapCommentRow) : []),
+    [active, commentsResult.data],
+  );
+  const links = useMemo(
+    () => (active ? linksResult.data.map(mapLinkRow) : []),
+    [active, linksResult.data],
+  );
+
+  return {
+    ticket,
+    comments,
+    links,
+    isLoading:
+      active && (ticketResult.isLoading || commentsResult.isLoading || linksResult.isLoading),
+    error: ticketResult.error ?? commentsResult.error ?? linksResult.error,
+  };
+}
+
+const USERS_DIRECTORY_SQL = `
+  SELECT id, display_name, email, role, is_active, updated_at
+  FROM users
+  ORDER BY display_name ASC, email ASC
+`;
+
+export function useUsersDirectory(): UsersDirectoryResult {
+  const result = useQuery<SqliteUserRow>(USERS_DIRECTORY_SQL);
+
+  return useMemo(() => {
+    const users = result.data.map(mapUserRow);
+    const usersById = new Map<string, UserRecord>();
+    const operators: UserRecord[] = [];
+    for (const user of users) {
+      usersById.set(user.id, user);
+      if (user.role === 'operator' && user.is_active) {
+        operators.push(user);
+      }
+    }
+    return {
+      users,
+      usersById,
+      operators,
+      isLoading: result.isLoading,
+      error: result.error,
+    };
+  }, [result.data, result.isLoading, result.error]);
+}

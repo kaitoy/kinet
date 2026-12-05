@@ -1,0 +1,266 @@
+import type { CommonPowerSyncDatabase } from '@powersync/web';
+import {
+  DEFAULT_INITIAL_STATUS,
+  TICKET_KEY_PREFIXES,
+  isClosedStatus,
+  type CommentVisibility,
+  type LinkType,
+  type Priority,
+  type TicketDetailsByType,
+  type TicketStatus,
+  type TicketType,
+} from '../../shared/types';
+import { generateUuidV7 } from '../../shared/uuid';
+
+export interface CreateTicketInput<T extends TicketType = TicketType> {
+  ticket_type: T;
+  title: string;
+  description?: string;
+  status?: TicketStatus<T>;
+  priority?: Priority;
+  requester_id?: string | null;
+  requester_email?: string | null;
+  requester_name?: string | null;
+  assignee_id?: string | null;
+  details?: TicketDetailsByType[T];
+}
+
+export interface UpdateTicketPatch {
+  title?: string;
+  description?: string;
+  status?: string;
+  priority?: Priority;
+  requester_id?: string | null;
+  requester_email?: string | null;
+  requester_name?: string | null;
+  assignee_id?: string | null;
+  details?: Record<string, unknown>;
+  ticket_type?: TicketType;
+}
+
+export interface AddCommentInput {
+  ticket_id: string;
+  author_id: string;
+  visibility: CommentVisibility;
+  body: string;
+}
+
+export interface AddLinkInput {
+  source_ticket_id: string;
+  target_ticket_id: string;
+  link_type: LinkType;
+  created_by: string;
+}
+
+function normalizeOptionalEmail(value: string | null | undefined): string | null {
+  if (value == null) {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  return normalized.length > 0 ? normalized : null;
+}
+
+function normalizeOptionalTrimmed(value: string | null | undefined): string | null {
+  if (value == null) {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export async function createTicketOptimistic<T extends TicketType>(
+  db: CommonPowerSyncDatabase,
+  input: CreateTicketInput<T>,
+): Promise<string> {
+  const title = input.title.trim();
+  if (!title) {
+    throw new Error('Ticket title is required');
+  }
+
+  const requesterId = input.requester_id ?? null;
+  const requesterEmail = normalizeOptionalEmail(input.requester_email);
+  const requesterName = normalizeOptionalTrimmed(input.requester_name);
+  if (!requesterId && !requesterEmail) {
+    throw new Error('Either requester_id or requester_email is required');
+  }
+
+  const id = generateUuidV7();
+  const placeholderKey = `${TICKET_KEY_PREFIXES[input.ticket_type]}...`;
+  const status = input.status ?? DEFAULT_INITIAL_STATUS[input.ticket_type];
+  const priority = input.priority ?? 'medium';
+  const description = input.description ?? '';
+  const assigneeId = input.assignee_id ?? null;
+  const detailsJson = JSON.stringify(input.details ?? {});
+  const nowIso = new Date().toISOString();
+  const closedAt = isClosedStatus(input.ticket_type, status) ? nowIso : null;
+
+  await db.execute(
+    `INSERT INTO tickets (
+       id, ticket_key, ticket_type, title, description, status, priority,
+       requester_id, requester_email, requester_name, assignee_id,
+       details, version, created_at, updated_at, closed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      placeholderKey,
+      input.ticket_type,
+      title,
+      description,
+      status,
+      priority,
+      requesterId,
+      requesterEmail,
+      requesterName,
+      assigneeId,
+      detailsJson,
+      1,
+      nowIso,
+      nowIso,
+      closedAt,
+    ],
+  );
+
+  return id;
+}
+
+export async function updateTicketOptimistic(
+  db: CommonPowerSyncDatabase,
+  id: string,
+  patch: UpdateTicketPatch,
+): Promise<void> {
+  const assignments: string[] = [];
+  const params: unknown[] = [];
+
+  if (patch.title !== undefined) {
+    const trimmed = patch.title.trim();
+    if (!trimmed) {
+      throw new Error('Ticket title must not be empty');
+    }
+    assignments.push('title = ?');
+    params.push(trimmed);
+  }
+
+  if (patch.description !== undefined) {
+    assignments.push('description = ?');
+    params.push(patch.description);
+  }
+
+  if (patch.status !== undefined) {
+    assignments.push('status = ?');
+    params.push(patch.status);
+  }
+
+  if (patch.priority !== undefined) {
+    assignments.push('priority = ?');
+    params.push(patch.priority);
+  }
+
+  if (patch.requester_id !== undefined) {
+    assignments.push('requester_id = ?');
+    params.push(patch.requester_id);
+  }
+
+  if (patch.requester_email !== undefined) {
+    assignments.push('requester_email = ?');
+    params.push(normalizeOptionalEmail(patch.requester_email));
+  }
+
+  if (patch.requester_name !== undefined) {
+    assignments.push('requester_name = ?');
+    params.push(normalizeOptionalTrimmed(patch.requester_name));
+  }
+
+  if (patch.assignee_id !== undefined) {
+    assignments.push('assignee_id = ?');
+    params.push(patch.assignee_id);
+  }
+
+  if (patch.details !== undefined) {
+    assignments.push('details = ?');
+    params.push(JSON.stringify(patch.details));
+  }
+
+  if (assignments.length === 0) {
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  if (patch.status !== undefined && patch.ticket_type !== undefined) {
+    assignments.push('closed_at = ?');
+    params.push(isClosedStatus(patch.ticket_type, patch.status) ? nowIso : null);
+  }
+
+  assignments.push('updated_at = ?');
+  params.push(nowIso);
+  params.push(id);
+
+  await db.execute(`UPDATE tickets SET ${assignments.join(', ')} WHERE id = ?`, params);
+}
+
+export async function addCommentOptimistic(
+  db: CommonPowerSyncDatabase,
+  input: AddCommentInput,
+): Promise<string> {
+  const body = input.body.trim();
+  if (!body) {
+    throw new Error('Comment body is required');
+  }
+
+  const id = generateUuidV7();
+  const nowIso = new Date().toISOString();
+
+  await db.execute(
+    `INSERT INTO ticket_comments (
+       id, ticket_id, author_id, visibility, body, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [id, input.ticket_id, input.author_id, input.visibility, body, nowIso, nowIso],
+  );
+
+  return id;
+}
+
+export async function editCommentOptimistic(
+  db: CommonPowerSyncDatabase,
+  id: string,
+  body: string,
+): Promise<void> {
+  const trimmed = body.trim();
+  if (!trimmed) {
+    throw new Error('Comment body must not be empty');
+  }
+
+  const nowIso = new Date().toISOString();
+  await db.execute('UPDATE ticket_comments SET body = ?, updated_at = ? WHERE id = ?', [
+    trimmed,
+    nowIso,
+    id,
+  ]);
+}
+
+export async function addLinkOptimistic(
+  db: CommonPowerSyncDatabase,
+  input: AddLinkInput,
+): Promise<string> {
+  if (input.source_ticket_id === input.target_ticket_id) {
+    throw new Error('Cannot create a self-link on the same ticket');
+  }
+
+  const id = generateUuidV7();
+  const nowIso = new Date().toISOString();
+
+  await db.execute(
+    `INSERT INTO ticket_links (
+       id, source_ticket_id, target_ticket_id, link_type, created_by, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?)`,
+    [id, input.source_ticket_id, input.target_ticket_id, input.link_type, input.created_by, nowIso],
+  );
+
+  return id;
+}
+
+export async function deleteLinkOptimistic(
+  db: CommonPowerSyncDatabase,
+  id: string,
+): Promise<void> {
+  await db.execute('DELETE FROM ticket_links WHERE id = ?', [id]);
+}

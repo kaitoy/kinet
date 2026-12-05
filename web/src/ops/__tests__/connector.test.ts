@@ -1,0 +1,764 @@
+import type { CommonPowerSyncDatabase, CrudEntry, CrudTransaction } from '@powersync/common';
+import { UpdateType } from '@powersync/common';
+import { PowerSyncContext } from '@powersync/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import App from '../../App';
+import { ApiClientError, clearAuthSession } from '../../shared/api';
+import OpsApp, { getOpsDatabase, useOpsConnector } from '../OpsApp';
+import { KinetPowerSyncConnector, type SyncRejectEvent } from '../sync/connector';
+import {
+  addCommentOptimistic,
+  addLinkOptimistic,
+  createTicketOptimistic,
+  deleteLinkOptimistic,
+  editCommentOptimistic,
+  updateTicketOptimistic,
+} from '../sync/mutations';
+import {
+  buildActiveTicketsQuery,
+  mapCommentRow,
+  mapLinkRow,
+  mapTicketRow,
+  mapUserRow,
+  useActiveTickets,
+  useTicketDetail,
+  useUsersDirectory,
+} from '../sync/queries';
+import { AppSchema } from '../sync/schema';
+
+const UUID_V7_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function jsonResponse(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function makeCrudEntry(overrides: Partial<CrudEntry>): CrudEntry {
+  return {
+    clientId: 1,
+    id: '01950000-0000-7000-8000-000000000101',
+    op: UpdateType.PATCH,
+    table: 'tickets',
+    opData: { status: 'resolved' },
+    previousValues: { status: 'in_progress', version: 2 },
+    transactionId: 10,
+    toJSON() {
+      return this;
+    },
+    equals(other: CrudEntry) {
+      return other.clientId === this.clientId && other.id === this.id;
+    },
+    toComparisonArray() {
+      return [this.clientId, this.id];
+    },
+    ...overrides,
+  };
+}
+
+function makeTransaction(
+  crud: CrudEntry[],
+  transactionId = 10,
+): CrudTransaction & { complete: ReturnType<typeof vi.fn> } {
+  const complete = vi.fn(async () => undefined);
+  return {
+    crud,
+    transactionId,
+    haveMore: false,
+    complete,
+  } as unknown as CrudTransaction & { complete: ReturnType<typeof vi.fn> };
+}
+
+function makeQueueDatabase(transactions: Array<CrudTransaction | null>): CommonPowerSyncDatabase {
+  const queue = [...transactions];
+  return {
+    getNextCrudTransaction: vi.fn(async () => (queue.length > 0 ? queue.shift()! : null)),
+  } as unknown as CommonPowerSyncDatabase;
+}
+
+describe('KinetPowerSyncConnector', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('completes rejected 409/400/403/405 transactions, emits conflict event, and proceeds to next valid batch', async () => {
+    const tx1 = makeTransaction(
+      [
+        makeCrudEntry({
+          id: '01950000-0000-7000-8000-000000000201',
+          op: UpdateType.PATCH,
+          opData: { status: 'resolved' },
+          previousValues: { status: 'in_progress', version: 1 },
+          transactionId: 11,
+        }),
+      ],
+      11,
+    );
+    const tx2 = makeTransaction(
+      [
+        makeCrudEntry({
+          clientId: 2,
+          id: '01950000-0000-7000-8000-000000000202',
+          op: UpdateType.PUT,
+          opData: {
+            ticket_type: 'incident',
+            title: 'Follow-up outage',
+            requester_email: 'ops@kinet.local',
+          },
+          previousValues: undefined,
+          transactionId: 12,
+        }),
+      ],
+      12,
+    );
+
+    const db = makeQueueDatabase([tx1, tx2, null]);
+    const syncErrors: SyncRejectEvent[] = [];
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            error: 'conflict',
+            message: 'Conflict',
+            conflicts: [
+              {
+                field: 'status',
+                server_value: 'mitigated',
+                client_value: 'resolved',
+              },
+            ],
+          },
+          409,
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            ok: true,
+            ticket_keys: { '01950000-0000-7000-8000-000000000202': 'INC-42' },
+          },
+          200,
+        ),
+      );
+
+    const connector = new KinetPowerSyncConnector({
+      ensureFreshToken: async () => 'op-jwt-token',
+      onSyncError: (event) => syncErrors.push(event),
+      fetchImpl: fetchMock,
+    });
+
+    await connector.uploadData(db);
+
+    expect(tx1.complete).toHaveBeenCalledTimes(1);
+    expect(tx2.complete).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(syncErrors).toEqual([
+      {
+        status: 409,
+        code: 'conflict',
+        message: 'Conflict',
+        conflicts: [
+          {
+            field: 'status',
+            server_value: 'mitigated',
+            client_value: 'resolved',
+          },
+        ],
+        transactionId: 11,
+      },
+    ]);
+
+    for (const status of [400, 403, 405] as const) {
+      const rejectedTx = makeTransaction([makeCrudEntry({ transactionId: status })], status);
+      const validTx = makeTransaction([makeCrudEntry({ transactionId: status + 100 })], status + 100);
+      const loopDb = makeQueueDatabase([rejectedTx, validTx, null]);
+      const loopErrors: SyncRejectEvent[] = [];
+
+      const loopFetch = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          jsonResponse(
+            {
+              error: `err_${status}`,
+              message: `Rejected ${status}`,
+            },
+            status,
+          ),
+        )
+        .mockResolvedValueOnce(jsonResponse({ ok: true, ticket_keys: {} }, 200));
+
+      const loopConnector = new KinetPowerSyncConnector({
+        ensureFreshToken: async () => 'op-jwt-token',
+        onSyncError: (event) => loopErrors.push(event),
+        fetchImpl: loopFetch,
+      });
+
+      await loopConnector.uploadData(loopDb);
+
+      expect(rejectedTx.complete).toHaveBeenCalledTimes(1);
+      expect(validTx.complete).toHaveBeenCalledTimes(1);
+      expect(loopErrors).toEqual([
+        {
+          status,
+          code: `err_${status}`,
+          message: `Rejected ${status}`,
+          conflicts: undefined,
+          transactionId: status,
+        },
+      ]);
+    }
+  });
+
+  it('throws on 503 or network failure without completing transaction so PowerSync retries', async () => {
+    const tx503 = makeTransaction([makeCrudEntry({ transactionId: 21 })], 21);
+    const db503 = makeQueueDatabase([tx503, null]);
+    const onSyncError503 = vi.fn();
+    const connector503 = new KinetPowerSyncConnector({
+      ensureFreshToken: async () => 'op-jwt-token',
+      onSyncError: onSyncError503,
+      fetchImpl: vi.fn(async () =>
+        jsonResponse({ error: 'service_unavailable', message: 'Service Unavailable' }, 503),
+      ),
+    });
+
+    await expect(connector503.uploadData(db503)).rejects.toThrow(/503|service unavailable/i);
+    expect(tx503.complete).not.toHaveBeenCalled();
+    expect(onSyncError503).not.toHaveBeenCalled();
+
+    const txNet = makeTransaction([makeCrudEntry({ transactionId: 22 })], 22);
+    const dbNet = makeQueueDatabase([txNet, null]);
+    const onSyncErrorNet = vi.fn();
+    const connectorNet = new KinetPowerSyncConnector({
+      ensureFreshToken: async () => 'op-jwt-token',
+      onSyncError: onSyncErrorNet,
+      fetchImpl: vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }),
+    });
+
+    await expect(connectorNet.uploadData(dbNet)).rejects.toThrow('Failed to fetch');
+    expect(txNet.complete).not.toHaveBeenCalled();
+    expect(onSyncErrorNet).not.toHaveBeenCalled();
+  });
+
+  it('sends previousValues and expected_version from PowerSync CrudEntry on PATCH', async () => {
+    const entry = makeCrudEntry({
+      id: '01950000-0000-7000-8000-000000000301',
+      op: UpdateType.PATCH,
+      table: 'tickets',
+      opData: {
+        status: 'resolved',
+        details: '{"severity":"sev1","affected_service":"gateway"}',
+      },
+      previousValues: {
+        status: 'in_progress',
+        details: '{"severity":"sev2","affected_service":"gateway"}',
+        version: '7',
+      },
+      transactionId: 42,
+    });
+    const tx = makeTransaction([entry], 42);
+    const db = makeQueueDatabase([tx, null]);
+
+    let capturedUrl = '';
+    let capturedInit: RequestInit | undefined;
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      capturedUrl = typeof input === 'string' ? input : input.toString();
+      capturedInit = init;
+      return jsonResponse({ ok: true, ticket_keys: {} }, 200);
+    });
+
+    const connector = new KinetPowerSyncConnector({
+      ensureFreshToken: async () => 'jwt-abc',
+      fetchImpl: fetchMock,
+    });
+
+    await connector.uploadData(db);
+
+    expect(capturedUrl).toBe('/api/v1/sync/upload');
+    expect(capturedInit?.method).toBe('POST');
+    expect(capturedInit?.credentials).toBe('include');
+
+    const headers = new Headers(capturedInit?.headers);
+    expect(headers.get('Authorization')).toBe('Bearer jwt-abc');
+    expect(headers.get('Content-Type')).toBe('application/json');
+
+    const parsedBody = JSON.parse(String(capturedInit?.body));
+    expect(parsedBody).toEqual({
+      transaction_id: 42,
+      request_id: expect.any(String),
+      ops: [
+        {
+          op: 'PATCH',
+          table: 'tickets',
+          id: '01950000-0000-7000-8000-000000000301',
+          data: {
+            status: 'resolved',
+            details: '{"severity":"sev1","affected_service":"gateway"}',
+          },
+          previous: {
+            status: 'in_progress',
+            details: '{"severity":"sev2","affected_service":"gateway"}',
+            version: '7',
+          },
+          expected_version: 7,
+        },
+      ],
+    });
+    expect(tx.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes token once on 401 and retries upload, throwing without completing if retry still fails', async () => {
+    const tx = makeTransaction([makeCrudEntry({ transactionId: 51 })], 51);
+    const db = makeQueueDatabase([tx, null]);
+    const ensureFreshToken = vi
+      .fn<() => Promise<string>>()
+      .mockResolvedValueOnce('expired-token')
+      .mockResolvedValueOnce('refreshed-token');
+
+    const seenAuth: Array<string | null> = [];
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      const auth = new Headers(init?.headers).get('Authorization');
+      seenAuth.push(auth);
+      if (auth === 'Bearer expired-token') {
+        return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+      }
+      return jsonResponse({ ok: true, ticket_keys: {} }, 200);
+    });
+
+    const connector = new KinetPowerSyncConnector({
+      ensureFreshToken,
+      fetchImpl: fetchMock,
+    });
+
+    await connector.uploadData(db);
+
+    expect(ensureFreshToken).toHaveBeenCalledTimes(2);
+    expect(seenAuth).toEqual(['Bearer expired-token', 'Bearer refreshed-token']);
+    expect(tx.complete).toHaveBeenCalledTimes(1);
+
+    const failTx = makeTransaction([makeCrudEntry({ transactionId: 52 })], 52);
+    const failDb = makeQueueDatabase([failTx, null]);
+    const failConnector = new KinetPowerSyncConnector({
+      ensureFreshToken: vi.fn(async () => 'still-bad-token'),
+      fetchImpl: vi.fn(async () =>
+        jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401),
+      ),
+    });
+
+    await expect(failConnector.uploadData(failDb)).rejects.toThrow(/401|unauthorized/i);
+    expect(failTx.complete).not.toHaveBeenCalled();
+  });
+
+  it('fetchCredentials returns endpoint + token, returns null on 401, and notifies subscribed sync error listeners', async () => {
+    const connector = new KinetPowerSyncConnector({
+      ensureFreshToken: async () => 'valid-token',
+      powersyncUrl: 'https://ops.kinet.local/powersync',
+    });
+
+    expect(await connector.fetchCredentials()).toEqual({
+      endpoint: 'https://ops.kinet.local/powersync',
+      token: 'valid-token',
+    });
+
+    const signedOutConnector = new KinetPowerSyncConnector({
+      ensureFreshToken: async () => {
+        throw new ApiClientError({
+          status: 401,
+          code: 'unauthorized',
+          message: 'Session expired',
+        });
+      },
+      powersyncUrl: 'https://ops.kinet.local/powersync',
+    });
+    expect(await signedOutConnector.fetchCredentials()).toBeNull();
+
+    const received: SyncRejectEvent[] = [];
+    const subConnector = new KinetPowerSyncConnector({
+      ensureFreshToken: async () => 'valid-token',
+      fetchImpl: vi.fn(async () =>
+        jsonResponse({ error: 'validation_error', message: 'Bad title' }, 400),
+      ),
+    });
+    const unsubscribe = subConnector.onSyncError((evt) => received.push(evt));
+
+    const tx = makeTransaction([makeCrudEntry({ transactionId: 61 })], 61);
+    await subConnector.uploadData(makeQueueDatabase([tx, null]));
+    expect(received).toHaveLength(1);
+    expect(received[0].status).toBe(400);
+
+    unsubscribe();
+    const txAfterUnsub = makeTransaction([makeCrudEntry({ transactionId: 62 })], 62);
+    await subConnector.uploadData(makeQueueDatabase([txAfterUnsub, null]));
+    expect(received).toHaveLength(1);
+  });
+});
+
+describe('AppSchema', () => {
+  it('defines all four synced tables matching sync-rules.yaml and tracks previous values on tickets and comments', () => {
+    expect(() => AppSchema.validate()).not.toThrow();
+
+    const tableByName = new Map(AppSchema.tables.map((t) => [t.name, t]));
+    expect(Array.from(tableByName.keys()).sort()).toEqual([
+      'ticket_comments',
+      'ticket_links',
+      'tickets',
+      'users',
+    ]);
+
+    const tickets = tableByName.get('tickets')!;
+    expect(tickets.trackPrevious).toBe(true);
+    expect(tickets.columns.map((c) => c.name)).toEqual([
+      'ticket_key',
+      'ticket_type',
+      'title',
+      'description',
+      'status',
+      'priority',
+      'requester_id',
+      'requester_email',
+      'requester_name',
+      'assignee_id',
+      'details',
+      'version',
+      'created_at',
+      'updated_at',
+      'closed_at',
+    ]);
+    expect(tickets.columns.find((c) => c.name === 'version')?.type).toBe('INTEGER');
+
+    const comments = tableByName.get('ticket_comments')!;
+    expect(comments.trackPrevious).toBe(true);
+    expect(comments.columns.map((c) => c.name)).toEqual([
+      'ticket_id',
+      'author_id',
+      'visibility',
+      'body',
+      'created_at',
+      'updated_at',
+    ]);
+
+    const links = tableByName.get('ticket_links')!;
+    expect(links.columns.map((c) => c.name)).toEqual([
+      'source_ticket_id',
+      'target_ticket_id',
+      'link_type',
+      'created_by',
+      'created_at',
+    ]);
+
+    const users = tableByName.get('users')!;
+    expect(users.columns.map((c) => c.name)).toEqual([
+      'display_name',
+      'email',
+      'role',
+      'is_active',
+      'updated_at',
+    ]);
+    expect(users.columns.find((c) => c.name === 'is_active')?.type).toBe('INTEGER');
+  });
+});
+
+describe('Optimistic SQLite mutations', () => {
+  function makeExecuteDb() {
+    const execute = vi.fn(async () => ({
+      rowsAffected: 1,
+      insertId: undefined,
+      rows: { _array: [], length: 0, item: () => undefined },
+    }));
+    return {
+      db: { execute } as unknown as CommonPowerSyncDatabase,
+      execute,
+    };
+  }
+
+  it('createTicketOptimistic generates UUIDv7, placeholder key, and normalized requester fields', async () => {
+    const { db, execute } = makeExecuteDb();
+    const id = await createTicketOptimistic(db, {
+      ticket_type: 'inquiry',
+      title: '  VPN setup help  ',
+      requester_id: null,
+      requester_email: ' Alice@Example.COM ',
+      requester_name: ' Alice ',
+      details: { category: 'network', channel: 'portal' },
+    });
+
+    expect(id).toMatch(UUID_V7_REGEX);
+    expect(execute).toHaveBeenCalledTimes(1);
+    const [sql, params] = execute.mock.calls[0] as unknown as [string, unknown[]];
+    expect(sql).toMatch(/INSERT INTO tickets/i);
+    expect(params[0]).toBe(id);
+    expect(params[1]).toBe('INQ-...');
+    expect(params[2]).toBe('inquiry');
+    expect(params[3]).toBe('VPN setup help');
+    expect(params[5]).toBe('new');
+    expect(params[6]).toBe('medium');
+    expect(params[7]).toBeNull();
+    expect(params[8]).toBe('alice@example.com');
+    expect(params[9]).toBe('Alice');
+    expect(params[11]).toBe('{"category":"network","channel":"portal"}');
+  });
+
+  it('updateTicketOptimistic updates only changed columns so PowerSync emits minimal PATCH', async () => {
+    const { db, execute } = makeExecuteDb();
+    await updateTicketOptimistic(db, '01950000-0000-7000-8000-000000000901', {
+      status: 'mitigated',
+      details: { severity: 'sev2' },
+    });
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    const [sql, params] = execute.mock.calls[0] as unknown as [string, unknown[]];
+    expect(sql).toContain('UPDATE tickets SET status = ?, details = ?, updated_at = ? WHERE id = ?');
+    expect(sql).not.toContain('title =');
+    expect(sql).not.toContain('priority =');
+    expect(params[0]).toBe('mitigated');
+    expect(params[1]).toBe('{"severity":"sev2"}');
+    expect(typeof params[2]).toBe('string');
+    expect(params[3]).toBe('01950000-0000-7000-8000-000000000901');
+
+    await updateTicketOptimistic(db, '01950000-0000-7000-8000-000000000901', {});
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles comments and links optimistic mutations while rejecting self-links', async () => {
+    const { db, execute } = makeExecuteDb();
+
+    const commentId = await addCommentOptimistic(db, {
+      ticket_id: '01950000-0000-7000-8000-000000000901',
+      author_id: '01950000-0000-7000-8000-000000000001',
+      visibility: 'internal',
+      body: '  Investigating DNS failure  ',
+    });
+    expect(commentId).toMatch(UUID_V7_REGEX);
+    expect((execute.mock.calls[0] as unknown[])[0]).toMatch(/INSERT INTO ticket_comments/i);
+
+    await editCommentOptimistic(db, commentId, '  Updated note  ');
+    const [editSql, editParams] = execute.mock.calls[1] as unknown as [string, unknown[]];
+    expect(editSql).toContain('UPDATE ticket_comments SET body = ?, updated_at = ? WHERE id = ?');
+    expect(editSql).not.toContain('visibility');
+    expect(editParams[0]).toBe('Updated note');
+    expect(editParams[2]).toBe(commentId);
+
+    await expect(
+      addLinkOptimistic(db, {
+        source_ticket_id: '01950000-0000-7000-8000-000000000901',
+        target_ticket_id: '01950000-0000-7000-8000-000000000901',
+        link_type: 'related_to',
+        created_by: '01950000-0000-7000-8000-000000000001',
+      }),
+    ).rejects.toThrow(/self-link|different/i);
+
+    const linkId = await addLinkOptimistic(db, {
+      source_ticket_id: '01950000-0000-7000-8000-000000000901',
+      target_ticket_id: '01950000-0000-7000-8000-000000000902',
+      link_type: 'caused_by',
+      created_by: '01950000-0000-7000-8000-000000000001',
+    });
+    expect(linkId).toMatch(UUID_V7_REGEX);
+    expect((execute.mock.calls[2] as unknown[])[0]).toMatch(/INSERT INTO ticket_links/i);
+
+    await deleteLinkOptimistic(db, linkId);
+    expect(execute.mock.calls[3]).toEqual(['DELETE FROM ticket_links WHERE id = ?', [linkId]]);
+  });
+});
+
+describe('SQLite queries and row mappers', () => {
+  it('buildActiveTicketsQuery constructs parameterized filters and escapes LIKE wildcards', () => {
+    const query = buildActiveTicketsQuery({
+      ticketType: 'incident',
+      status: 'in_progress',
+      priority: 'urgent',
+      assigneeId: 'unassigned',
+      search: '100%_outage\\fix',
+    });
+
+    expect(query.sql).toContain('FROM tickets');
+    expect(query.sql).toContain('ticket_type = ?');
+    expect(query.sql).toContain('status = ?');
+    expect(query.sql).toContain('priority = ?');
+    expect(query.sql).toContain('assignee_id IS NULL');
+    expect(query.sql).toContain("ESCAPE '\\'");
+    expect(query.sql).toContain('ORDER BY updated_at DESC, id DESC');
+    expect(query.params).toEqual([
+      'incident',
+      'in_progress',
+      'urgent',
+      '%100\\%\\_outage\\\\fix%',
+      '%100\\%\\_outage\\\\fix%',
+      '%100\\%\\_outage\\\\fix%',
+      '%100\\%\\_outage\\\\fix%',
+      '%100\\%\\_outage\\\\fix%',
+    ]);
+  });
+
+  it('maps SQLite rows for tickets, comments, links, and users cleanly', () => {
+    const ticket = mapTicketRow({
+      id: 't1',
+      ticket_key: 'INC-7',
+      ticket_type: 'incident',
+      title: 'Outage',
+      description: 'Details',
+      status: 'new',
+      priority: 'high',
+      requester_id: null,
+      requester_email: 'a@b.com',
+      requester_name: 'Alice',
+      assignee_id: null,
+      details: '{"severity":"sev1"}',
+      version: 3,
+      created_at: '2026-12-05T00:00:00Z',
+      updated_at: '2026-12-05T00:01:00Z',
+      closed_at: null,
+    });
+    expect(ticket.details).toEqual({ severity: 'sev1' });
+    expect(ticket.is_archived).toBe(false);
+    expect(ticket.version).toBe(3);
+
+    const comment = mapCommentRow({
+      id: 'c1',
+      ticket_id: 't1',
+      author_id: 'u1',
+      author_display_name: 'Ops User',
+      visibility: 'internal',
+      body: 'Checking logs',
+      created_at: '2026-12-05T00:02:00Z',
+      updated_at: '2026-12-05T00:02:00Z',
+    });
+    expect(comment.author_display_name).toBe('Ops User');
+    expect(comment.is_archived).toBe(false);
+
+    const link = mapLinkRow({
+      id: 'l1',
+      source_ticket_id: 't1',
+      target_ticket_id: 't2',
+      link_type: 'caused_by',
+      created_by: 'u1',
+      created_at: '2026-12-05T00:03:00Z',
+      direction: 'outgoing',
+      peer_ticket_id: 't2',
+      peer_ticket_key: null,
+      peer_title: null,
+      peer_ticket_type: null,
+      peer_status: null,
+    });
+    expect(link.peer_ticket_key).toBe('ARCHIVED');
+    expect(link.peer_title).toBe('Archived or unsynced ticket');
+
+    const user = mapUserRow({
+      id: 'u1',
+      display_name: 'Ops User',
+      email: 'ops@kinet.local',
+      role: 'operator',
+      is_active: 1,
+      updated_at: '2026-12-05T00:00:00Z',
+    });
+    expect(user.is_active).toBe(true);
+  });
+});
+
+describe('PowerSync React hooks and OpsApp lifecycle', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    cleanup();
+    clearAuthSession();
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('renders reactive query hooks inside PowerSyncContext.Provider without throwing', async () => {
+    const db = getOpsDatabase();
+
+    function HookProbe() {
+      const { tickets } = useActiveTickets({ ticketType: 'incident' });
+      const { ticket, comments, links } = useTicketDetail(null);
+      const { users, usersById, operators } = useUsersDirectory();
+      return createElement('div', {
+        'data-testid': 'probe',
+        'data-tickets': tickets.length,
+        'data-has-ticket': String(ticket !== null),
+        'data-comments': comments.length,
+        'data-links': links.length,
+        'data-users': users.length,
+        'data-map-size': usersById.size,
+        'data-operators': operators.length,
+      });
+    }
+
+    render(
+      createElement(
+        PowerSyncContext.Provider,
+        { value: db },
+        createElement(HookProbe),
+      ),
+    );
+
+    const probe = await screen.findByTestId('probe');
+    expect(probe.getAttribute('data-tickets')).toBe('0');
+    expect(probe.getAttribute('data-has-ticket')).toBe('false');
+    expect(probe.getAttribute('data-comments')).toBe('0');
+    expect(probe.getAttribute('data-links')).toBe('0');
+    expect(probe.getAttribute('data-users')).toBe('0');
+    expect(probe.getAttribute('data-map-size')).toBe('0');
+    expect(probe.getAttribute('data-operators')).toBe('0');
+  });
+
+  it('connects singleton PowerSyncDatabase on operator session and clears local DB on Sign Out', async () => {
+    const db = getOpsDatabase();
+    const connectSpy = vi.spyOn(db, 'connect');
+    const clearSpy = vi.spyOn(db, 'disconnectAndClear');
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse(
+          {
+            access_token: 'ops-token',
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: {
+              id: '01950000-0000-7000-8000-000000000010',
+              display_name: 'Ops Admin',
+              email: 'ops@kinet.local',
+              role: 'operator',
+            },
+          },
+          200,
+        );
+      }
+      if (url === '/api/v1/auth/logout') {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/ops'] },
+        createElement(App),
+      ),
+    );
+
+    await screen.findByRole('heading', { name: /operator workbench/i });
+    await waitFor(() => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(connectSpy.mock.calls[0][0]).toBeInstanceOf(KinetPowerSyncConnector);
+
+    fireEvent.click(screen.getByRole('button', { name: /sign out/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();
+    });
+    expect(clearSpy).toHaveBeenCalled();
+    expect(OpsApp).toBeDefined();
+    expect(useOpsConnector).toBeDefined();
+  });
+});

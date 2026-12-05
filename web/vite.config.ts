@@ -3,6 +3,12 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  optimizeDeps: {
+    exclude: ['@powersync/web', '@journeyapps/wa-sqlite'],
+  },
+  worker: {
+    format: 'es',
+  },
   server: {
     port: 5173,
     proxy: {
