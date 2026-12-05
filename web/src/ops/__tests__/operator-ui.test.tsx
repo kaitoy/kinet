@@ -32,15 +32,18 @@ import { CreateTicketModal } from '../components/CreateTicketModal';
 import { TicketDetail } from '../components/TicketDetail';
 import { TicketList } from '../components/TicketList';
 
-function makeMockDb() {
+function makeMockDb(getAllRows: unknown[] = []) {
   const execute = vi.fn(async () => ({
     rowsAffected: 1,
     insertId: undefined,
     rows: { _array: [], length: 0, item: () => undefined },
   }));
+  const getAll = vi.fn(async () => getAllRows);
   return {
     db: { execute } as unknown as CommonPowerSyncDatabase,
+    dbWithGetAll: { execute, getAll } as unknown as CommonPowerSyncDatabase,
     execute,
+    getAll,
   };
 }
 
@@ -663,5 +666,284 @@ describe('Operator Workspace UI components', () => {
     expect((modal.getByLabelText(/^title/i) as HTMLInputElement).value).toBe(
       'Work in progress title',
     );
+  });
+
+  it('queries local SQLite via db.getAll for unfiltered candidates in CommandPalette and TicketDetail link search', async () => {
+    const currentUser = makeOperator();
+    const incident = makeIncidentTicket();
+    const problemRow = {
+      id: '01950000-0000-7000-8000-000000000777',
+      ticket_key: 'PRB-77',
+      ticket_type: 'problem',
+      title: 'Database pool exhaustion',
+      description: 'Exhausted pg pool',
+      status: 'investigating',
+      priority: 'high',
+      requester_id: currentUser.id,
+      requester_email: currentUser.email,
+      requester_name: currentUser.display_name,
+      assignee_id: currentUser.id,
+      details: '{}',
+      version: 2,
+      created_at: '2026-12-05T07:00:00Z',
+      updated_at: '2026-12-05T08:00:00Z',
+      closed_at: null,
+    };
+    const { dbWithGetAll, getAll } = makeMockDb([problemRow]);
+    const usersById = new Map([[currentUser.id, currentUser]]);
+
+    // TicketDetail only receives filtered activeTickets=[incident], yet link target search must find PRB-77 via db.getAll.
+    render(
+      <PowerSyncContext.Provider value={dbWithGetAll}>
+        <TicketDetail
+          ticket={incident}
+          comments={[]}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={usersById}
+          activeTickets={[incident]}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    const filterInput = screen.getByLabelText(/filter target/i);
+    fireEvent.change(filterInput, { target: { value: 'PRB-77' } });
+
+    expect(await screen.findByRole('option', { name: /PRB-77 — Database pool exhaustion/i })).toBeTruthy();
+    expect(getAll).toHaveBeenCalled();
+    const lastDetailQuery = getAll.mock.calls.at(-1) as unknown as [string, unknown[]];
+    expect(lastDetailQuery[0]).toContain('id != ?');
+    expect(lastDetailQuery[0]).toContain('LIMIT ?');
+    expect(lastDetailQuery[1]).toContain(incident.id);
+    expect(lastDetailQuery[1]).toContain(50);
+
+    // CommandPalette only receives filtered tickets=[incident], yet must show PRB-77 from db.getAll.
+    getAll.mockClear();
+    const onSelectTicket = vi.fn();
+    render(
+      <PowerSyncContext.Provider value={dbWithGetAll}>
+        <CommandPalette
+          open={true}
+          onOpenChange={vi.fn()}
+          tickets={[incident]}
+          onSelectTicket={onSelectTicket}
+          onCreateTicket={vi.fn()}
+          onOpenArchive={vi.fn()}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    const problemAction = await screen.findByRole('button', {
+      name: /PRB-77 — Database pool exhaustion/i,
+    });
+    expect(getAll).toHaveBeenCalled();
+    fireEvent.click(problemAction);
+    expect(onSelectTicket).toHaveBeenCalledWith(problemRow.id);
+  });
+
+  it('rejects non-ISO-8601 values on change_request, release, and request timestamp detail fields', async () => {
+    const { db } = makeMockDb();
+    const currentUser = makeOperator();
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <CreateTicketModal
+          open={true}
+          onClose={vi.fn()}
+          users={[currentUser]}
+          operators={[currentUser]}
+          currentUserId={currentUser.id}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: 'Deploy v2' } });
+
+    // 1. change_request -> planned_start_at
+    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'change_request' } });
+    fireEvent.change(screen.getByLabelText(/planned start at/i), {
+      target: { value: 'next Tuesday' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mutations.createTicketOptimistic).not.toHaveBeenCalled();
+
+    // 2. release -> planned_release_at
+    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'release' } });
+    fireEvent.change(screen.getByLabelText(/planned release at/i), { target: { value: 'soon' } });
+    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mutations.createTicketOptimistic).not.toHaveBeenCalled();
+
+    // 3. request -> requested_due_at
+    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'request' } });
+    fireEvent.change(screen.getByLabelText(/requested due at/i), { target: { value: 'tomorrow' } });
+    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mutations.createTicketOptimistic).not.toHaveBeenCalled();
+
+    // 4. TicketDetail update path also rejects invalid ISO-8601 on change_request planned_end_at
+    const changeTicket: TicketRecord<'change_request'> = {
+      id: '01950000-0000-7000-8000-000000000801',
+      ticket_key: 'CHG-12',
+      ticket_type: 'change_request',
+      title: 'Rotate certs',
+      description: '',
+      status: 'draft',
+      priority: 'medium',
+      requester_id: currentUser.id,
+      requester_email: currentUser.email,
+      requester_name: currentUser.display_name,
+      assignee_id: currentUser.id,
+      details: {},
+      version: 1,
+      is_archived: false,
+      created_at: '2026-12-05T08:00:00Z',
+      updated_at: '2026-12-05T08:00:00Z',
+      closed_at: null,
+    };
+
+    cleanup();
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={changeTicket}
+          comments={[]}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={new Map([[currentUser.id, currentUser]])}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/planned end at/i), { target: { value: 'invalid-date' } });
+    fireEvent.click(screen.getByRole('button', { name: /save details/i }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mutations.updateTicketOptimistic).not.toHaveBeenCalled();
+  });
+
+  it('uses submittedFilters when paginating ArchiveSearchView and ignores aborted or stale responses', async () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const ticket1 = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000901',
+      ticket_key: 'INC-100',
+      title: 'Stale first result',
+      status: 'closed',
+      is_archived: true,
+    });
+    const ticket2 = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000902',
+      ticket_key: 'INC-200',
+      title: 'Fresh second result',
+      status: 'closed',
+      is_archived: true,
+    });
+
+    setAccessToken('ops-token');
+
+    let resolveSlowSearch!: (res: Response) => void;
+    let slowSearchSignal: AbortSignal | null | undefined;
+    let resolveSlowDetail!: (res: Response) => void;
+    let slowDetailSignal: AbortSignal | null | undefined;
+    const seenSearchUrls: string[] = [];
+
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/v1/tickets/search')) {
+        seenSearchUrls.push(url);
+        if (url.includes('q=first')) {
+          slowSearchSignal = init?.signal;
+          return new Promise<Response>((resolve) => {
+            resolveSlowSearch = resolve;
+          });
+        }
+        if (url.includes('q=second')) {
+          return Promise.resolve(
+            jsonResponse({ items: [ticket2], total: 1, limit: 25, offset: 0 }),
+          );
+        }
+        if (url.includes('offset=25')) {
+          return Promise.resolve(
+            jsonResponse({ items: [ticket2], total: 30, limit: 25, offset: 25 }),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse({ items: [ticket1, ticket2], total: 30, limit: 25, offset: 0 }),
+        );
+      }
+
+      if (url === `/api/v1/tickets/${ticket1.id}`) {
+        slowDetailSignal = init?.signal;
+        return new Promise<Response>((resolve) => {
+          resolveSlowDetail = resolve;
+        });
+      }
+      if (url === `/api/v1/tickets/${ticket2.id}`) {
+        return Promise.resolve(
+          jsonResponse({ ticket: ticket2, comments: [], links: [] }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ error: 'not_found', message: 'Not found' }, 404));
+    }) as typeof fetch;
+
+    render(
+      <ArchiveSearchView
+        operators={[currentUser]}
+        usersById={usersById}
+        onTicketReopened={vi.fn()}
+      />,
+    );
+
+    await screen.findByRole('button', { name: /INC-100/i });
+
+    // 1. Edit draft filter WITHOUT submitting Search Archive, then click Next -> pagination must use submittedFilters (no ticket_type=release).
+    fireEvent.change(screen.getByLabelText(/^type$/i), { target: { value: 'release' } });
+    fireEvent.click(screen.getByRole('button', { name: /^next$/i }));
+
+    await waitFor(() => {
+      expect(seenSearchUrls.some((u) => u.includes('offset=25'))).toBe(true);
+    });
+    const paginatedUrl = seenSearchUrls.find((u) => u.includes('offset=25'))!;
+    expect(paginatedUrl).not.toContain('ticket_type=release');
+
+    // Reset draft type back to all and test out-of-order search abort/staleness.
+    fireEvent.change(screen.getByLabelText(/^type$/i), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'first' } });
+    fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+
+    fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'second' } });
+    fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+
+    expect(await screen.findByRole('button', { name: /INC-200/i })).toBeTruthy();
+    expect(slowSearchSignal?.aborted).toBe(true);
+
+    // Resolve stale search #1 after search #2 already completed -> must NOT overwrite INC-200 with INC-100.
+    resolveSlowSearch(jsonResponse({ items: [ticket1], total: 1, limit: 25, offset: 0 }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /INC-100/i })).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: /INC-200/i })).toBeTruthy();
+
+    // Test out-of-order row detail selection: click slow row (via fresh search returning both)
+    fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+    const row1Btn = await screen.findByRole('button', { name: /INC-100/i });
+    const row2Btn = screen.getByRole('button', { name: /INC-200/i });
+
+    fireEvent.click(row1Btn);
+    fireEvent.click(row2Btn);
+
+    expect(await screen.findByRole('heading', { name: /Fresh second result/i })).toBeTruthy();
+    expect(slowDetailSignal?.aborted).toBe(true);
+
+    // Resolve stale row 1 detail after row 2 resolved -> must keep row 2 detail!
+    resolveSlowDetail(jsonResponse({ ticket: ticket1, comments: [], links: [] }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Fresh second result/i })).toBeTruthy();
+      expect(screen.queryByRole('heading', { name: /Stale first result/i })).toBeNull();
+    });
   });
 });

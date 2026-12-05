@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery } from '@powersync/react';
+import type { CommonPowerSyncDatabase } from '@powersync/web';
 import type {
   CommentVisibility,
   LinkType,
@@ -288,6 +289,42 @@ export function useActiveTickets(filters: TicketListFilters = {}): ActiveTickets
     isLoading: result.isLoading,
     error: result.error,
   };
+}
+
+export interface QueryTicketCandidatesOptions {
+  search?: string;
+  excludeTicketId?: string;
+  limit?: number;
+}
+
+export async function querySyncedTicketCandidates(
+  db: CommonPowerSyncDatabase,
+  options: QueryTicketCandidatesOptions = {},
+): Promise<TicketRecord[]> {
+  const clauses: string[] = [];
+  const params: (string | number)[] = [];
+
+  if (options.excludeTicketId) {
+    clauses.push('id != ?');
+    params.push(options.excludeTicketId);
+  }
+
+  const trimmedSearch = options.search?.trim();
+  if (trimmedSearch) {
+    const pattern = `%${escapeLikePattern(trimmedSearch.toLowerCase())}%`;
+    clauses.push(
+      `(LOWER(ticket_key) LIKE ? ESCAPE '\\' OR LOWER(title) LIKE ? ESCAPE '\\')`,
+    );
+    params.push(pattern, pattern);
+  }
+
+  const limit = Math.max(1, Math.min(options.limit ?? 50, 100));
+  params.push(limit);
+
+  const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const sql = `SELECT ${TICKET_SELECT_COLUMNS} FROM tickets ${whereClause} ORDER BY updated_at DESC, id DESC LIMIT ?`;
+  const rows = await db.getAll<SqliteTicketRow>(sql, params);
+  return rows.map(mapTicketRow);
 }
 
 const SINGLE_TICKET_SQL = `SELECT ${TICKET_SELECT_COLUMNS} FROM tickets WHERE id = ? LIMIT 1`;

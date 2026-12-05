@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { apiFetch } from '../../shared/api';
 import {
   PRIORITIES,
@@ -36,7 +36,29 @@ export interface ArchiveSearchViewProps {
   onBackToActive?: () => void;
 }
 
+interface ArchiveSearchFilters {
+  q: string;
+  ticketType: TicketType | '';
+  status: string;
+  priority: Priority | '';
+  assigneeId: string;
+  includeArchived: boolean;
+}
+
+const INITIAL_FILTERS: ArchiveSearchFilters = {
+  q: '',
+  ticketType: '',
+  status: '',
+  priority: '',
+  assigneeId: '',
+  includeArchived: true,
+};
+
 const PAGE_SIZE = 25;
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
 
 export function ArchiveSearchView({
   operators,
@@ -46,12 +68,8 @@ export function ArchiveSearchView({
   onBackToActive,
 }: ArchiveSearchViewProps) {
   const idPrefix = useId();
-  const [queryText, setQueryText] = useState('');
-  const [ticketType, setTicketType] = useState<TicketType | ''>('');
-  const [status, setStatus] = useState('');
-  const [priority, setPriority] = useState<Priority | ''>('');
-  const [assigneeId, setAssigneeId] = useState('');
-  const [includeArchived, setIncludeArchived] = useState(true);
+  const [draftFilters, setDraftFilters] = useState<ArchiveSearchFilters>(INITIAL_FILTERS);
+  const [submittedFilters, setSubmittedFilters] = useState<ArchiveSearchFilters>(INITIAL_FILTERS);
   const [offset, setOffset] = useState(0);
 
   const [results, setResults] = useState<TicketRecord[]>([]);
@@ -63,62 +81,98 @@ export function ArchiveSearchView({
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
+  const detailSeqRef = useRef(0);
+
   const runSearch = useCallback(
-    async (targetOffset: number) => {
+    async (filters: ArchiveSearchFilters, targetOffset: number) => {
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      const requestSeq = ++searchSeqRef.current;
+
       setSearchLoading(true);
       setSearchError(null);
       try {
         const params = new URLSearchParams();
-        if (queryText.trim()) {
-          params.set('q', queryText.trim());
+        if (filters.q.trim()) {
+          params.set('q', filters.q.trim());
         }
-        if (ticketType) {
-          params.set('ticket_type', ticketType);
+        if (filters.ticketType) {
+          params.set('ticket_type', filters.ticketType);
         }
-        if (status) {
-          params.set('status', status);
+        if (filters.status) {
+          params.set('status', filters.status);
         }
-        if (priority) {
-          params.set('priority', priority);
+        if (filters.priority) {
+          params.set('priority', filters.priority);
         }
-        if (assigneeId) {
-          params.set('assignee_id', assigneeId);
+        if (filters.assigneeId) {
+          params.set('assignee_id', filters.assigneeId);
         }
-        params.set('include_archived', includeArchived ? 'true' : 'false');
+        params.set('include_archived', filters.includeArchived ? 'true' : 'false');
         params.set('limit', String(PAGE_SIZE));
         params.set('offset', String(targetOffset));
 
         const data = await apiFetch<TicketSearchResponse>(
           `/api/v1/tickets/search?${params.toString()}`,
+          { signal: controller.signal },
         );
+        if (controller.signal.aborted || requestSeq !== searchSeqRef.current) {
+          return;
+        }
         setResults(data.items);
         setTotal(data.total);
         setOffset(data.offset);
       } catch (error) {
+        if (controller.signal.aborted || requestSeq !== searchSeqRef.current || isAbortError(error)) {
+          return;
+        }
         setSearchError(error instanceof Error ? error.message : 'Archive search failed.');
       } finally {
-        setSearchLoading(false);
+        if (!controller.signal.aborted && requestSeq === searchSeqRef.current) {
+          setSearchLoading(false);
+        }
       }
     },
-    [assigneeId, includeArchived, priority, queryText, status, ticketType],
+    [],
   );
 
   useEffect(() => {
-    void runSearch(0);
-    // Initial load when opening Archive Search.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void runSearch(INITIAL_FILTERS, 0);
+    return () => {
+      searchAbortRef.current?.abort();
+      detailAbortRef.current?.abort();
+    };
+  }, [runSearch]);
 
   async function handleSelectRow(ticketId: string) {
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    const requestSeq = ++detailSeqRef.current;
+
     setDetailLoading(true);
     setDetailError(null);
     try {
-      const detail = await apiFetch<TicketDetailResponse>(`/api/v1/tickets/${ticketId}`);
+      const detail = await apiFetch<TicketDetailResponse>(`/api/v1/tickets/${ticketId}`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || requestSeq !== detailSeqRef.current) {
+        return;
+      }
       setSelectedDetail(detail);
     } catch (error) {
+      if (controller.signal.aborted || requestSeq !== detailSeqRef.current || isAbortError(error)) {
+        return;
+      }
       setDetailError(error instanceof Error ? error.message : 'Unable to load ticket details.');
     } finally {
-      setDetailLoading(false);
+      if (!controller.signal.aborted && requestSeq === detailSeqRef.current) {
+        setDetailLoading(false);
+      }
     }
   }
 
@@ -135,7 +189,9 @@ export function ArchiveSearchView({
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void runSearch(0);
+    const nextSubmitted = { ...draftFilters };
+    setSubmittedFilters(nextSubmitted);
+    void runSearch(nextSubmitted, 0);
   }
 
   const startNum = total === 0 ? 0 : offset + 1;
@@ -169,8 +225,10 @@ export function ArchiveSearchView({
               type="search"
               className="ops-input ops-input-compact"
               placeholder="Ticket key, title, or description..."
-              value={queryText}
-              onChange={(event) => setQueryText(event.target.value)}
+              value={draftFilters.q}
+              onChange={(event) =>
+                setDraftFilters((prev) => ({ ...prev, q: event.target.value }))
+              }
             />
           </div>
 
@@ -181,17 +239,22 @@ export function ArchiveSearchView({
             <select
               id={`${idPrefix}-type`}
               className="ops-input ops-input-compact"
-              value={ticketType}
+              value={draftFilters.ticketType}
               onChange={(event) => {
                 const nextType = event.target.value as TicketType | '';
-                setTicketType(nextType);
-                if (
-                  nextType &&
-                  status &&
-                  !(TICKET_STATUSES[nextType] as readonly string[]).includes(status)
-                ) {
-                  setStatus('');
-                }
+                setDraftFilters((prev) => {
+                  const compatibleStatus =
+                    !nextType ||
+                    !prev.status ||
+                    (TICKET_STATUSES[nextType] as readonly string[]).includes(prev.status)
+                      ? prev.status
+                      : '';
+                  return {
+                    ...prev,
+                    ticketType: nextType,
+                    status: compatibleStatus,
+                  };
+                });
               }}
             >
               <option value="">All types</option>
@@ -210,11 +273,16 @@ export function ArchiveSearchView({
             <select
               id={`${idPrefix}-status`}
               className="ops-input ops-input-compact"
-              value={status}
-              onChange={(event) => setStatus(event.target.value)}
+              value={draftFilters.status}
+              onChange={(event) =>
+                setDraftFilters((prev) => ({ ...prev, status: event.target.value }))
+              }
             >
               <option value="">All statuses</option>
-              {(ticketType ? TICKET_STATUSES[ticketType] : ALL_TICKET_STATUSES).map((s) => (
+              {(draftFilters.ticketType
+                ? TICKET_STATUSES[draftFilters.ticketType]
+                : ALL_TICKET_STATUSES
+              ).map((s) => (
                 <option key={s} value={s}>
                   {formatSnakeLabel(s)}
                 </option>
@@ -229,8 +297,13 @@ export function ArchiveSearchView({
             <select
               id={`${idPrefix}-priority`}
               className="ops-input ops-input-compact"
-              value={priority}
-              onChange={(event) => setPriority(event.target.value as Priority | '')}
+              value={draftFilters.priority}
+              onChange={(event) =>
+                setDraftFilters((prev) => ({
+                  ...prev,
+                  priority: event.target.value as Priority | '',
+                }))
+              }
             >
               <option value="">All priorities</option>
               {PRIORITIES.map((p) => (
@@ -248,8 +321,10 @@ export function ArchiveSearchView({
             <select
               id={`${idPrefix}-assignee`}
               className="ops-input ops-input-compact"
-              value={assigneeId}
-              onChange={(event) => setAssigneeId(event.target.value)}
+              value={draftFilters.assigneeId}
+              onChange={(event) =>
+                setDraftFilters((prev) => ({ ...prev, assigneeId: event.target.value }))
+              }
             >
               <option value="">Anyone</option>
               {operators.map((op) => (
@@ -263,14 +338,16 @@ export function ArchiveSearchView({
           <label className="ops-checkbox-row">
             <input
               type="checkbox"
-              checked={includeArchived}
-              onChange={(event) => setIncludeArchived(event.target.checked)}
+              checked={draftFilters.includeArchived}
+              onChange={(event) =>
+                setDraftFilters((prev) => ({ ...prev, includeArchived: event.target.checked }))
+              }
             />
             <span>Include archived</span>
           </label>
 
-          <button type="submit" className="btn btn-primary ops-btn-compact" disabled={searchLoading}>
-            {searchLoading ? 'Searching...' : 'Search Archive'}
+          <button type="submit" className="btn btn-primary ops-btn-compact" aria-busy={searchLoading}>
+            Search Archive
           </button>
         </form>
       </div>
@@ -292,7 +369,7 @@ export function ArchiveSearchView({
                 type="button"
                 className="btn btn-secondary ops-btn-compact"
                 disabled={!hasPrev || searchLoading}
-                onClick={() => void runSearch(Math.max(0, offset - PAGE_SIZE))}
+                onClick={() => void runSearch(submittedFilters, Math.max(0, offset - PAGE_SIZE))}
               >
                 Previous
               </button>
@@ -300,7 +377,7 @@ export function ArchiveSearchView({
                 type="button"
                 className="btn btn-secondary ops-btn-compact"
                 disabled={!hasNext || searchLoading}
-                onClick={() => void runSearch(offset + PAGE_SIZE)}
+                onClick={() => void runSearch(submittedFilters, offset + PAGE_SIZE)}
               >
                 Next
               </button>

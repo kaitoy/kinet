@@ -1,3 +1,5 @@
+import { usePowerSyncOrNull } from '@powersync/react';
+import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   TICKET_KEY_PREFIXES,
@@ -6,15 +8,17 @@ import {
   type TicketRecord,
   type TicketType,
 } from '../../shared/types';
+import { querySyncedTicketCandidates } from '../sync/queries';
 import { syncModalDialogOpen } from '../ticketFieldMeta';
 
 export interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  tickets: TicketRecord[];
+  tickets?: TicketRecord[];
   onSelectTicket: (ticketId: string) => void;
   onCreateTicket: (ticketType: TicketType) => void;
   onOpenArchive: () => void;
+  db?: CommonPowerSyncDatabase;
 }
 
 interface PaletteItem {
@@ -28,15 +32,19 @@ interface PaletteItem {
 export function CommandPalette({
   open,
   onOpenChange,
-  tickets,
+  tickets = [],
   onSelectTicket,
   onCreateTicket,
   onOpenArchive,
+  db: dbProp,
 }: CommandPaletteProps) {
+  const contextDb = usePowerSyncOrNull();
+  const db = dbProp ?? contextDb;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [queriedTickets, setQueriedTickets] = useState<TicketRecord[] | null>(null);
   const headingId = useId();
   const inputId = useId();
 
@@ -70,6 +78,31 @@ export function CommandPalette({
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !db || typeof db.getAll !== 'function') {
+      setQueriedTickets(null);
+      return;
+    }
+    let cancelled = false;
+    void querySyncedTicketCandidates(db, {
+      search: query,
+      limit: 50,
+    })
+      .then((rows) => {
+        if (!cancelled) {
+          setQueriedTickets(rows);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQueriedTickets(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [db, open, query]);
 
   // Fallback light-dismiss for browsers lacking <dialog closedby="any">.
   useEffect(() => {
@@ -139,9 +172,11 @@ export function CommandPalette({
         )
       : actionItems;
 
+    const candidateSource = queriedTickets ?? tickets;
     const matchingTickets: PaletteItem[] = [];
-    for (const ticket of tickets) {
+    for (const ticket of candidateSource) {
       if (
+        queriedTickets !== null ||
         !trimmed ||
         ticket.ticket_key.toLowerCase().includes(trimmed) ||
         ticket.title.toLowerCase().includes(trimmed)
@@ -163,7 +198,7 @@ export function CommandPalette({
     }
 
     return [...matchingTickets, ...matchingActions];
-  }, [tickets, query, onOpenChange, onOpenArchive, onCreateTicket, onSelectTicket]);
+  }, [queriedTickets, tickets, query, onOpenChange, onOpenArchive, onCreateTicket, onSelectTicket]);
 
   useEffect(() => {
     if (activeIndex >= items.length) {

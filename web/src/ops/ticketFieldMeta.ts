@@ -67,13 +67,13 @@ export const TICKET_DETAIL_FIELDS: Record<TicketType, readonly DetailFieldSpec[]
     {
       key: 'planned_start_at',
       label: 'Planned Start At',
-      kind: 'text',
+      kind: 'iso8601',
       placeholder: '2026-12-06T01:00:00Z',
     },
     {
       key: 'planned_end_at',
       label: 'Planned End At',
-      kind: 'text',
+      kind: 'iso8601',
       placeholder: '2026-12-06T02:00:00Z',
     },
     {
@@ -133,13 +133,13 @@ export const TICKET_DETAIL_FIELDS: Record<TicketType, readonly DetailFieldSpec[]
     {
       key: 'planned_release_at',
       label: 'Planned Release At',
-      kind: 'text',
+      kind: 'iso8601',
       placeholder: '2026-12-07T10:00:00Z',
     },
     {
       key: 'released_at',
       label: 'Released At',
-      kind: 'text',
+      kind: 'iso8601',
       placeholder: '2026-12-07T10:15:00Z',
     },
     {
@@ -165,7 +165,7 @@ export const TICKET_DETAIL_FIELDS: Record<TicketType, readonly DetailFieldSpec[]
     {
       key: 'requested_due_at',
       label: 'Requested Due At',
-      kind: 'text',
+      kind: 'iso8601',
       placeholder: '2026-12-10',
     },
   ],
@@ -222,6 +222,15 @@ const ISO8601_DATE_OR_DATETIME_RE =
 
 export function isValidIso8601Input(raw: string): boolean {
   if (!ISO8601_DATE_OR_DATETIME_RE.test(raw)) {
+    return false;
+  }
+  const [year, month, day] = raw.slice(0, 10).split('-').map(Number);
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarDate.getUTCFullYear() !== year ||
+    calendarDate.getUTCMonth() !== month - 1 ||
+    calendarDate.getUTCDate() !== day
+  ) {
     return false;
   }
   return !Number.isNaN(Date.parse(raw));

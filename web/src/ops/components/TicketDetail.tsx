@@ -26,6 +26,7 @@ import {
   editCommentOptimistic,
   updateTicketOptimistic,
 } from '../sync/mutations';
+import { querySyncedTicketCandidates } from '../sync/queries';
 import {
   buildDetailsDraft,
   buildDetailsUpdatePatch,
@@ -95,6 +96,7 @@ export function TicketDetail({
   const [newLinkType, setNewLinkType] = useState<LinkType>('related_to');
   const [linkSearch, setLinkSearch] = useState('');
   const [newLinkTargetId, setNewLinkTargetId] = useState('');
+  const [queriedLinkTargets, setQueriedLinkTargets] = useState<TicketRecord[] | null>(null);
 
   // Comments state
   const [newCommentVisibility, setNewCommentVisibility] = useState<CommentVisibility>('public');
@@ -159,7 +161,7 @@ export function TicketDetail({
       setAuditLogs(response.items);
       setAuditLoadedTicketId(ticketId);
     } catch (error) {
-      if (signal?.aborted) {
+      if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
         return;
       }
       setAuditError(error instanceof Error ? error.message : 'Unable to load audit logs.');
@@ -181,9 +183,38 @@ export function TicketDetail({
     };
   }, [ticket, activeTab, auditLoadedTicketId, loadAuditLogs]);
 
+  useEffect(() => {
+    if (!ticket || readOnly || !db || typeof db.getAll !== 'function') {
+      setQueriedLinkTargets(null);
+      return;
+    }
+    let cancelled = false;
+    void querySyncedTicketCandidates(db, {
+      search: linkSearch,
+      excludeTicketId: ticket.id,
+      limit: 50,
+    })
+      .then((rows) => {
+        if (!cancelled) {
+          setQueriedLinkTargets(rows);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQueriedLinkTargets(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [db, linkSearch, readOnly, ticket?.id]);
+
   const linkTargetCandidates = useMemo(() => {
     if (!ticket) {
       return [];
+    }
+    if (queriedLinkTargets !== null) {
+      return queriedLinkTargets.filter((candidate) => candidate.id !== ticket.id);
     }
     const term = linkSearch.trim().toLowerCase();
     const matches: TicketRecord[] = [];
@@ -203,7 +234,7 @@ export function TicketDetail({
       }
     }
     return matches;
-  }, [activeTickets, linkSearch, ticket]);
+  }, [activeTickets, linkSearch, queriedLinkTargets, ticket]);
 
   useEffect(() => {
     if (linkTargetCandidates.length === 0) {

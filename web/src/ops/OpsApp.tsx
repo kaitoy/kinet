@@ -311,7 +311,6 @@ function OpsWorkspaceShell({ onSignOut }: { onSignOut: () => Promise<void> }) {
               currentUserId={user?.id ?? ''}
               operators={operators}
               usersById={usersById}
-              activeTickets={tickets}
               isLoading={detail.isLoading}
               onSelectTicket={(id) => setSelectedTicketId(id)}
             />
@@ -340,7 +339,6 @@ function OpsWorkspaceShell({ onSignOut }: { onSignOut: () => Promise<void> }) {
           }
           setPaletteOpen(nextOpen);
         }}
-        tickets={tickets}
         onSelectTicket={(id) => {
           setArchiveOpen(false);
           setSelectedTicketId(id);
