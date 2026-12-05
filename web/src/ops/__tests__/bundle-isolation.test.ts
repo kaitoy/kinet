@@ -1,13 +1,17 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiClientError,
   apiFetch,
+  applyAuthSession,
   clearAuthSession,
   ensureFreshToken,
   getAccessToken,
+  refreshSession,
   setAccessToken,
+  subscribeAuthSession,
 } from '../../shared/api';
 import { generateUuidV7 } from '../../shared/uuid';
 
@@ -32,32 +36,143 @@ describe('generateUuidV7', () => {
   });
 });
 
-describe('portal build chunk isolation', () => {
-  it('portal build chunk does not reference powersync or wa-sqlite and index does not eagerly bundle powersync', () => {
-    const distDir = path.resolve(__dirname, '../../../dist/assets');
-    expect(fs.existsSync(distDir)).toBe(true);
+const STATIC_IMPORT_RE =
+  /(?:^|[;}\n\r])\s*(?:import(?:\s*\{[^}]*\}\s*from\s*|\s*\*\s*as\s+[\w$]+\s*from\s*|\s+[\w$]+(?:\s*,\s*(?:\{[^}]*\}|\*\s*as\s+[\w$]+))?\s*from\s*|\s*)|export(?:\s*\{[^}]*\}\s*from\s*|\s*\*(?:\s*as\s+[\w$]+)?\s*from\s*))["'](\.[^"']+)["']/g;
 
-    const jsFiles = fs.readdirSync(distDir).filter((file) => file.endsWith('.js'));
-    const portalFiles = jsFiles.filter((file) => file.includes('PortalApp'));
-    const indexFiles = jsFiles.filter((file) => file.startsWith('index-'));
+function extractStaticRelativeImports(code: string): string[] {
+  const imports: string[] = [];
+  STATIC_IMPORT_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = STATIC_IMPORT_RE.exec(code)) !== null) {
+    imports.push(match[1]);
+  }
+  return imports;
+}
 
-    expect(portalFiles.length).toBeGreaterThan(0);
-    expect(indexFiles.length).toBeGreaterThan(0);
+function collectStaticReachableChunks(entryFiles: string[]): string[] {
+  const visited = new Set<string>();
+  const queue = entryFiles.map((file) => path.resolve(file));
 
-    for (const file of portalFiles) {
-      const content = fs.readFileSync(path.join(distDir, file), 'utf8');
-      expect(content).not.toContain('powersync');
-      expect(content).not.toContain('wa-sqlite');
-      expect(content).not.toContain('WASQLite');
-      expect(content.toLowerCase()).not.toContain('powersync');
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (visited.has(current)) {
+      continue;
     }
+    visited.add(current);
 
-    for (const file of indexFiles) {
-      const content = fs.readFileSync(path.join(distDir, file), 'utf8');
-      expect(content).not.toContain('powersync');
-      expect(content).not.toContain('wa-sqlite');
-      expect(content).not.toContain('WASQLite');
-      expect(content.toLowerCase()).not.toContain('powersync');
+    if (!fs.existsSync(current)) {
+      continue;
+    }
+    const content = fs.readFileSync(current, 'utf8');
+    for (const specifier of extractStaticRelativeImports(content)) {
+      const target = path.resolve(path.dirname(current), specifier);
+      if (!visited.has(target)) {
+        queue.push(target);
+      }
+    }
+  }
+
+  return Array.from(visited);
+}
+
+function stripViteMapDeps(code: string): string {
+  return code.replace(/const\s+__vite__mapDeps\s*=[^;]+;/g, '');
+}
+
+function assertNoForbiddenReferences(code: string, label: string): void {
+  expect(code, `${label} must not reference powersync`).not.toMatch(/powersync/i);
+  expect(code, `${label} must not reference wa-sqlite`).not.toMatch(/wa-sqlite/i);
+  expect(code, `${label} must not reference WASQLite`).not.toContain('WASQLite');
+}
+
+function assertBundleIsolation(distDir: string): void {
+  expect(fs.existsSync(distDir)).toBe(true);
+
+  const jsFiles = fs.readdirSync(distDir).filter((file) => file.endsWith('.js'));
+  const portalFiles = jsFiles.filter((file) => file.includes('PortalApp'));
+  const indexFiles = jsFiles.filter((file) => file.startsWith('index-'));
+
+  expect(portalFiles.length).toBeGreaterThan(0);
+  expect(indexFiles.length).toBeGreaterThan(0);
+
+  const indexSet = new Set(indexFiles);
+
+  // 1. Traverse all static ES imports reachable from PortalApp*.js.
+  const portalReachable = collectStaticReachableChunks(
+    portalFiles.map((file) => path.join(distDir, file)),
+  );
+  for (const chunkPath of portalReachable) {
+    const fileName = path.basename(chunkPath);
+    expect(fileName, `portal must not statically reach ${fileName}`).not.toMatch(
+      /powersync|wa-sqlite|WASQLite|OpsApp/i,
+    );
+    const rawContent = fs.readFileSync(chunkPath, 'utf8');
+    const contentToScan = indexSet.has(fileName) ? stripViteMapDeps(rawContent) : rawContent;
+    assertNoForbiddenReferences(contentToScan, `portal reachable chunk ${fileName}`);
+  }
+
+  // 2. Verify entry chunk(s) do not statically import OpsApp/powersync/wa-sqlite or bundle them eagerly.
+  const indexReachable = collectStaticReachableChunks(
+    indexFiles.map((file) => path.join(distDir, file)),
+  );
+  for (const chunkPath of indexReachable) {
+    const fileName = path.basename(chunkPath);
+    expect(fileName, `entry must not statically reach ${fileName}`).not.toMatch(
+      /powersync|wa-sqlite|WASQLite|OpsApp/i,
+    );
+    const rawContent = fs.readFileSync(chunkPath, 'utf8');
+    for (const specifier of extractStaticRelativeImports(rawContent)) {
+      expect(specifier, `entry ${fileName} has forbidden static import ${specifier}`).not.toMatch(
+        /powersync|wa-sqlite|WASQLite|OpsApp/i,
+      );
+    }
+    const contentToScan = indexSet.has(fileName) ? stripViteMapDeps(rawContent) : rawContent;
+    assertNoForbiddenReferences(contentToScan, `entry reachable chunk ${fileName}`);
+  }
+}
+
+describe('portal build chunk isolation', () => {
+  it('portal build chunk and its transitive static imports do not reference powersync or wa-sqlite, and entry has no static ops/powersync imports', () => {
+    const distDir = path.resolve(__dirname, '../../../dist/assets');
+    assertBundleIsolation(distDir);
+  });
+
+  it('catches transitive static imports from PortalApp and allows lazy __vite__mapDeps entries in index', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kinet-bundle-check-'));
+    try {
+      const assetsDir = path.join(tmpRoot, 'assets');
+      fs.mkdirSync(assetsDir, { recursive: true });
+
+      // Valid lazy split layout: index has __vite__mapDeps referencing powersync & OpsApp,
+      // and PortalApp statically imports index + shared helper without any powersync.
+      fs.writeFileSync(
+        path.join(assetsDir, 'index-abc.js'),
+        'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/OpsApp-1.js","assets/powersync-2.js"])))=>i.map(i=>d[i]);const load=()=>import("./OpsApp-1.js");',
+      );
+      fs.writeFileSync(
+        path.join(assetsDir, 'shared-1.js'),
+        'export const label="Inquiry";',
+      );
+      fs.writeFileSync(
+        path.join(assetsDir, 'PortalApp-1.js'),
+        'import{label}from"./shared-1.js";import"./index-abc.js";export default label;',
+      );
+
+      expect(() => assertBundleIsolation(assetsDir)).not.toThrow();
+
+      // Inject a transitive leak: shared-1.js statically imports wa-sqlite chunk.
+      fs.writeFileSync(
+        path.join(assetsDir, 'wa-sqlite-9.js'),
+        'export const WASQLite = {};',
+      );
+      fs.writeFileSync(
+        path.join(assetsDir, 'shared-1.js'),
+        'import{WASQLite}from"./wa-sqlite-9.js";export const label=WASQLite;',
+      );
+
+      expect(() => assertBundleIsolation(assetsDir)).toThrow();
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 });
@@ -278,5 +393,98 @@ describe('apiFetch', () => {
     const refreshed = await ensureFreshToken();
     expect(refreshed).not.toBe(expiringJwt);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not restore stale token or user when clearAuthSession is called while refreshSession is in flight', async () => {
+    let resolveRefresh!: (value: Response) => void;
+    const refreshDeferred = new Promise<Response>((resolve) => {
+      resolveRefresh = resolve;
+    });
+
+    globalThis.fetch = vi.fn(async () => refreshDeferred) as typeof fetch;
+
+    const observed: Array<string | null> = [];
+    const unsubscribe = subscribeAuthSession((session) => {
+      observed.push(session?.access_token ?? null);
+    });
+
+    try {
+      const pendingRefresh = refreshSession();
+      clearAuthSession();
+
+      resolveRefresh(
+        new Response(
+          JSON.stringify({
+            access_token: 'stale-refreshed-token',
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: {
+              id: '01950000-0000-7000-8000-000000000001',
+              display_name: 'Alice',
+              email: 'alice@example.com',
+              role: 'requester',
+            },
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      );
+
+      const result = await pendingRefresh;
+      expect(result).toBeNull();
+      expect(getAccessToken()).toBeNull();
+      expect(observed).toEqual([null]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('does not overwrite a newer login session when an older refreshSession resolves later', async () => {
+    let resolveRefresh!: (value: Response) => void;
+    const refreshDeferred = new Promise<Response>((resolve) => {
+      resolveRefresh = resolve;
+    });
+
+    globalThis.fetch = vi.fn(async () => refreshDeferred) as typeof fetch;
+
+    const pendingRefresh = refreshSession();
+
+    applyAuthSession({
+      access_token: 'newer-login-token',
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: {
+        id: '01950000-0000-7000-8000-000000000099',
+        display_name: 'New User',
+        email: 'new@example.com',
+        role: 'operator',
+      },
+    });
+
+    resolveRefresh(
+      new Response(
+        JSON.stringify({
+          access_token: 'stale-boot-token',
+          token_type: 'Bearer',
+          expires_in: 900,
+          user: {
+            id: '01950000-0000-7000-8000-000000000001',
+            display_name: 'Old User',
+            email: 'old@example.com',
+            role: 'requester',
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      ),
+    );
+
+    const result = await pendingRefresh;
+    expect(result).toBeNull();
+    expect(getAccessToken()).toBe('newer-login-token');
   });
 });

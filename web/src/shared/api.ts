@@ -1,4 +1,9 @@
-import type { ApiErrorEnvelope, AuthSessionResponse, FieldConflict } from './types';
+import type {
+  ApiErrorEnvelope,
+  AuthSessionResponse,
+  CurrentUser,
+  FieldConflict,
+} from './types';
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -23,7 +28,9 @@ type SessionListener = (session: AuthSessionResponse | null) => void;
 
 // Strictly in-memory token storage (never localStorage or sessionStorage).
 let inMemoryAccessToken: string | null = null;
-let refreshInFlight: Promise<AuthSessionResponse> | null = null;
+let inMemoryCurrentUser: CurrentUser | null = null;
+let sessionEpoch = 0;
+let refreshInFlight: Promise<AuthSessionResponse | null> | null = null;
 const sessionListeners = new Set<SessionListener>();
 
 const NO_REFRESH_PATHS = new Set([
@@ -36,19 +43,31 @@ export function getAccessToken(): string | null {
   return inMemoryAccessToken;
 }
 
+export function getCurrentUser(): CurrentUser | null {
+  return inMemoryCurrentUser;
+}
+
 export function setAccessToken(token: string | null): void {
+  sessionEpoch += 1;
   inMemoryAccessToken = token;
+  refreshInFlight = null;
 }
 
 export function applyAuthSession(session: AuthSessionResponse): void {
+  sessionEpoch += 1;
   inMemoryAccessToken = session.access_token;
+  inMemoryCurrentUser = session.user;
+  refreshInFlight = null;
   for (const listener of sessionListeners) {
     listener(session);
   }
 }
 
 export function clearAuthSession(): void {
+  sessionEpoch += 1;
   inMemoryAccessToken = null;
+  inMemoryCurrentUser = null;
+  refreshInFlight = null;
   for (const listener of sessionListeners) {
     listener(null);
   }
@@ -119,35 +138,48 @@ async function parseSuccessBody<T>(response: Response): Promise<T> {
 /**
  * Executes a single-flight POST /api/v1/auth/refresh using the HttpOnly refresh cookie.
  * Concurrent callers share the active promise so refresh token rotation never races.
+ * Returns `null` if the session changed (e.g. logout or login) while the request was in flight.
  */
-export async function refreshSession(): Promise<AuthSessionResponse> {
+export async function refreshSession(): Promise<AuthSessionResponse | null> {
   if (refreshInFlight) {
     return refreshInFlight;
   }
 
-  refreshInFlight = (async () => {
+  const startEpoch = sessionEpoch;
+  const currentRefresh = (async () => {
     const response = await fetch('/api/v1/auth/refresh', {
       method: 'POST',
       credentials: 'include',
     });
 
+    if (sessionEpoch !== startEpoch) {
+      return null;
+    }
+
     if (!response.ok) {
       const err = await parseErrorEnvelope(response);
-      if (err.status === 401 || err.status === 403) {
+      if (sessionEpoch === startEpoch && (err.status === 401 || err.status === 403)) {
         clearAuthSession();
       }
       throw err;
     }
 
     const session = await parseSuccessBody<AuthSessionResponse>(response);
+    if (sessionEpoch !== startEpoch) {
+      return null;
+    }
+
     applyAuthSession(session);
     return session;
   })();
 
+  refreshInFlight = currentRefresh;
   try {
-    return await refreshInFlight;
+    return await currentRefresh;
   } finally {
-    refreshInFlight = null;
+    if (refreshInFlight === currentRefresh) {
+      refreshInFlight = null;
+    }
   }
 }
 
@@ -156,6 +188,16 @@ export async function ensureFreshToken(): Promise<string> {
     return inMemoryAccessToken;
   }
   const session = await refreshSession();
+  if (!session) {
+    if (inMemoryAccessToken && !isJwtExpiringSoon(inMemoryAccessToken, 30_000)) {
+      return inMemoryAccessToken;
+    }
+    throw new ApiClientError({
+      status: 401,
+      code: 'unauthorized',
+      message: 'Session changed while refreshing token',
+    });
+  }
   return session.access_token;
 }
 
@@ -190,6 +232,13 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
       nextToken = inMemoryAccessToken;
     } else {
       const session = await refreshSession();
+      if (!session) {
+        throw new ApiClientError({
+          status: 401,
+          code: 'unauthorized',
+          message: 'Session changed while refreshing token',
+        });
+      }
       nextToken = session.access_token;
     }
 

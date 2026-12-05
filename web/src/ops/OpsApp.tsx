@@ -23,7 +23,11 @@ export default function OpsApp() {
           <span className="app-user-meta">
             {user?.display_name} ({user?.email})
           </span>
-          <button type="button" className="btn btn-secondary" onClick={() => void logout()}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void logout().catch(() => undefined)}
+          >
             Sign Out
           </button>
         </nav>

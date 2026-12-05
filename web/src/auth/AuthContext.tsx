@@ -13,6 +13,7 @@ import {
   clearAuthSession,
   ensureFreshToken,
   getAccessToken,
+  getCurrentUser,
   refreshSession,
   subscribeAuthSession,
 } from '../shared/api';
@@ -30,7 +31,7 @@ export interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<CurrentUser | null>(null);
+  const [user, setUser] = useState<CurrentUser | null>(() => getCurrentUser());
   const [accessToken, setAccessTokenState] = useState<string | null>(() => getAccessToken());
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -45,21 +46,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAccessTokenState(session?.access_token ?? null);
     });
 
+    setUser(getCurrentUser());
+    setAccessTokenState(getAccessToken());
+
     void refreshSession()
-      .then((session) => {
-        if (!active) {
-          return;
-        }
-        setUser(session.user);
-        setAccessTokenState(session.access_token);
-      })
-      .catch(() => {
-        if (!active) {
-          return;
-        }
-        setUser(null);
-        setAccessTokenState(null);
-      })
+      .catch(() => undefined)
       .finally(() => {
         if (active) {
           setLoading(false);
@@ -82,11 +73,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async (): Promise<void> => {
-    try {
-      await apiFetch<void>('/api/v1/auth/logout', { method: 'POST' });
-    } finally {
-      clearAuthSession();
-    }
+    clearAuthSession();
+    await apiFetch<void>('/api/v1/auth/logout', { method: 'POST' });
   }, []);
 
   const value = useMemo<AuthContextValue>(

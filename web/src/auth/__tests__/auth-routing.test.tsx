@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
-import { clearAuthSession, getAccessToken } from '../../shared/api';
+import { clearAuthSession, getAccessToken, refreshSession } from '../../shared/api';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -191,5 +191,71 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(/invalid email or password|unauthorized/i);
+  });
+
+  it('keeps user logged out when Sign Out is clicked while a refreshSession request is in flight', async () => {
+    let refreshCall = 0;
+    let resolveInFlightRefresh!: (res: Response) => void;
+    const inFlightDeferred = new Promise<Response>((resolve) => {
+      resolveInFlightRefresh = resolve;
+    });
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        refreshCall += 1;
+        if (refreshCall === 1) {
+          return jsonResponse({
+            access_token: 'initial-token',
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: {
+              id: '01950000-0000-7000-8000-000000000030',
+              display_name: 'Bob Requester',
+              email: 'bob@kinet.local',
+              role: 'requester',
+            },
+          });
+        }
+        return inFlightDeferred;
+      }
+      if (url === '/api/v1/auth/logout') {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/portal']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole('heading', { name: /requester portal/i });
+
+    const staleRefreshPromise = refreshSession();
+    fireEvent.click(screen.getByRole('button', { name: /sign out/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();
+    });
+
+    resolveInFlightRefresh(
+      jsonResponse({
+        access_token: 'stale-refreshed-token',
+        token_type: 'Bearer',
+        expires_in: 900,
+        user: {
+          id: '01950000-0000-7000-8000-000000000030',
+          display_name: 'Bob Requester',
+          email: 'bob@kinet.local',
+          role: 'requester',
+        },
+      }),
+    );
+
+    expect(await staleRefreshPromise).toBeNull();
+    expect(getAccessToken()).toBeNull();
+    expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();
   });
 });
