@@ -204,13 +204,15 @@ async fn put_ticket(
     let ticket_key = format!("{}{}", ticket_type.key_prefix(), seq_num);
     let closed_at = ticket_type.is_closed_status(&status).then(Utc::now);
 
-    sqlx::query(
+    let inserted_key: Option<String> = sqlx::query_scalar(
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
              requester_id, requester_email, requester_name, assignee_id,
              details, version, is_archived, closed_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, FALSE, $13)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, FALSE, $13)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING ticket_key",
     )
     .bind(op.id)
     .bind(&ticket_key)
@@ -225,37 +227,49 @@ async fn put_ticket(
     .bind(assignee_id)
     .bind(Value::Object(details.clone()))
     .bind(closed_at)
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
 
-    let mut diffs = Map::new();
-    record_created_diff(&mut diffs, "ticket_key", json!(ticket_key));
-    record_created_diff(&mut diffs, "ticket_type", json!(ticket_type.as_str()));
-    record_created_diff(&mut diffs, "title", json!(title));
-    record_created_diff(&mut diffs, "description", json!(description));
-    record_created_diff(&mut diffs, "status", json!(status));
-    record_created_diff(&mut diffs, "priority", json!(priority));
-    record_created_diff(&mut diffs, "requester_id", json!(requester_id));
-    record_created_diff(&mut diffs, "requester_email", json!(requester_email));
-    if let Some(ref name) = requester_name {
-        record_created_diff(&mut diffs, "requester_name", json!(name));
-    }
-    if let Some(uid) = assignee_id {
-        record_created_diff(&mut diffs, "assignee_id", json!(uid));
-    }
-    record_created_diff(&mut diffs, "details", Value::Object(details));
+    let final_ticket_key = match inserted_key {
+        Some(committed_key) => {
+            let mut diffs = Map::new();
+            record_created_diff(&mut diffs, "ticket_key", json!(committed_key));
+            record_created_diff(&mut diffs, "ticket_type", json!(ticket_type.as_str()));
+            record_created_diff(&mut diffs, "title", json!(title));
+            record_created_diff(&mut diffs, "description", json!(description));
+            record_created_diff(&mut diffs, "status", json!(status));
+            record_created_diff(&mut diffs, "priority", json!(priority));
+            record_created_diff(&mut diffs, "requester_id", json!(requester_id));
+            record_created_diff(&mut diffs, "requester_email", json!(requester_email));
+            if let Some(ref name) = requester_name {
+                record_created_diff(&mut diffs, "requester_name", json!(name));
+            }
+            if let Some(uid) = assignee_id {
+                record_created_diff(&mut diffs, "assignee_id", json!(uid));
+            }
+            record_created_diff(&mut diffs, "details", Value::Object(details));
 
-    insert_audit_log(
-        tx,
-        op.id,
-        operator_id,
-        "created",
-        &Value::Object(diffs),
-        request_id,
-    )
-    .await?;
+            insert_audit_log(
+                tx,
+                op.id,
+                operator_id,
+                "created",
+                &Value::Object(diffs),
+                request_id,
+            )
+            .await?;
 
-    ticket_keys.insert(op.id.to_string(), ticket_key);
+            committed_key
+        }
+        None => {
+            sqlx::query_scalar::<_, String>("SELECT ticket_key FROM tickets WHERE id = $1")
+                .bind(op.id)
+                .fetch_one(&mut **tx)
+                .await?
+        }
+    };
+
+    ticket_keys.insert(op.id.to_string(), final_ticket_key);
     Ok(())
 }
 
@@ -329,7 +343,15 @@ async fn patch_ticket(
 
     ticket_type.validate_status(&merged.status)?;
     Priority::parse(&merged.priority)?;
-    ticket_type.validate_details(&Value::Object(merged.details.clone()))?;
+    let mut details_to_validate = merged.details.clone();
+    if let Some(patch_details) = &patch.details {
+        for key in patch_details.keys() {
+            details_to_validate
+                .entry(key.clone())
+                .or_insert(Value::Null);
+        }
+    }
+    ticket_type.validate_details(&Value::Object(details_to_validate))?;
 
     if merged.requester_id.is_none() && merged.requester_email.is_none() {
         return Err(ApiError::Validation(
@@ -465,7 +487,6 @@ async fn parse_ticket_patch(
                 "details must be a JSON object or JSON-encoded object string".to_string(),
             )
         })?;
-        ticket_type.validate_details(&Value::Object(map.clone()))?;
         Some(map)
     } else {
         None
@@ -564,9 +585,11 @@ async fn put_comment(
             .await?
             .ok_or(ApiError::NotFound)?;
 
-    sqlx::query(
+    let inserted_id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING id",
     )
     .bind(op.id)
     .bind(ticket_id)
@@ -574,23 +597,25 @@ async fn put_comment(
     .bind(visibility.as_str())
     .bind(&body)
     .bind(parent_is_archived)
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
 
-    let diffs = json!({
-        "comment_id": { "before": null, "after": op.id },
-        "visibility": { "before": null, "after": visibility.as_str() },
-        "body": { "before": null, "after": body }
-    });
-    insert_audit_log(
-        tx,
-        ticket_id,
-        operator_id,
-        "comment_added",
-        &diffs,
-        request_id,
-    )
-    .await?;
+    if inserted_id.is_some() {
+        let diffs = json!({
+            "comment_id": { "before": null, "after": op.id },
+            "visibility": { "before": null, "after": visibility.as_str() },
+            "body": { "before": null, "after": body }
+        });
+        insert_audit_log(
+            tx,
+            ticket_id,
+            operator_id,
+            "comment_added",
+            &diffs,
+            request_id,
+        )
+        .await?;
+    }
 
     Ok(())
 }
@@ -725,11 +750,13 @@ async fn put_link(
     }
 
     let both_archived = endpoints.iter().all(|(_, archived)| *archived);
-    sqlx::query(
+    let inserted_id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO ticket_links (
              id, source_ticket_id, target_ticket_id, link_type, created_by, is_archived
          )
-         VALUES ($1, $2, $3, $4, $5, $6)",
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT DO NOTHING
+         RETURNING id",
     )
     .bind(op.id)
     .bind(source_ticket_id)
@@ -737,23 +764,25 @@ async fn put_link(
     .bind(link_type.as_str())
     .bind(operator_id)
     .bind(both_archived)
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
 
-    let diffs = json!({
-        "link_id": { "before": null, "after": op.id },
-        "target_ticket_id": { "before": null, "after": target_ticket_id },
-        "link_type": { "before": null, "after": link_type.as_str() }
-    });
-    insert_audit_log(
-        tx,
-        source_ticket_id,
-        operator_id,
-        "link_added",
-        &diffs,
-        request_id,
-    )
-    .await?;
+    if inserted_id.is_some() {
+        let diffs = json!({
+            "link_id": { "before": null, "after": op.id },
+            "target_ticket_id": { "before": null, "after": target_ticket_id },
+            "link_type": { "before": null, "after": link_type.as_str() }
+        });
+        insert_audit_log(
+            tx,
+            source_ticket_id,
+            operator_id,
+            "link_added",
+            &diffs,
+            request_id,
+        )
+        .await?;
+    }
 
     Ok(())
 }

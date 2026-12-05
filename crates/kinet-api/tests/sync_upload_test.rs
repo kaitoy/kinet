@@ -1112,4 +1112,283 @@ async fn handles_default_version_fallback_idempotent_comments_links_and_404_erro
         .await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
+
+    // PATCH details validation: bad enum, unknown key, and unknown key with null -> 400; clearing valid key -> 200
+    let inc_id = Uuid::now_v7();
+    let seed_inc = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/sync/upload",
+        Some(json!({
+            "ops": [{
+                "op": "PUT",
+                "table": "tickets",
+                "id": inc_id,
+                "data": {
+                    "ticket_type": "incident",
+                    "title": "Latency alert",
+                    "requester_email": "ops@example.com",
+                    "details": { "severity": "sev2", "affected_service": "api" }
+                }
+            }]
+        })),
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(seed_inc.status(), StatusCode::OK);
+
+    for bad_details in [
+        json!({ "severity": "sev9" }),
+        json!({ "unknown_key": "value" }),
+        json!({ "unknown_key": null }),
+    ] {
+        let resp = common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(json!({
+                "ops": [{
+                    "op": "PATCH",
+                    "table": "tickets",
+                    "id": inc_id,
+                    "expected_version": 1,
+                    "data": { "details": bad_details }
+                }]
+            })),
+            Some(&ops_auth),
+            None,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    let clear_valid_detail = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/sync/upload",
+        Some(json!({
+            "ops": [{
+                "op": "PATCH",
+                "table": "tickets",
+                "id": inc_id,
+                "expected_version": 1,
+                "data": { "details": { "affected_service": null } }
+            }]
+        })),
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(clear_valid_detail.status(), StatusCode::OK);
+
+    let updated_details: Value =
+        sqlx::query_scalar("SELECT details FROM tickets WHERE id = $1")
+            .bind(inc_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(updated_details, json!({ "severity": "sev2" }));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn concurrent_duplicate_put_is_idempotent_across_tickets_comments_and_links(
+    pool: sqlx::PgPool,
+) {
+    let (app, state) = common::test_app(pool.clone());
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops@example.com",
+        "Ops One",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
+
+    let ticket_id = Uuid::now_v7();
+    let other_ticket_id = Uuid::now_v7();
+    let seed_other = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/sync/upload",
+        Some(json!({
+            "ops": [{
+                "op": "PUT",
+                "table": "tickets",
+                "id": other_ticket_id,
+                "data": {
+                    "ticket_type": "problem",
+                    "title": "Existing problem",
+                    "requester_email": "ops@example.com"
+                }
+            }]
+        })),
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(seed_other.status(), StatusCode::OK);
+
+    let ticket_payload = json!({
+        "transaction_id": 901,
+        "ops": [{
+            "op": "PUT",
+            "table": "tickets",
+            "id": ticket_id,
+            "data": {
+                "ticket_type": "incident",
+                "title": "Concurrent duplicate ticket",
+                "requester_email": "ops@example.com"
+            }
+        }]
+    });
+
+    let (resp_a, resp_b) = tokio::join!(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(ticket_payload.clone()),
+            Some(&ops_auth),
+            None,
+        ),
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(ticket_payload),
+            Some(&ops_auth),
+            None,
+        ),
+    );
+    let (status_a, _, body_a) = common::read_response_json(resp_a).await;
+    let (status_b, _, body_b) = common::read_response_json(resp_b).await;
+    assert_eq!(status_a, StatusCode::OK, "response A: {body_a}");
+    assert_eq!(status_b, StatusCode::OK, "response B: {body_b}");
+    assert_eq!(
+        body_a["ticket_keys"][ticket_id.to_string()],
+        body_b["ticket_keys"][ticket_id.to_string()]
+    );
+    assert_eq!(body_a["ticket_keys"][ticket_id.to_string()], "INC-1");
+
+    let ticket_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tickets WHERE id = $1")
+        .bind(ticket_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ticket_count, 1);
+
+    let created_audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ticket_audit_logs WHERE ticket_id = $1 AND action = 'created'",
+    )
+    .bind(ticket_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(created_audit_count, 1);
+
+    // Concurrent duplicate PUT for comment & link
+    let comment_id = Uuid::now_v7();
+    let comment_payload = json!({
+        "ops": [{
+            "op": "PUT",
+            "table": "ticket_comments",
+            "id": comment_id,
+            "data": {
+                "ticket_id": ticket_id,
+                "visibility": "public",
+                "body": "Concurrent comment"
+            }
+        }]
+    });
+    let (c_resp_a, c_resp_b) = tokio::join!(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(comment_payload.clone()),
+            Some(&ops_auth),
+            None,
+        ),
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(comment_payload),
+            Some(&ops_auth),
+            None,
+        ),
+    );
+    assert_eq!(c_resp_a.status(), StatusCode::OK);
+    assert_eq!(c_resp_b.status(), StatusCode::OK);
+
+    let comment_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM ticket_comments WHERE id = $1")
+            .bind(comment_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(comment_count, 1);
+    let comment_audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ticket_audit_logs WHERE ticket_id = $1 AND action = 'comment_added'",
+    )
+    .bind(ticket_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(comment_audit_count, 1);
+
+    let link_id = Uuid::now_v7();
+    let link_payload = json!({
+        "ops": [{
+            "op": "PUT",
+            "table": "ticket_links",
+            "id": link_id,
+            "data": {
+                "source_ticket_id": ticket_id,
+                "target_ticket_id": other_ticket_id,
+                "link_type": "caused_by"
+            }
+        }]
+    });
+    let (l_resp_a, l_resp_b) = tokio::join!(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(link_payload.clone()),
+            Some(&ops_auth),
+            None,
+        ),
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(link_payload),
+            Some(&ops_auth),
+            None,
+        ),
+    );
+    assert_eq!(l_resp_a.status(), StatusCode::OK);
+    assert_eq!(l_resp_b.status(), StatusCode::OK);
+
+    let link_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ticket_links WHERE source_ticket_id = $1 AND target_ticket_id = $2",
+    )
+    .bind(ticket_id)
+    .bind(other_ticket_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(link_count, 1);
+    let link_audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ticket_audit_logs WHERE ticket_id = $1 AND action = 'link_added'",
+    )
+    .bind(ticket_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(link_audit_count, 1);
 }
