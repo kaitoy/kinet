@@ -184,8 +184,8 @@ impl TicketType {
                     "risk_level",
                     DetailFieldKind::Enum(&["low", "medium", "high"]),
                 ),
-                ("planned_start_at", DetailFieldKind::String),
-                ("planned_end_at", DetailFieldKind::String),
+                ("planned_start_at", DetailFieldKind::Iso8601),
+                ("planned_end_at", DetailFieldKind::Iso8601),
                 ("rollback_plan", DetailFieldKind::String),
             ],
             Self::Inquiry => &[
@@ -203,14 +203,14 @@ impl TicketType {
             Self::Release => &[
                 ("version_tag", DetailFieldKind::String),
                 ("environment", DetailFieldKind::String),
-                ("planned_release_at", DetailFieldKind::String),
-                ("released_at", DetailFieldKind::String),
+                ("planned_release_at", DetailFieldKind::Iso8601),
+                ("released_at", DetailFieldKind::Iso8601),
                 ("release_notes", DetailFieldKind::String),
             ],
             Self::Request => &[
                 ("request_category", DetailFieldKind::String),
                 ("target_system", DetailFieldKind::String),
-                ("requested_due_at", DetailFieldKind::String),
+                ("requested_due_at", DetailFieldKind::Iso8601),
             ],
         }
     }
@@ -266,6 +266,8 @@ fn validate_detail_value(
 
 fn is_valid_iso8601(raw: &str) -> bool {
     chrono::DateTime::parse_from_rfc3339(raw).is_ok()
+        || chrono::DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M%:z").is_ok()
+        || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%MZ").is_ok()
         || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").is_ok()
         || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
         || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M").is_ok()
@@ -658,6 +660,57 @@ mod tests {
         assert!(TicketType::Request
             .validate_details(&json!({"target_system": false}))
             .is_err());
+    }
+
+    #[test]
+    fn validates_all_eight_iso8601_detail_timestamp_fields() {
+        let timestamp_fields = [
+            (TicketType::Incident, "detected_at"),
+            (TicketType::Incident, "mitigated_at"),
+            (TicketType::Incident, "resolved_at"),
+            (TicketType::ChangeRequest, "planned_start_at"),
+            (TicketType::ChangeRequest, "planned_end_at"),
+            (TicketType::Release, "planned_release_at"),
+            (TicketType::Release, "released_at"),
+            (TicketType::Request, "requested_due_at"),
+        ];
+
+        let valid_values = [
+            "2026-12-06",
+            "2026-12-06T01:00",
+            "2026-12-06T01:00Z",
+            "2026-12-06T10:00+09:00",
+            "2026-12-06T10:00-05:30",
+            "2026-12-06T01:00:00Z",
+            "2026-12-06T01:00:00.123Z",
+        ];
+
+        let invalid_values = [
+            "not-a-date",
+            "",
+            "2026-02-30",
+            "2026-12-06T25:00Z",
+            "2026-12-06T10:00+25:00",
+        ];
+
+        for (ticket_type, field) in timestamp_fields {
+            for valid in valid_values {
+                assert!(
+                    ticket_type
+                        .validate_details(&json!({ field: valid }))
+                        .is_ok(),
+                    "{ticket_type}.{field} should accept valid ISO-8601 value '{valid}'"
+                );
+            }
+            for invalid in invalid_values {
+                assert!(
+                    ticket_type
+                        .validate_details(&json!({ field: invalid }))
+                        .is_err(),
+                    "{ticket_type}.{field} must reject invalid ISO-8601 value '{invalid}'"
+                );
+            }
+        }
     }
 
     #[test]

@@ -47,6 +47,19 @@ export function getCurrentUser(): CurrentUser | null {
   return inMemoryCurrentUser;
 }
 
+export function getSessionEpoch(): number {
+  return sessionEpoch;
+}
+
+function commitSessionState(session: AuthSessionResponse): void {
+  inMemoryAccessToken = session.access_token;
+  inMemoryCurrentUser = session.user;
+  refreshInFlight = null;
+  for (const listener of sessionListeners) {
+    listener(session);
+  }
+}
+
 export function setAccessToken(token: string | null): void {
   sessionEpoch += 1;
   inMemoryAccessToken = token;
@@ -55,12 +68,7 @@ export function setAccessToken(token: string | null): void {
 
 export function applyAuthSession(session: AuthSessionResponse): void {
   sessionEpoch += 1;
-  inMemoryAccessToken = session.access_token;
-  inMemoryCurrentUser = session.user;
-  refreshInFlight = null;
-  for (const listener of sessionListeners) {
-    listener(session);
-  }
+  commitSessionState(session);
 }
 
 export function clearAuthSession(): void {
@@ -91,7 +99,7 @@ function isJwtExpiringSoon(token: string, bufferMs: number): boolean {
     const bytes = Uint8Array.from(atob(padded), (ch) => ch.charCodeAt(0));
     const decoded = new TextDecoder().decode(bytes);
     const payload = JSON.parse(decoded) as { exp?: unknown };
-    if (typeof payload.exp !== 'number') {
+    if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
       return false;
     }
     return payload.exp * 1000 <= Date.now() + bufferMs;
@@ -169,7 +177,7 @@ export async function refreshSession(): Promise<AuthSessionResponse | null> {
       return null;
     }
 
-    applyAuthSession(session);
+    commitSessionState(session);
     return session;
   })();
 
@@ -184,14 +192,12 @@ export async function refreshSession(): Promise<AuthSessionResponse | null> {
 }
 
 export async function ensureFreshToken(): Promise<string> {
+  const startEpoch = sessionEpoch;
   if (inMemoryAccessToken && !isJwtExpiringSoon(inMemoryAccessToken, 30_000)) {
     return inMemoryAccessToken;
   }
   const session = await refreshSession();
-  if (!session) {
-    if (inMemoryAccessToken && !isJwtExpiringSoon(inMemoryAccessToken, 30_000)) {
-      return inMemoryAccessToken;
-    }
+  if (!session || sessionEpoch !== startEpoch) {
     throw new ApiClientError({
       status: 401,
       code: 'unauthorized',
@@ -223,16 +229,25 @@ function buildRequestInit(init: RequestInit | undefined, token: string | null): 
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const startEpoch = sessionEpoch;
   const tokenUsed = inMemoryAccessToken;
   const response = await fetch(path, buildRequestInit(init, tokenUsed));
 
   if (response.status === 401 && !shouldSkipRefreshRetry(path)) {
+    if (sessionEpoch !== startEpoch) {
+      throw new ApiClientError({
+        status: 401,
+        code: 'unauthorized',
+        message: 'Session changed',
+      });
+    }
+
     let nextToken: string;
     if (inMemoryAccessToken && inMemoryAccessToken !== tokenUsed) {
       nextToken = inMemoryAccessToken;
     } else {
       const session = await refreshSession();
-      if (!session) {
+      if (!session || sessionEpoch !== startEpoch) {
         throw new ApiClientError({
           status: 401,
           code: 'unauthorized',
@@ -240,6 +255,14 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
         });
       }
       nextToken = session.access_token;
+    }
+
+    if (sessionEpoch !== startEpoch) {
+      throw new ApiClientError({
+        status: 401,
+        code: 'unauthorized',
+        message: 'Session changed',
+      });
     }
 
     const retryHeaders = new Headers(init?.headers);

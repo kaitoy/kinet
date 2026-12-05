@@ -84,7 +84,7 @@ export default function PortalApp() {
   const handleCreated = useCallback(
     (created: TicketRecord) => {
       setTickets((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
-      navigate(`/portal/tickets/${created.id}`);
+      navigate(`/portal/tickets/${encodeURIComponent(created.id)}`);
     },
     [navigate],
   );
@@ -139,7 +139,7 @@ export default function PortalApp() {
                 tickets={tickets}
                 loading={loading}
                 error={listError}
-                onSelectTicket={(ticketId) => navigate(`/portal/tickets/${ticketId}`)}
+                onSelectTicket={(ticketId) => navigate(`/portal/tickets/${encodeURIComponent(ticketId)}`)}
                 onNewTicket={() => navigate('/portal/new')}
                 onRetry={loadTickets}
               />

@@ -70,23 +70,7 @@ pub async fn handle_reopen(
         .fetch_one(&mut *tx)
         .await?;
 
-    sqlx::query(
-        "UPDATE ticket_comments
-         SET is_archived = FALSE
-         WHERE ticket_id = $1 AND is_archived = TRUE",
-    )
-    .bind(ticket_id)
-    .execute(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        "UPDATE ticket_links
-         SET is_archived = FALSE
-         WHERE (source_ticket_id = $1 OR target_ticket_id = $1) AND is_archived = TRUE",
-    )
-    .bind(ticket_id)
-    .execute(&mut *tx)
-    .await?;
+    crate::tickets::unarchive_ticket_relations(&mut tx, ticket_id).await?;
 
     let mut diffs = Map::new();
     diffs.insert(

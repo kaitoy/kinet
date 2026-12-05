@@ -1392,3 +1392,292 @@ async fn concurrent_duplicate_put_is_idempotent_across_tickets_comments_and_link
     .unwrap();
     assert_eq!(link_audit_count, 1);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn patch_reopen_archived_ticket_unarchives_comments_and_links_in_same_tx(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops@example.com",
+        "Ops One",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
+
+    let ticket_a = Uuid::now_v7();
+    let ticket_b = Uuid::now_v7();
+    let ticket_c = Uuid::now_v7();
+    let comment_a_pub = Uuid::now_v7();
+    let comment_a_int = Uuid::now_v7();
+    let comment_b = Uuid::now_v7();
+    let link_ab = Uuid::now_v7();
+    let link_ca = Uuid::now_v7();
+    let link_bc = Uuid::now_v7();
+
+    let seed = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/sync/upload",
+        Some(json!({
+            "ops": [
+                {
+                    "op": "PUT",
+                    "table": "tickets",
+                    "id": ticket_a,
+                    "data": {
+                        "ticket_type": "incident",
+                        "title": "Archived incident A",
+                        "requester_email": "ops@example.com"
+                    }
+                },
+                {
+                    "op": "PUT",
+                    "table": "tickets",
+                    "id": ticket_b,
+                    "data": {
+                        "ticket_type": "problem",
+                        "title": "Archived problem B",
+                        "requester_email": "ops@example.com"
+                    }
+                },
+                {
+                    "op": "PUT",
+                    "table": "tickets",
+                    "id": ticket_c,
+                    "data": {
+                        "ticket_type": "change_request",
+                        "title": "Archived change C",
+                        "requester_email": "ops@example.com"
+                    }
+                },
+                {
+                    "op": "PUT",
+                    "table": "ticket_comments",
+                    "id": comment_a_pub,
+                    "data": {
+                        "ticket_id": ticket_a,
+                        "visibility": "public",
+                        "body": "Public update on A"
+                    }
+                },
+                {
+                    "op": "PUT",
+                    "table": "ticket_comments",
+                    "id": comment_a_int,
+                    "data": {
+                        "ticket_id": ticket_a,
+                        "visibility": "internal",
+                        "body": "Internal note on A"
+                    }
+                },
+                {
+                    "op": "PUT",
+                    "table": "ticket_comments",
+                    "id": comment_b,
+                    "data": {
+                        "ticket_id": ticket_b,
+                        "visibility": "internal",
+                        "body": "Unrelated comment on B"
+                    }
+                },
+                {
+                    "op": "PUT",
+                    "table": "ticket_links",
+                    "id": link_ab,
+                    "data": {
+                        "source_ticket_id": ticket_a,
+                        "target_ticket_id": ticket_b,
+                        "link_type": "caused_by"
+                    }
+                },
+                {
+                    "op": "PUT",
+                    "table": "ticket_links",
+                    "id": link_ca,
+                    "data": {
+                        "source_ticket_id": ticket_c,
+                        "target_ticket_id": ticket_a,
+                        "link_type": "related_to"
+                    }
+                },
+                {
+                    "op": "PUT",
+                    "table": "ticket_links",
+                    "id": link_bc,
+                    "data": {
+                        "source_ticket_id": ticket_b,
+                        "target_ticket_id": ticket_c,
+                        "link_type": "related_to"
+                    }
+                }
+            ]
+        })),
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(seed.status(), StatusCode::OK);
+
+    // Close all 3 tickets 100 days ago and run the archive sweep so tickets, comments, and links are archived
+    sqlx::query(
+        "UPDATE tickets
+         SET status = 'closed',
+             closed_at = NOW() - INTERVAL '100 days',
+             updated_at = NOW() - INTERVAL '100 days'
+         WHERE id = ANY($1)",
+    )
+    .bind(&[ticket_a, ticket_b, ticket_c][..])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let stats = kinet_api::tickets::run_archive_sweep(&pool, 90)
+        .await
+        .expect("archive sweep");
+    assert_eq!(stats.archived_tickets, 3);
+    assert_eq!(stats.archived_comments, 3);
+    assert_eq!(stats.archived_links, 3);
+
+    // A failed batch that includes a reopen PATCH rolls back ticket, comment, and link un-archival atomically
+    let rolled_back_reopen = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/sync/upload",
+        Some(json!({
+            "ops": [
+                {
+                    "op": "PATCH",
+                    "table": "tickets",
+                    "id": ticket_a,
+                    "expected_version": 1,
+                    "data": { "status": "in_progress" }
+                },
+                {
+                    "op": "PATCH",
+                    "table": "tickets",
+                    "id": Uuid::now_v7(),
+                    "data": { "title": "Missing" }
+                }
+            ]
+        })),
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(rolled_back_reopen.status(), StatusCode::NOT_FOUND);
+
+    let a_archived_before: bool =
+        sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1")
+            .bind(ticket_a)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(a_archived_before);
+
+    // Reopen archived ticket A via PATCH /api/v1/sync/upload -> un-archives A, A's comments, and A's connected links
+    let reopen_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/sync/upload",
+        Some(json!({
+            "ops": [{
+                "op": "PATCH",
+                "table": "tickets",
+                "id": ticket_a,
+                "expected_version": 1,
+                "data": { "status": "in_progress" }
+            }]
+        })),
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (reopen_status, _, reopen_body) = common::read_response_json(reopen_resp).await;
+    assert_eq!(
+        reopen_status,
+        StatusCode::OK,
+        "reopen PATCH body: {reopen_body}"
+    );
+
+    #[derive(sqlx::FromRow)]
+    struct TicketState {
+        status: String,
+        is_archived: bool,
+        closed_at: Option<DateTime<Utc>>,
+        version: i32,
+    }
+    let a_after: TicketState = sqlx::query_as(
+        "SELECT status, is_archived, closed_at, version FROM tickets WHERE id = $1",
+    )
+    .bind(ticket_a)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(a_after.status, "in_progress");
+    assert!(!a_after.is_archived);
+    assert!(a_after.closed_at.is_none());
+    assert_eq!(a_after.version, 2);
+
+    for (comment_id, expected_archived, label) in [
+        (comment_a_pub, false, "ticket_a public comment"),
+        (comment_a_int, false, "ticket_a internal comment"),
+        (comment_b, true, "unrelated ticket_b comment"),
+    ] {
+        let actual: bool =
+            sqlx::query_scalar("SELECT is_archived FROM ticket_comments WHERE id = $1")
+                .bind(comment_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(actual, expected_archived, "{label}");
+    }
+
+    for (link_id, expected_archived, label) in [
+        (link_ab, false, "outgoing link A -> B"),
+        (link_ca, false, "incoming link C -> A"),
+        (link_bc, true, "unrelated link B -> C"),
+    ] {
+        let actual: bool =
+            sqlx::query_scalar("SELECT is_archived FROM ticket_links WHERE id = $1")
+                .bind(link_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(actual, expected_archived, "{label}");
+    }
+
+    for (peer_id, label) in [(ticket_b, "peer ticket_b"), (ticket_c, "peer ticket_c")] {
+        let peer_archived: bool =
+            sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1")
+                .bind(peer_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(peer_archived, "{label} must remain archived");
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct ReopenAudit {
+        action: String,
+        diffs: Value,
+    }
+    let audit: ReopenAudit = sqlx::query_as(
+        "SELECT action, diffs
+         FROM ticket_audit_logs
+         WHERE ticket_id = $1
+         ORDER BY created_at DESC
+         LIMIT 1",
+    )
+    .bind(ticket_a)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audit.action, "reopened");
+    assert_eq!(audit.diffs["status"]["before"], "closed");
+    assert_eq!(audit.diffs["status"]["after"], "in_progress");
+    assert_eq!(audit.diffs["is_archived"]["before"], true);
+    assert_eq!(audit.diffs["is_archived"]["after"], false);
+}

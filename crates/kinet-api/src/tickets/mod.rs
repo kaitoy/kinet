@@ -41,6 +41,32 @@ pub struct TicketRecord {
     pub closed_at: Option<DateTime<Utc>>,
 }
 
+/// Un-archive a ticket's comments and connected links inside an active transaction.
+pub(crate) async fn unarchive_ticket_relations(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ticket_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ticket_comments
+         SET is_archived = FALSE
+         WHERE ticket_id = $1 AND is_archived = TRUE",
+    )
+    .bind(ticket_id)
+    .execute(&mut **tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE ticket_links
+         SET is_archived = FALSE
+         WHERE (source_ticket_id = $1 OR target_ticket_id = $1) AND is_archived = TRUE",
+    )
+    .bind(ticket_id)
+    .execute(&mut **tx)
+    .await?;
+
+    Ok(())
+}
+
 /// Build the router for operator on-demand ticket search, detail, audit logs, and reopen endpoints.
 pub fn router() -> Router<AppState> {
     Router::new()

@@ -157,9 +157,12 @@ export function ArchiveSearchView({
     setDetailLoading(true);
     setDetailError(null);
     try {
-      const detail = await apiFetch<TicketDetailResponse>(`/api/v1/tickets/${ticketId}`, {
-        signal: controller.signal,
-      });
+      const detail = await apiFetch<TicketDetailResponse>(
+        `/api/v1/tickets/${encodeURIComponent(ticketId)}`,
+        {
+          signal: controller.signal,
+        },
+      );
       if (controller.signal.aborted || requestSeq !== detailSeqRef.current) {
         return;
       }
@@ -181,7 +184,7 @@ export function ArchiveSearchView({
       return;
     }
     const reopened = await apiFetch<TicketRecord>(
-      `/api/v1/tickets/${selectedDetail.ticket.id}/reopen`,
+      `/api/v1/tickets/${encodeURIComponent(selectedDetail.ticket.id)}/reopen`,
       { method: 'POST' },
     );
     onTicketReopened(reopened);

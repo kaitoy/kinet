@@ -415,4 +415,136 @@ describe('Requester Portal UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /back to my tickets/i }));
     expect(await screen.findByText('INQ-12')).toBeTruthy();
   });
+
+  it('resets reply and cancel disabled state when switching ticketId while a reply is in flight', async () => {
+    const ticketOne = makeInquiryTicket({
+      id: '01950000-0000-7000-8000-000000000211',
+      ticket_key: 'INQ-101',
+      title: 'First ticket with pending reply',
+      status: 'in_progress',
+    });
+    const ticketTwo = makeRequestTicket({
+      id: '01950000-0000-7000-8000-000000000212',
+      ticket_key: 'REQ-102',
+      title: 'Second ticket ready for actions',
+      status: 'new',
+    });
+
+    let replySignal: AbortSignal | null | undefined;
+    let resolveInFlightReply!: (res: Response) => void;
+    const inFlightReplyDeferred = new Promise<Response>((resolve) => {
+      resolveInFlightReply = resolve;
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === `/api/v1/portal/tickets/${ticketOne.id}` && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({ ticket: ticketOne, comments: [] });
+      }
+      if (url === `/api/v1/portal/tickets/${ticketOne.id}/comments` && init?.method === 'POST') {
+        replySignal = init.signal;
+        return inFlightReplyDeferred;
+      }
+      if (url === `/api/v1/portal/tickets/${ticketTwo.id}` && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({ ticket: ticketTwo, comments: [] });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const { rerender } = render(
+      <PortalTicketDetail ticketId={ticketOne.id} onBack={vi.fn()} />,
+    );
+
+    await screen.findByRole('heading', { name: ticketOne.title });
+    fireEvent.change(screen.getByLabelText(/^reply$/i), {
+      target: { value: 'Sending before switching tickets' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /send reply/i }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            url === `/api/v1/portal/tickets/${ticketOne.id}/comments` && init?.method === 'POST',
+        ),
+      ).toBe(true);
+    });
+    expect((screen.getByRole('button', { name: /sending/i }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    // Switch ticketId while the reply request is still in flight.
+    rerender(<PortalTicketDetail ticketId={ticketTwo.id} onBack={vi.fn()} />);
+
+    await screen.findByRole('heading', { name: ticketTwo.title });
+    expect(replySignal?.aborted).toBe(true);
+
+    const cancelButton = screen.getByRole('button', { name: /cancel ticket/i }) as HTMLButtonElement;
+    const replyTextarea = screen.getByLabelText(/^reply$/i) as HTMLTextAreaElement;
+    const sendReplyButton = screen.getByRole('button', { name: /send reply/i }) as HTMLButtonElement;
+
+    expect(cancelButton.disabled).toBe(false);
+    expect(replyTextarea.disabled).toBe(false);
+    expect(sendReplyButton.disabled).toBe(false);
+    expect(replyTextarea.value).toBe('');
+
+    // Even if the aborted response later settles, the newly selected ticket stays enabled.
+    resolveInFlightReply(jsonResponse({ error: 'aborted', message: 'Aborted' }, 499));
+    await Promise.resolve();
+    expect(cancelButton.disabled).toBe(false);
+    expect(sendReplyButton.disabled).toBe(false);
+  });
+
+  it('encodes ticketId route parameters with encodeURIComponent across detail, reply, and cancel requests', async () => {
+    const specialId = 'ticket/with?special#chars';
+    const encodedId = encodeURIComponent(specialId);
+    const specialTicket = makeInquiryTicket({
+      id: specialId,
+      ticket_key: 'INQ-777',
+      title: 'Encoded ID test',
+      status: 'new',
+    });
+
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(`${init?.method ?? 'GET'} ${url}`);
+      if (url === `/api/v1/portal/tickets/${encodedId}`) {
+        return jsonResponse({ ticket: specialTicket, comments: [] });
+      }
+      if (url === `/api/v1/portal/tickets/${encodedId}/comments` && init?.method === 'POST') {
+        return jsonResponse(
+          {
+            comment: makeComment({ ticket_id: specialId, body: 'Encoded reply' }),
+            ticket_status: 'new',
+          },
+          201,
+        );
+      }
+      if (url === `/api/v1/portal/tickets/${encodedId}/cancel` && init?.method === 'POST') {
+        return jsonResponse({ ...specialTicket, status: 'cancelled' });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    render(<PortalTicketDetail ticketId={specialId} onBack={vi.fn()} />);
+
+    await screen.findByRole('heading', { name: specialTicket.title });
+    fireEvent.change(screen.getByLabelText(/^reply$/i), { target: { value: 'Encoded reply' } });
+    fireEvent.click(screen.getByRole('button', { name: /send reply/i }));
+    await screen.findByText('Encoded reply');
+
+    fireEvent.click(screen.getByRole('button', { name: /cancel ticket/i }));
+    await waitFor(() => {
+      expect(requestedUrls).toContain(`POST /api/v1/portal/tickets/${encodedId}/cancel`);
+    });
+
+    expect(requestedUrls).toEqual([
+      `GET /api/v1/portal/tickets/${encodedId}`,
+      `POST /api/v1/portal/tickets/${encodedId}/comments`,
+      `POST /api/v1/portal/tickets/${encodedId}/cancel`,
+    ]);
+  });
 });

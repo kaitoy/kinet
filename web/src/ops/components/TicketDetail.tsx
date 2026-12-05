@@ -152,7 +152,7 @@ export function TicketDetail({
     setAuditError(null);
     try {
       const response = await apiFetch<{ items: TicketAuditLogRecord[] }>(
-        `/api/v1/tickets/${ticketId}/audit-logs`,
+        `/api/v1/tickets/${encodeURIComponent(ticketId)}/audit-logs`,
         signal ? { signal } : undefined,
       );
       if (signal?.aborted) {

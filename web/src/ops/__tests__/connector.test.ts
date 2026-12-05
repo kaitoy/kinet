@@ -6,7 +6,12 @@ import { createElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
-import { ApiClientError, clearAuthSession } from '../../shared/api';
+import {
+  ApiClientError,
+  applyAuthSession,
+  clearAuthSession,
+  getAccessToken,
+} from '../../shared/api';
 import OpsApp, {
   LAST_OPERATOR_META_ID,
   ensureOperatorDatabaseSession,
@@ -402,6 +407,170 @@ describe('KinetPowerSyncConnector', () => {
     const txAfterUnsub = makeTransaction([makeCrudEntry({ transactionId: 62 })], 62);
     await subConnector.uploadData(makeQueueDatabase([txAfterUnsub, null]));
     expect(received).toHaveLength(1);
+  });
+
+  it('does not adopt User B token or replay User A uploadData batch when session switches during an in-flight 401', async () => {
+    clearAuthSession();
+    const futureExp = Math.floor(Date.now() / 1000) + 600;
+    const makeToken = (sub: string) => {
+      const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+      const payload = Buffer.from(JSON.stringify({ sub, exp: futureExp })).toString('base64url');
+      return `${header}.${payload}.sig`;
+    };
+    const tokenA = makeToken('ops-a');
+    const tokenB = makeToken('ops-b');
+
+    applyAuthSession({
+      access_token: tokenA,
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: {
+        id: '01950000-0000-7000-8000-000000000010',
+        display_name: 'Ops A',
+        email: 'ops-a@kinet.local',
+        role: 'operator',
+      },
+    });
+
+    const tx = makeTransaction([makeCrudEntry({ transactionId: 71 })], 71);
+    const db = makeQueueDatabase([tx, null]);
+
+    let resolveUpload!: (value: Response) => void;
+    const uploadDeferred = new Promise<Response>((resolve) => {
+      resolveUpload = resolve;
+    });
+    const seenAuth: Array<string | null> = [];
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      seenAuth.push(new Headers(init?.headers).get('Authorization'));
+      return uploadDeferred;
+    });
+
+    const connector = new KinetPowerSyncConnector({
+      fetchImpl: fetchMock,
+    });
+
+    const uploadPromise = connector.uploadData(db);
+
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    clearAuthSession();
+    applyAuthSession({
+      access_token: tokenB,
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: {
+        id: '01950000-0000-7000-8000-000000000011',
+        display_name: 'Ops B',
+        email: 'ops-b@kinet.local',
+        role: 'operator',
+      },
+    });
+
+    resolveUpload(jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401));
+
+    await expect(uploadPromise).rejects.toMatchObject({
+      name: 'ApiClientError',
+      status: 401,
+      code: 'unauthorized',
+    });
+    expect(tx.complete).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(seenAuth).toEqual([`Bearer ${tokenA}`]);
+    expect(getAccessToken()).toBe(tokenB);
+  });
+
+  it('does not replay User A uploadData batch when session switches while refreshSession is in flight', async () => {
+    clearAuthSession();
+    const futureExp = Math.floor(Date.now() / 1000) + 600;
+    const makeToken = (sub: string) => {
+      const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+      const payload = Buffer.from(JSON.stringify({ sub, exp: futureExp })).toString('base64url');
+      return `${header}.${payload}.sig`;
+    };
+    const tokenA = makeToken('ops-a');
+    const tokenB = makeToken('ops-b');
+
+    applyAuthSession({
+      access_token: tokenA,
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: {
+        id: '01950000-0000-7000-8000-000000000010',
+        display_name: 'Ops A',
+        email: 'ops-a@kinet.local',
+        role: 'operator',
+      },
+    });
+
+    const tx = makeTransaction([makeCrudEntry({ transactionId: 72 })], 72);
+    const db = makeQueueDatabase([tx, null]);
+
+    let resolveRefresh!: (value: Response) => void;
+    const refreshDeferred = new Promise<Response>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    const originalFetch = globalThis.fetch;
+    try {
+      const refreshFetchMock = vi.fn(async () => refreshDeferred);
+      globalThis.fetch = refreshFetchMock as typeof fetch;
+
+      const uploadFetchMock = vi.fn<typeof fetch>(async () =>
+        jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401),
+      );
+      const connector = new KinetPowerSyncConnector({
+        fetchImpl: uploadFetchMock,
+      });
+
+      const uploadPromise = connector.uploadData(db);
+
+      await vi.waitFor(() => {
+        expect(uploadFetchMock).toHaveBeenCalledTimes(1);
+        expect(refreshFetchMock).toHaveBeenCalledTimes(1);
+      });
+
+      clearAuthSession();
+      applyAuthSession({
+        access_token: tokenB,
+        token_type: 'Bearer',
+        expires_in: 900,
+        user: {
+          id: '01950000-0000-7000-8000-000000000011',
+          display_name: 'Ops B',
+          email: 'ops-b@kinet.local',
+          role: 'operator',
+        },
+      });
+
+      resolveRefresh(
+        jsonResponse(
+          {
+            access_token: makeToken('ops-a-refreshed'),
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: {
+              id: '01950000-0000-7000-8000-000000000010',
+              display_name: 'Ops A',
+              email: 'ops-a@kinet.local',
+              role: 'operator',
+            },
+          },
+          200,
+        ),
+      );
+
+      await expect(uploadPromise).rejects.toMatchObject({
+        name: 'ApiClientError',
+        status: 401,
+        code: 'unauthorized',
+      });
+      expect(tx.complete).not.toHaveBeenCalled();
+      expect(uploadFetchMock).toHaveBeenCalledTimes(1);
+      expect(getAccessToken()).toBe(tokenB);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 

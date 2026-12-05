@@ -8,6 +8,7 @@ import {
   ApiClientError,
   ensureFreshToken as defaultEnsureFreshToken,
   getAccessToken,
+  getSessionEpoch,
   refreshSession,
 } from '../../shared/api';
 import type { ApiErrorEnvelope, FieldConflict } from '../../shared/types';
@@ -124,13 +125,20 @@ async function parseErrorPayload(
   };
 }
 
-async function forceRefreshSharedToken(tokenUsed: string): Promise<string> {
+async function forceRefreshSharedToken(tokenUsed: string, startEpoch: number): Promise<string> {
+  if (getSessionEpoch() !== startEpoch) {
+    throw new ApiClientError({
+      status: 401,
+      code: 'unauthorized',
+      message: 'Session changed',
+    });
+  }
   const current = getAccessToken();
   if (current && current !== tokenUsed) {
     return current;
   }
   const session = await refreshSession();
-  if (!session) {
+  if (!session || getSessionEpoch() !== startEpoch) {
     throw new ApiClientError({
       status: 401,
       code: 'unauthorized',
@@ -178,7 +186,11 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
 
   async fetchCredentials(): Promise<PowerSyncCredentials | null> {
     try {
+      const startEpoch = getSessionEpoch();
       const token = await this.ensureFreshTokenFn();
+      if (getSessionEpoch() !== startEpoch) {
+        return null;
+      }
       return {
         endpoint: this.powersyncUrl,
         token,
@@ -211,11 +223,33 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
       };
       const serializedBody = JSON.stringify(payload);
 
+      const startEpoch = getSessionEpoch();
       const initialToken = await this.ensureFreshTokenFn();
+      if (getSessionEpoch() !== startEpoch) {
+        throw new ApiClientError({
+          status: 401,
+          code: 'unauthorized',
+          message: 'Session changed',
+        });
+      }
       let response = await this.postUploadBatch(serializedBody, initialToken, requestId);
 
       if (response.status === 401) {
-        const nextToken = await this.acquireRetryToken(initialToken);
+        if (getSessionEpoch() !== startEpoch) {
+          throw new ApiClientError({
+            status: 401,
+            code: 'unauthorized',
+            message: 'Session changed',
+          });
+        }
+        const nextToken = await this.acquireRetryToken(initialToken, startEpoch);
+        if (getSessionEpoch() !== startEpoch) {
+          throw new ApiClientError({
+            status: 401,
+            code: 'unauthorized',
+            message: 'Session changed while refreshing upload token',
+          });
+        }
         response = await this.postUploadBatch(serializedBody, nextToken, requestId);
       }
 
@@ -246,12 +280,19 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
     }
   }
 
-  private async acquireRetryToken(previousToken: string): Promise<string> {
+  private async acquireRetryToken(previousToken: string, startEpoch: number): Promise<string> {
+    if (getSessionEpoch() !== startEpoch) {
+      throw new ApiClientError({
+        status: 401,
+        code: 'unauthorized',
+        message: 'Session changed',
+      });
+    }
     if (this.refreshTokenFn) {
       return this.refreshTokenFn();
     }
     if (this.ensureFreshTokenFn === defaultEnsureFreshToken) {
-      return forceRefreshSharedToken(previousToken);
+      return forceRefreshSharedToken(previousToken, startEpoch);
     }
     return this.ensureFreshTokenFn();
   }

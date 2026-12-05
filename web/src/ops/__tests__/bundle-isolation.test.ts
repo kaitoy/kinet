@@ -9,6 +9,7 @@ import {
   clearAuthSession,
   ensureFreshToken,
   getAccessToken,
+  getSessionEpoch,
   refreshSession,
   setAccessToken,
   subscribeAuthSession,
@@ -486,5 +487,196 @@ describe('apiFetch', () => {
     const result = await pendingRefresh;
     expect(result).toBeNull();
     expect(getAccessToken()).toBe('newer-login-token');
+  });
+
+  it('does not adopt User B token or replay User A apiFetch request when session switches during an in-flight 401', async () => {
+    const futureExp = Math.floor(Date.now() / 1000) + 600;
+    const makeToken = (sub: string) => {
+      const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+      const payload = Buffer.from(JSON.stringify({ sub, exp: futureExp })).toString('base64url');
+      return `${header}.${payload}.sig`;
+    };
+
+    const tokenA = makeToken('user-a');
+    const tokenB = makeToken('user-b');
+    applyAuthSession({
+      access_token: tokenA,
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: {
+        id: '01950000-0000-7000-8000-000000000001',
+        display_name: 'User A',
+        email: 'a@example.com',
+        role: 'requester',
+      },
+    });
+
+    let resolveUserARequest!: (value: Response) => void;
+    const userARequestDeferred = new Promise<Response>((resolve) => {
+      resolveUserARequest = resolve;
+    });
+
+    const seenAuthHeaders: Array<string | null> = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seenAuthHeaders.push(new Headers(init?.headers).get('Authorization'));
+      return userARequestDeferred;
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const pendingUserARequest = apiFetch('/api/v1/portal/tickets');
+
+    // User A signs out and User B signs in while User A's request is in flight.
+    clearAuthSession();
+    applyAuthSession({
+      access_token: tokenB,
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: {
+        id: '01950000-0000-7000-8000-000000000002',
+        display_name: 'User B',
+        email: 'b@example.com',
+        role: 'requester',
+      },
+    });
+
+    resolveUserARequest(
+      new Response(JSON.stringify({ error: 'unauthorized', message: 'Unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(pendingUserARequest).rejects.toMatchObject({
+      name: 'ApiClientError',
+      status: 401,
+      code: 'unauthorized',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(seenAuthHeaders).toEqual([`Bearer ${tokenA}`]);
+    expect(getAccessToken()).toBe(tokenB);
+  });
+
+  it('does not retry User A apiFetch request if session switches while refreshSession is in flight', async () => {
+    applyAuthSession({
+      access_token: 'expired-a',
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: {
+        id: '01950000-0000-7000-8000-000000000001',
+        display_name: 'User A',
+        email: 'a@example.com',
+        role: 'requester',
+      },
+    });
+
+    let resolveRefresh!: (value: Response) => void;
+    const refreshDeferred = new Promise<Response>((resolve) => {
+      resolveRefresh = resolve;
+    });
+
+    const seenUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      seenUrls.push(url);
+      if (url === '/api/v1/portal/tickets') {
+        return new Response(JSON.stringify({ error: 'unauthorized', message: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/v1/auth/refresh') {
+        return refreshDeferred;
+      }
+      return new Response('Unexpected', { status: 500 });
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const pendingRequest = apiFetch('/api/v1/portal/tickets');
+
+    await vi.waitFor(() => {
+      expect(seenUrls).toEqual(['/api/v1/portal/tickets', '/api/v1/auth/refresh']);
+    });
+
+    clearAuthSession();
+    applyAuthSession({
+      access_token: 'token-b',
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: {
+        id: '01950000-0000-7000-8000-000000000002',
+        display_name: 'User B',
+        email: 'b@example.com',
+        role: 'requester',
+      },
+    });
+
+    resolveRefresh(
+      new Response(
+        JSON.stringify({
+          access_token: 'fresh-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          user: {
+            id: '01950000-0000-7000-8000-000000000001',
+            display_name: 'User A',
+            email: 'a@example.com',
+            role: 'requester',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await expect(pendingRequest).rejects.toMatchObject({
+      name: 'ApiClientError',
+      status: 401,
+      code: 'unauthorized',
+    });
+    expect(seenUrls).toEqual(['/api/v1/portal/tickets', '/api/v1/auth/refresh']);
+    expect(getAccessToken()).toBe('token-b');
+  });
+
+  it('ignores non-finite JWT exp values in isJwtExpiringSoon instead of treating -Infinity as expired', async () => {
+    const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const payload = Buffer.from('{"exp":-1e400}').toString('base64url');
+    const nonFiniteExpJwt = `${header}.${payload}.sig`;
+    setAccessToken(nonFiniteExpJwt);
+
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    expect(await ensureFreshToken()).toBe(nonFiniteExpJwt);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('getSessionEpoch increments on session changes and stays stable across refreshSession', async () => {
+    const startEpoch = getSessionEpoch();
+    setAccessToken('tok-1');
+    expect(getSessionEpoch()).toBe(startEpoch + 1);
+
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          access_token: 'tok-refreshed',
+          token_type: 'Bearer',
+          expires_in: 900,
+          user: {
+            id: '01950000-0000-7000-8000-000000000001',
+            display_name: 'Alice',
+            email: 'alice@example.com',
+            role: 'requester',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    ) as typeof fetch;
+
+    const epochBeforeRefresh = getSessionEpoch();
+    await refreshSession();
+    expect(getSessionEpoch()).toBe(epochBeforeRefresh);
+    expect(getAccessToken()).toBe('tok-refreshed');
+
+    clearAuthSession();
+    expect(getSessionEpoch()).toBe(epochBeforeRefresh + 1);
   });
 });

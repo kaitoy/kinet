@@ -60,9 +60,12 @@ export function PortalTicketDetail({
     setLoading(true);
     setLoadError(null);
 
-    void apiFetch<PortalTicketDetailResponse>(`/api/v1/portal/tickets/${ticketId}`, {
-      signal: controller.signal,
-    })
+    void apiFetch<PortalTicketDetailResponse>(
+      `/api/v1/portal/tickets/${encodeURIComponent(ticketId)}`,
+      {
+        signal: controller.signal,
+      },
+    )
       .then((data) => {
         if (controller.signal.aborted) {
           return;
@@ -89,6 +92,8 @@ export function PortalTicketDetail({
     setReplyBody('');
     setActionError(null);
     setStatusNotice(null);
+    setIsSendingReply(false);
+    setIsCancelling(false);
     loadTicketDetail();
 
     return () => {
@@ -111,10 +116,13 @@ export function PortalTicketDetail({
     setStatusNotice(null);
 
     try {
-      const updated = await apiFetch<TicketRecord>(`/api/v1/portal/tickets/${ticket.id}/cancel`, {
-        method: 'POST',
-        signal: controller.signal,
-      });
+      const updated = await apiFetch<TicketRecord>(
+        `/api/v1/portal/tickets/${encodeURIComponent(ticket.id)}/cancel`,
+        {
+          method: 'POST',
+          signal: controller.signal,
+        },
+      );
       if (controller.signal.aborted) {
         return;
       }
@@ -157,7 +165,7 @@ export function PortalTicketDetail({
 
     try {
       const result = await apiFetch<PortalCommentResponse>(
-        `/api/v1/portal/tickets/${ticket.id}/comments`,
+        `/api/v1/portal/tickets/${encodeURIComponent(ticket.id)}/comments`,
         {
           method: 'POST',
           body: JSON.stringify({ body: trimmed }),

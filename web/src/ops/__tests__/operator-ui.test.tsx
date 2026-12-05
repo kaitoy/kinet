@@ -946,4 +946,63 @@ describe('Operator Workspace UI components', () => {
       expect(screen.queryByRole('heading', { name: /Stale first result/i })).toBeNull();
     });
   });
+
+  it('encodes ticketId with encodeURIComponent in ArchiveSearchView and TicketDetail audit-logs fetches', async () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const specialId = 'arch/id?foo#bar';
+    const encodedId = encodeURIComponent(specialId);
+    const archivedTicket = makeIncidentTicket({
+      id: specialId,
+      ticket_key: 'INC-888',
+      title: 'Encoded archive ticket',
+      status: 'closed',
+      is_archived: true,
+    });
+    const reopenedTicket = { ...archivedTicket, status: 'in_progress', is_archived: false };
+
+    setAccessToken('ops-token');
+    const seenRequests: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      seenRequests.push(`${init?.method ?? 'GET'} ${url}`);
+      if (url.startsWith('/api/v1/tickets/search')) {
+        return jsonResponse({ items: [archivedTicket], total: 1, limit: 25, offset: 0 });
+      }
+      if (url === `/api/v1/tickets/${encodedId}`) {
+        return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
+      }
+      if (url === `/api/v1/tickets/${encodedId}/audit-logs`) {
+        return jsonResponse({ items: [] });
+      }
+      if (url === `/api/v1/tickets/${encodedId}/reopen` && init?.method === 'POST') {
+        return jsonResponse(reopenedTicket);
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    const onTicketReopened = vi.fn();
+    render(
+      <ArchiveSearchView
+        operators={[currentUser]}
+        usersById={usersById}
+        onTicketReopened={onTicketReopened}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /INC-888/i }));
+    await screen.findByRole('heading', { name: /Encoded archive ticket/i });
+
+    fireEvent.click(screen.getByRole('tab', { name: /audit history/i }));
+    await screen.findByText(/no audit entries recorded/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /reopen ticket/i }));
+    await waitFor(() => {
+      expect(onTicketReopened).toHaveBeenCalledWith(reopenedTicket);
+    });
+
+    expect(seenRequests).toContain(`GET /api/v1/tickets/${encodedId}`);
+    expect(seenRequests).toContain(`GET /api/v1/tickets/${encodedId}/audit-logs`);
+    expect(seenRequests).toContain(`POST /api/v1/tickets/${encodedId}/reopen`);
+  });
 });

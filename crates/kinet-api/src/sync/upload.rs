@@ -418,6 +418,10 @@ async fn patch_ticket(
     .execute(&mut **tx)
     .await?;
 
+    if row.is_archived && !is_archived {
+        crate::tickets::unarchive_ticket_relations(tx, op.id).await?;
+    }
+
     insert_audit_log(
         tx,
         op.id,
