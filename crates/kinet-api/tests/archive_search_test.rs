@@ -773,7 +773,7 @@ async fn search_escapes_ilike_wildcards_and_matches_key_title_and_description(po
     assert_eq!(b_desc["total"], 1, "b_desc: {b_desc}");
     assert_eq!(b_desc["items"][0]["id"], desc_match.to_string());
 
-    // Searching by ticket_key case-insensitively
+    // Searching by ticket_key case-insensitively and by substring
     let r_key = common::send_request(
         &app,
         Method::GET,
@@ -786,6 +786,36 @@ async fn search_escapes_ilike_wildcards_and_matches_key_title_and_description(po
     let (_, _, b_key) = common::read_response_json(r_key).await;
     assert_eq!(b_key["total"], 1, "b_key: {b_key}");
     assert_eq!(b_key["items"][0]["id"], false_wildcard_match.to_string());
+
+    let r_key_sub = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?q=202",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (_, _, b_key_sub) = common::read_response_json(r_key_sub).await;
+    assert_eq!(b_key_sub["total"], 1, "b_key_sub: {b_key_sub}");
+    assert_eq!(b_key_sub["items"][0]["id"], desc_match.to_string());
+
+    // Verify ticket_key has a pg_trgm GIN index so BitmapOr across (ticket_key, title, description) is index-backed
+    let trgm_indexdef: Option<String> = sqlx::query_scalar(
+        "SELECT indexdef
+         FROM pg_indexes
+         WHERE schemaname = 'public'
+           AND tablename = 'tickets'
+           AND indexname = 'idx_tickets_ticket_key_trgm'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    let indexdef = trgm_indexdef.expect("idx_tickets_ticket_key_trgm must exist in pg_indexes");
+    assert!(
+        indexdef.contains("gin_trgm_ops"),
+        "expected gin_trgm_ops index, got: {indexdef}"
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
