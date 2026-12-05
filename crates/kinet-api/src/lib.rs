@@ -2,6 +2,7 @@ pub mod auth;
 pub mod config;
 pub mod domain;
 pub mod error;
+pub mod sync;
 
 use std::sync::Arc;
 
@@ -34,6 +35,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .merge(auth::routes::router())
+        .merge(sync::router())
         .with_state(state)
         .layer(TraceLayer::new_for_http());
 
