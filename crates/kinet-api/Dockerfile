@@ -10,11 +10,12 @@ RUN mkdir -p src \
     && RUSTFLAGS="-Awarnings" cargo build --release \
     && rm -rf src
 
+COPY assets ./assets
 COPY migrations ./migrations
 COPY src ./src
 
 RUN touch src/main.rs \
-    && cargo build --release \
+    && cargo build --release --bin kinet-api \
     && strip /app/target/release/kinet-api
 
 FROM debian:bookworm-slim AS runtime

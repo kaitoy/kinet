@@ -7,6 +7,7 @@ use axum::Router;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -20,7 +21,7 @@ pub(crate) const TICKET_COLUMNS: &str = "
 ";
 
 /// Full ticket record returned by operator search, detail, and reopen endpoints.
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct TicketRecord {
     pub id: Uuid,
     pub ticket_key: String,
@@ -33,6 +34,7 @@ pub struct TicketRecord {
     pub requester_email: Option<String>,
     pub requester_name: Option<String>,
     pub assignee_id: Option<Uuid>,
+    #[schema(value_type = Object)]
     pub details: Value,
     pub version: i32,
     pub is_archived: bool,

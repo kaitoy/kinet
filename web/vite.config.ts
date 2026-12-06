@@ -12,6 +12,14 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      '/api-doc': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      '/openapi.json': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
       '/api': {
         target: 'http://localhost:8080',
         changeOrigin: true,

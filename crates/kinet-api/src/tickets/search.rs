@@ -6,16 +6,18 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Postgres, QueryBuilder};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::OperatorUser;
 use crate::domain::{Priority, TicketType};
-use crate::error::ApiError;
+use crate::error::{ApiError, ErrorResponse};
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
 
 /// Query parameters for `GET /api/v1/tickets/search`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct TicketSearchParams {
     #[serde(default)]
     pub q: Option<String>,
@@ -36,7 +38,7 @@ pub struct TicketSearchParams {
 }
 
 /// Paginated search response returned by `GET /api/v1/tickets/search`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct TicketSearchResponse {
     pub items: Vec<TicketRecord>,
     pub total: i64,
@@ -45,7 +47,7 @@ pub struct TicketSearchResponse {
 }
 
 /// Comment record returned inside `GET /api/v1/tickets/{id}`.
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct TicketCommentItem {
     pub id: Uuid,
     pub ticket_id: Uuid,
@@ -59,7 +61,7 @@ pub struct TicketCommentItem {
 }
 
 /// Link record (outgoing or incoming) enriched with peer ticket summary for `GET /api/v1/tickets/{id}`.
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct TicketLinkItem {
     pub id: Uuid,
     pub source_ticket_id: Uuid,
@@ -77,7 +79,7 @@ pub struct TicketLinkItem {
 }
 
 /// Full operator ticket detail response including archived records, comments, and links.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct TicketDetailResponse {
     pub ticket: TicketRecord,
     pub comments: Vec<TicketCommentItem>,
@@ -85,20 +87,21 @@ pub struct TicketDetailResponse {
 }
 
 /// Audit log entry enriched with actor display name for `GET /api/v1/tickets/{id}/audit-logs`.
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct AuditLogItem {
     pub id: Uuid,
     pub ticket_id: Uuid,
     pub actor_id: Uuid,
     pub actor_display_name: String,
     pub action: String,
+    #[schema(value_type = Object)]
     pub diffs: Value,
     pub request_id: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
 /// Audit log list response for `GET /api/v1/tickets/{id}/audit-logs`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AuditLogsResponse {
     pub items: Vec<AuditLogItem>,
 }
@@ -115,6 +118,20 @@ struct ParsedSearchFilters {
 }
 
 /// Search across all active and archived tickets using `pg_trgm` `ILIKE` matching and filters.
+#[utoipa::path(
+    get,
+    path = "/api/v1/tickets/search",
+    operation_id = "tickets_search",
+    tag = "tickets",
+    security(("bearer_auth" = [])),
+    params(TicketSearchParams),
+    responses(
+        (status = 200, description = "Paginated matching tickets", body = TicketSearchResponse),
+        (status = 400, description = "Invalid filter parameter", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+    )
+)]
 pub async fn search_tickets(
     State(state): State<AppState>,
     _operator: OperatorUser,
@@ -148,6 +165,22 @@ pub async fn search_tickets(
 }
 
 /// Fetch full ticket detail (including archived tickets), ordered comments, and bidirectional links.
+#[utoipa::path(
+    get,
+    path = "/api/v1/tickets/{id}",
+    operation_id = "tickets_get_detail",
+    tag = "tickets",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID")
+    ),
+    responses(
+        (status = 200, description = "Full ticket detail including comments and links", body = TicketDetailResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found", body = ErrorResponse),
+    )
+)]
 pub async fn get_ticket_detail(
     State(state): State<AppState>,
     _operator: OperatorUser,
@@ -219,6 +252,22 @@ pub async fn get_ticket_detail(
 }
 
 /// Fetch immutable audit history for a ticket ordered newest-first with actor display names.
+#[utoipa::path(
+    get,
+    path = "/api/v1/tickets/{id}/audit-logs",
+    operation_id = "tickets_get_audit_logs",
+    tag = "tickets",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID")
+    ),
+    responses(
+        (status = 200, description = "Ordered ticket audit history", body = AuditLogsResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found", body = ErrorResponse),
+    )
+)]
 pub async fn get_ticket_audit_logs(
     State(state): State<AppState>,
     _operator: OperatorUser,

@@ -829,3 +829,110 @@ async fn retrying_expired_refresh_token_does_not_revoke_other_active_sessions(
     .unwrap();
     assert_eq!(remaining_active, 0);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn api_doc_accepts_active_operator_refresh_cookie_and_rejects_requester_or_revoked(
+    pool: sqlx::PgPool,
+) {
+    let (app, _state) = common::test_app(pool.clone());
+
+    common::create_local_user(
+        &pool,
+        "ops-doc@example.com",
+        "Ops Doc",
+        "OpsDocPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    common::create_local_user(
+        &pool,
+        "req-doc@example.com",
+        "Req Doc",
+        "ReqDocPass123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let ops_login = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "ops-doc@example.com", "password": "OpsDocPass123!" })),
+        None,
+        None,
+    )
+    .await;
+    let (_, ops_headers, _) = common::read_response_json(ops_login).await;
+    let ops_cookie = common::extract_cookie_value(&ops_headers, "kinet_refresh").unwrap();
+
+    let req_login = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "req-doc@example.com", "password": "ReqDocPass123!" })),
+        None,
+        None,
+    )
+    .await;
+    let (_, req_headers, _) = common::read_response_json(req_login).await;
+    let req_cookie = common::extract_cookie_value(&req_headers, "kinet_refresh").unwrap();
+
+    for path in ["/openapi.json", "/api-doc", "/api-doc/scalar.js"] {
+        let ops_resp = common::send_request(
+            &app,
+            Method::GET,
+            path,
+            None,
+            None,
+            Some(&format!("kinet_refresh={ops_cookie}")),
+        )
+        .await;
+        assert_eq!(ops_resp.status(), StatusCode::OK, "operator cookie on {path}");
+
+        let req_resp = common::send_request(
+            &app,
+            Method::GET,
+            path,
+            None,
+            None,
+            Some(&format!("kinet_refresh={req_cookie}")),
+        )
+        .await;
+        assert_eq!(
+            req_resp.status(),
+            StatusCode::FORBIDDEN,
+            "requester cookie on {path}"
+        );
+    }
+
+    // Logging out revokes the operator cookie so /api-doc and /openapi.json return 401
+    let logout = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/logout",
+        None,
+        None,
+        Some(&format!("kinet_refresh={ops_cookie}")),
+    )
+    .await;
+    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+
+    for path in ["/openapi.json", "/api-doc", "/api-doc/scalar.js"] {
+        let revoked_resp = common::send_request(
+            &app,
+            Method::GET,
+            path,
+            None,
+            None,
+            Some(&format!("kinet_refresh={ops_cookie}")),
+        )
+        .await;
+        assert_eq!(
+            revoked_resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "revoked operator cookie on {path}"
+        );
+    }
+}

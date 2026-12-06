@@ -11,10 +11,11 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AuthUser, OperatorUser, Role};
-use crate::error::{ApiError, FieldConflict};
+use crate::error::{ApiError, ConflictErrorResponse, ErrorResponse, FieldConflict};
 use crate::AppState;
 
 pub const REFRESH_COOKIE_NAME: &str = "kinet_refresh";
@@ -31,43 +32,66 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/admin/users", post(admin_create_user))
 }
 
-#[derive(Debug, Deserialize)]
-struct LoginRequest {
-    email: String,
-    password: String,
+/// Public RSA JSON Web Key entry (RFC 7517) published by `GET /.well-known/jwks.json`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct JwkKey {
+    pub kty: String,
+    #[serde(rename = "use")]
+    pub r#use: String,
+    pub alg: String,
+    pub kid: String,
+    pub n: String,
+    pub e: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct CreateUserRequest {
-    email: String,
-    display_name: String,
-    password: String,
-    role: String,
+/// RFC 7517 JSON Web Key Set returned by `GET /.well-known/jwks.json`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct JwksResponse {
+    pub keys: Vec<JwkKey>,
 }
 
-#[derive(Debug, Serialize)]
-struct AuthUserSummary {
-    id: Uuid,
-    display_name: String,
-    email: String,
-    role: &'static str,
+/// Request payload for `POST /api/v1/auth/login`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct LoginRequest {
+    pub email: String,
+    pub password: String,
 }
 
-#[derive(Debug, Serialize)]
-struct AuthTokenResponse {
-    access_token: String,
-    token_type: &'static str,
-    expires_in: u64,
-    user: AuthUserSummary,
+/// Request payload for `POST /api/v1/admin/users`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateUserRequest {
+    pub email: String,
+    pub display_name: String,
+    pub password: String,
+    pub role: String,
 }
 
-#[derive(Debug, Serialize)]
-struct UserProfileResponse {
-    id: Uuid,
-    display_name: String,
-    email: String,
-    role: &'static str,
-    is_active: bool,
+/// Authenticated user summary embedded in login and refresh responses.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AuthUserSummary {
+    pub id: Uuid,
+    pub display_name: String,
+    pub email: String,
+    pub role: &'static str,
+}
+
+/// Access token response returned by `POST /api/v1/auth/login` and `POST /api/v1/auth/refresh`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AuthTokenResponse {
+    pub access_token: String,
+    pub token_type: &'static str,
+    pub expires_in: u64,
+    pub user: AuthUserSummary,
+}
+
+/// User profile returned by `GET /api/v1/auth/me` and `POST /api/v1/admin/users`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UserProfileResponse {
+    pub id: Uuid,
+    pub display_name: String,
+    pub email: String,
+    pub role: &'static str,
+    pub is_active: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -97,11 +121,35 @@ struct UserRow {
     is_active: bool,
 }
 
-async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
+/// Publish the active RS256 public key set for JWT verification.
+#[utoipa::path(
+    get,
+    path = "/.well-known/jwks.json",
+    operation_id = "auth_jwks",
+    tag = "auth",
+    responses(
+        (status = 200, description = "RFC 7517 JSON Web Key Set", body = JwksResponse),
+    )
+)]
+pub async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
     (StatusCode::OK, Json(state.jwt.jwks_json()))
 }
 
-async fn login(
+/// Authenticate with email and password, issuing an RS256 access token and HttpOnly refresh cookie.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/login",
+    operation_id = "auth_login",
+    tag = "auth",
+    request_body = LoginRequest,
+    responses(
+        (status = 200, description = "Authenticated session with Bearer access token", body = AuthTokenResponse),
+        (status = 400, description = "Invalid input", body = ErrorResponse),
+        (status = 401, description = "Invalid credentials", body = ErrorResponse),
+        (status = 403, description = "Account is inactive", body = ErrorResponse),
+    )
+)]
+pub async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -182,7 +230,18 @@ async fn login(
     )
 }
 
-async fn refresh(
+/// Rotate the HttpOnly refresh cookie and issue a fresh RS256 access token.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/refresh",
+    operation_id = "auth_refresh",
+    tag = "auth",
+    responses(
+        (status = 200, description = "Rotated session with fresh Bearer access token", body = AuthTokenResponse),
+        (status = 401, description = "Missing, expired, or revoked refresh cookie", body = ErrorResponse),
+    )
+)]
+pub async fn refresh(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -264,7 +323,17 @@ async fn refresh(
     )
 }
 
-async fn logout(
+/// Revoke the current refresh token (if present) and clear the HttpOnly refresh cookie.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/logout",
+    operation_id = "auth_logout",
+    tag = "auth",
+    responses(
+        (status = 204, description = "Logged out and refresh cookie cleared"),
+    )
+)]
+pub async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -282,7 +351,19 @@ async fn logout(
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cleared)]))
 }
 
-async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<impl IntoResponse, ApiError> {
+/// Return the profile of the currently authenticated user.
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/me",
+    operation_id = "auth_me",
+    tag = "auth",
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Authenticated user profile", body = UserProfileResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+    )
+)]
+pub async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<impl IntoResponse, ApiError> {
     let row: Option<UserRow> = sqlx::query_as(
         "SELECT id, display_name, email, role, is_active
          FROM users
@@ -309,7 +390,23 @@ async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<impl IntoRe
     ))
 }
 
-async fn admin_create_user(
+/// Create a new local operator or requester account (operator-only).
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/users",
+    operation_id = "admin_create_user",
+    tag = "admin",
+    security(("bearer_auth" = [])),
+    request_body = CreateUserRequest,
+    responses(
+        (status = 201, description = "Created user profile", body = UserProfileResponse),
+        (status = 400, description = "Validation error", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 409, description = "Duplicate email conflict", body = ConflictErrorResponse),
+    )
+)]
+pub async fn admin_create_user(
     State(state): State<AppState>,
     _operator: OperatorUser,
     Json(req): Json<CreateUserRequest>,
@@ -444,11 +541,11 @@ fn generate_refresh_token() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-fn hash_refresh_token(raw: &str) -> String {
+pub(crate) fn hash_refresh_token(raw: &str) -> String {
     hex::encode(Sha256::digest(raw.as_bytes()))
 }
 
-fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(crate) fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     for raw_header in headers.get_all(header::COOKIE) {
         let Ok(cookie_str) = raw_header.to_str() else {
             continue;

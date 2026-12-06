@@ -1,0 +1,168 @@
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::{Modify, OpenApi};
+
+struct SecurityAddon;
+
+impl Modify for SecurityAddon {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        if openapi
+            .info
+            .license
+            .as_ref()
+            .is_some_and(|license| license.name.trim().is_empty())
+        {
+            openapi.info.license = None;
+        }
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "bearer_auth",
+            SecurityScheme::Http(
+                HttpBuilder::new()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .bearer_format("JWT")
+                    .description(Some(
+                        "Short-lived RS256 access token issued by POST /api/v1/auth/login or POST /api/v1/auth/refresh",
+                    ))
+                    .build(),
+            ),
+        );
+    }
+}
+
+/// Central OpenAPI 3.1 specification for `kinet-api`.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "kinet API",
+        version = "0.1.0",
+        description = "Local-first ITSM platform backend API for operators and requesters."
+    ),
+    modifiers(&SecurityAddon),
+    tags(
+        (name = "health", description = "Liveness and readiness probes"),
+        (name = "auth", description = "Authentication, session refresh, and JWKS"),
+        (name = "admin", description = "Operator user administration"),
+        (name = "sync", description = "Authoritative PowerSync operator mutation upload"),
+        (name = "tickets", description = "Operator on-demand ticket search, detail, audit logs, and reopen"),
+        (name = "portal", description = "Requester self-service portal endpoints")
+    ),
+    paths(
+        crate::healthz,
+        crate::readyz,
+        crate::auth::routes::jwks,
+        crate::auth::routes::login,
+        crate::auth::routes::refresh,
+        crate::auth::routes::logout,
+        crate::auth::routes::me,
+        crate::auth::routes::admin_create_user,
+        crate::sync::upload::handle_upload,
+        crate::tickets::search::search_tickets,
+        crate::tickets::search::get_ticket_detail,
+        crate::tickets::search::get_ticket_audit_logs,
+        crate::tickets::reopen::handle_reopen,
+        crate::portal::routes::list_tickets,
+        crate::portal::routes::create_ticket,
+        crate::portal::routes::get_ticket_detail,
+        crate::portal::routes::add_comment,
+        crate::portal::routes::cancel_ticket,
+    ),
+    components(
+        schemas(
+            crate::HealthStatusResponse,
+            crate::error::ErrorResponse,
+            crate::error::ConflictErrorResponse,
+            crate::error::FieldConflict,
+            crate::auth::Role,
+            crate::auth::routes::JwkKey,
+            crate::auth::routes::JwksResponse,
+            crate::auth::routes::LoginRequest,
+            crate::auth::routes::CreateUserRequest,
+            crate::auth::routes::AuthUserSummary,
+            crate::auth::routes::AuthTokenResponse,
+            crate::auth::routes::UserProfileResponse,
+            crate::domain::TicketType,
+            crate::domain::Priority,
+            crate::domain::CommentVisibility,
+            crate::domain::LinkType,
+            crate::sync::upload::SyncUploadRequest,
+            crate::sync::upload::CrudOp,
+            crate::sync::upload::SyncUploadResponse,
+            crate::tickets::TicketRecord,
+            crate::tickets::search::TicketSearchResponse,
+            crate::tickets::search::TicketCommentItem,
+            crate::tickets::search::TicketLinkItem,
+            crate::tickets::search::TicketDetailResponse,
+            crate::tickets::search::AuditLogItem,
+            crate::tickets::search::AuditLogsResponse,
+            crate::portal::routes::CreatePortalTicketRequest,
+            crate::portal::routes::CreatePortalCommentRequest,
+            crate::portal::routes::PortalTicketListResponse,
+            crate::portal::routes::PortalTicketDetailResponse,
+            crate::portal::routes::PortalCommentResponse,
+        )
+    )
+)]
+pub struct ApiDoc;
+
+/// Render the OpenAPI 3.1 document as deterministic, pretty-printed JSON with a trailing newline.
+pub fn openapi_json_pretty() -> Result<String, serde_json::Error> {
+    let mut rendered = serde_json::to_string_pretty(&ApiDoc::openapi())?;
+    rendered.push('\n');
+    Ok(rendered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generates_valid_openapi_3_1_with_all_expected_paths_and_security() {
+        let doc = ApiDoc::openapi();
+        let json: serde_json::Value = serde_json::to_value(&doc).expect("serialize OpenAPI");
+
+        assert_eq!(json["openapi"], "3.1.0");
+        assert_eq!(json["info"]["title"], "kinet API");
+        assert_eq!(
+            json["components"]["securitySchemes"]["bearer_auth"]["type"],
+            "http"
+        );
+        assert_eq!(
+            json["components"]["securitySchemes"]["bearer_auth"]["scheme"],
+            "bearer"
+        );
+
+        let paths = json["paths"].as_object().expect("paths object");
+        let expected_paths = [
+            "/healthz",
+            "/readyz",
+            "/.well-known/jwks.json",
+            "/api/v1/auth/login",
+            "/api/v1/auth/refresh",
+            "/api/v1/auth/logout",
+            "/api/v1/auth/me",
+            "/api/v1/admin/users",
+            "/api/v1/sync/upload",
+            "/api/v1/tickets/search",
+            "/api/v1/tickets/{id}",
+            "/api/v1/tickets/{id}/audit-logs",
+            "/api/v1/tickets/{id}/reopen",
+            "/api/v1/portal/tickets",
+            "/api/v1/portal/tickets/{id}",
+            "/api/v1/portal/tickets/{id}/comments",
+            "/api/v1/portal/tickets/{id}/cancel",
+        ];
+
+        for expected in expected_paths {
+            assert!(
+                paths.contains_key(expected),
+                "OpenAPI spec is missing expected path '{expected}'"
+            );
+        }
+        assert_eq!(paths.len(), expected_paths.len());
+
+        // Serialization must be deterministic across repeated calls.
+        let first = openapi_json_pretty().expect("first render");
+        let second = openapi_json_pretty().expect("second render");
+        assert_eq!(first, second);
+    }
+}

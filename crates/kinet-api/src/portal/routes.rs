@@ -6,11 +6,12 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::{Postgres, Transaction};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::RequesterUser;
 use crate::domain::{Priority, TicketType};
-use crate::error::ApiError;
+use crate::error::{ApiError, ErrorResponse};
 use crate::tickets::search::TicketCommentItem;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
@@ -28,7 +29,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Request payload for `POST /api/v1/portal/tickets`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CreatePortalTicketRequest {
     pub ticket_type: String,
     pub title: String,
@@ -37,30 +38,31 @@ pub struct CreatePortalTicketRequest {
     #[serde(default)]
     pub priority: Option<String>,
     #[serde(default)]
+    #[schema(value_type = Option<Object>)]
     pub details: Option<Value>,
 }
 
 /// Request payload for `POST /api/v1/portal/tickets/{id}/comments`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct CreatePortalCommentRequest {
     pub body: String,
 }
 
 /// List response returned by `GET /api/v1/portal/tickets`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PortalTicketListResponse {
     pub items: Vec<TicketRecord>,
 }
 
 /// Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments only.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PortalTicketDetailResponse {
     pub ticket: TicketRecord,
     pub comments: Vec<TicketCommentItem>,
 }
 
 /// Response returned by `POST /api/v1/portal/tickets/{id}/comments`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PortalCommentResponse {
     pub comment: TicketCommentItem,
     pub ticket_status: String,
@@ -81,6 +83,18 @@ struct PortalTicketLockRow {
 }
 
 /// List the authenticated requester's own `inquiry` and `request` tickets newest-first.
+#[utoipa::path(
+    get,
+    path = "/api/v1/portal/tickets",
+    operation_id = "portal_list_tickets",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Requester's own inquiry and request tickets", body = PortalTicketListResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required", body = ErrorResponse),
+    )
+)]
 pub async fn list_tickets(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
@@ -101,6 +115,20 @@ pub async fn list_tickets(
 }
 
 /// Create a new `inquiry` or `request` ticket on behalf of the authenticated requester.
+#[utoipa::path(
+    post,
+    path = "/api/v1/portal/tickets",
+    operation_id = "portal_create_ticket",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    request_body = CreatePortalTicketRequest,
+    responses(
+        (status = 201, description = "Created portal ticket", body = TicketRecord),
+        (status = 400, description = "Validation error", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required or inactive account", body = ErrorResponse),
+    )
+)]
 pub async fn create_ticket(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
@@ -192,6 +220,22 @@ pub async fn create_ticket(
 }
 
 /// Fetch one of the requester's own `inquiry`/`request` tickets with `public` comments only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/portal/tickets/{id}",
+    operation_id = "portal_get_ticket_detail",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID")
+    ),
+    responses(
+        (status = 200, description = "Portal ticket detail with public comments only", body = PortalTicketDetailResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found or not owned by requester", body = ErrorResponse),
+    )
+)]
 pub async fn get_ticket_detail(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
@@ -240,6 +284,24 @@ pub async fn get_ticket_detail(
 }
 
 /// Append a `public` comment to an open portal ticket, auto-resuming `waiting_on_requester` -> `in_progress`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/portal/tickets/{id}/comments",
+    operation_id = "portal_add_comment",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID")
+    ),
+    request_body = CreatePortalCommentRequest,
+    responses(
+        (status = 201, description = "Created public comment and resulting ticket status", body = PortalCommentResponse),
+        (status = 400, description = "Validation error or ticket is closed", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found or not owned by requester", body = ErrorResponse),
+    )
+)]
 pub async fn add_comment(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
@@ -350,6 +412,23 @@ pub async fn add_comment(
 }
 
 /// Cancel a requester's own `inquiry`/`request` ticket while its status is still `new`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/portal/tickets/{id}/cancel",
+    operation_id = "portal_cancel_ticket",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID")
+    ),
+    responses(
+        (status = 200, description = "Cancelled ticket record", body = TicketRecord),
+        (status = 400, description = "Ticket cannot be cancelled in its current status", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found or not owned by requester", body = ErrorResponse),
+    )
+)]
 pub async fn cancel_ticket(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
