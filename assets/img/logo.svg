@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 204 68" width="204" height="68" role="img" aria-label="kinet">
+  <defs>
+    <linearGradient id="kinet-emblem-light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b57d0" />
+      <stop offset="100%" stop-color="#0891b2" />
+    </linearGradient>
+    <linearGradient id="kinet-accent-light" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#bae6fd" />
+    </linearGradient>
+  </defs>
+
+  <!-- Geometric Emblem -->
+  <rect x="4" y="4" width="60" height="60" rx="14" fill="url(#kinet-emblem-light)" />
+  <!-- Subtle inner rim -->
+  <rect x="5" y="5" width="58" height="58" rx="13" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1" />
+
+  <!-- Kinetic K mark: vertical anchor + forward motion chevron -->
+  <rect x="18" y="17" width="8" height="34" rx="3" fill="#ffffff" />
+  <path d="M 46 17 L 31 34 L 47 51 L 37.5 51 L 26 37.5 L 26 30.5 L 37 17 Z" fill="#ffffff" />
+  <!-- High-speed sync pulse accent -->
+  <path d="M 45 27 L 53 34 L 45 41 L 41.5 37.8 L 46 34 L 41.5 30.2 Z" fill="url(#kinet-accent-light)" />
+
+  <!-- Wordmark -->
+  <text x="78" y="47" fill="#0f172a" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="42" font-weight="800" letter-spacing="-1.4">kinet</text>
+</svg>
