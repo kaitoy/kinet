@@ -32,7 +32,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Create a new local operator or requester account (operator-only).",
+        "summary": "Create a new local user account (admin-only, deprecated alias for `POST /api/v1/users`).",
         "operationId": "admin_create_user",
         "requestBody": {
           "content": {
@@ -76,7 +76,7 @@
             }
           },
           "403": {
-            "description": "Operator role required",
+            "description": "Admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -96,6 +96,7 @@
             }
           }
         },
+        "deprecated": true,
         "security": [
           {
             "bearer_auth": []
@@ -1021,6 +1022,364 @@
         ]
       }
     },
+    "/api/v1/users": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "List local user accounts with optional search, role/status filters, and pagination.",
+        "operationId": "users_list",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Optional case-insensitive search substring matched against `display_name` and `email`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "Optional role filter (`\"admin\"`, `\"operator\"`, or `\"requester\"`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "is_active",
+            "in": "query",
+            "description": "Optional active status filter (`true` or `false`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of records to return (`1..=100`, defaults to `25`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of user accounts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListUsersResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Create a new local user account, set its initial password, and link any matching shadow tickets.",
+        "operationId": "users_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateManagedUserRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created user account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedUserResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate email conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}": {
+      "patch": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Update user metadata, role, or active status while guarding against last-admin lockout.",
+        "operationId": "users_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "User UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated user account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedUserResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate email or last-active-admin conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/reset-password": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Replace a user's password and revoke all active refresh sessions.",
+        "operationId": "users_reset_password",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "User UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetUserPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Password reset and active refresh sessions revoked"
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/healthz": {
       "get": {
         "tags": [
@@ -1216,6 +1575,34 @@
           },
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "CreateManagedUserRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/users`.",
+        "required": [
+          "display_name",
+          "email",
+          "role",
+          "password"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "User display name (trimmed, 1..=200 characters)."
+          },
+          "email": {
+            "type": "string",
+            "description": "User email address (trimmed and lowercased; must be unique)."
+          },
+          "password": {
+            "type": "string",
+            "description": "Initial plaintext password (8..=1024 UTF-8 bytes, at least 8 characters)."
+          },
+          "role": {
+            "type": "string",
+            "description": "Assigned authorization role (`\"admin\"`, `\"operator\"`, or `\"requester\"`)."
           }
         }
       },
@@ -1431,6 +1818,40 @@
           "related_to"
         ]
       },
+      "ListUsersResponse": {
+        "type": "object",
+        "description": "Paginated user list response returned by `GET /api/v1/users`.",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManagedUserResponse"
+            },
+            "description": "Page of matching user accounts ordered newest-first."
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Effective page size limit."
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Effective zero-based record offset."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of users matching the filter criteria."
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/auth/login`.",
@@ -1444,6 +1865,52 @@
           },
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "ManagedUserResponse": {
+        "type": "object",
+        "description": "User record returned by admin user management endpoints.",
+        "required": [
+          "id",
+          "display_name",
+          "email",
+          "role",
+          "is_active",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the user account was created."
+          },
+          "display_name": {
+            "type": "string",
+            "description": "User display name."
+          },
+          "email": {
+            "type": "string",
+            "description": "Normalized email address."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Unique user identifier (UUIDv7)."
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "Whether the account is enabled for authentication and active operations."
+          },
+          "role": {
+            "type": "string",
+            "description": "Assigned authorization role (`\"admin\"`, `\"operator\"`, or `\"requester\"`)."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the user account was last updated."
           }
         }
       },
@@ -1507,10 +1974,24 @@
           "low"
         ]
       },
+      "ResetUserPasswordRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/users/{id}/reset-password`.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Replacement plaintext password (8..=1024 UTF-8 bytes, at least 8 characters)."
+          }
+        }
+      },
       "Role": {
         "type": "string",
         "description": "Authorization role assigned to kinet users and embedded in JWT claims.",
         "enum": [
+          "admin",
           "operator",
           "requester"
         ]
@@ -1841,6 +2322,40 @@
           "request"
         ]
       },
+      "UpdateUserRequest": {
+        "type": "object",
+        "description": "Request payload for `PATCH /api/v1/users/{id}`.",
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated display name (trimmed, 1..=200 characters)."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated email address (trimmed and lowercased; must be unique)."
+          },
+          "is_active": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Updated active status (`true` or `false`)."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated authorization role (`\"admin\"`, `\"operator\"`, or `\"requester\"`)."
+          }
+        }
+      },
       "UserProfileResponse": {
         "type": "object",
         "description": "User profile returned by `GET /api/v1/auth/me` and `POST /api/v1/admin/users`.",
@@ -1904,6 +2419,10 @@
     {
       "name": "portal",
       "description": "Requester self-service portal endpoints"
+    },
+    {
+      "name": "users",
+      "description": "Admin user account management"
     }
   ]
 }

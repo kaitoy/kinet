@@ -1,4 +1,28 @@
-export type UserRole = 'operator' | 'requester';
+/**
+ * Authorization role assigned to a kinet user account.
+ */
+export type UserRole = 'admin' | 'operator' | 'requester';
+
+/**
+ * Supported user authorization roles aligned with the backend `Role` enum.
+ */
+export const USER_ROLES = ['admin', 'operator', 'requester'] as const;
+
+/**
+ * Human-readable display labels for each user authorization role.
+ */
+export const USER_ROLE_LABELS: Record<UserRole, string> = {
+  admin: 'Admin',
+  operator: 'Operator',
+  requester: 'Requester',
+};
+
+/**
+ * Return whether the given role grants access to the Operator Workbench (`/ops/*`).
+ */
+export function isWorkbenchRole(role: UserRole): boolean {
+  return role === 'admin' || role === 'operator';
+}
 
 export const TICKET_TYPES = [
   'incident',
@@ -225,6 +249,29 @@ export interface UserRecord {
   is_active: boolean;
   created_at?: string;
   updated_at: string;
+}
+
+/**
+ * Full user account record returned by admin user management endpoints.
+ */
+export interface ManagedUserRecord {
+  id: string;
+  display_name: string;
+  email: string;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Paginated response returned by `GET /api/v1/users`.
+ */
+export interface UserListResponse {
+  items: ManagedUserRecord[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 export interface CurrentUser {
