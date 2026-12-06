@@ -4,8 +4,10 @@ import { randomBytes } from 'node:crypto';
 
 const WEB_URL = (process.env.KINET_WEB_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 const API_URL = (process.env.KINET_API_URL ?? 'http://localhost:8080').replace(/\/+$/, '');
-const OPERATOR_EMAIL = process.env.KINET_OPERATOR_EMAIL ?? 'ops@kinet.local';
-const OPERATOR_PASSWORD = process.env.KINET_OPERATOR_PASSWORD ?? 'kinet-e2e-operator-pw';
+const ADMIN_EMAIL = process.env.KINET_ADMIN_EMAIL ?? 'admin@kinet.local';
+const ADMIN_PASSWORD = process.env.KINET_ADMIN_PASSWORD ?? 'kinet-e2e-admin-pw';
+const OPERATOR_EMAIL = process.env.KINET_OPERATOR_EMAIL;
+const OPERATOR_PASSWORD = process.env.KINET_OPERATOR_PASSWORD;
 
 let monotonicCounter = 0;
 let lastTimestampMs = 0;
@@ -51,6 +53,21 @@ function decodeJwt(token) {
   const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
   const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
   return { header, payload };
+}
+
+function extractRefreshCookie(headers) {
+  const setCookie = headers.get('set-cookie') ?? '';
+  const match = setCookie.match(/kinet_refresh=([^;]+)/);
+  return match ? match[1] : null;
+}
+
+function hasOperatorBucket(checkpoint) {
+  return (
+    Array.isArray(checkpoint?.buckets) &&
+    checkpoint.buckets.some(
+      (bucket) => typeof bucket.bucket === 'string' && bucket.bucket.includes('operator_active'),
+    )
+  );
 }
 
 async function requestJson(url, options = {}) {
@@ -234,31 +251,34 @@ async function run() {
   assert.ok(typeof primaryJwk.kid === 'string' && primaryJwk.kid.length > 0);
   assert.ok(typeof primaryJwk.n === 'string' && primaryJwk.n.length > 100);
   assert.ok(typeof primaryJwk.e === 'string' && primaryJwk.e.length > 0);
-  console.log('[PASS 1/7] Health, readiness, and RSA JWKS verified');
+  console.log('[PASS 1/8] Health, readiness, and RSA JWKS verified');
 
   // ---------------------------------------------------------------------------
-  // 2. Operator Login & Live PowerSync Streaming (via non-buffering Nginx)
+  // 2. Admin (& Optional Seeded Operator) Login + Live PowerSync Streaming
   // ---------------------------------------------------------------------------
-  const opLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
+  if ((OPERATOR_EMAIL && !OPERATOR_PASSWORD) || (!OPERATOR_EMAIL && OPERATOR_PASSWORD)) {
+    assert.fail('KINET_OPERATOR_EMAIL and KINET_OPERATOR_PASSWORD must both be set when providing a pre-seeded operator');
+  }
+
+  const adminLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
     method: 'POST',
-    body: { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD },
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
   });
-  assert.equal(opLogin.status, 200, `Operator login failed: ${opLogin.text}`);
-  const operatorToken = opLogin.json?.access_token;
-  assert.ok(typeof operatorToken === 'string' && operatorToken.length > 0);
-  assert.equal(opLogin.json?.user?.role, 'operator');
-  const opCookie = opLogin.headers.get('set-cookie') ?? '';
-  assert.match(opCookie, /kinet_refresh=/, 'Login must set HttpOnly kinet_refresh cookie');
+  assert.equal(adminLogin.status, 200, `Admin login failed: ${adminLogin.text}`);
+  const adminToken = adminLogin.json?.access_token;
+  assert.ok(typeof adminToken === 'string' && adminToken.length > 0);
+  assert.equal(adminLogin.json?.user?.role, 'admin');
+  assert.ok(extractRefreshCookie(adminLogin.headers), 'Login must set HttpOnly kinet_refresh cookie');
 
-  const decodedOp = decodeJwt(operatorToken);
-  assert.equal(decodedOp.header.alg, 'RS256');
+  const decodedAdmin = decodeJwt(adminToken);
+  assert.equal(decodedAdmin.header.alg, 'RS256');
   assert.ok(
-    jwksRes.json.keys.some((k) => k.kid === decodedOp.header.kid),
-    'Operator JWT kid must match published JWKS',
+    jwksRes.json.keys.some((k) => k.kid === decodedAdmin.header.kid),
+    'Admin JWT kid must match published JWKS',
   );
-  assert.equal(decodedOp.payload.kinet_role, 'operator');
-  assert.ok(decodedOp.payload.aud.includes('kinet-api'));
-  assert.ok(decodedOp.payload.aud.includes('kinet-powersync'));
+  assert.equal(decodedAdmin.payload.kinet_role, 'admin');
+  assert.ok(decodedAdmin.payload.aud.includes('kinet-api'));
+  assert.ok(decodedAdmin.payload.aud.includes('kinet-powersync'));
 
   const unauthStream = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, null, {
     maxLines: 1,
@@ -266,28 +286,176 @@ async function run() {
   });
   assert.equal(unauthStream.status, 401, 'Unauthenticated PowerSync /sync/stream must return 401');
 
-  const opStream = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, operatorToken, {
+  const adminStream = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, adminToken, {
     maxLines: 5,
     timeoutMs: 8_000,
   });
-  assert.equal(opStream.status, 200, `Operator PowerSync stream failed: ${opStream.rawError}`);
-  assert.ok(opStream.lines.length >= 1, 'Expected immediate NDJSON checkpoint line through Nginx proxy');
-  const opCheckpoint = opStream.lines.find((line) => 'checkpoint' in line)?.checkpoint;
-  assert.ok(opCheckpoint, 'PowerSync stream must deliver a checkpoint frame');
-  const hasOperatorBucket = (checkpoint) =>
-    Array.isArray(checkpoint.buckets) &&
-    checkpoint.buckets.some(
-      (bucket) => typeof bucket.bucket === 'string' && bucket.bucket.includes('operator_active'),
-    );
-
+  assert.equal(adminStream.status, 200, `Admin PowerSync stream failed: ${adminStream.rawError}`);
+  assert.ok(adminStream.lines.length >= 1, 'Expected immediate NDJSON checkpoint line through Nginx proxy');
+  const adminCheckpoint = adminStream.lines.find((line) => 'checkpoint' in line)?.checkpoint;
+  assert.ok(adminCheckpoint, 'PowerSync stream must deliver a checkpoint frame');
   assert.ok(
-    hasOperatorBucket(opCheckpoint),
-    `Operator checkpoint must include operator_active bucket; got ${JSON.stringify(opCheckpoint)}`,
+    hasOperatorBucket(adminCheckpoint),
+    `Admin checkpoint must include operator_active bucket; got ${JSON.stringify(adminCheckpoint)}`,
   );
-  console.log('[PASS 2/7] Operator RS256 login & live PowerSync streaming via Nginx verified');
+
+  let seededOperatorToken = null;
+  if (OPERATOR_EMAIL && OPERATOR_PASSWORD) {
+    const opLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
+      method: 'POST',
+      body: { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD },
+    });
+    assert.equal(opLogin.status, 200, `Seeded operator login failed: ${opLogin.text}`);
+    seededOperatorToken = opLogin.json?.access_token;
+    assert.ok(typeof seededOperatorToken === 'string' && seededOperatorToken.length > 0);
+    assert.equal(opLogin.json?.user?.role, 'operator');
+    assert.ok(extractRefreshCookie(opLogin.headers), 'Operator login must set HttpOnly kinet_refresh cookie');
+
+    const decodedSeededOp = decodeJwt(seededOperatorToken);
+    assert.equal(decodedSeededOp.payload.kinet_role, 'operator');
+
+    const opStream = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, seededOperatorToken, {
+      maxLines: 5,
+      timeoutMs: 8_000,
+    });
+    assert.equal(opStream.status, 200, `Seeded operator PowerSync stream failed: ${opStream.rawError}`);
+    const opCheckpoint = opStream.lines.find((line) => 'checkpoint' in line)?.checkpoint;
+    assert.ok(
+      hasOperatorBucket(opCheckpoint),
+      `Operator checkpoint must include operator_active bucket; got ${JSON.stringify(opCheckpoint)}`,
+    );
+  }
+  console.log('[PASS 2/8] Admin RS256 login & live PowerSync streaming via Nginx verified');
 
   // ---------------------------------------------------------------------------
-  // 3. Concurrent Edit Check (Disjoint Auto-Merge + Same-Field 409 Conflict)
+  // 3. Admin User Management API (/api/v1/users), RBAC & Password Reset Revocation
+  // ---------------------------------------------------------------------------
+  const e2eOpEmail = `e2e-operator-${runId}@example.com`;
+  const e2eOpInitialPassword = 'operator-e2e-password-123';
+  const e2eOpResetPassword = 'operator-e2e-password-456';
+
+  const createOpRes = await requestJson(`${WEB_URL}/api/v1/users`, {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      email: e2eOpEmail,
+      display_name: 'E2E Operator',
+      password: e2eOpInitialPassword,
+      role: 'operator',
+    },
+  });
+  assert.equal(createOpRes.status, 201, `Creating operator via /api/v1/users failed: ${createOpRes.text}`);
+  const e2eOpId = createOpRes.json?.id;
+  assert.ok(typeof e2eOpId === 'string' && e2eOpId.length > 0);
+  assert.equal(createOpRes.json?.role, 'operator');
+  assert.equal(createOpRes.json?.is_active, true);
+
+  const e2eOpLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
+    method: 'POST',
+    body: { email: e2eOpEmail, password: e2eOpInitialPassword },
+  });
+  assert.equal(e2eOpLogin.status, 200, `Created operator login failed: ${e2eOpLogin.text}`);
+  assert.equal(e2eOpLogin.json?.user?.role, 'operator');
+  const e2eOpTokenInitial = e2eOpLogin.json?.access_token;
+  assert.ok(typeof e2eOpTokenInitial === 'string' && e2eOpTokenInitial.length > 0);
+  const e2eOpRefreshCookie = extractRefreshCookie(e2eOpLogin.headers);
+  assert.ok(e2eOpRefreshCookie, 'Operator login must set HttpOnly kinet_refresh cookie');
+
+  const e2eOpStream = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, e2eOpTokenInitial, {
+    maxLines: 5,
+    timeoutMs: 8_000,
+  });
+  assert.equal(e2eOpStream.status, 200, `Created operator PowerSync stream failed: ${e2eOpStream.rawError}`);
+  const e2eOpCheckpoint = e2eOpStream.lines.find((line) => 'checkpoint' in line)?.checkpoint;
+  assert.ok(
+    hasOperatorBucket(e2eOpCheckpoint),
+    `Operator checkpoint must include operator_active bucket; got ${JSON.stringify(e2eOpCheckpoint)}`,
+  );
+
+  // Operators must receive 403 Forbidden on admin user management endpoints
+  const opForbiddenList = await requestJson(`${WEB_URL}/api/v1/users`, {
+    token: e2eOpTokenInitial,
+  });
+  assert.equal(opForbiddenList.status, 403, 'Operator must receive 403 on GET /api/v1/users');
+
+  const opForbiddenCreate = await requestJson(`${WEB_URL}/api/v1/users`, {
+    method: 'POST',
+    token: e2eOpTokenInitial,
+    body: {
+      email: `e2e-forbidden-${runId}@example.com`,
+      display_name: 'Forbidden User',
+      password: 'password-12345',
+      role: 'requester',
+    },
+  });
+  assert.equal(opForbiddenCreate.status, 403, 'Operator must receive 403 on POST /api/v1/users');
+
+  // Admin can list, update, and reset password (revoking active refresh tokens)
+  const listUsersRes = await requestJson(
+    `${WEB_URL}/api/v1/users?q=${encodeURIComponent(e2eOpEmail)}`,
+    { token: adminToken },
+  );
+  assert.equal(listUsersRes.status, 200, `GET /api/v1/users failed: ${listUsersRes.text}`);
+  assert.ok(
+    listUsersRes.json?.items?.some((u) => u.id === e2eOpId && u.email === e2eOpEmail),
+    'GET /api/v1/users must return the newly created operator',
+  );
+
+  const patchUserRes = await requestJson(`${WEB_URL}/api/v1/users/${e2eOpId}`, {
+    method: 'PATCH',
+    token: adminToken,
+    body: { display_name: 'E2E Operator Updated' },
+  });
+  assert.equal(patchUserRes.status, 200, `PATCH /api/v1/users/{id} failed: ${patchUserRes.text}`);
+  assert.equal(patchUserRes.json?.display_name, 'E2E Operator Updated');
+  assert.equal(patchUserRes.json?.role, 'operator');
+
+  const preResetRefreshRes = await requestJson(`${WEB_URL}/api/v1/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: `kinet_refresh=${e2eOpRefreshCookie}` },
+  });
+  assert.equal(
+    preResetRefreshRes.status,
+    200,
+    `Pre-reset refresh must return 200 OK, got ${preResetRefreshRes.status}: ${preResetRefreshRes.text}`,
+  );
+  const rotatedOpRefreshCookie = extractRefreshCookie(preResetRefreshRes.headers);
+  assert.ok(rotatedOpRefreshCookie, 'Refresh must rotate HttpOnly kinet_refresh cookie');
+
+  const resetPwRes = await requestJson(`${WEB_URL}/api/v1/users/${e2eOpId}/reset-password`, {
+    method: 'POST',
+    token: adminToken,
+    body: { password: e2eOpResetPassword },
+  });
+  assert.equal(resetPwRes.status, 204, `POST /api/v1/users/{id}/reset-password failed: ${resetPwRes.text}`);
+
+  const revokedRefreshRes = await requestJson(`${WEB_URL}/api/v1/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: `kinet_refresh=${rotatedOpRefreshCookie}` },
+  });
+  assert.equal(
+    revokedRefreshRes.status,
+    401,
+    `Rotated refresh token must be revoked after password reset, got ${revokedRefreshRes.status}`,
+  );
+
+  const oldPwLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
+    method: 'POST',
+    body: { email: e2eOpEmail, password: e2eOpInitialPassword },
+  });
+  assert.equal(oldPwLogin.status, 401, 'Old password must fail after reset-password');
+
+  const newPwLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
+    method: 'POST',
+    body: { email: e2eOpEmail, password: e2eOpResetPassword },
+  });
+  assert.equal(newPwLogin.status, 200, `Login with reset password failed: ${newPwLogin.text}`);
+  const operatorToken = seededOperatorToken ?? newPwLogin.json?.access_token;
+  assert.ok(typeof operatorToken === 'string' && operatorToken.length > 0);
+  console.log('[PASS 3/8] Admin user management (/api/v1/users), RBAC & password reset revocation verified');
+
+  // ---------------------------------------------------------------------------
+  // 4. Concurrent Edit Check (Disjoint Auto-Merge + Same-Field 409 Conflict)
   // ---------------------------------------------------------------------------
   const incidentId = uuidv7();
   const createInc = await requestJson(`${WEB_URL}/api/v1/sync/upload`, {
@@ -407,10 +575,10 @@ async function run() {
   assert.ok(priorityConflict, '409 payload must report priority field conflict');
   assert.equal(priorityConflict.server_value, 'high');
   assert.equal(priorityConflict.client_value, 'urgent');
-  console.log(`[PASS 3/7] Concurrent edits verified on ${incKey} (disjoint merge + 409 conflict)`);
+  console.log(`[PASS 4/8] Concurrent edits verified on ${incKey} (disjoint merge + 409 conflict)`);
 
   // ---------------------------------------------------------------------------
-  // 4. Shadow-Requester Auto-Linking
+  // 5. Shadow-Requester Auto-Linking
   // ---------------------------------------------------------------------------
   const inquiryId = uuidv7();
   const aliceCanonicalEmail = `e2e-alice-${runId}@example.com`;
@@ -456,9 +624,9 @@ async function run() {
   assert.equal(preLinkDetail.json?.ticket?.requester_id, null);
   assert.equal(preLinkDetail.json?.ticket?.requester_email, aliceCanonicalEmail);
 
-  const createAlice = await requestJson(`${WEB_URL}/api/v1/admin/users`, {
+  const createAlice = await requestJson(`${WEB_URL}/api/v1/users`, {
     method: 'POST',
-    token: operatorToken,
+    token: adminToken,
     body: {
       email: aliceCanonicalEmail,
       display_name: 'Alice E2E',
@@ -467,6 +635,7 @@ async function run() {
     },
   });
   assert.equal(createAlice.status, 201, `Creating requester user failed: ${createAlice.text}`);
+  assert.equal(createAlice.json?.role, 'requester');
   const aliceId = createAlice.json?.id;
   assert.ok(typeof aliceId === 'string' && aliceId.length > 0);
 
@@ -478,6 +647,11 @@ async function run() {
   assert.equal(aliceLogin.json?.user?.role, 'requester');
   const aliceToken = aliceLogin.json?.access_token;
   assert.ok(typeof aliceToken === 'string' && aliceToken.length > 0);
+
+  const reqForbiddenUsers = await requestJson(`${WEB_URL}/api/v1/users`, {
+    token: aliceToken,
+  });
+  assert.equal(reqForbiddenUsers.status, 403, 'Requester must receive 403 on GET /api/v1/users');
 
   const aliceList = await requestJson(`${WEB_URL}/api/v1/portal/tickets`, {
     token: aliceToken,
@@ -508,10 +682,10 @@ async function run() {
     false,
     'Requester JWT must NEVER receive operator_active data rows',
   );
-  console.log(`[PASS 4/7] Shadow-requester auto-linking & sync isolation verified on ${inqKey}`);
+  console.log(`[PASS 5/8] Shadow-requester auto-linking & sync isolation verified on ${inqKey}`);
 
   // ---------------------------------------------------------------------------
-  // 5. Requester Isolation (Public-only comments + 403 on operator endpoints)
+  // 6. Requester Isolation (Public-only comments + 403 on operator endpoints)
   // ---------------------------------------------------------------------------
   const pubCommentId = uuidv7();
   const intCommentId = uuidv7();
@@ -584,10 +758,10 @@ async function run() {
     token: aliceToken,
   });
   assert.equal(hiddenIncident.status, 404, 'Requester must not access operator incident via portal');
-  console.log('[PASS 5/7] Requester isolation (public-only comments & 403/404 boundaries) verified');
+  console.log('[PASS 6/8] Requester isolation (public-only comments & 403/404 boundaries) verified');
 
   // ---------------------------------------------------------------------------
-  // 6. Search (include_archived=true), Close & Reopen + Audit Log
+  // 7. Search (include_archived=true), Close & Reopen + Audit Log
   // ---------------------------------------------------------------------------
   const searchRes = await requestJson(
     `${WEB_URL}/api/v1/tickets/search?q=${encodeURIComponent(incKey)}&include_archived=true`,
@@ -669,10 +843,10 @@ async function run() {
     replicatedIncident,
     `PowerSync operator_active stream must replicate reopened ticket ${incKey} (${incidentId})`,
   );
-  console.log('[PASS 6/7] Search (include_archived=true), close, reopen, audit log & live replication verified');
+  console.log('[PASS 7/8] Search (include_archived=true), close, reopen, audit log & live replication verified');
 
   // ---------------------------------------------------------------------------
-  // 7. Static SPA & Portal Bundle Isolation (Served by kinet-web Nginx)
+  // 8. Static SPA & Portal Bundle Isolation (Served by kinet-web Nginx)
   // ---------------------------------------------------------------------------
   const rootRes = await fetch(`${WEB_URL}/`, { signal: AbortSignal.timeout(10_000) });
   assert.equal(rootRes.status, 200, 'GET / from kinet-web must return 200');
@@ -692,12 +866,12 @@ async function run() {
   const entryCode = entryGraph.get(entryAssetPath);
   assert.ok(entryCode, 'Entry bundle code must be loaded');
 
-  const portalMatch = entryCode.match(/assets\/PortalApp-[^"']+\.js/);
-  assert.ok(portalMatch, 'Entry chunk must lazily reference assets/PortalApp-*.js');
-  const portalAssetPath = `/${portalMatch[0]}`;
+  const portalMatch = entryCode.match(/(?:assets\/|\.\/)(PortalApp-[^"']+\.js)/);
+  assert.ok(portalMatch, 'Entry chunk must lazily reference PortalApp-*.js');
+  const portalAssetPath = `/assets/${portalMatch[1]}`;
 
-  const opsMatch = entryCode.match(/assets\/OpsApp-[^"']+\.js/);
-  assert.ok(opsMatch, 'Entry chunk must lazily reference assets/OpsApp-*.js');
+  const opsMatch = entryCode.match(/(?:assets\/|\.\/)(OpsApp-[^"']+\.js)/);
+  assert.ok(opsMatch, 'Entry chunk must lazily reference OpsApp-*.js');
 
   const portalGraph = await fetchReachableJsGraph([portalAssetPath]);
   for (const [assetPath, code] of new Map([...entryGraph, ...portalGraph])) {
@@ -715,9 +889,9 @@ async function run() {
     }
   }
   console.log(
-    `[PASS 7/7] Static SPA (${entryAssetPath}) & portal bundle isolation (${portalAssetPath}) verified`,
+    `[PASS 8/8] Static SPA (${entryAssetPath}) & portal bundle isolation (${portalAssetPath}) verified`,
   );
-  console.log('ALL 7 E2E CHECKS PASSED');
+  console.log('ALL 8 E2E CHECKS PASSED');
 }
 
 run().catch((err) => {

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use axum::http::{Method, StatusCode};
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use kinet_api::auth::jwt::JwtService;
-use kinet_api::auth::{seed_operator, Role};
+use kinet_api::auth::{seed_admin, seed_operator, Role};
 use kinet_api::config::Config;
 use rand::rngs::OsRng;
 use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
@@ -345,125 +345,6 @@ async fn first_login_auto_links_all_shadow_requester_tickets_case_insensitively(
     assert_eq!(req1, Some(alice_id));
     assert_eq!(req2, Some(alice_id));
     assert_eq!(req_other, None);
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn admin_users_enforces_operator_role_and_normalizes_email(pool: sqlx::PgPool) {
-    let (app, state) = common::test_app(pool.clone());
-
-    let ops_id = common::create_local_user(
-        &pool,
-        "ops@example.com",
-        "Operator",
-        "OpsPass123!",
-        Role::Operator,
-        true,
-    )
-    .await;
-    let req_id = common::create_local_user(
-        &pool,
-        "requester@example.com",
-        "Requester",
-        "ReqPass123!",
-        Role::Requester,
-        true,
-    )
-    .await;
-
-    // Seed shadow ticket for Carol to verify admin-creation-time auto-linking too
-    let carol_shadow_ticket = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email)
-         VALUES ($1, 'INQ-99', 'inquiry', 'Access request', 'new', ' Carol@Example.COM ')",
-    )
-    .bind(carol_shadow_ticket)
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    let payload = json!({
-        "email": "  CAROL@Example.Com  ",
-        "display_name": "Carol User",
-        "password": "CarolPassword123!",
-        "role": "requester"
-    });
-
-    // Unauthenticated -> 401
-    let unauth = common::send_request(
-        &app,
-        Method::POST,
-        "/api/v1/admin/users",
-        Some(payload.clone()),
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
-
-    // Requester -> 403 Forbidden
-    let req_bearer = common::bearer_for(&state, req_id, Role::Requester);
-    let forbidden = common::send_request(
-        &app,
-        Method::POST,
-        "/api/v1/admin/users",
-        Some(payload.clone()),
-        Some(&req_bearer),
-        None,
-    )
-    .await;
-    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
-
-    // Operator -> 201 Created, normalized email, and shadow ticket linked
-    let ops_bearer = common::bearer_for(&state, ops_id, Role::Operator);
-    let created = common::send_request(
-        &app,
-        Method::POST,
-        "/api/v1/admin/users",
-        Some(payload),
-        Some(&ops_bearer),
-        None,
-    )
-    .await;
-    let (created_status, _, created_body) = common::read_response_json(created).await;
-    assert_eq!(
-        created_status,
-        StatusCode::CREATED,
-        "created body: {created_body}"
-    );
-    assert_eq!(created_body["email"], "carol@example.com");
-    assert_eq!(created_body["display_name"], "Carol User");
-    assert_eq!(created_body["role"], "requester");
-    let carol_id = Uuid::parse_str(created_body["id"].as_str().unwrap()).unwrap();
-
-    let linked_requester: Option<Uuid> =
-        sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
-            .bind(carol_shadow_ticket)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(linked_requester, Some(carol_id));
-
-    // Duplicate email (case-insensitive) -> 409 or 400
-    let duplicate = common::send_request(
-        &app,
-        Method::POST,
-        "/api/v1/admin/users",
-        Some(json!({
-            "email": "carol@EXAMPLE.com",
-            "display_name": "Carol Dup",
-            "password": "AnotherPassword123!",
-            "role": "requester"
-        })),
-        Some(&ops_bearer),
-        None,
-    )
-    .await;
-    assert!(
-        duplicate.status() == StatusCode::CONFLICT
-            || duplicate.status() == StatusCode::BAD_REQUEST,
-        "expected 409 or 400 for duplicate email, got {}",
-        duplicate.status()
-    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -935,4 +816,40 @@ async fn api_doc_accepts_active_operator_refresh_cookie_and_rejects_requester_or
             "revoked operator cookie on {path}"
         );
     }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn seed_admin_is_idempotent_and_allows_admin_login(pool: sqlx::PgPool) {
+    let (app, _state) = common::test_app(pool.clone());
+
+    let uid_1 = seed_admin(
+        &pool,
+        "  Admin@Example.COM ",
+        "Admin Initial",
+        "AdminPass1!",
+    )
+    .await
+    .expect("initial seed_admin should succeed");
+    let uid_2 = seed_admin(&pool, "admin@example.com", "Admin Updated", "AdminPass2!")
+        .await
+        .expect("re-running seed_admin should be idempotent");
+    assert_eq!(uid_1, uid_2);
+
+    let login_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "email": "admin@example.com",
+            "password": "AdminPass2!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, _, body) = common::read_response_json(login_resp).await;
+    assert_eq!(status, StatusCode::OK, "login body: {body}");
+    assert_eq!(body["user"]["id"], uid_1.to_string());
+    assert_eq!(body["user"]["display_name"], "Admin Updated");
+    assert_eq!(body["user"]["role"], "admin");
 }

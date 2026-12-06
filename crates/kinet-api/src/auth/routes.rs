@@ -14,14 +14,14 @@ use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AuthUser, OperatorUser, Role};
-use crate::error::{ApiError, ConflictErrorResponse, ErrorResponse, FieldConflict};
+use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AuthUser, Role};
+use crate::error::{ApiError, ErrorResponse, FieldConflict};
 use crate::AppState;
 
 pub const REFRESH_COOKIE_NAME: &str = "kinet_refresh";
 pub const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
 
-/// Build the router containing public JWKS, auth session endpoints, and admin user creation.
+/// Build the router containing public JWKS and auth session endpoints.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/.well-known/jwks.json", get(jwks))
@@ -29,7 +29,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/auth/refresh", post(refresh))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me))
-        .route("/api/v1/admin/users", post(admin_create_user))
 }
 
 /// Public RSA JSON Web Key entry (RFC 7517) published by `GET /.well-known/jwks.json`.
@@ -57,15 +56,6 @@ pub struct LoginRequest {
     pub password: String,
 }
 
-/// Request payload for `POST /api/v1/admin/users`.
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct CreateUserRequest {
-    pub email: String,
-    pub display_name: String,
-    pub password: String,
-    pub role: String,
-}
-
 /// Authenticated user summary embedded in login and refresh responses.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AuthUserSummary {
@@ -84,7 +74,7 @@ pub struct AuthTokenResponse {
     pub user: AuthUserSummary,
 }
 
-/// User profile returned by `GET /api/v1/auth/me` and `POST /api/v1/admin/users`.
+/// User profile returned by `GET /api/v1/auth/me`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct UserProfileResponse {
     pub id: Uuid,
@@ -390,97 +380,6 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<impl In
     ))
 }
 
-/// Create a new local operator or requester account (operator-only).
-#[utoipa::path(
-    post,
-    path = "/api/v1/admin/users",
-    operation_id = "admin_create_user",
-    tag = "admin",
-    security(("bearer_auth" = [])),
-    request_body = CreateUserRequest,
-    responses(
-        (status = 201, description = "Created user profile", body = UserProfileResponse),
-        (status = 400, description = "Validation error", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Operator role required", body = ErrorResponse),
-        (status = 409, description = "Duplicate email conflict", body = ConflictErrorResponse),
-    )
-)]
-pub async fn admin_create_user(
-    State(state): State<AppState>,
-    _operator: OperatorUser,
-    Json(req): Json<CreateUserRequest>,
-) -> Result<impl IntoResponse, ApiError> {
-    let email = normalize_email(&req.email);
-    let display_name = req.display_name.trim().to_string();
-    if email.is_empty() || !email.contains('@') || email.chars().any(char::is_whitespace) {
-        return Err(ApiError::Validation(
-            "a valid email address is required".to_string(),
-        ));
-    }
-    if display_name.is_empty() {
-        return Err(ApiError::Validation(
-            "display_name must not be empty".to_string(),
-        ));
-    }
-    password::validate_password_input(&req.password)?;
-    let role = Role::parse(req.role.trim())?;
-    let password_hash = password::hash_password_async(req.password).await?;
-
-    let mut tx = state.pool.begin().await?;
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE lower(trim(email)) = $1)")
-            .bind(&email)
-            .fetch_one(&mut *tx)
-            .await?;
-
-    if exists {
-        return Err(duplicate_email_conflict(&email));
-    }
-
-    let user_id = Uuid::now_v7();
-    let insert_res = sqlx::query(
-        "INSERT INTO users (id, display_name, email, role, is_active)
-         VALUES ($1, $2, $3, $4, TRUE)",
-    )
-    .bind(user_id)
-    .bind(&display_name)
-    .bind(&email)
-    .bind(role.as_str())
-    .execute(&mut *tx)
-    .await;
-
-    if let Err(err) = insert_res {
-        if is_unique_violation(&err) {
-            return Err(duplicate_email_conflict(&email));
-        }
-        return Err(err.into());
-    }
-
-    sqlx::query(
-        "INSERT INTO user_credentials (user_id, password_hash)
-         VALUES ($1, $2)",
-    )
-    .bind(user_id)
-    .bind(&password_hash)
-    .execute(&mut *tx)
-    .await?;
-
-    link_shadow_tickets_tx(&mut tx, user_id, &email).await?;
-    tx.commit().await?;
-
-    Ok((
-        StatusCode::CREATED,
-        Json(UserProfileResponse {
-            id: user_id,
-            display_name,
-            email,
-            role: role.as_str(),
-            is_active: true,
-        }),
-    ))
-}
-
 fn issue_session_response(
     state: &AppState,
     user: AuthUserSummary,
@@ -505,7 +404,7 @@ fn issue_session_response(
         .into_response())
 }
 
-async fn revoke_all_active_tokens(
+pub(crate) async fn revoke_all_active_tokens(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
 ) -> Result<(), sqlx::Error> {
@@ -518,7 +417,7 @@ async fn revoke_all_active_tokens(
     Ok(())
 }
 
-fn duplicate_email_conflict(email: &str) -> ApiError {
+pub(crate) fn duplicate_email_conflict(email: &str) -> ApiError {
     ApiError::Conflict {
         fields: vec![FieldConflict {
             field: "email".to_string(),
@@ -528,7 +427,7 @@ fn duplicate_email_conflict(email: &str) -> ApiError {
     }
 }
 
-fn is_unique_violation(err: &sqlx::Error) -> bool {
+pub(crate) fn is_unique_violation(err: &sqlx::Error) -> bool {
     matches!(
         err,
         sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("23505")

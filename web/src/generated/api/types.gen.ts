@@ -67,6 +67,28 @@ export type ConflictErrorResponse = {
 };
 
 /**
+ * Request payload for `POST /api/v1/users`.
+ */
+export type CreateManagedUserRequest = {
+    /**
+     * User display name (trimmed, 1..=200 characters).
+     */
+    display_name: string;
+    /**
+     * User email address (trimmed and lowercased; must be unique).
+     */
+    email: string;
+    /**
+     * Initial plaintext password (8..=1024 UTF-8 bytes, at least 8 characters).
+     */
+    password: string;
+    /**
+     * Assigned authorization role (`"admin"`, `"operator"`, or `"requester"`).
+     */
+    role: string;
+};
+
+/**
  * Request payload for `POST /api/v1/portal/tickets/{id}/comments`.
  */
 export type CreatePortalCommentRequest = {
@@ -84,16 +106,6 @@ export type CreatePortalTicketRequest = {
     priority?: string | null;
     ticket_type: string;
     title: string;
-};
-
-/**
- * Request payload for `POST /api/v1/admin/users`.
- */
-export type CreateUserRequest = {
-    display_name: string;
-    email: string;
-    password: string;
-    role: string;
 };
 
 /**
@@ -172,11 +184,67 @@ export const LinkType = {
 export type LinkType = typeof LinkType[keyof typeof LinkType];
 
 /**
+ * Paginated user list response returned by `GET /api/v1/users`.
+ */
+export type ListUsersResponse = {
+    /**
+     * Page of matching user accounts ordered newest-first.
+     */
+    items: Array<ManagedUserResponse>;
+    /**
+     * Effective page size limit.
+     */
+    limit: number;
+    /**
+     * Effective zero-based record offset.
+     */
+    offset: number;
+    /**
+     * Total number of users matching the filter criteria.
+     */
+    total: number;
+};
+
+/**
  * Request payload for `POST /api/v1/auth/login`.
  */
 export type LoginRequest = {
     email: string;
     password: string;
+};
+
+/**
+ * User record returned by admin user management endpoints.
+ */
+export type ManagedUserResponse = {
+    /**
+     * Timestamp when the user account was created.
+     */
+    created_at: string;
+    /**
+     * User display name.
+     */
+    display_name: string;
+    /**
+     * Normalized email address.
+     */
+    email: string;
+    /**
+     * Unique user identifier (UUIDv7).
+     */
+    id: string;
+    /**
+     * Whether the account is enabled for authentication and active operations.
+     */
+    is_active: boolean;
+    /**
+     * Assigned authorization role (`"admin"`, `"operator"`, or `"requester"`).
+     */
+    role: string;
+    /**
+     * Timestamp when the user account was last updated.
+     */
+    updated_at: string;
 };
 
 /**
@@ -218,9 +286,23 @@ export const Priority = {
 export type Priority = typeof Priority[keyof typeof Priority];
 
 /**
+ * Request payload for `POST /api/v1/users/{id}/reset-password`.
+ */
+export type ResetUserPasswordRequest = {
+    /**
+     * Replacement plaintext password (8..=1024 UTF-8 bytes, at least 8 characters).
+     */
+    password: string;
+};
+
+/**
  * Authorization role assigned to kinet users and embedded in JWT claims.
  */
-export const Role = { OPERATOR: 'operator', REQUESTER: 'requester' } as const;
+export const Role = {
+    ADMIN: 'admin',
+    OPERATOR: 'operator',
+    REQUESTER: 'requester'
+} as const;
 
 /**
  * Authorization role assigned to kinet users and embedded in JWT claims.
@@ -342,7 +424,29 @@ export const TicketType = {
 export type TicketType = typeof TicketType[keyof typeof TicketType];
 
 /**
- * User profile returned by `GET /api/v1/auth/me` and `POST /api/v1/admin/users`.
+ * Request payload for `PATCH /api/v1/users/{id}`.
+ */
+export type UpdateUserRequest = {
+    /**
+     * Updated display name (trimmed, 1..=200 characters).
+     */
+    display_name?: string | null;
+    /**
+     * Updated email address (trimmed and lowercased; must be unique).
+     */
+    email?: string | null;
+    /**
+     * Updated active status (`true` or `false`).
+     */
+    is_active?: boolean | null;
+    /**
+     * Updated authorization role (`"admin"`, `"operator"`, or `"requester"`).
+     */
+    role?: string | null;
+};
+
+/**
+ * User profile returned by `GET /api/v1/auth/me`.
  */
 export type UserProfileResponse = {
     display_name: string;
@@ -367,43 +471,6 @@ export type AuthJwksResponses = {
 };
 
 export type AuthJwksResponse = AuthJwksResponses[keyof AuthJwksResponses];
-
-export type AdminCreateUserData = {
-    body: CreateUserRequest;
-    path?: never;
-    query?: never;
-    url: '/api/v1/admin/users';
-};
-
-export type AdminCreateUserErrors = {
-    /**
-     * Validation error
-     */
-    400: ErrorResponse;
-    /**
-     * Unauthorized
-     */
-    401: ErrorResponse;
-    /**
-     * Operator role required
-     */
-    403: ErrorResponse;
-    /**
-     * Duplicate email conflict
-     */
-    409: ConflictErrorResponse;
-};
-
-export type AdminCreateUserError = AdminCreateUserErrors[keyof AdminCreateUserErrors];
-
-export type AdminCreateUserResponses = {
-    /**
-     * Created user profile
-     */
-    201: UserProfileResponse;
-};
-
-export type AdminCreateUserResponse = AdminCreateUserResponses[keyof AdminCreateUserResponses];
 
 export type AuthLoginData = {
     body: LoginRequest;
@@ -892,6 +959,185 @@ export type TicketsReopenResponses = {
 };
 
 export type TicketsReopenResponse = TicketsReopenResponses[keyof TicketsReopenResponses];
+
+export type UsersListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Optional case-insensitive search substring matched against `display_name` and `email`.
+         */
+        q?: string;
+        /**
+         * Optional role filter (`"admin"`, `"operator"`, or `"requester"`).
+         */
+        role?: string;
+        /**
+         * Optional active status filter (`true` or `false`).
+         */
+        is_active?: boolean;
+        /**
+         * Maximum number of records to return (`1..=100`, defaults to `25`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+    };
+    url: '/api/v1/users';
+};
+
+export type UsersListErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type UsersListError = UsersListErrors[keyof UsersListErrors];
+
+export type UsersListResponses = {
+    /**
+     * Paginated list of user accounts
+     */
+    200: ListUsersResponse;
+};
+
+export type UsersListResponse = UsersListResponses[keyof UsersListResponses];
+
+export type UsersCreateData = {
+    body: CreateManagedUserRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/users';
+};
+
+export type UsersCreateErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Duplicate email conflict
+     */
+    409: ConflictErrorResponse;
+};
+
+export type UsersCreateError = UsersCreateErrors[keyof UsersCreateErrors];
+
+export type UsersCreateResponses = {
+    /**
+     * Created user account
+     */
+    201: ManagedUserResponse;
+};
+
+export type UsersCreateResponse = UsersCreateResponses[keyof UsersCreateResponses];
+
+export type UsersUpdateData = {
+    body: UpdateUserRequest;
+    path: {
+        /**
+         * User UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}';
+};
+
+export type UsersUpdateErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * User not found
+     */
+    404: ErrorResponse;
+    /**
+     * Duplicate email or last-active-admin conflict
+     */
+    409: ErrorResponse;
+};
+
+export type UsersUpdateError = UsersUpdateErrors[keyof UsersUpdateErrors];
+
+export type UsersUpdateResponses = {
+    /**
+     * Updated user account
+     */
+    200: ManagedUserResponse;
+};
+
+export type UsersUpdateResponse = UsersUpdateResponses[keyof UsersUpdateResponses];
+
+export type UsersResetPasswordData = {
+    body: ResetUserPasswordRequest;
+    path: {
+        /**
+         * User UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}/reset-password';
+};
+
+export type UsersResetPasswordErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * User not found
+     */
+    404: ErrorResponse;
+};
+
+export type UsersResetPasswordError = UsersResetPasswordErrors[keyof UsersResetPasswordErrors];
+
+export type UsersResetPasswordResponses = {
+    /**
+     * Password reset and active refresh sessions revoked
+     */
+    204: void;
+};
+
+export type UsersResetPasswordResponse = UsersResetPasswordResponses[keyof UsersResetPasswordResponses];
 
 export type HealthzData = {
     body?: never;

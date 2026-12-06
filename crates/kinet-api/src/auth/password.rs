@@ -4,14 +4,21 @@ use rand::rngs::OsRng;
 
 use crate::error::ApiError;
 
+const MIN_PASSWORD_CHARS: usize = 8;
 const MAX_PASSWORD_LEN: usize = 1024;
 
-/// Validate user-supplied plaintext password bounds before hashing.
+/// Validate user-supplied plaintext password bounds (minimum `8` Unicode characters,
+/// maximum `1024` UTF-8 bytes) before hashing.
 pub fn validate_password_input(password: &str) -> Result<(), ApiError> {
     if password.is_empty() {
         return Err(ApiError::Validation(
             "password must not be empty".to_string(),
         ));
+    }
+    if password.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(ApiError::Validation(format!(
+            "password must be at least {MIN_PASSWORD_CHARS} characters"
+        )));
     }
     if password.len() > MAX_PASSWORD_LEN {
         return Err(ApiError::Validation(
@@ -79,8 +86,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_empty_or_oversized_password_on_hash() {
+    fn rejects_empty_short_or_oversized_password_on_hash() {
         assert!(matches!(hash_password(""), Err(ApiError::Validation(_))));
+        assert!(matches!(
+            validate_password_input("1234567"),
+            Err(ApiError::Validation(_))
+        ));
+        assert!(validate_password_input("12345678").is_ok());
+        assert!(validate_password_input("あいうえおかきく").is_ok());
         let oversized = "a".repeat(MAX_PASSWORD_LEN + 1);
         assert!(matches!(
             hash_password(&oversized),

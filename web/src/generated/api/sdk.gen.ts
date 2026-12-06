@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AdminCreateUserData, AdminCreateUserErrors, AdminCreateUserResponses, AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, HealthzData, HealthzResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses } from './types.gen';
+import type { AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, HealthzData, HealthzResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -22,19 +22,6 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
  * Publish the active RS256 public key set for JWT verification.
  */
 export const authJwks = <ThrowOnError extends boolean = false>(options?: Options<AuthJwksData, ThrowOnError>): RequestResult<AuthJwksResponses, unknown, ThrowOnError> => (options?.client ?? client).get<AuthJwksResponses, unknown, ThrowOnError>({ url: '/.well-known/jwks.json', ...options });
-
-/**
- * Create a new local operator or requester account (operator-only).
- */
-export const adminCreateUser = <ThrowOnError extends boolean = false>(options: Options<AdminCreateUserData, ThrowOnError>): RequestResult<AdminCreateUserResponses, AdminCreateUserErrors, ThrowOnError> => (options.client ?? client).post<AdminCreateUserResponses, AdminCreateUserErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/v1/admin/users',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
 
 /**
  * Authenticate with email and password, issuing an RS256 access token and HttpOnly refresh cookie.
@@ -167,6 +154,54 @@ export const ticketsReopen = <ThrowOnError extends boolean = false>(options: Opt
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/tickets/{id}/reopen',
     ...options
+});
+
+/**
+ * List local user accounts with optional search, role/status filters, and pagination.
+ */
+export const usersList = <ThrowOnError extends boolean = false>(options?: Options<UsersListData, ThrowOnError>): RequestResult<UsersListResponses, UsersListErrors, ThrowOnError> => (options?.client ?? client).get<UsersListResponses, UsersListErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/users',
+    ...options
+});
+
+/**
+ * Create a new local user account, set its initial password, and link any matching shadow tickets.
+ */
+export const usersCreate = <ThrowOnError extends boolean = false>(options: Options<UsersCreateData, ThrowOnError>): RequestResult<UsersCreateResponses, UsersCreateErrors, ThrowOnError> => (options.client ?? client).post<UsersCreateResponses, UsersCreateErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/users',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Update user metadata, role, or active status while guarding against last-admin lockout.
+ */
+export const usersUpdate = <ThrowOnError extends boolean = false>(options: Options<UsersUpdateData, ThrowOnError>): RequestResult<UsersUpdateResponses, UsersUpdateErrors, ThrowOnError> => (options.client ?? client).patch<UsersUpdateResponses, UsersUpdateErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/users/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Replace a user's password and revoke all active refresh sessions.
+ */
+export const usersResetPassword = <ThrowOnError extends boolean = false>(options: Options<UsersResetPasswordData, ThrowOnError>): RequestResult<UsersResetPasswordResponses, UsersResetPasswordErrors, ThrowOnError> => (options.client ?? client).post<UsersResetPasswordResponses, UsersResetPasswordErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/users/{id}/reset-password',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**

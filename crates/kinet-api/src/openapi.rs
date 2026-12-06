@@ -41,10 +41,10 @@ impl Modify for SecurityAddon {
     tags(
         (name = "health", description = "Liveness and readiness probes"),
         (name = "auth", description = "Authentication, session refresh, and JWKS"),
-        (name = "admin", description = "Operator user administration"),
         (name = "sync", description = "Authoritative PowerSync operator mutation upload"),
         (name = "tickets", description = "Operator on-demand ticket search, detail, audit logs, and reopen"),
-        (name = "portal", description = "Requester self-service portal endpoints")
+        (name = "portal", description = "Requester self-service portal endpoints"),
+        (name = "users", description = "Admin user account management")
     ),
     paths(
         crate::healthz,
@@ -54,7 +54,6 @@ impl Modify for SecurityAddon {
         crate::auth::routes::refresh,
         crate::auth::routes::logout,
         crate::auth::routes::me,
-        crate::auth::routes::admin_create_user,
         crate::sync::upload::handle_upload,
         crate::tickets::search::search_tickets,
         crate::tickets::search::get_ticket_detail,
@@ -65,6 +64,10 @@ impl Modify for SecurityAddon {
         crate::portal::routes::get_ticket_detail,
         crate::portal::routes::add_comment,
         crate::portal::routes::cancel_ticket,
+        crate::users::routes::list_users,
+        crate::users::routes::create_user,
+        crate::users::routes::update_user,
+        crate::users::routes::reset_user_password,
     ),
     components(
         schemas(
@@ -76,7 +79,6 @@ impl Modify for SecurityAddon {
             crate::auth::routes::JwkKey,
             crate::auth::routes::JwksResponse,
             crate::auth::routes::LoginRequest,
-            crate::auth::routes::CreateUserRequest,
             crate::auth::routes::AuthUserSummary,
             crate::auth::routes::AuthTokenResponse,
             crate::auth::routes::UserProfileResponse,
@@ -99,6 +101,11 @@ impl Modify for SecurityAddon {
             crate::portal::routes::PortalTicketListResponse,
             crate::portal::routes::PortalTicketDetailResponse,
             crate::portal::routes::PortalCommentResponse,
+            crate::users::routes::ManagedUserResponse,
+            crate::users::routes::ListUsersResponse,
+            crate::users::routes::CreateManagedUserRequest,
+            crate::users::routes::UpdateUserRequest,
+            crate::users::routes::ResetUserPasswordRequest,
         )
     )
 )]
@@ -140,7 +147,6 @@ mod tests {
             "/api/v1/auth/refresh",
             "/api/v1/auth/logout",
             "/api/v1/auth/me",
-            "/api/v1/admin/users",
             "/api/v1/sync/upload",
             "/api/v1/tickets/search",
             "/api/v1/tickets/{id}",
@@ -150,6 +156,9 @@ mod tests {
             "/api/v1/portal/tickets/{id}",
             "/api/v1/portal/tickets/{id}/comments",
             "/api/v1/portal/tickets/{id}/cancel",
+            "/api/v1/users",
+            "/api/v1/users/{id}",
+            "/api/v1/users/{id}/reset-password",
         ];
 
         for expected in expected_paths {
@@ -159,6 +168,22 @@ mod tests {
             );
         }
         assert_eq!(paths.len(), expected_paths.len());
+
+        let role_enum = json["components"]["schemas"]["Role"]["enum"]
+            .as_array()
+            .expect("Role schema enum array");
+        assert!(
+            role_enum.contains(&serde_json::json!("admin")),
+            "Role schema enum should include 'admin'"
+        );
+        assert!(
+            role_enum.contains(&serde_json::json!("operator")),
+            "Role schema enum should include 'operator'"
+        );
+        assert!(
+            role_enum.contains(&serde_json::json!("requester")),
+            "Role schema enum should include 'requester'"
+        );
 
         // Serialization must be deterministic across repeated calls.
         let first = openapi_json_pretty().expect("first render");

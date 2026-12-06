@@ -42,7 +42,26 @@ impl FromRequestParts<AppState> for AuthUser {
     }
 }
 
-/// Extractor enforcing that the authenticated caller has the `operator` role.
+/// Extractor enforcing that the authenticated caller has the `admin` role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdminUser(pub AuthUser);
+
+impl FromRequestParts<AppState> for AdminUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        if user.role != Role::Admin {
+            return Err(ApiError::Forbidden);
+        }
+        Ok(Self(user))
+    }
+}
+
+/// Extractor enforcing that the authenticated caller has a workbench role (`operator` or `admin`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OperatorUser(pub AuthUser);
 
@@ -54,7 +73,7 @@ impl FromRequestParts<AppState> for OperatorUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let user = AuthUser::from_request_parts(parts, state).await?;
-        if user.role != Role::Operator {
+        if !user.role.is_workbench_role() {
             return Err(ApiError::Forbidden);
         }
         Ok(Self(user))
@@ -113,6 +132,9 @@ mod tests {
 
     #[tokio::test]
     async fn extractors_enforce_authentication_and_roles() {
+        async fn admin_only(AdminUser(u): AdminUser) -> String {
+            u.user_id.to_string()
+        }
         async fn ops_only(OperatorUser(u): OperatorUser) -> String {
             u.user_id.to_string()
         }
@@ -122,11 +144,13 @@ mod tests {
 
         let state = test_state();
         let app = Router::new()
+            .route("/admin", get(admin_only))
             .route("/ops", get(ops_only))
             .route("/req", get(req_only))
             .with_state(state.clone());
 
         let uid = Uuid::now_v7();
+        let admin_tok = state.jwt.issue_access_token(uid, Role::Admin).unwrap();
         let ops_tok = state.jwt.issue_access_token(uid, Role::Operator).unwrap();
         let req_tok = state.jwt.issue_access_token(uid, Role::Requester).unwrap();
 
@@ -151,19 +175,72 @@ mod tests {
             .unwrap();
         assert_eq!(bad_scheme.status(), StatusCode::UNAUTHORIZED);
 
-        // Wrong role -> 403 Forbidden
-        let ops_on_req = app
+        // /admin (AdminUser): Admin -> 200, Operator -> 403, Requester -> 403
+        let admin_on_admin = app
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/req")
+                    .uri("/admin")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(admin_on_admin.status(), StatusCode::OK);
+
+        let ops_on_admin = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/admin")
                     .header(header::AUTHORIZATION, format!("Bearer {ops_tok}"))
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(ops_on_req.status(), StatusCode::FORBIDDEN);
+        assert_eq!(ops_on_admin.status(), StatusCode::FORBIDDEN);
+
+        let req_on_admin = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/admin")
+                    .header(header::AUTHORIZATION, format!("Bearer {req_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(req_on_admin.status(), StatusCode::FORBIDDEN);
+
+        // /ops (OperatorUser): Admin -> 200, Operator -> 200, Requester -> 403
+        let admin_on_ops = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/ops")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(admin_on_ops.status(), StatusCode::OK);
+
+        let ops_on_ops = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/ops")
+                    .header(header::AUTHORIZATION, format!("Bearer {ops_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ops_on_ops.status(), StatusCode::OK);
 
         let req_on_ops = app
             .clone()
@@ -178,7 +255,33 @@ mod tests {
             .unwrap();
         assert_eq!(req_on_ops.status(), StatusCode::FORBIDDEN);
 
-        // Matching role -> 200 OK (and case-insensitive bearer scheme works)
+        // /req (RequesterUser): Admin -> 403, Operator -> 403, Requester -> 200 (and case-insensitive bearer scheme)
+        let admin_on_req = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/req")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(admin_on_req.status(), StatusCode::FORBIDDEN);
+
+        let ops_on_req = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/req")
+                    .header(header::AUTHORIZATION, format!("Bearer {ops_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ops_on_req.status(), StatusCode::FORBIDDEN);
+
         let req_ok = app
             .oneshot(
                 Request::builder()

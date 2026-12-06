@@ -14,6 +14,10 @@ export interface TicketSidebarProps {
   selectedView: SidebarTicketView;
   /** Whether the Archive Search view is currently active. */
   archiveOpen: boolean;
+  /** Whether the User Management view is currently active. */
+  usersOpen?: boolean;
+  /** Whether the Administration navigation section should be shown (admin-only). */
+  showUsersNav?: boolean;
   /** Total active ticket count across all types from local SQLite. */
   totalCount: number;
   /** Active ticket counts keyed by ITSM ticket type from local SQLite. */
@@ -22,20 +26,28 @@ export interface TicketSidebarProps {
   onSelectView: (view: SidebarTicketView) => void;
   /** Called when the operator selects Archive Search in the sidebar. */
   onOpenArchive: () => void;
+  /** Called when an admin selects Users in the sidebar. */
+  onOpenUsers?: () => void;
 }
 
 /**
  * Left navigation sidebar for the Operator Workbench displaying All Tickets,
- * the six ITSM ticket types with live active counts, and Archive Search access.
+ * the six ITSM ticket types with live active counts, Archive Search access,
+ * and admin-only User Management navigation.
  */
 export function TicketSidebar({
   selectedView,
   archiveOpen,
+  usersOpen = false,
+  showUsersNav = false,
   totalCount,
   countsByType,
   onSelectView,
   onOpenArchive,
+  onOpenUsers,
 }: TicketSidebarProps) {
+  const showQueueSelection = !archiveOpen && !usersOpen;
+
   return (
     <aside className="ops-sidebar" aria-label="Ticket views">
       <nav aria-label="Ticket types" className="ops-sidebar-nav">
@@ -45,8 +57,8 @@ export function TicketSidebar({
             <li>
               <button
                 type="button"
-                className={`ops-sidebar-item${!archiveOpen && selectedView === 'all' ? ' is-active' : ''}`}
-                aria-current={!archiveOpen && selectedView === 'all' ? 'page' : undefined}
+                className={`ops-sidebar-item${showQueueSelection && selectedView === 'all' ? ' is-active' : ''}`}
+                aria-current={showQueueSelection && selectedView === 'all' ? 'page' : undefined}
                 onClick={() => onSelectView('all')}
               >
                 <span className="ops-sidebar-item-main">
@@ -58,7 +70,7 @@ export function TicketSidebar({
             </li>
 
             {TICKET_TYPES.map((type) => {
-              const isSelected = !archiveOpen && selectedView === type;
+              const isSelected = showQueueSelection && selectedView === type;
               const count = countsByType[type] ?? 0;
 
               return (
@@ -89,8 +101,8 @@ export function TicketSidebar({
             <li>
               <button
                 type="button"
-                className={`ops-sidebar-item${archiveOpen ? ' is-active' : ''}`}
-                aria-current={archiveOpen ? 'page' : undefined}
+                className={`ops-sidebar-item${archiveOpen && !usersOpen ? ' is-active' : ''}`}
+                aria-current={archiveOpen && !usersOpen ? 'page' : undefined}
                 onClick={onOpenArchive}
               >
                 <span className="ops-sidebar-item-main">
@@ -101,6 +113,27 @@ export function TicketSidebar({
             </li>
           </ul>
         </div>
+
+        {showUsersNav && onOpenUsers && (
+          <div className="ops-sidebar-section ops-sidebar-section-secondary">
+            <h2 className="ops-sidebar-heading">Administration</h2>
+            <ul className="ops-sidebar-list">
+              <li>
+                <button
+                  type="button"
+                  className={`ops-sidebar-item${usersOpen ? ' is-active' : ''}`}
+                  aria-current={usersOpen ? 'page' : undefined}
+                  onClick={onOpenUsers}
+                >
+                  <span className="ops-sidebar-item-main">
+                    <span className="ops-sidebar-prefix ops-sidebar-prefix-users">USR</span>
+                    <span className="ops-sidebar-label">Users</span>
+                  </span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        )}
       </nav>
     </aside>
   );

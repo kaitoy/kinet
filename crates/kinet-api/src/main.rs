@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use kinet_api::auth::jwt::JwtService;
-use kinet_api::auth::seed_operator;
+use kinet_api::auth::{seed_admin, seed_operator};
 use kinet_api::config::Config;
 use kinet_api::{build_router, AppState};
 use sqlx::postgres::PgPoolOptions;
@@ -13,6 +13,11 @@ use tracing_subscriber::EnvFilter;
 #[derive(Debug, PartialEq, Eq)]
 enum CliCommand {
     Serve,
+    SeedAdmin {
+        email: String,
+        name: String,
+        password: String,
+    },
     SeedOperator {
         email: String,
         name: String,
@@ -46,6 +51,18 @@ async fn main() -> anyhow::Result<()> {
         .context("failed to run database migrations")?;
 
     match command {
+        CliCommand::SeedAdmin {
+            email,
+            name,
+            password,
+        } => {
+            let user_id = seed_admin(&pool, &email, &name, &password)
+                .await
+                .context("failed to seed admin account")?;
+            tracing::info!(%user_id, email = %email.trim().to_lowercase(), "seeded admin account");
+            println!("Seeded admin {user_id}");
+            Ok(())
+        }
         CliCommand::SeedOperator {
             email,
             name,
@@ -116,14 +133,29 @@ fn parse_cli_args(args: &[String]) -> anyhow::Result<CliCommand> {
     }
 
     match args[1].as_str() {
-        "seed-operator" => parse_seed_operator_args(&args[2..]),
+        "seed-admin" => {
+            let (email, name, password) = parse_seed_args("seed-admin", &args[2..])?;
+            Ok(CliCommand::SeedAdmin {
+                email,
+                name,
+                password,
+            })
+        }
+        "seed-operator" => {
+            let (email, name, password) = parse_seed_args("seed-operator", &args[2..])?;
+            Ok(CliCommand::SeedOperator {
+                email,
+                name,
+                password,
+            })
+        }
         other => anyhow::bail!(
-            "unknown subcommand '{other}'. Usage: kinet-api [seed-operator --email <E> --name <N> --password <P>]"
+            "unknown subcommand '{other}'. Usage: kinet-api [seed-admin|seed-operator --email <E> --name <N> --password <P>]"
         ),
     }
 }
 
-fn parse_seed_operator_args(args: &[String]) -> anyhow::Result<CliCommand> {
+fn parse_seed_args(subcommand: &str, args: &[String]) -> anyhow::Result<(String, String, String)> {
     let mut email: Option<String> = None;
     let mut name: Option<String> = None;
     let mut password: Option<String> = None;
@@ -165,7 +197,7 @@ fn parse_seed_operator_args(args: &[String]) -> anyhow::Result<CliCommand> {
                 }
                 other => {
                     anyhow::bail!(
-                        "unexpected argument '{other}'. Usage: kinet-api seed-operator --email <E> --name <N> --password <P>"
+                        "unexpected argument '{other}'. Usage: kinet-api {subcommand} --email <E> --name <N> --password <P>"
                     );
                 }
             }
@@ -173,11 +205,11 @@ fn parse_seed_operator_args(args: &[String]) -> anyhow::Result<CliCommand> {
         i += 1;
     }
 
-    Ok(CliCommand::SeedOperator {
-        email: email.context("missing required --email argument")?,
-        name: name.context("missing required --name argument")?,
-        password: password.context("missing required --password argument")?,
-    })
+    Ok((
+        email.context("missing required --email argument")?,
+        name.context("missing required --name argument")?,
+        password.context("missing required --password argument")?,
+    ))
 }
 
 async fn shutdown_signal() {
@@ -232,6 +264,25 @@ mod tests {
             CliCommand::SeedOperator {
                 email: "ops@example.com".into(),
                 name: "Ops Lead".into(),
+                password: "secret".into(),
+            }
+        );
+
+        let seeded_admin = parse_cli_args(&[
+            "kinet-api".into(),
+            "seed-admin".into(),
+            "--email".into(),
+            "admin@example.com".into(),
+            "--name".into(),
+            "Admin".into(),
+            "--password=secret".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            seeded_admin,
+            CliCommand::SeedAdmin {
+                email: "admin@example.com".into(),
+                name: "Admin".into(),
                 password: "secret".into(),
             }
         );

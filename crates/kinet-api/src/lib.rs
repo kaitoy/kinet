@@ -7,6 +7,8 @@ pub mod openapi;
 pub mod portal;
 pub mod sync;
 pub mod tickets;
+/// Admin user account management module.
+pub mod users;
 
 use std::sync::Arc;
 
@@ -50,6 +52,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(portal::router())
         .merge(sync::router())
         .merge(tickets::router())
+        .merge(users::router())
         .with_state(state)
         .layer(TraceLayer::new_for_http());
 

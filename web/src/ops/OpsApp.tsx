@@ -18,6 +18,7 @@ import { useAuth } from '../auth/AuthContext';
 import {
   TICKET_STATUSES,
   TICKET_TYPE_LABELS,
+  isWorkbenchRole,
   type TicketRecord,
   type TicketType,
 } from '../shared/types';
@@ -28,6 +29,7 @@ import { CreateTicketModal } from './components/CreateTicketModal';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
 import { TicketSidebar, type SidebarTicketView } from './components/TicketSidebar';
+import { UserManagementView } from './components/UserManagementView';
 import {
   LIST_TAB_ID,
   WorkspaceTabs,
@@ -196,10 +198,11 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
   const [tabSnapshots, setTabSnapshots] = useState<Record<string, TicketTabSummary>>({});
   const [reopenedFallbacks, setReopenedFallbacks] = useState<Record<string, TicketRecord>>({});
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
-  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [activeView, setActiveView] = useState<'tickets' | 'archive' | 'users'>('tickets');
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createInitialType, setCreateInitialType] = useState<TicketType>('incident');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const isAdmin = user?.role === 'admin';
 
   const { tickets, isLoading: listLoading } = useActiveTickets(filters);
   const { total: totalActiveTickets, countsByType } = useActiveTicketCountsByType();
@@ -243,12 +246,12 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
   }, [highlightedTicketId, tickets]);
 
   useEffect(() => {
-    if (!pendingSearchFocus || archiveOpen || activeTabId !== LIST_TAB_ID) {
+    if (!pendingSearchFocus || activeView !== 'tickets' || activeTabId !== LIST_TAB_ID) {
       return;
     }
     searchInputRef.current?.focus();
     setPendingSearchFocus(false);
-  }, [activeTabId, archiveOpen, pendingSearchFocus]);
+  }, [activeTabId, activeView, pendingSearchFocus]);
 
   const openTicketTab = useCallback(
     (ticketId: string, snapshot?: TicketTabSummary | TicketRecord) => {
@@ -271,7 +274,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
         }));
       }
 
-      setArchiveOpen(false);
+      setActiveView('tickets');
       setHighlightedTicketId(ticketId);
       setOpenTabIds((prev) => (prev.includes(ticketId) ? prev : [...prev, ticketId]));
       setActiveTabId(ticketId);
@@ -336,7 +339,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
         status: nextStatus,
       };
     });
-    setArchiveOpen(false);
+    setActiveView('tickets');
     setActiveTabId(LIST_TAB_ID);
   }, []);
 
@@ -345,7 +348,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
 
   useEffect(() => {
     function handleWorkspaceShortcut(event: KeyboardEvent) {
-      if (createModalOpen || paletteOpen) {
+      if (createModalOpen || paletteOpen || activeView !== 'tickets') {
         return;
       }
       if (isEditableKeyboardTarget(event.target)) {
@@ -359,7 +362,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
         !event.shiftKey &&
         event.key.toLowerCase() === 'w'
       ) {
-        if (!archiveOpen && activeTabId !== LIST_TAB_ID) {
+        if (activeTabId !== LIST_TAB_ID) {
           event.preventDefault();
           closeTicketTab(activeTabId, { focusAdjacent: true });
         }
@@ -371,14 +374,13 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
       }
 
       const key = event.key.toLowerCase();
-      if (key === 'c' && !archiveOpen) {
+      if (key === 'c') {
         event.preventDefault();
         setCreateInitialType(defaultCreateType);
         setCreateModalOpen(true);
       } else if (event.key === '/') {
         event.preventDefault();
-        if (archiveOpen || activeTabId !== LIST_TAB_ID) {
-          setArchiveOpen(false);
+        if (activeTabId !== LIST_TAB_ID) {
           setActiveTabId(LIST_TAB_ID);
           setPendingSearchFocus(true);
         } else {
@@ -391,7 +393,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
     return () => {
       window.removeEventListener('keydown', handleWorkspaceShortcut);
     };
-  }, [activeTabId, archiveOpen, closeTicketTab, createModalOpen, defaultCreateType, paletteOpen]);
+  }, [activeTabId, activeView, closeTicketTab, createModalOpen, defaultCreateType, paletteOpen]);
 
   const openTabEntries = useMemo<WorkspaceTabEntry[]>(() => {
     return openTabIds.map((id) => {
@@ -486,20 +488,23 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
         <div className="ops-workbench-layout">
           <TicketSidebar
             selectedView={selectedSidebarView}
-            archiveOpen={archiveOpen}
+            archiveOpen={activeView === 'archive'}
+            usersOpen={activeView === 'users'}
+            showUsersNav={isAdmin}
             totalCount={totalActiveTickets}
             countsByType={countsByType}
             onSelectView={handleSelectSidebarView}
-            onOpenArchive={() => setArchiveOpen(true)}
+            onOpenArchive={() => setActiveView('archive')}
+            onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
           />
 
           <div className="ops-workbench-main">
-            {archiveOpen ? (
+            {activeView === 'archive' ? (
               <ArchiveSearchView
                 operators={operators}
                 usersById={usersById}
                 currentUserId={user?.id ?? ''}
-                onBackToActive={() => setArchiveOpen(false)}
+                onBackToActive={() => setActiveView('tickets')}
                 onTicketReopened={(reopenedTicket) => {
                   setReopenedFallbacks((prev) => ({
                     ...prev,
@@ -507,6 +512,12 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                   }));
                   openTicketTab(reopenedTicket.id, reopenedTicket);
                 }}
+              />
+            ) : activeView === 'users' && isAdmin ? (
+              <UserManagementView
+                currentUserId={user?.id ?? ''}
+                onBackToActive={() => setActiveView('tickets')}
+                onSelfSessionRevoked={() => void onSignOut()}
               />
             ) : (
               <WorkspaceTabs
@@ -527,7 +538,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                     usersById={usersById}
                     isLoading={listLoading}
                     keyboardNavigationEnabled={
-                      !archiveOpen &&
+                      activeView === 'tickets' &&
                       activeTabId === LIST_TAB_ID &&
                       !createModalOpen &&
                       !paletteOpen
@@ -582,7 +593,8 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
           setCreateInitialType(ticketType);
           setCreateModalOpen(true);
         }}
-        onOpenArchive={() => setArchiveOpen(true)}
+        onOpenArchive={() => setActiveView('archive')}
+        onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
       />
 
       <ConflictToast connector={connector ?? undefined} suppressed={createModalOpen || paletteOpen} />
@@ -590,6 +602,10 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
   );
 }
 
+/**
+ * Operator Workbench root component managing PowerSync local database lifecycle
+ * for workbench-authorized (`admin` and `operator`) sessions.
+ */
 export default function OpsApp() {
   const { user, logout, ensureFreshToken } = useAuth();
   const db = useMemo(() => getOpsDatabase(), []);
@@ -605,7 +621,7 @@ export default function OpsApp() {
   useEffect(() => {
     let cancelled = false;
 
-    if (user?.role !== 'operator') {
+    if (!user || !isWorkbenchRole(user.role)) {
       void enqueueLifecycle(() => db.disconnectAndClear().catch(() => undefined));
       return () => {
         cancelled = true;

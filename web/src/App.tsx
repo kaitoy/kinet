@@ -2,13 +2,13 @@ import { Suspense, lazy, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import LoginPage from './auth/LoginPage';
-import type { UserRole } from './shared/types';
+import { isWorkbenchRole, type UserRole } from './shared/types';
 
 const OpsApp = lazy(() => import('./ops/OpsApp'));
 const PortalApp = lazy(() => import('./portal/PortalApp'));
 
 function homeRouteForRole(role: UserRole): string {
-  return role === 'operator' ? '/ops' : '/portal';
+  return isWorkbenchRole(role) ? '/ops' : '/portal';
 }
 
 function SessionLoading({ label }: { label: string }) {
@@ -22,10 +22,10 @@ function SessionLoading({ label }: { label: string }) {
 }
 
 function RequireRole({
-  allowedRole,
+  allowedRoles,
   children,
 }: {
-  allowedRole: UserRole;
+  allowedRoles: readonly UserRole[];
   children: ReactNode;
 }) {
   const { user, loading } = useAuth();
@@ -39,7 +39,7 @@ function RequireRole({
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
-  if (user.role !== allowedRole) {
+  if (!allowedRoles.includes(user.role)) {
     return <Navigate to={homeRouteForRole(user.role)} replace />;
   }
 
@@ -74,6 +74,10 @@ function HomeRedirect() {
   return <Navigate to={homeRouteForRole(user.role)} replace />;
 }
 
+/**
+ * Top-level route definitions enforcing role-based workspace isolation
+ * between Operator Workbench (`/ops/*`) and Requester Portal (`/portal/*`).
+ */
 export function AppRoutes() {
   return (
     <Routes>
@@ -81,7 +85,7 @@ export function AppRoutes() {
       <Route
         path="/ops/*"
         element={
-          <RequireRole allowedRole="operator">
+          <RequireRole allowedRoles={['admin', 'operator']}>
             <OpsApp />
           </RequireRole>
         }
@@ -89,7 +93,7 @@ export function AppRoutes() {
       <Route
         path="/portal/*"
         element={
-          <RequireRole allowedRole="requester">
+          <RequireRole allowedRoles={['requester']}>
             <PortalApp />
           </RequireRole>
         }
@@ -100,6 +104,9 @@ export function AppRoutes() {
   );
 }
 
+/**
+ * Root application component wrapping {@link AppRoutes} in {@link AuthProvider}.
+ */
 export default function App() {
   return (
     <AuthProvider>
