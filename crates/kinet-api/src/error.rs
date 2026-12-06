@@ -43,6 +43,7 @@ pub enum ApiError {
     MethodNotAllowed(String),
     #[error("conflict")]
     Conflict { fields: Vec<FieldConflict> },
+    /// Conflict arising from a domain or business-rule invariant violation.
     #[error("conflict: {0}")]
     BusinessConflict(String),
     #[error(transparent)]

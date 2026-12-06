@@ -22,6 +22,7 @@ pub const REFRESH_COOKIE_NAME: &str = "kinet_refresh";
 pub const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
 
 /// Build the router containing public JWKS, auth session endpoints, and admin user creation.
+#[allow(deprecated)]
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/.well-known/jwks.json", get(jwks))
@@ -406,77 +407,29 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<impl In
         (status = 409, description = "Duplicate email conflict", body = ConflictErrorResponse),
     )
 )]
+#[deprecated(note = "Use POST /api/v1/users instead")]
 pub async fn admin_create_user(
     State(state): State<AppState>,
     _admin: AdminUser,
     Json(req): Json<CreateUserRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let email = normalize_email(&req.email);
-    let display_name = req.display_name.trim().to_string();
-    if email.is_empty() || !email.contains('@') || email.chars().any(char::is_whitespace) {
-        return Err(ApiError::Validation(
-            "a valid email address is required".to_string(),
-        ));
-    }
-    if display_name.is_empty() {
-        return Err(ApiError::Validation(
-            "display_name must not be empty".to_string(),
-        ));
-    }
-    password::validate_new_password(&req.password)?;
-    let role = Role::parse(req.role.trim())?;
-    let password_hash = password::hash_new_password_async(req.password).await?;
-
-    let mut tx = state.pool.begin().await?;
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE lower(trim(email)) = $1)")
-            .bind(&email)
-            .fetch_one(&mut *tx)
-            .await?;
-
-    if exists {
-        return Err(duplicate_email_conflict(&email));
-    }
-
-    let user_id = Uuid::now_v7();
-    let insert_res = sqlx::query(
-        "INSERT INTO users (id, display_name, email, role, is_active)
-         VALUES ($1, $2, $3, $4, TRUE)",
+    let created = crate::users::routes::create_managed_user_tx(
+        &state.pool,
+        &req.display_name,
+        &req.email,
+        &req.role,
+        req.password,
     )
-    .bind(user_id)
-    .bind(&display_name)
-    .bind(&email)
-    .bind(role.as_str())
-    .execute(&mut *tx)
-    .await;
-
-    if let Err(err) = insert_res {
-        if is_unique_violation(&err) {
-            return Err(duplicate_email_conflict(&email));
-        }
-        return Err(err.into());
-    }
-
-    sqlx::query(
-        "INSERT INTO user_credentials (user_id, password_hash)
-         VALUES ($1, $2)",
-    )
-    .bind(user_id)
-    .bind(&password_hash)
-    .execute(&mut *tx)
     .await?;
-
-    link_shadow_tickets_tx(&mut tx, user_id, &email).await?;
-    tx.commit().await?;
 
     Ok((
         StatusCode::CREATED,
         Json(UserProfileResponse {
-            id: user_id,
-            display_name,
-            email,
-            role: role.as_str(),
-            is_active: true,
+            id: created.id,
+            display_name: created.display_name,
+            email: created.email,
+            role: created.role,
+            is_active: created.is_active,
         }),
     ))
 }
