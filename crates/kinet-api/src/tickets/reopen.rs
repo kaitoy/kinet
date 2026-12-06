@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::auth::OperatorUser;
 use crate::domain::TicketType;
-use crate::error::ApiError;
+use crate::error::{ApiError, ErrorResponse};
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
 
@@ -19,6 +19,23 @@ struct ReopenLockRow {
 }
 
 /// Reopen a closed or archived ticket, restoring it, its comments, and connected links to active sync.
+#[utoipa::path(
+    post,
+    path = "/api/v1/tickets/{id}/reopen",
+    operation_id = "tickets_reopen",
+    tag = "tickets",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID")
+    ),
+    responses(
+        (status = 200, description = "Reopened ticket record", body = TicketRecord),
+        (status = 400, description = "Ticket is already in an open status", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found", body = ErrorResponse),
+    )
+)]
 pub async fn handle_reopen(
     State(state): State<AppState>,
     OperatorUser(operator): OperatorUser,

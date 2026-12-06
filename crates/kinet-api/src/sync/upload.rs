@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::{Postgres, Transaction};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::{normalize_email, OperatorUser};
@@ -18,11 +19,11 @@ use crate::domain::{
     resolve_ticket_patch, CommentVisibility, LinkType, Priority, TicketPatch, TicketSnapshot,
     TicketType,
 };
-use crate::error::ApiError;
+use crate::error::{ApiError, ConflictErrorResponse, ErrorResponse};
 use crate::AppState;
 
 /// Batch upload payload sent by PowerSync `uploadData()`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct SyncUploadRequest {
     #[serde(default)]
     pub transaction_id: Option<i64>,
@@ -32,27 +33,46 @@ pub struct SyncUploadRequest {
 }
 
 /// Single CRUD operation within a PowerSync upload batch.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CrudOp {
     pub op: String,
     pub table: String,
     pub id: Uuid,
     #[serde(default)]
+    #[schema(value_type = Option<Object>)]
     pub data: Option<Map<String, Value>>,
     #[serde(default)]
+    #[schema(value_type = Option<Object>)]
     pub previous: Option<Map<String, Value>>,
     #[serde(default, deserialize_with = "deserialize_opt_i32")]
     pub expected_version: Option<i32>,
 }
 
 /// Response returned after committing all upload operations atomically.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct SyncUploadResponse {
     pub ok: bool,
     pub ticket_keys: BTreeMap<String, String>,
 }
 
 /// Authoritative PowerSync upload endpoint for operator mutations.
+#[utoipa::path(
+    post,
+    path = "/api/v1/sync/upload",
+    operation_id = "sync_upload",
+    tag = "sync",
+    security(("bearer_auth" = [])),
+    request_body = SyncUploadRequest,
+    responses(
+        (status = 200, description = "All operations committed atomically", body = SyncUploadResponse),
+        (status = 400, description = "Validation error", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required or comment ownership violation", body = ErrorResponse),
+        (status = 404, description = "Referenced record not found", body = ErrorResponse),
+        (status = 405, description = "Delete operation not allowed on tickets or comments", body = ErrorResponse),
+        (status = 409, description = "Optimistic locking field conflict", body = ConflictErrorResponse),
+    )
+)]
 pub async fn handle_upload(
     State(state): State<AppState>,
     OperatorUser(operator): OperatorUser,

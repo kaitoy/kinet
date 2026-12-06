@@ -3,13 +3,29 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use utoipa::ToSchema;
 
 /// Field-level optimistic locking collision reported on HTTP 409 responses.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct FieldConflict {
     pub field: String,
     pub server_value: serde_json::Value,
     pub client_value: serde_json::Value,
+}
+
+/// Standard JSON error envelope returned by `kinet-api`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ErrorResponse {
+    pub error: String,
+    pub message: String,
+}
+
+/// JSON error envelope returned on HTTP 409 conflict responses with field-level collision details.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ConflictErrorResponse {
+    pub error: String,
+    pub message: String,
+    pub conflicts: Vec<FieldConflict>,
 }
 
 /// Unified HTTP API error type converted into JSON error envelopes.

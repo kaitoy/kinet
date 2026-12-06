@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest"
+    "test": "vitest",
+    "copy:scalar": "node scripts/copy-scalar-bundle.mjs",
+    "generate:api": "openapi-ts"
   },
   "dependencies": {
     "@journeyapps/wa-sqlite": "^2.0.10",
@@ -19,6 +21,8 @@
     "react-router-dom": "^7.5.0"
   },
   "devDependencies": {
+    "@hey-api/openapi-ts": "^0.99.0",
+    "@scalar/api-reference": "^1.87.0",
     "@testing-library/react": "^16.3.0",
     "@types/node": "^22.14.0",
     "@types/react": "^19.1.0",

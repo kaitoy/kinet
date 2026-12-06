@@ -1,7 +1,9 @@
+pub mod api_doc;
 pub mod auth;
 pub mod config;
 pub mod domain;
 pub mod error;
+pub mod openapi;
 pub mod portal;
 pub mod sync;
 pub mod tickets;
@@ -13,13 +15,20 @@ use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
-use serde_json::json;
+use serde::Serialize;
 use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
+use utoipa::ToSchema;
 
 use crate::auth::jwt::JwtService;
 use crate::config::Config;
+
+/// Liveness and readiness status payload returned by `/healthz` and `/readyz`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct HealthStatusResponse {
+    pub status: &'static str,
+}
 
 /// Shared application state injected into Axum request handlers.
 #[derive(Clone)]
@@ -36,6 +45,7 @@ pub fn build_router(state: AppState) -> Router {
     let mut router = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .merge(api_doc::router())
         .merge(auth::routes::router())
         .merge(portal::router())
         .merge(sync::router())
@@ -99,21 +109,48 @@ fn build_cors_layer(origins: &[String]) -> Option<CorsLayer> {
     }
 }
 
-async fn healthz() -> impl IntoResponse {
-    (StatusCode::OK, Json(json!({ "status": "ok" })))
+/// Liveness probe returning `200 OK` when the HTTP server is running.
+#[utoipa::path(
+    get,
+    path = "/healthz",
+    operation_id = "healthz",
+    tag = "health",
+    responses(
+        (status = 200, description = "Service is alive", body = HealthStatusResponse),
+    )
+)]
+pub async fn healthz() -> impl IntoResponse {
+    (StatusCode::OK, Json(HealthStatusResponse { status: "ok" }))
 }
 
-async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
+/// Readiness probe verifying database connectivity.
+#[utoipa::path(
+    get,
+    path = "/readyz",
+    operation_id = "readyz",
+    tag = "health",
+    responses(
+        (status = 200, description = "Service and database are ready", body = HealthStatusResponse),
+        (status = 503, description = "Database connectivity check failed", body = HealthStatusResponse),
+    )
+)]
+pub async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
     match sqlx::query_scalar::<_, i32>("SELECT 1")
         .fetch_one(&state.pool)
         .await
     {
-        Ok(_) => (StatusCode::OK, Json(json!({ "status": "ready" }))).into_response(),
+        Ok(_) => (
+            StatusCode::OK,
+            Json(HealthStatusResponse { status: "ready" }),
+        )
+            .into_response(),
         Err(err) => {
             tracing::warn!(error = ?err, "readiness check failed");
             (
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "status": "unavailable" })),
+                Json(HealthStatusResponse {
+                    status: "unavailable",
+                }),
             )
                 .into_response()
         }
