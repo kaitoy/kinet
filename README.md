@@ -31,7 +31,7 @@ kinet splits read and write paths (CQRS) behind a single-origin Nginx reverse pr
 
 - **Single-origin role-split SPA**: `kinet-web` serves static assets and lazily splits `/ops/*` (Operator Workbench) from `/portal/*` (Requester Portal). Operators download the PowerSync Web SDK and WA-SQLite WASM; requesters never download WASM or open a sync stream. Nginx proxies `/api/*`, `/.well-known/*`, `/healthz`, and `/readyz` to `kinet-api:8080`, and proxies `/powersync/*` to `powersync:8080` with response buffering disabled for NDJSON/WebSocket streaming.
 - **CQRS writes & authoritative validation**: Operator mutations commit optimistically to local OPFS SQLite and upload via `POST /api/v1/sync/upload`. `kinet-api` validates RS256 JWTs, role permissions, ticket-type workflows, and field-level versions inside a PostgreSQL transaction while appending to `ticket_audit_logs`.
-- **Real-time WAL replication & 90-day active window**: PostgreSQL 17 (`wal_level=logical`) streams committed changes from the `powersync` publication to PowerSync Service, which stores bucket state in a dedicated PostgreSQL instance (`postgres-powersync-storage`). Sync rules (`infra/powersync/sync-rules.yaml`) verify `kinet_role = 'operator'` via JWKS and replicate only active (`is_archived = false`) rows. Older closed tickets remain searchable via `GET /api/v1/tickets/search` and can be reopened back into the active window at any time.
+- **Real-time WAL replication & 90-day active window**: PostgreSQL 17 (`wal_level=logical`) streams committed changes from the `powersync` publication to PowerSync Service, which stores bucket state in a dedicated PostgreSQL instance (`postgres-powersync-storage`). Sync rules (`infra/powersync/sync-rules.yaml`) verify `kinet_role IN ('operator', 'admin')` via JWKS and replicate only active (`is_archived = false`) rows. Older closed tickets remain searchable via `GET /api/v1/tickets/search` and can be reopened back into the active window at any time.
 
 See the [architecture overview](https://kaitoy.github.io/kinet/docs/architecture/overview) for details on high-availability deployment and conflict resolution.
 
@@ -45,14 +45,14 @@ docker compose up --build -d
 
 Wait for all services to report healthy (`docker compose ps`). On startup, `kinet-api` automatically runs database migrations (`crates/kinet-api/migrations/`) and generates an ephemeral RS256 signing keypair when `JWT_PRIVATE_KEY_PEM` is unset.
 
-### 1. Seed the initial operator account
+### 1. Seed the initial administrator account
 
-No user accounts are hardcoded in migrations. Create the first operator using the built-in `seed-operator` CLI subcommand:
+No user accounts are hardcoded in migrations. Create the first administrator using the built-in `seed-admin` CLI subcommand (use `seed-operator` if you need to seed a non-admin operator account directly from the CLI):
 
 ```bash
-docker compose exec kinet-api kinet-api seed-operator \
-  --email ops@kinet.local \
-  --name "Ops Admin" \
+docker compose exec kinet-api kinet-api seed-admin \
+  --email admin@kinet.local \
+  --name "Kinet Admin" \
   --password "change-me-local-pw"
 ```
 
@@ -60,21 +60,21 @@ docker compose exec kinet-api kinet-api seed-operator \
 
 | URL | Purpose |
 |---|---|
-| **<http://localhost:3000>** | Single-origin web app (redirects to `/login`, then `/ops` for operators or `/portal` for requesters) |
+| **<http://localhost:3000>** | Single-origin web app (redirects to `/login`, then `/ops` for admins and operators, or `/portal` for requesters) |
 | **<http://localhost:8080/healthz>** | Direct `kinet-api` liveness probe (`/readyz` checks PostgreSQL readiness) |
 | **<http://localhost:8080/.well-known/jwks.json>** | Public RS256 JWKS endpoint consumed by PowerSync |
 
-Sign in at **<http://localhost:3000/login>** with the operator credentials you seeded above to open the **Operator Workbench** (`/ops`).
+Sign in at **<http://localhost:3000/login>** with the administrator credentials you seeded above to open the **Operator Workbench** (`/ops`).
 
-To create additional operators or end-user requester accounts (who sign into `/portal`), authenticate as an operator and call `POST /api/v1/admin/users` (see [scripts/e2e-verify.mjs](scripts/e2e-verify.mjs) for a full example).
+To create and manage additional `admin`, `operator`, and `requester` accounts (requesters sign into `/portal`), open the **Users** screen under **Administration** in the Operator Workbench sidebar or call the `/api/v1/users` REST API (`GET /api/v1/users`, `POST /api/v1/users`, `PATCH /api/v1/users/{id}`, `POST /api/v1/users/{id}/reset-password`; see [scripts/e2e-verify.mjs](scripts/e2e-verify.mjs) for a full example).
 
 ### 3. Run the end-to-end verification script (optional)
 
-With the Compose stack running and an operator seeded (defaults: `ops@kinet.local` / `kinet-e2e-operator-pw`), you can verify health probes, RS256 JWKS, live PowerSync streaming, disjoint merge + `409` conflict handling, shadow-requester linking, requester isolation, archive search/reopen, and zero-WASM portal bundle isolation in one command:
+With the Compose stack running and an administrator seeded (defaults: `admin@kinet.local` / `kinet-e2e-admin-pw`; optionally pass `KINET_OPERATOR_EMAIL` / `KINET_OPERATOR_PASSWORD` to also test a pre-seeded operator), you can verify health probes, RS256 JWKS, admin user management (`/api/v1/users` RBAC, updates, password resets & session revocation), live PowerSync streaming, disjoint merge + `409` conflict handling, shadow-requester linking, requester isolation, archive search/reopen, and zero-WASM portal bundle isolation in one command:
 
 ```bash
-KINET_OPERATOR_EMAIL=ops@kinet.local \
-KINET_OPERATOR_PASSWORD=change-me-local-pw \
+KINET_ADMIN_EMAIL=admin@kinet.local \
+KINET_ADMIN_PASSWORD=change-me-local-pw \
 node scripts/e2e-verify.mjs
 ```
 
