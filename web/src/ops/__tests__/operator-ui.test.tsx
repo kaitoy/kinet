@@ -1,0 +1,1008 @@
+import type { CommonPowerSyncDatabase } from '@powersync/web';
+import { PowerSyncContext } from '@powersync/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  TicketAuditLogRecord,
+  TicketCommentRecord,
+  TicketRecord,
+  UserRecord,
+} from '../../shared/types';
+import { clearAuthSession, setAccessToken } from '../../shared/api';
+import { KinetPowerSyncConnector, type SyncRejectEvent } from '../sync/connector';
+import type { TicketLinkWithPeer } from '../sync/queries';
+
+vi.mock('../sync/mutations', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../sync/mutations')>();
+  return {
+    createTicketOptimistic: vi.fn(actual.createTicketOptimistic),
+    updateTicketOptimistic: vi.fn(actual.updateTicketOptimistic),
+    addCommentOptimistic: vi.fn(actual.addCommentOptimistic),
+    editCommentOptimistic: vi.fn(actual.editCommentOptimistic),
+    addLinkOptimistic: vi.fn(actual.addLinkOptimistic),
+    deleteLinkOptimistic: vi.fn(actual.deleteLinkOptimistic),
+  };
+});
+
+import * as mutations from '../sync/mutations';
+import { ArchiveSearchView } from '../components/ArchiveSearchView';
+import { CommandPalette } from '../components/CommandPalette';
+import { ConflictToast } from '../components/ConflictToast';
+import { CreateTicketModal } from '../components/CreateTicketModal';
+import { TicketDetail } from '../components/TicketDetail';
+import { TicketList } from '../components/TicketList';
+
+function makeMockDb(getAllRows: unknown[] = []) {
+  const execute = vi.fn(async () => ({
+    rowsAffected: 1,
+    insertId: undefined,
+    rows: { _array: [], length: 0, item: () => undefined },
+  }));
+  const getAll = vi.fn(async () => getAllRows);
+  return {
+    db: { execute } as unknown as CommonPowerSyncDatabase,
+    dbWithGetAll: { execute, getAll } as unknown as CommonPowerSyncDatabase,
+    execute,
+    getAll,
+  };
+}
+
+function makeOperator(overrides: Partial<UserRecord> = {}): UserRecord {
+  return {
+    id: '01950000-0000-7000-8000-000000000010',
+    display_name: 'Ops Alice',
+    email: 'ops-alice@kinet.local',
+    role: 'operator',
+    is_active: true,
+    updated_at: '2026-12-05T08:00:00Z',
+    ...overrides,
+  };
+}
+
+function makeRequester(overrides: Partial<UserRecord> = {}): UserRecord {
+  return {
+    id: '01950000-0000-7000-8000-000000000020',
+    display_name: 'Bob Requester',
+    email: 'bob@example.com',
+    role: 'requester',
+    is_active: true,
+    updated_at: '2026-12-05T08:00:00Z',
+    ...overrides,
+  };
+}
+
+function makeIncidentTicket(overrides: Partial<TicketRecord<'incident'>> = {}): TicketRecord<'incident'> {
+  return {
+    id: '01950000-0000-7000-8000-000000000101',
+    ticket_key: 'INC-42',
+    ticket_type: 'incident',
+    title: 'Checkout API 502 spike',
+    description: 'Elevated 502 responses from edge proxy',
+    status: 'in_progress',
+    priority: 'urgent',
+    requester_id: '01950000-0000-7000-8000-000000000020',
+    requester_email: 'bob@example.com',
+    requester_name: 'Bob Requester',
+    assignee_id: '01950000-0000-7000-8000-000000000010',
+    details: {
+      severity: 'sev1',
+      affected_service: 'checkout-api',
+      impact: 'Checkout failures',
+    },
+    version: 3,
+    is_archived: false,
+    created_at: '2026-12-05T07:00:00Z',
+    updated_at: '2026-12-05T08:30:00Z',
+    closed_at: null,
+    ...overrides,
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('Operator Workspace UI components', () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearAuthSession();
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearAuthSession();
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('renders type-specific details fields and prevents visibility toggle when editing existing comment', async () => {
+    const { db } = makeMockDb();
+    const currentUser = makeOperator();
+    const otherOperator = makeOperator({
+      id: '01950000-0000-7000-8000-000000000011',
+      display_name: 'Ops Carol',
+      email: 'ops-carol@kinet.local',
+    });
+    const users = [currentUser, otherOperator, makeRequester()];
+    const usersById = new Map(users.map((u) => [u.id, u]));
+    const ticket = makeIncidentTicket();
+
+    const comments: TicketCommentRecord[] = [
+      {
+        id: '01950000-0000-7000-8000-000000000301',
+        ticket_id: ticket.id,
+        author_id: currentUser.id,
+        author_display_name: currentUser.display_name,
+        visibility: 'internal',
+        body: 'Initial triage note',
+        is_archived: false,
+        created_at: '2026-12-05T08:10:00Z',
+        updated_at: '2026-12-05T08:10:00Z',
+      },
+      {
+        id: '01950000-0000-7000-8000-000000000302',
+        ticket_id: ticket.id,
+        author_id: otherOperator.id,
+        author_display_name: otherOperator.display_name,
+        visibility: 'public',
+        body: 'Public status update',
+        is_archived: false,
+        created_at: '2026-12-05T08:20:00Z',
+        updated_at: '2026-12-05T08:20:00Z',
+      },
+    ];
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={comments}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser, otherOperator]}
+          usersById={usersById}
+          activeTickets={[ticket]}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect(screen.getByLabelText(/severity/i)).toBeTruthy();
+    expect(screen.getByLabelText(/affected service/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/rollback plan/i)).toBeNull();
+
+    // Only author's own comment gets an Edit button.
+    const editButtons = screen.getAllByRole('button', { name: /^edit/i });
+    expect(editButtons).toHaveLength(1);
+
+    fireEvent.click(editButtons[0]);
+
+    const editTextarea = screen.getByLabelText(/edit comment/i) as HTMLTextAreaElement;
+    expect(editTextarea.value).toBe('Initial triage note');
+
+    // No visibility toggle may exist inside the comment edit form.
+    const editForm = editTextarea.closest('form')!;
+    expect(within(editForm).queryByLabelText(/visibility/i)).toBeNull();
+    expect(within(editForm).queryByRole('combobox')).toBeNull();
+
+    fireEvent.change(editTextarea, { target: { value: 'Updated internal root cause note' } });
+    fireEvent.click(within(editForm).getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      expect(mutations.editCommentOptimistic).toHaveBeenCalledWith(
+        db,
+        '01950000-0000-7000-8000-000000000301',
+        'Updated internal root cause note',
+      );
+    });
+  });
+
+  it('sends null when clearing optional details fields, passes ticket_type on status update, manages links, and loads audit logs on demand', async () => {
+    const { db } = makeMockDb();
+    const currentUser = makeOperator();
+    const users = [currentUser, makeRequester()];
+    const usersById = new Map(users.map((u) => [u.id, u]));
+    const ticket = makeIncidentTicket();
+    const peerTicket: TicketRecord<'problem'> = {
+      id: '01950000-0000-7000-8000-000000000102',
+      ticket_key: 'PRB-9',
+      ticket_type: 'problem',
+      title: 'Upstream connection pool exhaustion',
+      description: '',
+      status: 'investigating',
+      priority: 'high',
+      requester_id: currentUser.id,
+      requester_email: currentUser.email,
+      requester_name: currentUser.display_name,
+      assignee_id: currentUser.id,
+      details: {},
+      version: 1,
+      is_archived: false,
+      created_at: '2026-12-05T07:30:00Z',
+      updated_at: '2026-12-05T08:00:00Z',
+      closed_at: null,
+    };
+    const existingLinks: TicketLinkWithPeer[] = [
+      {
+        id: '01950000-0000-7000-8000-000000000401',
+        source_ticket_id: ticket.id,
+        target_ticket_id: peerTicket.id,
+        link_type: 'caused_by',
+        created_by: currentUser.id,
+        is_archived: false,
+        created_at: '2026-12-05T08:15:00Z',
+        direction: 'outgoing',
+        peer_ticket_id: peerTicket.id,
+        peer_ticket_key: peerTicket.ticket_key,
+        peer_title: peerTicket.title,
+        peer_ticket_type: peerTicket.ticket_type,
+        peer_status: peerTicket.status,
+      },
+    ];
+    const auditLogs: TicketAuditLogRecord[] = [
+      {
+        id: '01950000-0000-7000-8000-000000000501',
+        ticket_id: ticket.id,
+        actor_id: currentUser.id,
+        actor_display_name: currentUser.display_name,
+        action: 'status_changed',
+        diffs: {
+          status: { before: 'triaged', after: 'in_progress' },
+        },
+        request_id: 'req-1',
+        created_at: '2026-12-05T08:05:00Z',
+      },
+    ];
+
+    setAccessToken('ops-token');
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === `/api/v1/tickets/${ticket.id}/audit-logs`) {
+        return jsonResponse({ items: auditLogs });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={existingLinks}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={usersById}
+          activeTickets={[ticket, peerTicket]}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    // Status change must pass ticket_type so closed_at updates optimistically.
+    fireEvent.change(screen.getByLabelText(/^status$/i), { target: { value: 'closed' } });
+    await waitFor(() => {
+      expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(db, ticket.id, {
+        status: 'closed',
+        ticket_type: 'incident',
+      });
+    });
+
+    // Clearing optional details field sends null.
+    const affectedInput = screen.getByLabelText(/affected service/i);
+    fireEvent.change(affectedInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /save details/i }));
+
+    await waitFor(() => {
+      expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(
+        db,
+        ticket.id,
+        expect.objectContaining({
+          details: expect.objectContaining({
+            severity: 'sev1',
+            affected_service: null,
+          }),
+        }),
+      );
+    });
+
+    // Delete link
+    fireEvent.click(screen.getByRole('button', { name: /remove.*PRB-9/i }));
+    await waitFor(() => {
+      expect(mutations.deleteLinkOptimistic).toHaveBeenCalledWith(
+        db,
+        '01950000-0000-7000-8000-000000000401',
+      );
+    });
+
+    // Audit History tab loads on demand
+    fireEvent.click(screen.getByRole('tab', { name: /audit history/i }));
+    expect(await screen.findByText(/status_changed/i)).toBeTruthy();
+    expect(screen.getByText(/triaged/)).toBeTruthy();
+    expect(screen.getByText(/in_progress/)).toBeTruthy();
+  });
+
+  it('allows creating a ticket with shadow requester email when user is not registered', async () => {
+    const { db } = makeMockDb();
+    const currentUser = makeOperator();
+    const onClose = vi.fn();
+    const onCreated = vi.fn();
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <CreateTicketModal
+          open={true}
+          onClose={onClose}
+          users={[currentUser, makeRequester()]}
+          operators={[currentUser]}
+          currentUserId={currentUser.id}
+          onCreated={onCreated}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'inquiry' } });
+    fireEvent.click(screen.getByLabelText(/unregistered|external requester/i));
+
+    fireEvent.change(screen.getByLabelText(/requester email/i), {
+      target: { value: ' Alice@Example.COM ' },
+    });
+    fireEvent.change(screen.getByLabelText(/requester name/i), {
+      target: { value: 'Alice' },
+    });
+    fireEvent.change(screen.getByLabelText(/^title/i), {
+      target: { value: 'VPN question' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+
+    await waitFor(() => {
+      expect(mutations.createTicketOptimistic).toHaveBeenCalledWith(
+        db,
+        expect.objectContaining({
+          ticket_type: 'inquiry',
+          requester_id: null,
+          requester_email: 'alice@example.com',
+          requester_name: 'Alice',
+          title: 'VPN question',
+        }),
+      );
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it('displays 409 conflict details in ConflictToast and allows dismissal', () => {
+    const event: SyncRejectEvent = {
+      status: 409,
+      code: 'conflict',
+      message: 'Conflict',
+      conflicts: [
+        {
+          field: 'status',
+          server_value: 'resolved',
+          client_value: 'mitigated',
+        },
+      ],
+      transactionId: 12,
+    };
+
+    render(<ConflictToast initialEvents={[event]} />);
+
+    expect(screen.getByText(/status/i)).toBeTruthy();
+    expect(screen.getByText(/resolved/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /dismiss/i }));
+    expect(screen.queryByText(/resolved/i)).toBeNull();
+  });
+
+  it('supports virtualized list rendering and j/k keyboard navigation when not focused in an input', () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const first = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000101',
+      ticket_key: 'INC-1',
+      title: 'First incident',
+    });
+    const second = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000102',
+      ticket_key: 'INC-2',
+      title: 'Second incident',
+    });
+    const onSelectTicket = vi.fn();
+
+    render(
+      <TicketList
+        tickets={[first, second]}
+        selectedTicketId={first.id}
+        onSelectTicket={onSelectTicket}
+        filters={{}}
+        onFiltersChange={vi.fn()}
+        operators={[currentUser]}
+        usersById={usersById}
+      />,
+    );
+
+    expect(screen.getByText('INC-1')).toBeTruthy();
+    expect(screen.getByText('Second incident')).toBeTruthy();
+
+    fireEvent.keyDown(document.body, { key: 'j' });
+    expect(onSelectTicket).toHaveBeenCalledWith(second.id);
+
+    // Must not navigate when typing inside search input.
+    onSelectTicket.mockClear();
+    const searchInput = screen.getByLabelText(/search tickets/i);
+    searchInput.focus();
+    fireEvent.keyDown(searchInput, { key: 'k' });
+    expect(onSelectTicket).not.toHaveBeenCalled();
+  });
+
+  it('searches archived tickets via API, displays read-only detail, and reopens into active workspace', async () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const archivedTicket = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000999',
+      ticket_key: 'INC-999',
+      title: 'Legacy outage',
+      status: 'closed',
+      is_archived: true,
+      closed_at: '2026-01-01T00:00:00Z',
+    });
+    const reopenedTicket: TicketRecord<'incident'> = {
+      ...archivedTicket,
+      status: 'in_progress',
+      is_archived: false,
+      closed_at: null,
+      version: 4,
+    };
+
+    setAccessToken('ops-token');
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/v1/tickets/search')) {
+        expect(url).toContain('include_archived=true');
+        return jsonResponse({
+          items: [archivedTicket],
+          total: 1,
+          limit: 25,
+          offset: 0,
+        });
+      }
+      if (url === `/api/v1/tickets/${archivedTicket.id}`) {
+        return jsonResponse({
+          ticket: archivedTicket,
+          comments: [],
+          links: [],
+        });
+      }
+      if (url === `/api/v1/tickets/${archivedTicket.id}/audit-logs`) {
+        return jsonResponse({ items: [] });
+      }
+      if (url === `/api/v1/tickets/${archivedTicket.id}/reopen`) {
+        expect(init?.method).toBe('POST');
+        return jsonResponse(reopenedTicket);
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const onTicketReopened = vi.fn();
+    render(
+      <ArchiveSearchView
+        operators={[currentUser]}
+        usersById={usersById}
+        onTicketReopened={onTicketReopened}
+      />,
+    );
+
+    const row = await screen.findByRole('button', { name: /INC-999/i });
+    fireEvent.click(row);
+
+    const reopenBtn = await screen.findByRole('button', { name: /reopen ticket/i });
+    fireEvent.click(reopenBtn);
+
+    await waitFor(() => {
+      expect(onTicketReopened).toHaveBeenCalledWith(reopenedTicket);
+    });
+  });
+
+  it('opens CommandPalette on Ctrl+K and triggers jump, create, or archive switch', () => {
+    const ticket = makeIncidentTicket();
+    const onOpenChange = vi.fn();
+    const onSelectTicket = vi.fn();
+    const onCreateTicket = vi.fn();
+    const onOpenArchive = vi.fn();
+
+    const { rerender } = render(
+      <CommandPalette
+        open={false}
+        onOpenChange={onOpenChange}
+        tickets={[ticket]}
+        onSelectTicket={onSelectTicket}
+        onCreateTicket={onCreateTicket}
+        onOpenArchive={onOpenArchive}
+      />,
+    );
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+
+    rerender(
+      <CommandPalette
+        open={true}
+        onOpenChange={onOpenChange}
+        tickets={[ticket]}
+        onSelectTicket={onSelectTicket}
+        onCreateTicket={onCreateTicket}
+        onOpenArchive={onOpenArchive}
+      />,
+    );
+
+    const searchInput = screen.getByLabelText(/filter tickets and actions/i);
+    fireEvent.change(searchInput, { target: { value: 'INC-42' } });
+    fireEvent.click(screen.getByRole('button', { name: /INC-42/i }));
+    expect(onSelectTicket).toHaveBeenCalledWith(ticket.id);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('subscribes ConflictToast to KinetPowerSyncConnector onSyncError events', async () => {
+    const connector = new KinetPowerSyncConnector({
+      ensureFreshToken: async () => 'ops-token',
+      fetchImpl: vi.fn(async () =>
+        jsonResponse(
+          {
+            error: 'conflict',
+            message: 'Version mismatch',
+            conflicts: [{ field: 'priority', server_value: 'urgent', client_value: 'low' }],
+          },
+          409,
+        ),
+      ),
+    });
+
+    render(<ConflictToast connector={connector} />);
+
+    // Trigger upload rejection via connector
+    const tx = {
+      crud: [
+        {
+          clientId: 1,
+          id: '01950000-0000-7000-8000-000000000101',
+          op: 'PATCH',
+          table: 'tickets',
+          opData: { priority: 'low' },
+          previousValues: { priority: 'medium', version: 1 },
+          transactionId: 1,
+        },
+      ],
+      transactionId: 1,
+      haveMore: false,
+      complete: vi.fn(async () => undefined),
+    };
+    const queueDb = {
+      getNextCrudTransaction: vi.fn().mockResolvedValueOnce(tx).mockResolvedValueOnce(null),
+    } as unknown as CommonPowerSyncDatabase;
+
+    await connector.uploadData(queueDb);
+
+    expect(await screen.findByText(/priority/i)).toBeTruthy();
+    expect(screen.getByText(/urgent/i)).toBeTruthy();
+  });
+
+  it('preserves unsaved TicketDetail comment draft and CreateTicketModal inputs across reactive reference refreshes', () => {
+    const { db } = makeMockDb();
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const ticket = makeIncidentTicket();
+
+    const { rerender } = render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    const newCommentInput = screen.getByLabelText(/new comment/i) as HTMLTextAreaElement;
+    fireEvent.change(newCommentInput, { target: { value: 'Drafting root cause' } });
+
+    // Simulate PowerSync emitting a refreshed row object with updated_at and cloned details.
+    rerender(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={{
+            ...ticket,
+            updated_at: '2026-12-05T08:45:00Z',
+            details: { ...ticket.details },
+          }}
+          comments={[]}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect((screen.getByLabelText(/new comment/i) as HTMLTextAreaElement).value).toBe(
+      'Drafting root cause',
+    );
+
+    // Also verify CreateTicketModal does not wipe user input when users array refreshes while open.
+    const modal = render(
+      <PowerSyncContext.Provider value={db}>
+        <CreateTicketModal
+          open={true}
+          onClose={vi.fn()}
+          users={[currentUser]}
+          operators={[currentUser]}
+          currentUserId={currentUser.id}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    const titleInput = modal.getByLabelText(/^title/i) as HTMLInputElement;
+    fireEvent.change(titleInput, { target: { value: 'Work in progress title' } });
+
+    modal.rerender(
+      <PowerSyncContext.Provider value={db}>
+        <CreateTicketModal
+          open={true}
+          onClose={vi.fn()}
+          users={[currentUser, makeRequester()]}
+          operators={[currentUser]}
+          currentUserId={currentUser.id}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect((modal.getByLabelText(/^title/i) as HTMLInputElement).value).toBe(
+      'Work in progress title',
+    );
+  });
+
+  it('queries local SQLite via db.getAll for unfiltered candidates in CommandPalette and TicketDetail link search', async () => {
+    const currentUser = makeOperator();
+    const incident = makeIncidentTicket();
+    const problemRow = {
+      id: '01950000-0000-7000-8000-000000000777',
+      ticket_key: 'PRB-77',
+      ticket_type: 'problem',
+      title: 'Database pool exhaustion',
+      description: 'Exhausted pg pool',
+      status: 'investigating',
+      priority: 'high',
+      requester_id: currentUser.id,
+      requester_email: currentUser.email,
+      requester_name: currentUser.display_name,
+      assignee_id: currentUser.id,
+      details: '{}',
+      version: 2,
+      created_at: '2026-12-05T07:00:00Z',
+      updated_at: '2026-12-05T08:00:00Z',
+      closed_at: null,
+    };
+    const { dbWithGetAll, getAll } = makeMockDb([problemRow]);
+    const usersById = new Map([[currentUser.id, currentUser]]);
+
+    // TicketDetail only receives filtered activeTickets=[incident], yet link target search must find PRB-77 via db.getAll.
+    render(
+      <PowerSyncContext.Provider value={dbWithGetAll}>
+        <TicketDetail
+          ticket={incident}
+          comments={[]}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={usersById}
+          activeTickets={[incident]}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    const filterInput = screen.getByLabelText(/filter target/i);
+    fireEvent.change(filterInput, { target: { value: 'PRB-77' } });
+
+    expect(await screen.findByRole('option', { name: /PRB-77 — Database pool exhaustion/i })).toBeTruthy();
+    expect(getAll).toHaveBeenCalled();
+    const lastDetailQuery = getAll.mock.calls.at(-1) as unknown as [string, unknown[]];
+    expect(lastDetailQuery[0]).toContain('id != ?');
+    expect(lastDetailQuery[0]).toContain('LIMIT ?');
+    expect(lastDetailQuery[1]).toContain(incident.id);
+    expect(lastDetailQuery[1]).toContain(50);
+
+    // CommandPalette only receives filtered tickets=[incident], yet must show PRB-77 from db.getAll.
+    getAll.mockClear();
+    const onSelectTicket = vi.fn();
+    render(
+      <PowerSyncContext.Provider value={dbWithGetAll}>
+        <CommandPalette
+          open={true}
+          onOpenChange={vi.fn()}
+          tickets={[incident]}
+          onSelectTicket={onSelectTicket}
+          onCreateTicket={vi.fn()}
+          onOpenArchive={vi.fn()}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    const problemAction = await screen.findByRole('button', {
+      name: /PRB-77 — Database pool exhaustion/i,
+    });
+    expect(getAll).toHaveBeenCalled();
+    fireEvent.click(problemAction);
+    expect(onSelectTicket).toHaveBeenCalledWith(problemRow.id);
+  });
+
+  it('rejects non-ISO-8601 values on change_request, release, and request timestamp detail fields', async () => {
+    const { db } = makeMockDb();
+    const currentUser = makeOperator();
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <CreateTicketModal
+          open={true}
+          onClose={vi.fn()}
+          users={[currentUser]}
+          operators={[currentUser]}
+          currentUserId={currentUser.id}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: 'Deploy v2' } });
+
+    // 1. change_request -> planned_start_at
+    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'change_request' } });
+    fireEvent.change(screen.getByLabelText(/planned start at/i), {
+      target: { value: 'next Tuesday' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mutations.createTicketOptimistic).not.toHaveBeenCalled();
+
+    // 2. release -> planned_release_at
+    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'release' } });
+    fireEvent.change(screen.getByLabelText(/planned release at/i), { target: { value: 'soon' } });
+    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mutations.createTicketOptimistic).not.toHaveBeenCalled();
+
+    // 3. request -> requested_due_at
+    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'request' } });
+    fireEvent.change(screen.getByLabelText(/requested due at/i), { target: { value: 'tomorrow' } });
+    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mutations.createTicketOptimistic).not.toHaveBeenCalled();
+
+    // 4. TicketDetail update path also rejects invalid ISO-8601 on change_request planned_end_at
+    const changeTicket: TicketRecord<'change_request'> = {
+      id: '01950000-0000-7000-8000-000000000801',
+      ticket_key: 'CHG-12',
+      ticket_type: 'change_request',
+      title: 'Rotate certs',
+      description: '',
+      status: 'draft',
+      priority: 'medium',
+      requester_id: currentUser.id,
+      requester_email: currentUser.email,
+      requester_name: currentUser.display_name,
+      assignee_id: currentUser.id,
+      details: {},
+      version: 1,
+      is_archived: false,
+      created_at: '2026-12-05T08:00:00Z',
+      updated_at: '2026-12-05T08:00:00Z',
+      closed_at: null,
+    };
+
+    cleanup();
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={changeTicket}
+          comments={[]}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={new Map([[currentUser.id, currentUser]])}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/planned end at/i), { target: { value: 'invalid-date' } });
+    fireEvent.click(screen.getByRole('button', { name: /save details/i }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(mutations.updateTicketOptimistic).not.toHaveBeenCalled();
+  });
+
+  it('uses submittedFilters when paginating ArchiveSearchView and ignores aborted or stale responses', async () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const ticket1 = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000901',
+      ticket_key: 'INC-100',
+      title: 'Stale first result',
+      status: 'closed',
+      is_archived: true,
+    });
+    const ticket2 = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000902',
+      ticket_key: 'INC-200',
+      title: 'Fresh second result',
+      status: 'closed',
+      is_archived: true,
+    });
+
+    setAccessToken('ops-token');
+
+    let resolveSlowSearch!: (res: Response) => void;
+    let slowSearchSignal: AbortSignal | null | undefined;
+    let resolveSlowDetail!: (res: Response) => void;
+    let slowDetailSignal: AbortSignal | null | undefined;
+    const seenSearchUrls: string[] = [];
+
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/v1/tickets/search')) {
+        seenSearchUrls.push(url);
+        if (url.includes('q=first')) {
+          slowSearchSignal = init?.signal;
+          return new Promise<Response>((resolve) => {
+            resolveSlowSearch = resolve;
+          });
+        }
+        if (url.includes('q=second')) {
+          return Promise.resolve(
+            jsonResponse({ items: [ticket2], total: 1, limit: 25, offset: 0 }),
+          );
+        }
+        if (url.includes('offset=25')) {
+          return Promise.resolve(
+            jsonResponse({ items: [ticket2], total: 30, limit: 25, offset: 25 }),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse({ items: [ticket1, ticket2], total: 30, limit: 25, offset: 0 }),
+        );
+      }
+
+      if (url === `/api/v1/tickets/${ticket1.id}`) {
+        slowDetailSignal = init?.signal;
+        return new Promise<Response>((resolve) => {
+          resolveSlowDetail = resolve;
+        });
+      }
+      if (url === `/api/v1/tickets/${ticket2.id}`) {
+        return Promise.resolve(
+          jsonResponse({ ticket: ticket2, comments: [], links: [] }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ error: 'not_found', message: 'Not found' }, 404));
+    }) as typeof fetch;
+
+    render(
+      <ArchiveSearchView
+        operators={[currentUser]}
+        usersById={usersById}
+        onTicketReopened={vi.fn()}
+      />,
+    );
+
+    await screen.findByRole('button', { name: /INC-100/i });
+
+    // 1. Edit draft filter WITHOUT submitting Search Archive, then click Next -> pagination must use submittedFilters (no ticket_type=release).
+    fireEvent.change(screen.getByLabelText(/^type$/i), { target: { value: 'release' } });
+    fireEvent.click(screen.getByRole('button', { name: /^next$/i }));
+
+    await waitFor(() => {
+      expect(seenSearchUrls.some((u) => u.includes('offset=25'))).toBe(true);
+    });
+    const paginatedUrl = seenSearchUrls.find((u) => u.includes('offset=25'))!;
+    expect(paginatedUrl).not.toContain('ticket_type=release');
+
+    // Reset draft type back to all and test out-of-order search abort/staleness.
+    fireEvent.change(screen.getByLabelText(/^type$/i), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'first' } });
+    fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+
+    fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'second' } });
+    fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+
+    expect(await screen.findByRole('button', { name: /INC-200/i })).toBeTruthy();
+    expect(slowSearchSignal?.aborted).toBe(true);
+
+    // Resolve stale search #1 after search #2 already completed -> must NOT overwrite INC-200 with INC-100.
+    resolveSlowSearch(jsonResponse({ items: [ticket1], total: 1, limit: 25, offset: 0 }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /INC-100/i })).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: /INC-200/i })).toBeTruthy();
+
+    // Test out-of-order row detail selection: click slow row (via fresh search returning both)
+    fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+    const row1Btn = await screen.findByRole('button', { name: /INC-100/i });
+    const row2Btn = screen.getByRole('button', { name: /INC-200/i });
+
+    fireEvent.click(row1Btn);
+    fireEvent.click(row2Btn);
+
+    expect(await screen.findByRole('heading', { name: /Fresh second result/i })).toBeTruthy();
+    expect(slowDetailSignal?.aborted).toBe(true);
+
+    // Resolve stale row 1 detail after row 2 resolved -> must keep row 2 detail!
+    resolveSlowDetail(jsonResponse({ ticket: ticket1, comments: [], links: [] }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Fresh second result/i })).toBeTruthy();
+      expect(screen.queryByRole('heading', { name: /Stale first result/i })).toBeNull();
+    });
+  });
+
+  it('encodes ticketId with encodeURIComponent in ArchiveSearchView and TicketDetail audit-logs fetches', async () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const specialId = 'arch/id?foo#bar';
+    const encodedId = encodeURIComponent(specialId);
+    const archivedTicket = makeIncidentTicket({
+      id: specialId,
+      ticket_key: 'INC-888',
+      title: 'Encoded archive ticket',
+      status: 'closed',
+      is_archived: true,
+    });
+    const reopenedTicket = { ...archivedTicket, status: 'in_progress', is_archived: false };
+
+    setAccessToken('ops-token');
+    const seenRequests: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      seenRequests.push(`${init?.method ?? 'GET'} ${url}`);
+      if (url.startsWith('/api/v1/tickets/search')) {
+        return jsonResponse({ items: [archivedTicket], total: 1, limit: 25, offset: 0 });
+      }
+      if (url === `/api/v1/tickets/${encodedId}`) {
+        return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
+      }
+      if (url === `/api/v1/tickets/${encodedId}/audit-logs`) {
+        return jsonResponse({ items: [] });
+      }
+      if (url === `/api/v1/tickets/${encodedId}/reopen` && init?.method === 'POST') {
+        return jsonResponse(reopenedTicket);
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    const onTicketReopened = vi.fn();
+    render(
+      <ArchiveSearchView
+        operators={[currentUser]}
+        usersById={usersById}
+        onTicketReopened={onTicketReopened}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /INC-888/i }));
+    await screen.findByRole('heading', { name: /Encoded archive ticket/i });
+
+    fireEvent.click(screen.getByRole('tab', { name: /audit history/i }));
+    await screen.findByText(/no audit entries recorded/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /reopen ticket/i }));
+    await waitFor(() => {
+      expect(onTicketReopened).toHaveBeenCalledWith(reopenedTicket);
+    });
+
+    expect(seenRequests).toContain(`GET /api/v1/tickets/${encodedId}`);
+    expect(seenRequests).toContain(`GET /api/v1/tickets/${encodedId}/audit-logs`);
+    expect(seenRequests).toContain(`POST /api/v1/tickets/${encodedId}/reopen`);
+  });
+});

@@ -1,0 +1,140 @@
+#![allow(dead_code)]
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{header, HeaderMap, Method, Request, StatusCode};
+use axum::response::Response;
+use axum::Router;
+use http_body_util::BodyExt;
+use kinet_api::auth::jwt::JwtService;
+use kinet_api::auth::password::hash_password;
+use kinet_api::auth::Role;
+use kinet_api::config::Config;
+use kinet_api::{build_router, AppState};
+use serde_json::Value;
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+pub fn test_app(pool: PgPool) -> (Router, AppState) {
+    let config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    test_app_with_config(pool, config)
+}
+
+pub fn test_app_with_config(pool: PgPool, config: Config) -> (Router, AppState) {
+    let jwt = Arc::new(
+        JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
+            .expect("ephemeral RS256 keypair generation should succeed"),
+    );
+    let state = AppState {
+        pool,
+        config: Arc::new(config),
+        jwt,
+    };
+    let app = build_router(state.clone());
+    (app, state)
+}
+
+pub async fn create_local_user(
+    pool: &PgPool,
+    email: &str,
+    display_name: &str,
+    password: &str,
+    role: Role,
+    is_active: bool,
+) -> Uuid {
+    let user_id = Uuid::now_v7();
+    let normalized_email = email.trim().to_lowercase();
+    let password_hash = hash_password(password).expect("password hash should succeed");
+
+    sqlx::query(
+        "INSERT INTO users (id, display_name, email, role, is_active)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(user_id)
+    .bind(display_name)
+    .bind(normalized_email)
+    .bind(role.as_str())
+    .bind(is_active)
+    .execute(pool)
+    .await
+    .expect("insert test user");
+
+    sqlx::query(
+        "INSERT INTO user_credentials (user_id, password_hash)
+         VALUES ($1, $2)",
+    )
+    .bind(user_id)
+    .bind(password_hash)
+    .execute(pool)
+    .await
+    .expect("insert test credentials");
+
+    user_id
+}
+
+pub fn bearer_for(state: &AppState, user_id: Uuid, role: Role) -> String {
+    let token = state
+        .jwt
+        .issue_access_token(user_id, role)
+        .expect("token issuance should succeed");
+    format!("Bearer {token}")
+}
+
+pub async fn send_request(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    auth_header: Option<&str>,
+    cookie_header: Option<&str>,
+) -> Response {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(auth) = auth_header {
+        builder = builder.header(header::AUTHORIZATION, auth);
+    }
+    if let Some(cookie) = cookie_header {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+
+    let req = match body {
+        Some(val) => builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(val.to_string()))
+            .unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    };
+
+    app.clone().oneshot(req).await.unwrap()
+}
+
+pub async fn read_response_json(resp: Response) -> (StatusCode, HeaderMap, Value) {
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::String(
+            String::from_utf8_lossy(&bytes).to_string(),
+        ))
+    };
+    (status, headers, json)
+}
+
+pub fn extract_set_cookies(headers: &HeaderMap) -> Vec<String> {
+    headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(ToString::to_string))
+        .collect()
+}
+
+pub fn extract_cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    let prefix = format!("{name}=");
+    extract_set_cookies(headers).into_iter().find_map(|cookie| {
+        let first_pair = cookie.split(';').next()?.trim();
+        first_pair.strip_prefix(&prefix).map(ToString::to_string)
+    })
+}

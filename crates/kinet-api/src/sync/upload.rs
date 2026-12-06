@@ -1,0 +1,994 @@
+use std::collections::BTreeMap;
+
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::Json;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::auth::{normalize_email, OperatorUser};
+use crate::domain::comment::validate_visibility_unchanged;
+use crate::domain::conflict::parse_details_value;
+use crate::domain::link::validate_not_self_link;
+use crate::domain::{
+    resolve_ticket_patch, CommentVisibility, LinkType, Priority, TicketPatch, TicketSnapshot,
+    TicketType,
+};
+use crate::error::ApiError;
+use crate::AppState;
+
+/// Batch upload payload sent by PowerSync `uploadData()`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SyncUploadRequest {
+    #[serde(default)]
+    pub transaction_id: Option<i64>,
+    #[serde(default)]
+    pub request_id: Option<String>,
+    pub ops: Vec<CrudOp>,
+}
+
+/// Single CRUD operation within a PowerSync upload batch.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CrudOp {
+    pub op: String,
+    pub table: String,
+    pub id: Uuid,
+    #[serde(default)]
+    pub data: Option<Map<String, Value>>,
+    #[serde(default)]
+    pub previous: Option<Map<String, Value>>,
+    #[serde(default, deserialize_with = "deserialize_opt_i32")]
+    pub expected_version: Option<i32>,
+}
+
+/// Response returned after committing all upload operations atomically.
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncUploadResponse {
+    pub ok: bool,
+    pub ticket_keys: BTreeMap<String, String>,
+}
+
+/// Authoritative PowerSync upload endpoint for operator mutations.
+pub async fn handle_upload(
+    State(state): State<AppState>,
+    OperatorUser(operator): OperatorUser,
+    headers: HeaderMap,
+    Json(req): Json<SyncUploadRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let request_id = resolve_request_id(&headers, &req);
+    let mut tx = state.pool.begin().await?;
+    let mut ticket_keys = BTreeMap::new();
+
+    for op in &req.ops {
+        process_op(
+            &mut tx,
+            operator.user_id,
+            request_id.as_deref(),
+            op,
+            &mut ticket_keys,
+        )
+        .await?;
+    }
+
+    tx.commit().await?;
+
+    Ok((
+        StatusCode::OK,
+        Json(SyncUploadResponse {
+            ok: true,
+            ticket_keys,
+        }),
+    ))
+}
+
+fn resolve_request_id(headers: &HeaderMap, req: &SyncUploadRequest) -> Option<String> {
+    headers
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| {
+            req.request_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+        })
+        .or_else(|| req.transaction_id.map(|id| format!("tx:{id}")))
+}
+
+async fn process_op(
+    tx: &mut Transaction<'_, Postgres>,
+    operator_id: Uuid,
+    request_id: Option<&str>,
+    op: &CrudOp,
+    ticket_keys: &mut BTreeMap<String, String>,
+) -> Result<(), ApiError> {
+    match (op.table.as_str(), op.op.as_str()) {
+        ("tickets", "PUT") => put_ticket(tx, operator_id, request_id, op, ticket_keys).await,
+        ("tickets", "PATCH") => patch_ticket(tx, operator_id, request_id, op).await,
+        ("tickets", "DELETE") => Err(ApiError::MethodNotAllowed(
+            "tickets cannot be deleted; transition to cancelled instead".to_string(),
+        )),
+        ("ticket_comments", "PUT") => put_comment(tx, operator_id, request_id, op).await,
+        ("ticket_comments", "PATCH") => patch_comment(tx, operator_id, request_id, op).await,
+        ("ticket_comments", "DELETE") => Err(ApiError::MethodNotAllowed(
+            "ticket comments cannot be deleted".to_string(),
+        )),
+        ("ticket_links", "PUT") => put_link(tx, operator_id, request_id, op).await,
+        ("ticket_links", "DELETE") => delete_link(tx, operator_id, request_id, op).await,
+        ("ticket_links", "PATCH") => Err(ApiError::Validation(
+            "PATCH is not supported on ticket_links; delete and re-create instead".to_string(),
+        )),
+        (table, verb) if matches!(table, "tickets" | "ticket_comments" | "ticket_links") => Err(
+            ApiError::Validation(format!("unsupported sync op '{verb}' for table '{table}'")),
+        ),
+        (table, _) => Err(ApiError::Validation(format!(
+            "unknown sync table '{table}'"
+        ))),
+    }
+}
+
+async fn put_ticket(
+    tx: &mut Transaction<'_, Postgres>,
+    operator_id: Uuid,
+    request_id: Option<&str>,
+    op: &CrudOp,
+    ticket_keys: &mut BTreeMap<String, String>,
+) -> Result<(), ApiError> {
+    if let Some(existing_key) =
+        sqlx::query_scalar::<_, String>("SELECT ticket_key FROM tickets WHERE id = $1")
+            .bind(op.id)
+            .fetch_optional(&mut **tx)
+            .await?
+    {
+        ticket_keys.insert(op.id.to_string(), existing_key);
+        return Ok(());
+    }
+
+    let data = require_data(op)?;
+    let ticket_type = TicketType::parse(require_str(data, "ticket_type")?)?;
+    let title = require_non_empty_trimmed_str(data, "title")?;
+    let description = optional_str_default(data, "description", "")?;
+    let status = optional_str_default(data, "status", ticket_type.default_initial_status())?;
+    ticket_type.validate_status(&status)?;
+
+    let priority_raw = optional_str_default(data, "priority", Priority::Medium.as_str())?;
+    let priority = Priority::parse(&priority_raw)?.as_str().to_string();
+
+    let details = match data.get("details") {
+        None | Some(Value::Null) => Map::new(),
+        Some(val) => parse_details_value(val).ok_or_else(|| {
+            ApiError::Validation(
+                "details must be a JSON object or JSON-encoded object string".to_string(),
+            )
+        })?,
+    };
+    ticket_type.validate_details(&Value::Object(details.clone()))?;
+
+    let mut requester_id = optional_nullable_uuid(data, "requester_id")?.flatten();
+    let requester_email =
+        optional_nullable_mapped_str(data, "requester_email", normalize_email)?.flatten();
+    let requester_name =
+        optional_nullable_mapped_str(data, "requester_name", |s| s.trim().to_string())?.flatten();
+    let assignee_id = optional_nullable_uuid(data, "assignee_id")?.flatten();
+
+    if requester_id.is_none() && requester_email.is_none() {
+        return Err(ApiError::Validation(
+            "either requester_id or requester_email is required".to_string(),
+        ));
+    }
+
+    if let Some(uid) = requester_id {
+        ensure_user_exists(tx, uid, "requester_id").await?;
+    } else if let Some(ref email) = requester_email {
+        requester_id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM users WHERE lower(trim(email)) = $1 LIMIT 1",
+        )
+        .bind(email)
+        .fetch_optional(&mut **tx)
+        .await?;
+    }
+
+    if let Some(uid) = assignee_id {
+        ensure_user_exists(tx, uid, "assignee_id").await?;
+    }
+
+    let seq_sql = format!("SELECT nextval('{}')", ticket_type.sequence_name());
+    let seq_num: i64 = sqlx::query_scalar(&seq_sql).fetch_one(&mut **tx).await?;
+    let ticket_key = format!("{}{}", ticket_type.key_prefix(), seq_num);
+    let closed_at = ticket_type.is_closed_status(&status).then(Utc::now);
+
+    let inserted_key: Option<String> = sqlx::query_scalar(
+        "INSERT INTO tickets (
+             id, ticket_key, ticket_type, title, description, status, priority,
+             requester_id, requester_email, requester_name, assignee_id,
+             details, version, is_archived, closed_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, FALSE, $13)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING ticket_key",
+    )
+    .bind(op.id)
+    .bind(&ticket_key)
+    .bind(ticket_type.as_str())
+    .bind(&title)
+    .bind(&description)
+    .bind(&status)
+    .bind(&priority)
+    .bind(requester_id)
+    .bind(&requester_email)
+    .bind(&requester_name)
+    .bind(assignee_id)
+    .bind(Value::Object(details.clone()))
+    .bind(closed_at)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    let final_ticket_key = match inserted_key {
+        Some(committed_key) => {
+            let mut diffs = Map::new();
+            record_created_diff(&mut diffs, "ticket_key", json!(committed_key));
+            record_created_diff(&mut diffs, "ticket_type", json!(ticket_type.as_str()));
+            record_created_diff(&mut diffs, "title", json!(title));
+            record_created_diff(&mut diffs, "description", json!(description));
+            record_created_diff(&mut diffs, "status", json!(status));
+            record_created_diff(&mut diffs, "priority", json!(priority));
+            record_created_diff(&mut diffs, "requester_id", json!(requester_id));
+            record_created_diff(&mut diffs, "requester_email", json!(requester_email));
+            if let Some(ref name) = requester_name {
+                record_created_diff(&mut diffs, "requester_name", json!(name));
+            }
+            if let Some(uid) = assignee_id {
+                record_created_diff(&mut diffs, "assignee_id", json!(uid));
+            }
+            record_created_diff(&mut diffs, "details", Value::Object(details));
+
+            insert_audit_log(
+                tx,
+                op.id,
+                operator_id,
+                "created",
+                &Value::Object(diffs),
+                request_id,
+            )
+            .await?;
+
+            committed_key
+        }
+        None => {
+            sqlx::query_scalar::<_, String>("SELECT ticket_key FROM tickets WHERE id = $1")
+                .bind(op.id)
+                .fetch_one(&mut **tx)
+                .await?
+        }
+    };
+
+    ticket_keys.insert(op.id.to_string(), final_ticket_key);
+    Ok(())
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct TicketLockRow {
+    ticket_type: String,
+    version: i32,
+    title: String,
+    description: String,
+    status: String,
+    priority: String,
+    assignee_id: Option<Uuid>,
+    requester_id: Option<Uuid>,
+    requester_email: Option<String>,
+    requester_name: Option<String>,
+    details: Value,
+    is_archived: bool,
+    closed_at: Option<DateTime<Utc>>,
+}
+
+async fn patch_ticket(
+    tx: &mut Transaction<'_, Postgres>,
+    operator_id: Uuid,
+    request_id: Option<&str>,
+    op: &CrudOp,
+) -> Result<(), ApiError> {
+    let data = require_data(op)?;
+
+    let row: TicketLockRow = sqlx::query_as(
+        "SELECT ticket_type, version, title, description, status, priority,
+                assignee_id, requester_id, requester_email, requester_name,
+                details, is_archived, closed_at
+         FROM tickets
+         WHERE id = $1
+         FOR UPDATE",
+    )
+    .bind(op.id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+
+    if let Some(raw_tt) = data.get("ticket_type") {
+        if raw_tt.as_str() != Some(row.ticket_type.as_str()) {
+            return Err(ApiError::Validation(
+                "ticket_type is immutable after creation".to_string(),
+            ));
+        }
+    }
+
+    let ticket_type = TicketType::parse(&row.ticket_type)?;
+    let expected_version = resolve_expected_version(op, row.version)?;
+    let patch = parse_ticket_patch(tx, ticket_type, data).await?;
+    let previous = normalize_previous_map(op.previous.as_ref());
+
+    let snapshot = TicketSnapshot {
+        version: row.version,
+        title: row.title.clone(),
+        description: row.description.clone(),
+        status: row.status.clone(),
+        priority: row.priority.clone(),
+        assignee_id: row.assignee_id,
+        requester_id: row.requester_id,
+        requester_email: row.requester_email.clone(),
+        requester_name: row.requester_name.clone(),
+        details: row.details.as_object().cloned().unwrap_or_default(),
+    };
+
+    let mut merged = resolve_ticket_patch(&snapshot, expected_version, &patch, &previous)
+        .map_err(|fields| ApiError::Conflict { fields })?
+        .into_fields();
+
+    ticket_type.validate_status(&merged.status)?;
+    Priority::parse(&merged.priority)?;
+    let mut details_to_validate = merged.details.clone();
+    if let Some(patch_details) = &patch.details {
+        for key in patch_details.keys() {
+            details_to_validate
+                .entry(key.clone())
+                .or_insert(Value::Null);
+        }
+    }
+    ticket_type.validate_details(&Value::Object(details_to_validate))?;
+
+    if merged.requester_id.is_none() && merged.requester_email.is_none() {
+        return Err(ApiError::Validation(
+            "either requester_id or requester_email is required".to_string(),
+        ));
+    }
+
+    if merged.field_diffs.is_empty() {
+        return Ok(());
+    }
+
+    let was_closed = ticket_type.is_closed_status(&row.status);
+    let is_closed = ticket_type.is_closed_status(&merged.status);
+    let status_changed = row.status != merged.status;
+
+    let (closed_at, is_archived, action) = match (was_closed, is_closed, status_changed) {
+        (false, true, _) => (Some(Utc::now()), row.is_archived, "status_changed"),
+        (true, false, _) => (None, false, "reopened"),
+        (_, true, true) => (
+            row.closed_at.or_else(|| Some(Utc::now())),
+            row.is_archived,
+            "status_changed",
+        ),
+        (_, _, true) => (row.closed_at, row.is_archived, "status_changed"),
+        (_, _, false) => (row.closed_at, row.is_archived, "updated"),
+    };
+
+    if row.is_archived && !is_archived {
+        merged.field_diffs.insert(
+            "is_archived".to_string(),
+            json!({ "before": true, "after": false }),
+        );
+    }
+
+    sqlx::query(
+        "UPDATE tickets
+         SET title = $2,
+             description = $3,
+             status = $4,
+             priority = $5,
+             assignee_id = $6,
+             requester_id = $7,
+             requester_email = $8,
+             requester_name = $9,
+             details = $10,
+             closed_at = $11,
+             is_archived = $12,
+             version = version + 1,
+             updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(op.id)
+    .bind(&merged.title)
+    .bind(&merged.description)
+    .bind(&merged.status)
+    .bind(&merged.priority)
+    .bind(merged.assignee_id)
+    .bind(merged.requester_id)
+    .bind(&merged.requester_email)
+    .bind(&merged.requester_name)
+    .bind(Value::Object(merged.details))
+    .bind(closed_at)
+    .bind(is_archived)
+    .execute(&mut **tx)
+    .await?;
+
+    if row.is_archived && !is_archived {
+        crate::tickets::unarchive_ticket_relations(tx, op.id).await?;
+    }
+
+    insert_audit_log(
+        tx,
+        op.id,
+        operator_id,
+        action,
+        &Value::Object(merged.field_diffs),
+        request_id,
+    )
+    .await?;
+
+    Ok(())
+}
+
+async fn parse_ticket_patch(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket_type: TicketType,
+    data: &Map<String, Value>,
+) -> Result<TicketPatch, ApiError> {
+    let title = if data.contains_key("title") {
+        Some(require_non_empty_trimmed_str(data, "title")?)
+    } else {
+        None
+    };
+
+    let description = if let Some(val) = data.get("description") {
+        let s = val
+            .as_str()
+            .ok_or_else(|| ApiError::Validation("description must be a string".to_string()))?;
+        Some(s.to_string())
+    } else {
+        None
+    };
+
+    let status = if data.contains_key("status") {
+        let s = require_str(data, "status")?;
+        ticket_type.validate_status(s)?;
+        Some(s.to_string())
+    } else {
+        None
+    };
+
+    let priority = if data.contains_key("priority") {
+        let s = require_str(data, "priority")?;
+        let parsed = Priority::parse(s)?;
+        Some(parsed.as_str().to_string())
+    } else {
+        None
+    };
+
+    let assignee_id = optional_nullable_uuid(data, "assignee_id")?;
+    if let Some(Some(uid)) = assignee_id {
+        ensure_user_exists(tx, uid, "assignee_id").await?;
+    }
+
+    let requester_id = optional_nullable_uuid(data, "requester_id")?;
+    if let Some(Some(uid)) = requester_id {
+        ensure_user_exists(tx, uid, "requester_id").await?;
+    }
+
+    let requester_email = optional_nullable_mapped_str(data, "requester_email", normalize_email)?;
+    let requester_name =
+        optional_nullable_mapped_str(data, "requester_name", |s| s.trim().to_string())?;
+
+    let details = if let Some(val) = data.get("details") {
+        let map = parse_details_value(val).ok_or_else(|| {
+            ApiError::Validation(
+                "details must be a JSON object or JSON-encoded object string".to_string(),
+            )
+        })?;
+        Some(map)
+    } else {
+        None
+    };
+
+    Ok(TicketPatch {
+        title,
+        description,
+        status,
+        priority,
+        assignee_id,
+        requester_id,
+        requester_email,
+        requester_name,
+        details,
+    })
+}
+
+fn resolve_expected_version(op: &CrudOp, current_version: i32) -> Result<i32, ApiError> {
+    if let Some(version) = op.expected_version {
+        return Ok(version);
+    }
+
+    if let Some(prev) = &op.previous {
+        if let Some(ver_val) = prev.get("version") {
+            match ver_val {
+                Value::Null => {}
+                Value::Number(n) => {
+                    let parsed =
+                        n.as_i64()
+                            .and_then(|v| i32::try_from(v).ok())
+                            .ok_or_else(|| {
+                                ApiError::Validation(
+                                    "previous.version must be a valid 32-bit integer".to_string(),
+                                )
+                            })?;
+                    return Ok(parsed);
+                }
+                Value::String(s) => {
+                    let parsed = s.trim().parse::<i32>().map_err(|_| {
+                        ApiError::Validation(
+                            "previous.version string must be a valid integer".to_string(),
+                        )
+                    })?;
+                    return Ok(parsed);
+                }
+                _ => {
+                    return Err(ApiError::Validation(
+                        "previous.version must be an integer or numeric string".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(current_version.saturating_sub(1))
+}
+
+fn normalize_previous_map(previous: Option<&Map<String, Value>>) -> Map<String, Value> {
+    let mut map = previous.cloned().unwrap_or_default();
+    if let Some(Value::String(raw_email)) = map.get("requester_email").cloned() {
+        let normalized = normalize_email(&raw_email);
+        if normalized.is_empty() {
+            map.insert("requester_email".to_string(), Value::Null);
+        } else {
+            map.insert("requester_email".to_string(), Value::String(normalized));
+        }
+    }
+    map
+}
+
+async fn put_comment(
+    tx: &mut Transaction<'_, Postgres>,
+    operator_id: Uuid,
+    request_id: Option<&str>,
+    op: &CrudOp,
+) -> Result<(), ApiError> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ticket_comments WHERE id = $1)")
+            .bind(op.id)
+            .fetch_one(&mut **tx)
+            .await?;
+    if exists {
+        return Ok(());
+    }
+
+    let data = require_data(op)?;
+    let ticket_id = require_uuid(data, "ticket_id")?;
+    let visibility = CommentVisibility::parse(require_str(data, "visibility")?)?;
+    let body = require_non_empty_trimmed_str(data, "body")?;
+
+    let parent_is_archived: bool =
+        sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1")
+            .bind(ticket_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+
+    let inserted_id: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING id",
+    )
+    .bind(op.id)
+    .bind(ticket_id)
+    .bind(operator_id)
+    .bind(visibility.as_str())
+    .bind(&body)
+    .bind(parent_is_archived)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    if inserted_id.is_some() {
+        let diffs = json!({
+            "comment_id": { "before": null, "after": op.id },
+            "visibility": { "before": null, "after": visibility.as_str() },
+            "body": { "before": null, "after": body }
+        });
+        insert_audit_log(
+            tx,
+            ticket_id,
+            operator_id,
+            "comment_added",
+            &diffs,
+            request_id,
+        )
+        .await?;
+    }
+
+    Ok(())
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct CommentLockRow {
+    ticket_id: Uuid,
+    author_id: Uuid,
+    visibility: String,
+    body: String,
+}
+
+async fn patch_comment(
+    tx: &mut Transaction<'_, Postgres>,
+    operator_id: Uuid,
+    request_id: Option<&str>,
+    op: &CrudOp,
+) -> Result<(), ApiError> {
+    let data = require_data(op)?;
+
+    let row: CommentLockRow = sqlx::query_as(
+        "SELECT ticket_id, author_id, visibility, body
+         FROM ticket_comments
+         WHERE id = $1
+         FOR UPDATE",
+    )
+    .bind(op.id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+
+    if row.author_id != operator_id {
+        return Err(ApiError::Forbidden);
+    }
+
+    if data.contains_key("visibility") {
+        let current_vis = CommentVisibility::parse(&row.visibility)?;
+        let requested_vis = CommentVisibility::parse(require_str(data, "visibility")?)?;
+        validate_visibility_unchanged(current_vis, requested_vis)?;
+    }
+
+    if data.contains_key("ticket_id") && require_uuid(data, "ticket_id")? != row.ticket_id {
+        return Err(ApiError::Validation(
+            "comment ticket_id cannot be changed".to_string(),
+        ));
+    }
+
+    if data.contains_key("author_id") && require_uuid(data, "author_id")? != row.author_id {
+        return Err(ApiError::Validation(
+            "comment author_id cannot be changed".to_string(),
+        ));
+    }
+
+    if !data.contains_key("body") {
+        return Ok(());
+    }
+
+    let new_body = require_non_empty_trimmed_str(data, "body")?;
+    if new_body == row.body {
+        return Ok(());
+    }
+
+    sqlx::query(
+        "UPDATE ticket_comments
+         SET body = $2, updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(op.id)
+    .bind(&new_body)
+    .execute(&mut **tx)
+    .await?;
+
+    let diffs = json!({
+        "body": { "before": row.body, "after": new_body }
+    });
+    insert_audit_log(
+        tx,
+        row.ticket_id,
+        operator_id,
+        "comment_edited",
+        &diffs,
+        request_id,
+    )
+    .await?;
+
+    Ok(())
+}
+
+async fn put_link(
+    tx: &mut Transaction<'_, Postgres>,
+    operator_id: Uuid,
+    request_id: Option<&str>,
+    op: &CrudOp,
+) -> Result<(), ApiError> {
+    let exists_by_id: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ticket_links WHERE id = $1)")
+            .bind(op.id)
+            .fetch_one(&mut **tx)
+            .await?;
+    if exists_by_id {
+        return Ok(());
+    }
+
+    let data = require_data(op)?;
+    let source_ticket_id = require_uuid(data, "source_ticket_id")?;
+    let target_ticket_id = require_uuid(data, "target_ticket_id")?;
+    let link_type = LinkType::parse(require_str(data, "link_type")?)?;
+    validate_not_self_link(source_ticket_id, target_ticket_id)?;
+
+    let endpoints: Vec<(Uuid, bool)> =
+        sqlx::query_as("SELECT id, is_archived FROM tickets WHERE id = ANY($1)")
+            .bind(&[source_ticket_id, target_ticket_id][..])
+            .fetch_all(&mut **tx)
+            .await?;
+    if endpoints.len() != 2 {
+        return Err(ApiError::NotFound);
+    }
+
+    let exists_by_tuple: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM ticket_links
+             WHERE source_ticket_id = $1 AND target_ticket_id = $2 AND link_type = $3
+         )",
+    )
+    .bind(source_ticket_id)
+    .bind(target_ticket_id)
+    .bind(link_type.as_str())
+    .fetch_one(&mut **tx)
+    .await?;
+    if exists_by_tuple {
+        return Ok(());
+    }
+
+    let both_archived = endpoints.iter().all(|(_, archived)| *archived);
+    let inserted_id: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO ticket_links (
+             id, source_ticket_id, target_ticket_id, link_type, created_by, is_archived
+         )
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT DO NOTHING
+         RETURNING id",
+    )
+    .bind(op.id)
+    .bind(source_ticket_id)
+    .bind(target_ticket_id)
+    .bind(link_type.as_str())
+    .bind(operator_id)
+    .bind(both_archived)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    if inserted_id.is_some() {
+        let diffs = json!({
+            "link_id": { "before": null, "after": op.id },
+            "target_ticket_id": { "before": null, "after": target_ticket_id },
+            "link_type": { "before": null, "after": link_type.as_str() }
+        });
+        insert_audit_log(
+            tx,
+            source_ticket_id,
+            operator_id,
+            "link_added",
+            &diffs,
+            request_id,
+        )
+        .await?;
+    }
+
+    Ok(())
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct LinkLockRow {
+    source_ticket_id: Uuid,
+    target_ticket_id: Uuid,
+    link_type: String,
+}
+
+async fn delete_link(
+    tx: &mut Transaction<'_, Postgres>,
+    operator_id: Uuid,
+    request_id: Option<&str>,
+    op: &CrudOp,
+) -> Result<(), ApiError> {
+    let row: Option<LinkLockRow> = sqlx::query_as(
+        "SELECT source_ticket_id, target_ticket_id, link_type
+         FROM ticket_links
+         WHERE id = $1
+         FOR UPDATE",
+    )
+    .bind(op.id)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    let Some(link) = row else {
+        return Ok(());
+    };
+
+    sqlx::query("DELETE FROM ticket_links WHERE id = $1")
+        .bind(op.id)
+        .execute(&mut **tx)
+        .await?;
+
+    let diffs = json!({
+        "link_id": { "before": op.id, "after": null },
+        "target_ticket_id": { "before": link.target_ticket_id, "after": null },
+        "link_type": { "before": link.link_type, "after": null }
+    });
+    insert_audit_log(
+        tx,
+        link.source_ticket_id,
+        operator_id,
+        "link_removed",
+        &diffs,
+        request_id,
+    )
+    .await?;
+
+    Ok(())
+}
+
+async fn insert_audit_log(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket_id: Uuid,
+    actor_id: Uuid,
+    action: &str,
+    diffs: &Value,
+    request_id: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(ticket_id)
+    .bind(actor_id)
+    .bind(action)
+    .bind(diffs)
+    .bind(request_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn ensure_user_exists(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    field_name: &str,
+) -> Result<(), ApiError> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)")
+        .bind(user_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    if !exists {
+        return Err(ApiError::Validation(format!(
+            "referenced {field_name} '{user_id}' does not exist"
+        )));
+    }
+    Ok(())
+}
+
+fn record_created_diff(diffs: &mut Map<String, Value>, field: &str, value: Value) {
+    diffs.insert(field.to_string(), json!({ "before": null, "after": value }));
+}
+
+fn deserialize_opt_i32<'de, D>(deserializer: D) -> Result<Option<i32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<Value>::deserialize(deserializer)?;
+    match opt {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .map(Some)
+            .ok_or_else(|| serde::de::Error::custom("expected 32-bit integer")),
+        Some(Value::String(s)) => s
+            .trim()
+            .parse::<i32>()
+            .map(Some)
+            .map_err(|_| serde::de::Error::custom("expected integer string")),
+        Some(_) => Err(serde::de::Error::custom("expected integer or string")),
+    }
+}
+
+fn require_data(op: &CrudOp) -> Result<&Map<String, Value>, ApiError> {
+    op.data.as_ref().ok_or_else(|| {
+        ApiError::Validation(format!("missing 'data' object for {} {}", op.op, op.table))
+    })
+}
+
+fn require_str<'a>(map: &'a Map<String, Value>, key: &str) -> Result<&'a str, ApiError> {
+    map.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::Validation(format!("'{key}' must be a string")))
+}
+
+fn require_non_empty_trimmed_str(map: &Map<String, Value>, key: &str) -> Result<String, ApiError> {
+    let raw = require_str(map, key)?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::Validation(format!("'{key}' must not be empty")));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn optional_str_default(
+    map: &Map<String, Value>,
+    key: &str,
+    default: &str,
+) -> Result<String, ApiError> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(default.to_string()),
+        Some(Value::String(s)) => Ok(s.clone()),
+        Some(_) => Err(ApiError::Validation(format!("'{key}' must be a string"))),
+    }
+}
+
+fn require_uuid(map: &Map<String, Value>, key: &str) -> Result<Uuid, ApiError> {
+    let raw = require_str(map, key)?;
+    Uuid::parse_str(raw.trim())
+        .map_err(|_| ApiError::Validation(format!("'{key}' must be a valid UUID")))
+}
+
+fn optional_nullable_uuid(
+    map: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<Option<Uuid>>, ApiError> {
+    match map.get(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Ok(Some(None))
+            } else {
+                let parsed = Uuid::parse_str(trimmed)
+                    .map_err(|_| ApiError::Validation(format!("'{key}' must be a valid UUID")))?;
+                Ok(Some(Some(parsed)))
+            }
+        }
+        Some(_) => Err(ApiError::Validation(format!(
+            "'{key}' must be a UUID string or null"
+        ))),
+    }
+}
+
+fn optional_nullable_mapped_str<F>(
+    map: &Map<String, Value>,
+    key: &str,
+    map_fn: F,
+) -> Result<Option<Option<String>>, ApiError>
+where
+    F: FnOnce(&str) -> String,
+{
+    match map.get(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(s)) => {
+            let mapped = map_fn(s);
+            if mapped.is_empty() {
+                Ok(Some(None))
+            } else {
+                Ok(Some(Some(mapped)))
+            }
+        }
+        Some(_) => Err(ApiError::Validation(format!(
+            "'{key}' must be a string or null"
+        ))),
+    }
+}

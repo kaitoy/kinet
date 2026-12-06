@@ -1,0 +1,18 @@
+bucket_definitions:
+  operator_active:
+    parameters: |
+      SELECT WHERE request.jwt() ->> 'kinet_role' = 'operator'
+    data:
+      - SELECT id, ticket_key, ticket_type, title, description, status, priority,
+               requester_id, requester_email, requester_name, assignee_id,
+               details, version, created_at, updated_at, closed_at
+        FROM tickets
+        WHERE is_archived = false
+      - SELECT id, ticket_id, author_id, visibility, body, created_at, updated_at
+        FROM ticket_comments
+        WHERE is_archived = false
+      - SELECT id, source_ticket_id, target_ticket_id, link_type, created_by, created_at
+        FROM ticket_links
+        WHERE is_archived = false
+      - SELECT id, display_name, email, role, is_active, updated_at
+        FROM users

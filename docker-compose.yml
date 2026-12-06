@@ -1,0 +1,125 @@
+# Local development & E2E compose stack.
+# Defaults below are strictly for local development/testing — override credentials
+# and supply JWT_PRIVATE_KEY_PEM via environment or .env in non-local deployments.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      # Local development defaults only
+      POSTGRES_DB: kinet
+      POSTGRES_USER: kinet
+      POSTGRES_PASSWORD: kinet
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_replication_slots=10
+      - -c
+      - max_wal_senders=10
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-replication.sql:/docker-entrypoint-initdb.d/init-replication.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kinet -d kinet"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres-powersync-storage:
+    image: postgres:17
+    environment:
+      # Local development defaults only
+      POSTGRES_DB: powersync_storage
+      POSTGRES_USER: powersync
+      POSTGRES_PASSWORD: powersync
+    volumes:
+      - powersync_storage_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U powersync -d powersync_storage"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kinet-api:
+    build:
+      context: ./crates/kinet-api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${KINET_API_PORT:-8080}:8080"
+    environment:
+      # Local development defaults only — override in production
+      DATABASE_URL: "${KINET_DATABASE_URL:-postgres://kinet:kinet@postgres:5432/kinet}"
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      JWT_ISSUER: "${JWT_ISSUER:-kinet-api}"
+      JWT_ACCESS_TTL_SECS: "${JWT_ACCESS_TTL_SECS:-900}"
+      REFRESH_TTL_DAYS: "${REFRESH_TTL_DAYS:-30}"
+      ARCHIVE_AFTER_DAYS: "${ARCHIVE_AFTER_DAYS:-90}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5173}"
+      # Leave unset in local dev to generate an ephemeral RS256 keypair served via /.well-known/jwks.json
+      JWT_PRIVATE_KEY_PEM: "${JWT_PRIVATE_KEY_PEM:-}"
+      JWT_PUBLIC_KEY_PEM: "${JWT_PUBLIC_KEY_PEM:-}"
+      JWT_SECONDARY_PUBLIC_KEY_PEM: "${JWT_SECONDARY_PUBLIC_KEY_PEM:-}"
+      RUST_LOG: "${RUST_LOG:-kinet_api=info,tower_http=info}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/readyz >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  powersync:
+    image: journeyapps/powersync-service:latest
+    restart: unless-stopped
+    command: ["start", "-r", "unified"]
+    ports:
+      - "${POWERSYNC_PORT:-8081}:8080"
+    volumes:
+      - ./infra/powersync/powersync.yaml:/config/powersync.yaml:ro
+      - ./infra/powersync/sync-rules.yaml:/config/sync-rules.yaml:ro
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/powersync.yaml
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-powersync-storage:
+        condition: service_healthy
+      kinet-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/probes/readiness || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
+  kinet-web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${KINET_WEB_PORT:-3000}:80"
+    depends_on:
+      kinet-api:
+        condition: service_healthy
+      powersync:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  postgres_data:
+  powersync_storage_data:

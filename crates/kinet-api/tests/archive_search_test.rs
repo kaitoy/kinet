@@ -1,0 +1,1051 @@
+mod common;
+
+use axum::http::{Method, StatusCode};
+use kinet_api::auth::Role;
+use kinet_api::tickets::{run_archive_sweep, spawn_archive_scheduler, ArchiveStats};
+use serde_json::Value;
+use uuid::Uuid;
+
+struct SeedTicket<'a> {
+    ticket_key: &'a str,
+    ticket_type: &'a str,
+    title: &'a str,
+    description: &'a str,
+    status: &'a str,
+    priority: &'a str,
+    requester_id: Uuid,
+    assignee_id: Option<Uuid>,
+    closed_days_ago: Option<i32>,
+    is_archived: bool,
+}
+
+async fn insert_ticket(pool: &sqlx::PgPool, seed: SeedTicket<'_>) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO tickets (
+             id, ticket_key, ticket_type, title, description, status, priority,
+             requester_id, assignee_id, details, version, is_archived,
+             created_at, updated_at, closed_at
+         )
+         VALUES (
+             $1, $2, $3, $4, $5, $6, $7,
+             $8, $9, '{}'::jsonb, 1, $10,
+             NOW() - make_interval(days => COALESCE($11, 1) + 5),
+             NOW() - make_interval(days => COALESCE($11, 1)),
+             CASE WHEN $11 IS NULL THEN NULL ELSE NOW() - make_interval(days => $11) END
+         )",
+    )
+    .bind(id)
+    .bind(seed.ticket_key)
+    .bind(seed.ticket_type)
+    .bind(seed.title)
+    .bind(seed.description)
+    .bind(seed.status)
+    .bind(seed.priority)
+    .bind(seed.requester_id)
+    .bind(seed.assignee_id)
+    .bind(seed.is_archived)
+    .bind(seed.closed_days_ago)
+    .execute(pool)
+    .await
+    .expect("insert test ticket");
+
+    id
+}
+
+async fn insert_comment(
+    pool: &sqlx::PgPool,
+    ticket_id: Uuid,
+    author_id: Uuid,
+    visibility: &str,
+    body: &str,
+    is_archived: bool,
+    seconds_offset: i32,
+) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO ticket_comments (
+             id, ticket_id, author_id, visibility, body, is_archived, created_at, updated_at
+         )
+         VALUES (
+             $1, $2, $3, $4, $5, $6,
+             NOW() + make_interval(secs => $7),
+             NOW() + make_interval(secs => $7)
+         )",
+    )
+    .bind(id)
+    .bind(ticket_id)
+    .bind(author_id)
+    .bind(visibility)
+    .bind(body)
+    .bind(is_archived)
+    .bind(seconds_offset)
+    .execute(pool)
+    .await
+    .expect("insert test comment");
+
+    id
+}
+
+async fn insert_link(
+    pool: &sqlx::PgPool,
+    source_ticket_id: Uuid,
+    target_ticket_id: Uuid,
+    link_type: &str,
+    created_by: Uuid,
+    is_archived: bool,
+) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO ticket_links (
+             id, source_ticket_id, target_ticket_id, link_type, created_by, is_archived
+         )
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(id)
+    .bind(source_ticket_id)
+    .bind(target_ticket_id)
+    .bind(link_type)
+    .bind(created_by)
+    .bind(is_archived)
+    .execute(pool)
+    .await
+    .expect("insert test link");
+
+    id
+}
+
+// Review Focus #5: Partial-archive link retention & full-context reopen
+#[sqlx::test(migrations = "./migrations")]
+async fn archive_sweep_keeps_link_active_while_one_endpoint_open_and_reopen_restores_all(
+    pool: sqlx::PgPool,
+) {
+    let (app, state) = common::test_app(pool.clone());
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops@example.com",
+        "Ops One",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
+
+    // Ticket A (incident, closed 95 days ago, with 1 comment)
+    let ticket_a = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "INC-1",
+            ticket_type: "incident",
+            title: "Checkout latency spike",
+            description: "Timeouts on checkout service",
+            status: "closed",
+            priority: "high",
+            requester_id: ops_id,
+            assignee_id: Some(ops_id),
+            closed_days_ago: Some(95),
+            is_archived: false,
+        },
+    )
+    .await;
+    let comment_a = insert_comment(
+        &pool,
+        ticket_a,
+        ops_id,
+        "internal",
+        "Root cause tracked in PRB-1",
+        false,
+        0,
+    )
+    .await;
+
+    // Ticket B (problem, open) + Link A -> B (caused_by)
+    let ticket_b = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "PRB-1",
+            ticket_type: "problem",
+            title: "Connection pool exhaustion",
+            description: "Investigating pool sizing",
+            status: "investigating",
+            priority: "high",
+            requester_id: ops_id,
+            assignee_id: Some(ops_id),
+            closed_days_ago: None,
+            is_archived: false,
+        },
+    )
+    .await;
+    let link_ab = insert_link(&pool, ticket_a, ticket_b, "caused_by", ops_id, false).await;
+
+    // First sweep: A is >90d closed, B is open -> A + comment archived, Link A->B MUST stay active!
+    let stats_1 = run_archive_sweep(&pool, 90)
+        .await
+        .expect("first archive sweep");
+    assert_eq!(
+        stats_1,
+        ArchiveStats {
+            acquired_lock: true,
+            archived_tickets: 1,
+            archived_comments: 1,
+            archived_links: 0,
+        }
+    );
+
+    let a_archived: bool = sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1")
+        .bind(ticket_a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let comment_archived: bool =
+        sqlx::query_scalar("SELECT is_archived FROM ticket_comments WHERE id = $1")
+            .bind(comment_a)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let link_archived_1: bool =
+        sqlx::query_scalar("SELECT is_archived FROM ticket_links WHERE id = $1")
+            .bind(link_ab)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(a_archived);
+    assert!(comment_archived);
+    assert!(!link_archived_1, "link must remain active while B is open");
+
+    // Close Ticket B 95 days ago and sweep again -> now B and Link A->B both archive!
+    sqlx::query(
+        "UPDATE tickets
+         SET status = 'closed',
+             closed_at = NOW() - INTERVAL '95 days',
+             updated_at = NOW() - INTERVAL '95 days'
+         WHERE id = $1",
+    )
+    .bind(ticket_b)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let stats_2 = run_archive_sweep(&pool, 90)
+        .await
+        .expect("second archive sweep");
+    assert_eq!(
+        stats_2,
+        ArchiveStats {
+            acquired_lock: true,
+            archived_tickets: 1,
+            archived_comments: 0,
+            archived_links: 1,
+        }
+    );
+
+    let link_archived_2: bool =
+        sqlx::query_scalar("SELECT is_archived FROM ticket_links WHERE id = $1")
+            .bind(link_ab)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        link_archived_2,
+        "link must archive once both endpoints are archived"
+    );
+
+    // Reopen A as Operator -> restores A, A's comment, and Link A->B in one transaction
+    let reopen_resp = common::send_request(
+        &app,
+        Method::POST,
+        &format!("/api/v1/tickets/{ticket_a}/reopen"),
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (reopen_status, _, reopen_body) = common::read_response_json(reopen_resp).await;
+    assert_eq!(
+        reopen_status,
+        StatusCode::OK,
+        "reopen failed: {reopen_body}"
+    );
+    assert_eq!(reopen_body["id"], ticket_a.to_string());
+    assert_eq!(reopen_body["status"], "in_progress");
+    assert_eq!(reopen_body["closed_at"], Value::Null);
+    assert_eq!(reopen_body["is_archived"], false);
+    assert_eq!(reopen_body["version"], 2);
+
+    let comment_archived_after: bool =
+        sqlx::query_scalar("SELECT is_archived FROM ticket_comments WHERE id = $1")
+            .bind(comment_a)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let link_archived_after: bool =
+        sqlx::query_scalar("SELECT is_archived FROM ticket_links WHERE id = $1")
+            .bind(link_ab)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let b_archived_after: bool =
+        sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1")
+            .bind(ticket_b)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!comment_archived_after, "comment must be un-archived");
+    assert!(!link_archived_after, "connected link must be un-archived");
+    assert!(b_archived_after, "unrelated peer B stays archived");
+
+    // Audit log records "reopened" with actor_display_name and status + is_archived diffs
+    let audit_resp = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/tickets/{ticket_a}/audit-logs"),
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (audit_status, _, audit_body) = common::read_response_json(audit_resp).await;
+    assert_eq!(audit_status, StatusCode::OK, "audit body: {audit_body}");
+    let items = audit_body["items"].as_array().expect("audit items array");
+    assert!(!items.is_empty());
+    let reopened_entry = items
+        .iter()
+        .find(|entry| entry["action"] == "reopened")
+        .expect("reopened audit log entry");
+    assert_eq!(reopened_entry["actor_id"], ops_id.to_string());
+    assert_eq!(reopened_entry["actor_display_name"], "Ops One");
+    assert_eq!(reopened_entry["diffs"]["status"]["before"], "closed");
+    assert_eq!(reopened_entry["diffs"]["status"]["after"], "in_progress");
+    assert_eq!(reopened_entry["diffs"]["is_archived"]["before"], true);
+    assert_eq!(reopened_entry["diffs"]["is_archived"]["after"], false);
+
+    // Reopening an already-open ticket returns 400 Bad Request
+    let reopen_again = common::send_request(
+        &app,
+        Method::POST,
+        &format!("/api/v1/tickets/{ticket_a}/reopen"),
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(reopen_again.status(), StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_requesters(
+    pool: sqlx::PgPool,
+) {
+    let (app, state) = common::test_app(pool.clone());
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops@example.com",
+        "Ops One",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ops2_id = common::create_local_user(
+        &pool,
+        "ops2@example.com",
+        "Ops Two",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let req_id = common::create_local_user(
+        &pool,
+        "req@example.com",
+        "Alice Requester",
+        "ReqPassword123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
+    let req_auth = common::bearer_for(&state, req_id, Role::Requester);
+
+    let archived_incident = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "INC-10",
+            ticket_type: "incident",
+            title: "Primary database failover",
+            description: "Observed elevated replication lag",
+            status: "closed",
+            priority: "urgent",
+            requester_id: req_id,
+            assignee_id: Some(ops_id),
+            closed_days_ago: Some(120),
+            is_archived: true,
+        },
+    )
+    .await;
+    let active_problem = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "PRB-20",
+            ticket_type: "problem",
+            title: "Memory leak in worker",
+            description: "Affects database connection cleanup",
+            status: "investigating",
+            priority: "high",
+            requester_id: req_id,
+            assignee_id: Some(ops2_id),
+            closed_days_ago: None,
+            is_archived: false,
+        },
+    )
+    .await;
+    let outgoing_change = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "CHG-30",
+            ticket_type: "change_request",
+            title: "Tune PostgreSQL checkpoints",
+            description: "Reduces IO spikes",
+            status: "closed",
+            priority: "medium",
+            requester_id: ops_id,
+            assignee_id: Some(ops_id),
+            closed_days_ago: Some(130),
+            is_archived: true,
+        },
+    )
+    .await;
+
+    // Comments (both public and internal) on archived_incident
+    insert_comment(
+        &pool,
+        archived_incident,
+        ops_id,
+        "public",
+        "Failover completed cleanly",
+        true,
+        1,
+    )
+    .await;
+    insert_comment(
+        &pool,
+        archived_incident,
+        ops2_id,
+        "internal",
+        "Internal note: check replica WAL retention",
+        true,
+        2,
+    )
+    .await;
+
+    // Outgoing link: archived_incident -> outgoing_change
+    insert_link(
+        &pool,
+        archived_incident,
+        outgoing_change,
+        "resolved_by",
+        ops_id,
+        true,
+    )
+    .await;
+    // Incoming link: active_problem -> archived_incident
+    insert_link(
+        &pool,
+        active_problem,
+        archived_incident,
+        "related_to",
+        ops2_id,
+        false,
+    )
+    .await;
+
+    // Search with include_archived=true matches both archived & active containing "database"
+    let resp_inc = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?q=database&include_archived=true",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (status_inc, _, body_inc) = common::read_response_json(resp_inc).await;
+    assert_eq!(status_inc, StatusCode::OK, "search body: {body_inc}");
+    assert_eq!(body_inc["total"], 2);
+    assert_eq!(body_inc["limit"], 50);
+    assert_eq!(body_inc["offset"], 0);
+    let ids_inc: Vec<&str> = body_inc["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert!(ids_inc.contains(&archived_incident.to_string().as_str()));
+    assert!(ids_inc.contains(&active_problem.to_string().as_str()));
+
+    // Search with include_archived=false excludes archived match
+    let resp_active = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?q=database&include_archived=false",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (status_active, _, body_active) = common::read_response_json(resp_active).await;
+    assert_eq!(status_active, StatusCode::OK);
+    assert_eq!(body_active["total"], 1);
+    assert_eq!(body_active["items"][0]["id"], active_problem.to_string());
+
+    // Filter by ticket_type, status, priority, assignee_id
+    let resp_filtered = common::send_request(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/v1/tickets/search?q=&ticket_type=incident&status=closed&priority=urgent&assignee_id={ops_id}&include_archived=true"
+        ),
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (status_filtered, _, body_filtered) = common::read_response_json(resp_filtered).await;
+    assert_eq!(status_filtered, StatusCode::OK, "filtered: {body_filtered}");
+    assert_eq!(body_filtered["total"], 1);
+    assert_eq!(
+        body_filtered["items"][0]["id"],
+        archived_incident.to_string()
+    );
+
+    // Empty query parameters are ignored cleanly with defaults
+    let resp_empty = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?q=&ticket_type=&status=&priority=&assignee_id=&include_archived=&limit=&offset=",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (status_empty, _, body_empty) = common::read_response_json(resp_empty).await;
+    assert_eq!(status_empty, StatusCode::OK, "empty params: {body_empty}");
+    assert_eq!(body_empty["total"], 3);
+    assert_eq!(body_empty["limit"], 50);
+    assert_eq!(body_empty["offset"], 0);
+
+    // Invalid query parameters return 400 Bad Request
+    for bad_query in [
+        "/api/v1/tickets/search?ticket_type=bogus",
+        "/api/v1/tickets/search?priority=critical",
+        "/api/v1/tickets/search?assignee_id=not-a-uuid",
+        "/api/v1/tickets/search?include_archived=maybe",
+        "/api/v1/tickets/search?limit=abc",
+        "/api/v1/tickets/search?offset=xyz",
+    ] {
+        let r =
+            common::send_request(&app, Method::GET, bad_query, None, Some(&ops_auth), None).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "bad query {bad_query}");
+    }
+
+    // Limit clamping (0 -> 1, 500 -> 100) and offset past total preserves total
+    let resp_clamped = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?limit=500&offset=10",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (status_clamped, _, body_clamped) = common::read_response_json(resp_clamped).await;
+    assert_eq!(status_clamped, StatusCode::OK);
+    assert_eq!(body_clamped["limit"], 100);
+    assert_eq!(body_clamped["offset"], 10);
+    assert_eq!(body_clamped["total"], 3);
+    assert_eq!(body_clamped["items"].as_array().unwrap().len(), 0);
+
+    let resp_min_limit = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?limit=0",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (_, _, body_min_limit) = common::read_response_json(resp_min_limit).await;
+    assert_eq!(body_min_limit["limit"], 1);
+    assert_eq!(body_min_limit["items"].as_array().unwrap().len(), 1);
+
+    // Detail endpoint returns archived ticket + ordered comments (public & internal) + outgoing & incoming links
+    let detail_resp = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/tickets/{archived_incident}"),
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (detail_status, _, detail_body) = common::read_response_json(detail_resp).await;
+    assert_eq!(detail_status, StatusCode::OK, "detail body: {detail_body}");
+    assert_eq!(detail_body["ticket"]["id"], archived_incident.to_string());
+    assert_eq!(detail_body["ticket"]["ticket_key"], "INC-10");
+    assert_eq!(detail_body["ticket"]["is_archived"], true);
+
+    let comments = detail_body["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2);
+    assert_eq!(comments[0]["visibility"], "public");
+    assert_eq!(comments[0]["author_display_name"], "Ops One");
+    assert_eq!(comments[1]["visibility"], "internal");
+    assert_eq!(comments[1]["author_display_name"], "Ops Two");
+
+    let links = detail_body["links"].as_array().unwrap();
+    assert_eq!(links.len(), 2);
+    let out_link = links
+        .iter()
+        .find(|l| l["direction"] == "outgoing")
+        .expect("outgoing link");
+    assert_eq!(out_link["peer_ticket_key"], "CHG-30");
+    assert_eq!(out_link["peer_title"], "Tune PostgreSQL checkpoints");
+    assert_eq!(out_link["link_type"], "resolved_by");
+
+    let in_link = links
+        .iter()
+        .find(|l| l["direction"] == "incoming")
+        .expect("incoming link");
+    assert_eq!(in_link["peer_ticket_key"], "PRB-20");
+    assert_eq!(in_link["peer_title"], "Memory leak in worker");
+    assert_eq!(in_link["link_type"], "related_to");
+
+    // 404 on non-existent ticket across detail, audit-logs, reopen
+    let missing = Uuid::now_v7();
+    for (method, path) in [
+        (Method::GET, format!("/api/v1/tickets/{missing}")),
+        (Method::GET, format!("/api/v1/tickets/{missing}/audit-logs")),
+        (Method::POST, format!("/api/v1/tickets/{missing}/reopen")),
+    ] {
+        let r = common::send_request(&app, method, &path, None, Some(&ops_auth), None).await;
+        assert_eq!(r.status(), StatusCode::NOT_FOUND, "path {path}");
+    }
+
+    // 401 unauthenticated and 403 requester on all 4 operator ticket endpoints
+    for (method, path) in [
+        (Method::GET, "/api/v1/tickets/search".to_string()),
+        (Method::GET, format!("/api/v1/tickets/{archived_incident}")),
+        (
+            Method::GET,
+            format!("/api/v1/tickets/{archived_incident}/audit-logs"),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/tickets/{archived_incident}/reopen"),
+        ),
+    ] {
+        let unauth = common::send_request(&app, method.clone(), &path, None, None, None).await;
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED, "unauth {path}");
+
+        let forbidden =
+            common::send_request(&app, method, &path, None, Some(&req_auth), None).await;
+        assert_eq!(forbidden.status(), StatusCode::FORBIDDEN, "req {path}");
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn search_escapes_ilike_wildcards_and_matches_key_title_and_description(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops@example.com",
+        "Ops One",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
+
+    let literal_specials = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "INC-101",
+            ticket_type: "incident",
+            title: "100% CPU_spike in \\var\\log",
+            description: "No matching words here",
+            status: "new",
+            priority: "high",
+            requester_id: ops_id,
+            assignee_id: None,
+            closed_days_ago: None,
+            is_archived: false,
+        },
+    )
+    .await;
+    let false_wildcard_match = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "INC-102",
+            ticket_type: "incident",
+            title: "1000 CPUXspike in XvarXlog",
+            description: "Still nothing here",
+            status: "new",
+            priority: "medium",
+            requester_id: ops_id,
+            assignee_id: None,
+            closed_days_ago: None,
+            is_archived: false,
+        },
+    )
+    .await;
+    let desc_match = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "PRB-202",
+            ticket_type: "problem",
+            title: "Plain problem title",
+            description: "Observed pool_exhausted at 95%",
+            status: "closed",
+            priority: "low",
+            requester_id: ops_id,
+            assignee_id: None,
+            closed_days_ago: Some(100),
+            is_archived: true,
+        },
+    )
+    .await;
+
+    // Searching "100%" must match literal_specials only, NOT false_wildcard_match ("1000")
+    let r_pct = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?q=100%25",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (_, _, b_pct) = common::read_response_json(r_pct).await;
+    assert_eq!(b_pct["total"], 1, "b_pct: {b_pct}");
+    assert_eq!(b_pct["items"][0]["id"], literal_specials.to_string());
+
+    // Searching "CPU_spike" must NOT match "CPUXspike"
+    let r_under = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?q=CPU_spike",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (_, _, b_under) = common::read_response_json(r_under).await;
+    assert_eq!(b_under["total"], 1, "b_under: {b_under}");
+    assert_eq!(b_under["items"][0]["id"], literal_specials.to_string());
+
+    // Searching "\var\log" must match literal backslashes only
+    let r_slash = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?q=%5Cvar%5Clog",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (_, _, b_slash) = common::read_response_json(r_slash).await;
+    assert_eq!(b_slash["total"], 1, "b_slash: {b_slash}");
+    assert_eq!(b_slash["items"][0]["id"], literal_specials.to_string());
+
+    // Searching description case-insensitively
+    let r_desc = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?q=POOL_EXHAUSTED",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (_, _, b_desc) = common::read_response_json(r_desc).await;
+    assert_eq!(b_desc["total"], 1, "b_desc: {b_desc}");
+    assert_eq!(b_desc["items"][0]["id"], desc_match.to_string());
+
+    // Searching by ticket_key case-insensitively and by substring
+    let r_key = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?q=inc-102",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (_, _, b_key) = common::read_response_json(r_key).await;
+    assert_eq!(b_key["total"], 1, "b_key: {b_key}");
+    assert_eq!(b_key["items"][0]["id"], false_wildcard_match.to_string());
+
+    let r_key_sub = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search?q=202",
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (_, _, b_key_sub) = common::read_response_json(r_key_sub).await;
+    assert_eq!(b_key_sub["total"], 1, "b_key_sub: {b_key_sub}");
+    assert_eq!(b_key_sub["items"][0]["id"], desc_match.to_string());
+
+    // Verify ticket_key has a pg_trgm GIN index so BitmapOr across (ticket_key, title, description) is index-backed
+    let trgm_indexdef: Option<String> = sqlx::query_scalar(
+        "SELECT indexdef
+         FROM pg_indexes
+         WHERE schemaname = 'public'
+           AND tablename = 'tickets'
+           AND indexname = 'idx_tickets_ticket_key_trgm'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    let indexdef = trgm_indexdef.expect("idx_tickets_ticket_key_trgm must exist in pg_indexes");
+    assert!(
+        indexdef.contains("gin_trgm_ops"),
+        "expected gin_trgm_ops index, got: {indexdef}"
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn archive_sweep_respects_advisory_lock_retention_and_reopen_targets_all_types(
+    pool: sqlx::PgPool,
+) {
+    let (app, state) = common::test_app(pool.clone());
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops@example.com",
+        "Ops One",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
+
+    // 89 days closed -> must NOT archive on retention_days=90
+    let recent_closed = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "INC-201",
+            ticket_type: "incident",
+            title: "Recent closed",
+            description: "",
+            status: "closed",
+            priority: "medium",
+            requester_id: ops_id,
+            assignee_id: None,
+            closed_days_ago: Some(89),
+            is_archived: false,
+        },
+    )
+    .await;
+    // 91 days closed -> eligible to archive on retention_days=90
+    let old_problem = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "PRB-201",
+            ticket_type: "problem",
+            title: "Old problem",
+            description: "",
+            status: "closed",
+            priority: "medium",
+            requester_id: ops_id,
+            assignee_id: None,
+            closed_days_ago: Some(91),
+            is_archived: false,
+        },
+    )
+    .await;
+    let old_change = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "CHG-201",
+            ticket_type: "change_request",
+            title: "Old rolled back change",
+            description: "",
+            status: "rolled_back",
+            priority: "high",
+            requester_id: ops_id,
+            assignee_id: None,
+            closed_days_ago: Some(91),
+            is_archived: false,
+        },
+    )
+    .await;
+    // Incoming link: old_change -> old_problem
+    let incoming_link =
+        insert_link(&pool, old_change, old_problem, "caused_by", ops_id, false).await;
+
+    // Hold the advisory xact lock on another transaction -> sweep must skip immediately
+    let mut lock_tx = pool.begin().await.unwrap();
+    let got_lock: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(7739836486043099506)")
+            .fetch_one(&mut *lock_tx)
+            .await
+            .unwrap();
+    assert!(got_lock);
+
+    let skipped = run_archive_sweep(&pool, 90).await.unwrap();
+    assert_eq!(
+        skipped,
+        ArchiveStats {
+            acquired_lock: false,
+            archived_tickets: 0,
+            archived_comments: 0,
+            archived_links: 0,
+        }
+    );
+
+    lock_tx.rollback().await.unwrap();
+
+    // Now lock is free -> archives old_problem, old_change, and incoming_link, leaving recent_closed active
+    let swept = run_archive_sweep(&pool, 90).await.unwrap();
+    assert_eq!(
+        swept,
+        ArchiveStats {
+            acquired_lock: true,
+            archived_tickets: 2,
+            archived_comments: 0,
+            archived_links: 1,
+        }
+    );
+
+    let recent_archived: bool = sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1")
+        .bind(recent_closed)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!recent_archived);
+
+    // Reopen old_problem -> status becomes "investigating", incoming_link becomes is_archived=false
+    let r_prb = common::send_request(
+        &app,
+        Method::POST,
+        &format!("/api/v1/tickets/{old_problem}/reopen"),
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (s_prb, _, b_prb) = common::read_response_json(r_prb).await;
+    assert_eq!(s_prb, StatusCode::OK, "reopen problem: {b_prb}");
+    assert_eq!(b_prb["status"], "investigating");
+    assert_eq!(b_prb["is_archived"], false);
+
+    let incoming_link_archived: bool =
+        sqlx::query_scalar("SELECT is_archived FROM ticket_links WHERE id = $1")
+            .bind(incoming_link)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!incoming_link_archived, "incoming link must be un-archived");
+
+    // Reopen old_change -> status becomes "draft"
+    let r_chg = common::send_request(
+        &app,
+        Method::POST,
+        &format!("/api/v1/tickets/{old_change}/reopen"),
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (s_chg, _, b_chg) = common::read_response_json(r_chg).await;
+    assert_eq!(s_chg, StatusCode::OK, "reopen change_request: {b_chg}");
+    assert_eq!(b_chg["status"], "draft");
+
+    // Verify scheduler spawns and runs initial sweep, then shuts down cleanly on abort
+    let rel = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "REL-201",
+            ticket_type: "release",
+            title: "Old release",
+            description: "",
+            status: "cancelled",
+            priority: "low",
+            requester_id: ops_id,
+            assignee_id: None,
+            closed_days_ago: Some(95),
+            is_archived: false,
+        },
+    )
+    .await;
+
+    let handle = spawn_archive_scheduler(pool.clone(), 90);
+    // Give background task a short moment to complete its initial tick
+    for _ in 0..40 {
+        let archived: bool = sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1")
+            .bind(rel)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        if archived {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let rel_archived: bool = sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1")
+        .bind(rel)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(rel_archived, "scheduler should archive on initial run");
+
+    handle.abort();
+    let _ = handle.await;
+
+    // Also verify Release reopens to "planned"
+    let r_rel = common::send_request(
+        &app,
+        Method::POST,
+        &format!("/api/v1/tickets/{rel}/reopen"),
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (s_rel, _, b_rel) = common::read_response_json(r_rel).await;
+    assert_eq!(s_rel, StatusCode::OK, "reopen release: {b_rel}");
+    assert_eq!(b_rel["status"], "planned");
+
+    // Audit logs ordered DESC by created_at (insert earlier audit log and verify order)
+    sqlx::query(
+        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, created_at)
+         VALUES ($1, $2, $3, 'created', '{}'::jsonb, NOW() - INTERVAL '10 days')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(rel)
+    .bind(ops_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let audit_resp = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/tickets/{rel}/audit-logs"),
+        None,
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (audit_status, _, audit_body) = common::read_response_json(audit_resp).await;
+    assert_eq!(audit_status, StatusCode::OK);
+    let logs = audit_body["items"].as_array().unwrap();
+    assert_eq!(logs.len(), 2);
+    assert_eq!(logs[0]["action"], "reopened");
+    assert_eq!(logs[1]["action"], "created");
+}

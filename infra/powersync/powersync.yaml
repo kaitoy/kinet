@@ -1,0 +1,24 @@
+replication:
+  connections:
+    - type: postgresql
+      uri: postgresql://kinet:kinet@postgres:5432/kinet
+      sslmode: disable
+
+storage:
+  type: postgresql
+  uri: postgresql://powersync:powersync@postgres-powersync-storage:5432/powersync_storage
+  sslmode: disable
+
+port: 8080
+
+sync_config:
+  path: /config/sync-rules.yaml
+
+client_auth:
+  jwks_uri: http://kinet-api:8080/.well-known/jwks.json
+  audience:
+    - kinet-powersync
+
+system:
+  logging:
+    level: info
