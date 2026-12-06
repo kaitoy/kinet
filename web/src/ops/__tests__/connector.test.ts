@@ -28,13 +28,17 @@ import {
   updateTicketOptimistic,
 } from '../sync/mutations';
 import {
+  aggregateTicketCountsByType,
   buildActiveTicketsQuery,
+  buildTicketSummariesByIdsQuery,
   mapCommentRow,
   mapLinkRow,
   mapTicketRow,
   mapUserRow,
+  useActiveTicketCountsByType,
   useActiveTickets,
   useTicketDetail,
+  useTicketSummariesByIds,
   useUsersDirectory,
 } from '../sync/queries';
 import { AppSchema } from '../sync/schema';
@@ -839,6 +843,31 @@ describe('SQLite queries and row mappers', () => {
     });
     expect(user.is_active).toBe(true);
   });
+
+  it('aggregates active ticket counts by type and builds parameterized tab summary queries', () => {
+    const aggregated = aggregateTicketCountsByType([
+      { ticket_type: 'incident', count: 4 },
+      { ticket_type: 'problem', count: '2' },
+    ]);
+    expect(aggregated.total).toBe(6);
+    expect(aggregated.countsByType).toEqual({
+      incident: 4,
+      change_request: 0,
+      inquiry: 0,
+      problem: 2,
+      release: 0,
+      request: 0,
+    });
+
+    const emptyQuery = buildTicketSummariesByIdsQuery([]);
+    expect(emptyQuery.active).toBe(false);
+    expect(emptyQuery.params).toEqual([]);
+
+    const summaryQuery = buildTicketSummariesByIdsQuery(['id-1', 'id-2', 'id-1']);
+    expect(summaryQuery.active).toBe(true);
+    expect(summaryQuery.sql).toContain('WHERE id IN (?, ?)');
+    expect(summaryQuery.params).toEqual(['id-1', 'id-2']);
+  });
 });
 
 describe('PowerSync React hooks and OpsApp lifecycle', () => {
@@ -856,11 +885,16 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
 
     function HookProbe() {
       const { tickets } = useActiveTickets({ ticketType: 'incident' });
+      const { total, countsByType } = useActiveTicketCountsByType();
+      const { summariesById } = useTicketSummariesByIds([]);
       const { ticket, comments, links } = useTicketDetail(null);
       const { users, usersById, operators } = useUsersDirectory();
       return createElement('div', {
         'data-testid': 'probe',
         'data-tickets': tickets.length,
+        'data-total-counts': total,
+        'data-incident-count': countsByType.incident,
+        'data-summaries': summariesById.size,
         'data-has-ticket': String(ticket !== null),
         'data-comments': comments.length,
         'data-links': links.length,
@@ -880,6 +914,9 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
 
     const probe = await screen.findByTestId('probe');
     expect(probe.getAttribute('data-tickets')).toBe('0');
+    expect(probe.getAttribute('data-total-counts')).toBe('0');
+    expect(probe.getAttribute('data-incident-count')).toBe('0');
+    expect(probe.getAttribute('data-summaries')).toBe('0');
     expect(probe.getAttribute('data-has-ticket')).toBe('false');
     expect(probe.getAttribute('data-comments')).toBe('0');
     expect(probe.getAttribute('data-links')).toBe('0');

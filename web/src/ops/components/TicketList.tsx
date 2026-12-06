@@ -19,10 +19,15 @@ import {
   isEditableKeyboardTarget,
 } from '../ticketFieldMeta';
 
+/** Props for {@link TicketList}. */
 export interface TicketListProps {
   tickets: TicketRecord[];
+  /** Currently highlighted ticket ID in the virtualized list. */
   selectedTicketId: string | null;
+  /** Called when a ticket row is highlighted via j/k (or clicked when `onOpenTicket` is omitted). */
   onSelectTicket: (ticketId: string) => void;
+  /** Called when a ticket is opened via row click or Enter key. Falls back to `onSelectTicket`. */
+  onOpenTicket?: (ticketId: string) => void;
   filters: TicketListFilters;
   onFiltersChange: (next: TicketListFilters) => void;
   operators: UserRecord[];
@@ -30,14 +35,30 @@ export interface TicketListProps {
   isLoading?: boolean;
   keyboardNavigationEnabled?: boolean;
   searchInputRef?: RefObject<HTMLInputElement | null>;
+  /** Hides the inline Type dropdown when ticket type is selected from the sidebar. */
+  hideTypeFilter?: boolean;
+  /** Optional heading displayed for the currently active queue view. */
+  viewTitle?: string;
 }
 
-const ROW_HEIGHT_PX = 96;
+const ROW_HEIGHT_PX = 76;
 
+function isInteractiveKeyboardControl(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return Boolean(target.closest('button, a, [role="tab"], [role="button"], [role="menuitem"]'));
+}
+
+/**
+ * Full-width virtualized list of active tickets backed by local SQLite with
+ * inline search/status/priority/assignee filters and j/k/Enter keyboard workflows.
+ */
 export function TicketList({
   tickets,
   selectedTicketId,
   onSelectTicket,
+  onOpenTicket,
   filters,
   onFiltersChange,
   operators,
@@ -45,6 +66,8 @@ export function TicketList({
   isLoading = false,
   keyboardNavigationEnabled = true,
   searchInputRef,
+  hideTypeFilter = false,
+  viewTitle,
 }: TicketListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -54,11 +77,11 @@ export function TicketList({
     estimateSize: () => ROW_HEIGHT_PX,
     getItemKey: (index) => tickets[index]?.id ?? index,
     overscan: 8,
-    initialRect: { width: 420, height: 640 },
+    initialRect: { width: 760, height: 640 },
     observeElementRect: (instance, cb) =>
       observeElementRect(instance, (rect) => {
         if (rect.height === 0 && rect.width === 0 && typeof ResizeObserver === 'undefined') {
-          cb({ width: 420, height: 640 });
+          cb({ width: 760, height: 640 });
           return;
         }
         cb(rect);
@@ -73,7 +96,7 @@ export function TicketList({
   }, [filters.ticketType]);
 
   const hasActiveFilters = Boolean(
-    (filters.ticketType && filters.ticketType !== 'all') ||
+    (!hideTypeFilter && filters.ticketType && filters.ticketType !== 'all') ||
       (filters.status && filters.status !== 'all') ||
       (filters.priority && filters.priority !== 'all') ||
       (filters.assigneeId && filters.assigneeId !== 'all') ||
@@ -90,6 +113,21 @@ export function TicketList({
         return;
       }
       if (isEditableKeyboardTarget(event.target)) {
+        return;
+      }
+
+      if (event.key === 'Enter') {
+        if (isInteractiveKeyboardControl(event.target)) {
+          return;
+        }
+        const highlighted = selectedTicketId
+          ? tickets.find((ticket) => ticket.id === selectedTicketId)
+          : undefined;
+        if (!highlighted) {
+          return;
+        }
+        event.preventDefault();
+        (onOpenTicket ?? onSelectTicket)(highlighted.id);
         return;
       }
 
@@ -124,13 +162,29 @@ export function TicketList({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [keyboardNavigationEnabled, onSelectTicket, selectedTicketId, tickets, virtualizer]);
+  }, [
+    keyboardNavigationEnabled,
+    onOpenTicket,
+    onSelectTicket,
+    selectedTicketId,
+    tickets,
+    virtualizer,
+  ]);
 
   const virtualItems = virtualizer.getVirtualItems();
 
   return (
-    <section className="ops-list-pane" aria-label="Active tickets">
+    <section className="ops-list-pane" aria-label={viewTitle ? `${viewTitle} tickets` : 'Active tickets'}>
       <div className="ops-list-controls">
+        {viewTitle && (
+          <div className="ops-list-header-row">
+            <h2 className="ops-list-view-title">{viewTitle}</h2>
+            <span className="ops-list-count-meta">
+              {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
+            </span>
+          </div>
+        )}
+
         <div className="ops-search-row">
           <label htmlFor="ops-ticket-search" className="visually-hidden">
             Search tickets
@@ -148,41 +202,47 @@ export function TicketList({
             <button
               type="button"
               className="btn btn-secondary ops-btn-compact"
-              onClick={() => onFiltersChange({})}
+              onClick={() =>
+                onFiltersChange(
+                  hideTypeFilter && filters.ticketType ? { ticketType: filters.ticketType } : {},
+                )
+              }
             >
               Clear
             </button>
           )}
         </div>
 
-        <div className="ops-filter-grid">
-          <div className="ops-filter-field">
-            <label htmlFor="ops-filter-type" className="ops-filter-label">
-              Type
-            </label>
-            <select
-              id="ops-filter-type"
-              className="ops-input ops-input-compact"
-              value={filters.ticketType ?? 'all'}
-              onChange={(event) => {
-                const nextType = event.target.value as TicketType | 'all';
-                const validStatuses =
-                  nextType !== 'all' ? (TICKET_STATUSES[nextType] as readonly string[]) : null;
-                const nextStatus =
-                  validStatuses && filters.status && !validStatuses.includes(filters.status)
-                    ? 'all'
-                    : filters.status;
-                onFiltersChange({ ...filters, ticketType: nextType, status: nextStatus });
-              }}
-            >
-              <option value="all">All types</option>
-              {TICKET_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {TICKET_TYPE_LABELS[type]}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className={`ops-filter-grid${hideTypeFilter ? ' ops-filter-grid-compact' : ''}`}>
+          {!hideTypeFilter && (
+            <div className="ops-filter-field">
+              <label htmlFor="ops-filter-type" className="ops-filter-label">
+                Type
+              </label>
+              <select
+                id="ops-filter-type"
+                className="ops-input ops-input-compact"
+                value={filters.ticketType ?? 'all'}
+                onChange={(event) => {
+                  const nextType = event.target.value as TicketType | 'all';
+                  const validStatuses =
+                    nextType !== 'all' ? (TICKET_STATUSES[nextType] as readonly string[]) : null;
+                  const nextStatus =
+                    validStatuses && filters.status && !validStatuses.includes(filters.status)
+                      ? 'all'
+                      : filters.status;
+                  onFiltersChange({ ...filters, ticketType: nextType, status: nextStatus });
+                }}
+              >
+                <option value="all">All types</option>
+                {TICKET_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {TICKET_TYPE_LABELS[type]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="ops-filter-field">
             <label htmlFor="ops-filter-status" className="ops-filter-label">
@@ -249,7 +309,7 @@ export function TicketList({
           <span>
             {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
           </span>
-          <span className="ops-shortcut-hint">j / k navigate · / search</span>
+          <span className="ops-shortcut-hint">j / k navigate · Enter open · / search · c new</span>
         </div>
       </div>
 
@@ -292,7 +352,12 @@ export function TicketList({
                     type="button"
                     className={`ops-ticket-row-btn${isSelected ? ' is-selected' : ''}`}
                     aria-pressed={isSelected}
-                    onClick={() => onSelectTicket(ticket.id)}
+                    onClick={() => {
+                      onSelectTicket(ticket.id);
+                      if (onOpenTicket) {
+                        onOpenTicket(ticket.id);
+                      }
+                    }}
                   >
                     <div className="ops-row-top">
                       <span className="ops-ticket-key">{ticket.ticket_key}</span>
@@ -306,8 +371,9 @@ export function TicketList({
                     <div className="ops-row-title">{ticket.title}</div>
                     <div className="ops-row-meta">
                       <span className="ops-status-pill">{formatSnakeLabel(ticket.status)}</span>
-                      <span>{assigneeName}</span>
+                      <span className="ops-row-assignee">{assigneeName}</span>
                       <time
+                        className="ops-row-updated"
                         dateTime={ticket.updated_at}
                         title={formatTimestamp(ticket.updated_at)}
                       >
