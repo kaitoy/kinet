@@ -43,6 +43,8 @@ pub enum ApiError {
     MethodNotAllowed(String),
     #[error("conflict")]
     Conflict { fields: Vec<FieldConflict> },
+    #[error("conflict: {0}")]
+    BusinessConflict(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -102,6 +104,14 @@ impl IntoResponse for ApiError {
                     "error": "conflict",
                     "message": "Conflict",
                     "conflicts": fields
+                })),
+            )
+                .into_response(),
+            Self::BusinessConflict(message) => (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": "conflict",
+                    "message": message
                 })),
             )
                 .into_response(),

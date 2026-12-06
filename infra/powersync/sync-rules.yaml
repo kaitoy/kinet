@@ -1,7 +1,7 @@
 bucket_definitions:
   operator_active:
     parameters: |
-      SELECT WHERE request.jwt() ->> 'kinet_role' = 'operator'
+      SELECT WHERE request.jwt() ->> 'kinet_role' IN ('operator', 'admin')
     data:
       - SELECT id, ticket_key, ticket_type, title, description, status, priority,
                requester_id, requester_email, requester_name, assignee_id,

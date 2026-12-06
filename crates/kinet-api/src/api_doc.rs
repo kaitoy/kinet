@@ -22,14 +22,14 @@ use crate::AppState;
 const SCALAR_STANDALONE_JS: &[u8] = include_bytes!("../assets/scalar.js");
 
 /// Extractor gating `/openapi.json`, `/api-doc`, and `/api-doc/scalar.js` to
-/// authenticated `operator` sessions.
+/// authenticated workbench (`operator` or `admin`) sessions.
 ///
 /// Accepts either:
 /// - An `Authorization: Bearer <rs256-jwt>` access token (verified statelessly), or
 /// - A valid, active, non-expired `kinet_refresh` HttpOnly cookie belonging to an active user.
 ///
 /// Returns `401 Unauthorized` when unauthenticated or invalid, and `403 Forbidden`
-/// when authenticated as a non-operator (e.g. `requester`).
+/// when authenticated as a non-workbench role (e.g. `requester`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OperatorDocAuth(pub AuthUser);
 
@@ -58,7 +58,7 @@ impl FromRequestParts<AppState> for OperatorDocAuth {
                 return Err(ApiError::Unauthorized);
             }
             let user = state.jwt.verify_access_token(token)?;
-            if user.role != Role::Operator {
+            if !user.role.is_workbench_role() {
                 return Err(ApiError::Forbidden);
             }
             return Ok(Self(user));
@@ -85,7 +85,7 @@ impl FromRequestParts<AppState> for OperatorDocAuth {
                 return Err(ApiError::Unauthorized);
             }
             let role = Role::parse(&row.role).map_err(|_| ApiError::Unauthorized)?;
-            if role != Role::Operator {
+            if !role.is_workbench_role() {
                 return Err(ApiError::Forbidden);
             }
             return Ok(Self(AuthUser {
@@ -250,6 +250,7 @@ mod tests {
     async fn api_doc_endpoints_enforce_operator_only_access_control() {
         let (app, state) = stateless_test_app();
         let uid = Uuid::now_v7();
+        let admin_tok = state.jwt.issue_access_token(uid, Role::Admin).unwrap();
         let ops_tok = state.jwt.issue_access_token(uid, Role::Operator).unwrap();
         let req_tok = state.jwt.issue_access_token(uid, Role::Requester).unwrap();
 
@@ -300,6 +301,24 @@ mod tests {
                 ops_resp.status(),
                 StatusCode::OK,
                 "operator {path} must return 200"
+            );
+
+            // Admin JWT -> 200
+            let admin_resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                admin_resp.status(),
+                StatusCode::OK,
+                "admin {path} must return 200"
             );
         }
     }

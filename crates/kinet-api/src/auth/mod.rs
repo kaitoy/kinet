@@ -14,13 +14,17 @@ use uuid::Uuid;
 use crate::error::ApiError;
 
 pub use jwt::JwtService;
-pub use middleware::{AuthUser, OperatorUser, RequesterUser};
+pub use middleware::{AdminUser, AuthUser, OperatorUser, RequesterUser};
 
 /// Authorization role assigned to kinet users and embedded in JWT claims.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    /// Full administrative privileges including user management and all workbench operations.
+    Admin,
+    /// Workbench operator handling tickets and internal comments.
     Operator,
+    /// Self-service requester accessing the portal for their own tickets.
     Requester,
 }
 
@@ -28,14 +32,30 @@ impl Role {
     /// Return the wire/database string representation of this role.
     pub const fn as_str(&self) -> &'static str {
         match self {
+            Self::Admin => "admin",
             Self::Operator => "operator",
             Self::Requester => "requester",
         }
     }
 
-    /// Parse a role identifier (`"operator"` or `"requester"`).
+    /// Return whether this role has access to the operator workbench (`/ops/*`).
+    pub const fn is_workbench_role(&self) -> bool {
+        matches!(self, Self::Admin | Self::Operator)
+    }
+
+    /// Return the numeric privilege rank for role comparisons (`requester=0`, `operator=1`, `admin=2`).
+    pub const fn privilege_rank(&self) -> u8 {
+        match self {
+            Self::Requester => 0,
+            Self::Operator => 1,
+            Self::Admin => 2,
+        }
+    }
+
+    /// Parse a role identifier (`"admin"`, `"operator"`, or `"requester"`).
     pub fn parse(s: &str) -> Result<Self, ApiError> {
         match s {
+            "admin" => Ok(Self::Admin),
             "operator" => Ok(Self::Operator),
             "requester" => Ok(Self::Requester),
             _ => Err(ApiError::Validation(format!("invalid role: {s}"))),
@@ -81,12 +101,32 @@ pub async fn link_shadow_tickets_tx(
     Ok(result.rows_affected())
 }
 
+/// Create or update an active local admin account and link any matching shadow tickets.
+pub async fn seed_admin(
+    pool: &PgPool,
+    email: &str,
+    display_name: &str,
+    password_plain: &str,
+) -> anyhow::Result<Uuid> {
+    seed_user_with_role(pool, email, display_name, password_plain, Role::Admin).await
+}
+
 /// Create or update an active local operator account and link any matching shadow tickets.
 pub async fn seed_operator(
     pool: &PgPool,
     email: &str,
     display_name: &str,
     password_plain: &str,
+) -> anyhow::Result<Uuid> {
+    seed_user_with_role(pool, email, display_name, password_plain, Role::Operator).await
+}
+
+async fn seed_user_with_role(
+    pool: &PgPool,
+    email: &str,
+    display_name: &str,
+    password_plain: &str,
+    role: Role,
 ) -> anyhow::Result<Uuid> {
     let normalized_email = normalize_email(email);
     let trimmed_name = display_name.trim();
@@ -112,7 +152,7 @@ pub async fn seed_operator(
             "UPDATE users
              SET display_name = $2,
                  email = $3,
-                 role = 'operator',
+                 role = $4,
                  is_active = TRUE,
                  updated_at = NOW()
              WHERE id = $1",
@@ -120,6 +160,7 @@ pub async fn seed_operator(
         .bind(id)
         .bind(trimmed_name)
         .bind(&normalized_email)
+        .bind(role.as_str())
         .execute(&mut *tx)
         .await?;
 
@@ -140,11 +181,12 @@ pub async fn seed_operator(
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO users (id, display_name, email, role, is_active)
-             VALUES ($1, $2, $3, 'operator', TRUE)",
+             VALUES ($1, $2, $3, $4, TRUE)",
         )
         .bind(id)
         .bind(trimmed_name)
         .bind(&normalized_email)
+        .bind(role.as_str())
         .execute(&mut *tx)
         .await?;
 

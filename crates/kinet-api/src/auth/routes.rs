@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AuthUser, OperatorUser, Role};
+use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AdminUser, AuthUser, Role};
 use crate::error::{ApiError, ConflictErrorResponse, ErrorResponse, FieldConflict};
 use crate::AppState;
 
@@ -390,7 +390,7 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<impl In
     ))
 }
 
-/// Create a new local operator or requester account (operator-only).
+/// Create a new local user account (admin-only, deprecated alias for `POST /api/v1/users`).
 #[utoipa::path(
     post,
     path = "/api/v1/admin/users",
@@ -402,13 +402,13 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<impl In
         (status = 201, description = "Created user profile", body = UserProfileResponse),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 409, description = "Duplicate email conflict", body = ConflictErrorResponse),
     )
 )]
 pub async fn admin_create_user(
     State(state): State<AppState>,
-    _operator: OperatorUser,
+    _admin: AdminUser,
     Json(req): Json<CreateUserRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let email = normalize_email(&req.email);
@@ -423,9 +423,9 @@ pub async fn admin_create_user(
             "display_name must not be empty".to_string(),
         ));
     }
-    password::validate_password_input(&req.password)?;
+    password::validate_new_password(&req.password)?;
     let role = Role::parse(req.role.trim())?;
-    let password_hash = password::hash_password_async(req.password).await?;
+    let password_hash = password::hash_new_password_async(req.password).await?;
 
     let mut tx = state.pool.begin().await?;
     let exists: bool =
@@ -505,7 +505,7 @@ fn issue_session_response(
         .into_response())
 }
 
-async fn revoke_all_active_tokens(
+pub(crate) async fn revoke_all_active_tokens(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
 ) -> Result<(), sqlx::Error> {
@@ -518,7 +518,7 @@ async fn revoke_all_active_tokens(
     Ok(())
 }
 
-fn duplicate_email_conflict(email: &str) -> ApiError {
+pub(crate) fn duplicate_email_conflict(email: &str) -> ApiError {
     ApiError::Conflict {
         fields: vec![FieldConflict {
             field: "email".to_string(),
@@ -528,7 +528,7 @@ fn duplicate_email_conflict(email: &str) -> ApiError {
     }
 }
 
-fn is_unique_violation(err: &sqlx::Error) -> bool {
+pub(crate) fn is_unique_violation(err: &sqlx::Error) -> bool {
     matches!(
         err,
         sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("23505")

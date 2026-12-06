@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use axum::http::{Method, StatusCode};
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use kinet_api::auth::jwt::JwtService;
-use kinet_api::auth::{seed_operator, Role};
+use kinet_api::auth::{seed_admin, seed_operator, Role};
 use kinet_api::config::Config;
 use rand::rngs::OsRng;
 use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
@@ -348,9 +348,18 @@ async fn first_login_auto_links_all_shadow_requester_tickets_case_insensitively(
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn admin_users_enforces_operator_role_and_normalizes_email(pool: sqlx::PgPool) {
+async fn admin_users_enforces_admin_role_and_normalizes_email(pool: sqlx::PgPool) {
     let (app, state) = common::test_app(pool.clone());
 
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin@example.com",
+        "Admin User",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
     let ops_id = common::create_local_user(
         &pool,
         "ops@example.com",
@@ -402,7 +411,7 @@ async fn admin_users_enforces_operator_role_and_normalizes_email(pool: sqlx::PgP
 
     // Requester -> 403 Forbidden
     let req_bearer = common::bearer_for(&state, req_id, Role::Requester);
-    let forbidden = common::send_request(
+    let forbidden_req = common::send_request(
         &app,
         Method::POST,
         "/api/v1/admin/users",
@@ -411,16 +420,29 @@ async fn admin_users_enforces_operator_role_and_normalizes_email(pool: sqlx::PgP
         None,
     )
     .await;
-    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    assert_eq!(forbidden_req.status(), StatusCode::FORBIDDEN);
 
-    // Operator -> 201 Created, normalized email, and shadow ticket linked
+    // Operator -> 403 Forbidden
     let ops_bearer = common::bearer_for(&state, ops_id, Role::Operator);
+    let forbidden_ops = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/users",
+        Some(payload.clone()),
+        Some(&ops_bearer),
+        None,
+    )
+    .await;
+    assert_eq!(forbidden_ops.status(), StatusCode::FORBIDDEN);
+
+    // Admin -> 201 Created, normalized email, and shadow ticket linked
+    let admin_bearer = common::bearer_for(&state, admin_id, Role::Admin);
     let created = common::send_request(
         &app,
         Method::POST,
         "/api/v1/admin/users",
         Some(payload),
-        Some(&ops_bearer),
+        Some(&admin_bearer),
         None,
     )
     .await;
@@ -443,7 +465,7 @@ async fn admin_users_enforces_operator_role_and_normalizes_email(pool: sqlx::PgP
             .unwrap();
     assert_eq!(linked_requester, Some(carol_id));
 
-    // Duplicate email (case-insensitive) -> 409 or 400
+    // Duplicate email (case-insensitive) -> 409 Conflict
     let duplicate = common::send_request(
         &app,
         Method::POST,
@@ -454,15 +476,14 @@ async fn admin_users_enforces_operator_role_and_normalizes_email(pool: sqlx::PgP
             "password": "AnotherPassword123!",
             "role": "requester"
         })),
-        Some(&ops_bearer),
+        Some(&admin_bearer),
         None,
     )
     .await;
-    assert!(
-        duplicate.status() == StatusCode::CONFLICT
-            || duplicate.status() == StatusCode::BAD_REQUEST,
-        "expected 409 or 400 for duplicate email, got {}",
-        duplicate.status()
+    assert_eq!(
+        duplicate.status(),
+        StatusCode::CONFLICT,
+        "expected 409 for duplicate email"
     );
 }
 
@@ -935,4 +956,40 @@ async fn api_doc_accepts_active_operator_refresh_cookie_and_rejects_requester_or
             "revoked operator cookie on {path}"
         );
     }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn seed_admin_is_idempotent_and_allows_admin_login(pool: sqlx::PgPool) {
+    let (app, _state) = common::test_app(pool.clone());
+
+    let uid_1 = seed_admin(
+        &pool,
+        "  Admin@Example.COM ",
+        "Admin Initial",
+        "AdminPass1!",
+    )
+    .await
+    .expect("initial seed_admin should succeed");
+    let uid_2 = seed_admin(&pool, "admin@example.com", "Admin Updated", "AdminPass2!")
+        .await
+        .expect("re-running seed_admin should be idempotent");
+    assert_eq!(uid_1, uid_2);
+
+    let login_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "email": "admin@example.com",
+            "password": "AdminPass2!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, _, body) = common::read_response_json(login_resp).await;
+    assert_eq!(status, StatusCode::OK, "login body: {body}");
+    assert_eq!(body["user"]["id"], uid_1.to_string());
+    assert_eq!(body["user"]["display_name"], "Admin Updated");
+    assert_eq!(body["user"]["role"], "admin");
 }
