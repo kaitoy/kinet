@@ -41,7 +41,7 @@ impl Modify for SecurityAddon {
     tags(
         (name = "health", description = "Liveness and readiness probes"),
         (name = "auth", description = "Authentication, session refresh, and JWKS"),
-        (name = "admin", description = "Operator user administration"),
+        (name = "admin", description = "Deprecated admin user creation alias"),
         (name = "sync", description = "Authoritative PowerSync operator mutation upload"),
         (name = "tickets", description = "Operator on-demand ticket search, detail, audit logs, and reopen"),
         (name = "portal", description = "Requester self-service portal endpoints"),

@@ -428,6 +428,32 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
     assert_eq!(p2_body["items"][0]["id"], u2.to_string());
     assert_eq!(p2_body["items"][1]["id"], u1.to_string());
 
+    // Search by display_name with literal '\' escaped (`q=\`)
+    let _u5 = common::create_local_user(
+        &pool,
+        "backslash@example.com",
+        r"Backslash\Operator",
+        "UserPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let backslash_resp = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/users?q=%5C",
+        None,
+        Some(&admin_auth),
+        None,
+    )
+    .await;
+    let (bs_status, _, bs_body) = common::read_response_json(backslash_resp).await;
+    assert_eq!(bs_status, StatusCode::OK, "backslash body: {bs_body}");
+    assert_eq!(bs_body["total"], 1);
+    let bs_items = bs_body["items"].as_array().unwrap();
+    assert_eq!(bs_items.len(), 1);
+    assert_eq!(bs_items[0]["display_name"], r"Backslash\Operator");
+
     // Validation errors -> 400
     for invalid_query in [
         "/api/v1/users?role=superadmin",
@@ -1197,4 +1223,68 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
         login_and_get_refresh_cookie(&app, "oidc-only@example.com", "ProvisionedPass123!").await;
     assert_eq!(no_cred_login, StatusCode::OK);
     assert_eq!(no_cred_body["user"]["id"], no_cred_user.to_string());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn concurrent_admin_lockout_race_allows_only_one_deactivation_or_demotion(
+    pool: sqlx::PgPool,
+) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_one = common::create_local_user(
+        &pool,
+        "race-admin-1@example.com",
+        "Race Admin One",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let admin_two = common::create_local_user(
+        &pool,
+        "race-admin-2@example.com",
+        "Race Admin Two",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+
+    let auth_one = common::bearer_for(&state, admin_one, Role::Admin);
+    let auth_two = common::bearer_for(&state, admin_two, Role::Admin);
+    let path_one = format!("/api/v1/users/{admin_one}");
+    let path_two = format!("/api/v1/users/{admin_two}");
+
+    let (resp_one, resp_two) = tokio::join!(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &path_one,
+            Some(json!({ "is_active": false })),
+            Some(&auth_one),
+            None,
+        ),
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &path_two,
+            Some(json!({ "role": "operator" })),
+            Some(&auth_two),
+            None,
+        ),
+    );
+
+    let mut statuses = [resp_one.status(), resp_two.status()];
+    statuses.sort_by_key(|status| status.as_u16());
+    assert_eq!(
+        statuses,
+        [StatusCode::OK, StatusCode::CONFLICT],
+        "expected one 200 OK and one 409 Conflict, got {statuses:?}"
+    );
+
+    let remaining_active_admins: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = TRUE")
+            .fetch_one(&pool)
+            .await
+            .expect("count remaining active admins");
+    assert_eq!(remaining_active_admins, 1);
 }

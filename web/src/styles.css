@@ -1512,6 +1512,11 @@
     overscroll-behavior: contain;
   }
 
+  .ops-users-table-wrap:focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: -3px;
+  }
+
   .ops-users-table {
     inline-size: 100%;
     border-collapse: separate;

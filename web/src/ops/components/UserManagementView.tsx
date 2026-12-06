@@ -76,12 +76,14 @@ export function UserManagementView({
 
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
+  const lastRequestedOffsetRef = useRef(0);
 
   const fetchUsers = useCallback(async (filters: UserFilterState, targetOffset: number) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const requestSeq = ++requestSeqRef.current;
+    lastRequestedOffsetRef.current = targetOffset;
 
     setLoading(true);
     setLoadError(null);
@@ -107,6 +109,14 @@ export function UserManagementView({
 
       if (controller.signal.aborted || requestSeq !== requestSeqRef.current) {
         return;
+      }
+
+      if (data.items.length === 0 && targetOffset > 0 && data.total > 0) {
+        const clampedOffset = Math.floor((data.total - 1) / PAGE_SIZE) * PAGE_SIZE;
+        if (clampedOffset !== targetOffset) {
+          void fetchUsers(filters, clampedOffset);
+          return;
+        }
       }
 
       setUsers(data.items);
@@ -145,8 +155,8 @@ export function UserManagementView({
   }
 
   const canReset = hasFilterValues(draftFilters) || hasFilterValues(submittedFilters);
-  const startNum = total === 0 ? 0 : offset + 1;
-  const endNum = Math.min(total, offset + users.length);
+  const startNum = users.length === 0 ? 0 : offset + 1;
+  const endNum = users.length === 0 ? 0 : Math.min(total, offset + users.length);
   const hasPrev = offset > 0;
   const hasNext = offset + PAGE_SIZE < total;
 
@@ -289,7 +299,7 @@ export function UserManagementView({
           <button
             type="button"
             className="btn btn-secondary ops-btn-compact"
-            onClick={() => void fetchUsers(submittedFilters, offset)}
+            onClick={() => void fetchUsers(submittedFilters, lastRequestedOffsetRef.current)}
           >
             Retry
           </button>

@@ -410,6 +410,18 @@ async function run() {
   assert.equal(patchUserRes.json?.display_name, 'E2E Operator Updated');
   assert.equal(patchUserRes.json?.role, 'operator');
 
+  const preResetRefreshRes = await requestJson(`${WEB_URL}/api/v1/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: `kinet_refresh=${e2eOpRefreshCookie}` },
+  });
+  assert.equal(
+    preResetRefreshRes.status,
+    200,
+    `Pre-reset refresh must return 200 OK, got ${preResetRefreshRes.status}: ${preResetRefreshRes.text}`,
+  );
+  const rotatedOpRefreshCookie = extractRefreshCookie(preResetRefreshRes.headers);
+  assert.ok(rotatedOpRefreshCookie, 'Refresh must rotate HttpOnly kinet_refresh cookie');
+
   const resetPwRes = await requestJson(`${WEB_URL}/api/v1/users/${e2eOpId}/reset-password`, {
     method: 'POST',
     token: adminToken,
@@ -419,12 +431,12 @@ async function run() {
 
   const revokedRefreshRes = await requestJson(`${WEB_URL}/api/v1/auth/refresh`, {
     method: 'POST',
-    headers: { Cookie: `kinet_refresh=${e2eOpRefreshCookie}` },
+    headers: { Cookie: `kinet_refresh=${rotatedOpRefreshCookie}` },
   });
   assert.equal(
     revokedRefreshRes.status,
     401,
-    `Refresh token must be revoked after password reset, got ${revokedRefreshRes.status}`,
+    `Rotated refresh token must be revoked after password reset, got ${revokedRefreshRes.status}`,
   );
 
   const oldPwLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
@@ -854,12 +866,12 @@ async function run() {
   const entryCode = entryGraph.get(entryAssetPath);
   assert.ok(entryCode, 'Entry bundle code must be loaded');
 
-  const portalMatch = entryCode.match(/assets\/PortalApp-[^"']+\.js/);
-  assert.ok(portalMatch, 'Entry chunk must lazily reference assets/PortalApp-*.js');
-  const portalAssetPath = `/${portalMatch[0]}`;
+  const portalMatch = entryCode.match(/(?:assets\/|\.\/)(PortalApp-[^"']+\.js)/);
+  assert.ok(portalMatch, 'Entry chunk must lazily reference PortalApp-*.js');
+  const portalAssetPath = `/assets/${portalMatch[1]}`;
 
-  const opsMatch = entryCode.match(/assets\/OpsApp-[^"']+\.js/);
-  assert.ok(opsMatch, 'Entry chunk must lazily reference assets/OpsApp-*.js');
+  const opsMatch = entryCode.match(/(?:assets\/|\.\/)(OpsApp-[^"']+\.js)/);
+  assert.ok(opsMatch, 'Entry chunk must lazily reference OpsApp-*.js');
 
   const portalGraph = await fetchReachableJsGraph([portalAssetPath]);
   for (const [assetPath, code] of new Map([...entryGraph, ...portalGraph])) {

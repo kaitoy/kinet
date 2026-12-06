@@ -94,12 +94,19 @@ function joinDescribedBy(...ids: Array<string | null | undefined | false>): stri
 
 interface UserDialogFrameProps {
   open: boolean;
+  busy?: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
 }
 
-function UserDialogFrame({ open, title, onClose, children }: UserDialogFrameProps) {
+function UserDialogFrame({
+  open,
+  busy = false,
+  title,
+  onClose,
+  children,
+}: UserDialogFrameProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const headingId = useId();
 
@@ -118,23 +125,30 @@ function UserDialogFrame({ open, title, onClose, children }: UserDialogFrameProp
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        if (!busy) {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', handleEscape);
     return () => window.removeEventListener('keydown', handleEscape);
-  }, [open, onClose]);
+  }, [open, busy, onClose]);
 
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby={headingId}
       className="ops-dialog ops-user-dialog"
+      onCancel={(event) => {
+        if (busy) {
+          event.preventDefault();
+        }
+      }}
       onClose={() => {
         if (dialogRef.current) {
           dialogRef.current.returnValue = '';
         }
-        if (open) {
+        if (open && !busy) {
           onClose();
         }
       }}
@@ -148,6 +162,7 @@ function UserDialogFrame({ open, title, onClose, children }: UserDialogFrameProp
             <button
               type="button"
               className="btn btn-secondary ops-btn-compact"
+              disabled={busy}
               onClick={onClose}
             >
               Close
@@ -158,6 +173,39 @@ function UserDialogFrame({ open, title, onClose, children }: UserDialogFrameProp
       )}
     </dialog>
   );
+}
+
+function useDialogSubmissionGuard(activeKey: string | null) {
+  const activeKeyRef = useRef<string | null>(activeKey);
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeKeyRef.current = activeKey;
+    return () => {
+      requestSeqRef.current += 1;
+    };
+  }, [activeKey]);
+
+  const begin = () => {
+    const requestSeq = ++requestSeqRef.current;
+    const targetKey = activeKeyRef.current;
+    return () =>
+      isMountedRef.current &&
+      activeKeyRef.current !== null &&
+      activeKeyRef.current === targetKey &&
+      requestSeq === requestSeqRef.current;
+  };
+
+  return { begin };
 }
 
 interface PasswordInputWithToggleProps {
@@ -278,10 +326,15 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submissionGuard = useDialogSubmissionGuard(open ? 'create' : null);
 
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current;
     wasOpenRef.current = open;
+    if (!open) {
+      setIsSubmitting(false);
+      return;
+    }
     if (justOpened) {
       setDisplayName('');
       setEmail('');
@@ -325,6 +378,7 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
       return;
     }
 
+    const isCurrentSubmission = submissionGuard.begin();
     setIsSubmitting(true);
     try {
       const created = await apiFetch<ManagedUserRecord>('/api/v1/users', {
@@ -336,17 +390,25 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
           password,
         }),
       });
+      if (!isCurrentSubmission()) {
+        return;
+      }
       onCreated(created);
       onClose();
     } catch (error) {
+      if (!isCurrentSubmission()) {
+        return;
+      }
       setSubmitError(formatMutationError(error, 'Unable to create user.'));
     } finally {
-      setIsSubmitting(false);
+      if (isCurrentSubmission()) {
+        setIsSubmitting(false);
+      }
     }
   }
 
   return (
-    <UserDialogFrame open={open} title="New User" onClose={onClose}>
+    <UserDialogFrame open={open} busy={isSubmitting} title="New User" onClose={onClose}>
       <form onSubmit={(event) => void handleSubmit(event)} className="ops-dialog-form" noValidate>
         {submitError && (
           <div role="alert" className="form-alert">
@@ -380,7 +442,7 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
               }
             }}
             onBlur={() => {
-              if (displayName.length > 0) {
+              if (displayName.length > 0 || displayNameError !== null) {
                 setDisplayNameError(validateDisplayName(displayName));
               }
             }}
@@ -420,7 +482,7 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
               }
             }}
             onBlur={() => {
-              if (email.length > 0) {
+              if (email.length > 0 || emailError !== null) {
                 setEmailError(validateEmail(email));
               }
             }}
@@ -468,14 +530,19 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
             }
           }}
           onBlur={() => {
-            if (password.length > 0) {
+            if (password.length > 0 || passwordError !== null) {
               setPasswordError(validateNewPassword(password));
             }
           }}
         />
 
         <div className="ops-dialog-actions">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={isSubmitting}
+            onClick={onClose}
+          >
             Cancel
           </button>
           <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
@@ -530,8 +597,11 @@ export function EditUserDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const activeUserKey = open && user ? user.id : null;
+  const submissionGuard = useDialogSubmissionGuard(activeUserKey);
   useEffect(() => {
-    if (activeUserKey && prevOpenUserKeyRef.current !== activeUserKey && user) {
+    if (!activeUserKey) {
+      setIsSubmitting(false);
+    } else if (prevOpenUserKeyRef.current !== activeUserKey && user) {
       setDisplayName(user.display_name);
       setEmail(user.email);
       setRole(user.role);
@@ -592,6 +662,7 @@ export function EditUserDialog({
       return;
     }
 
+    const isCurrentSubmission = submissionGuard.begin();
     setIsSubmitting(true);
     try {
       const updated = await apiFetch<ManagedUserRecord>(
@@ -601,19 +672,32 @@ export function EditUserDialog({
           body: JSON.stringify(patchPayload),
         },
       );
+      if (!isCurrentSubmission()) {
+        return;
+      }
       const sessionRevokedForSelf =
         isSelf && ROLE_PRIVILEGE_RANK[updated.role] < ROLE_PRIVILEGE_RANK[user.role];
       onUpdated(updated, sessionRevokedForSelf);
       onClose();
     } catch (error) {
+      if (!isCurrentSubmission()) {
+        return;
+      }
       setSubmitError(formatMutationError(error, 'Unable to update user.'));
     } finally {
-      setIsSubmitting(false);
+      if (isCurrentSubmission()) {
+        setIsSubmitting(false);
+      }
     }
   }
 
   return (
-    <UserDialogFrame open={open && user !== null} title="Edit User" onClose={onClose}>
+    <UserDialogFrame
+      open={open && user !== null}
+      busy={isSubmitting}
+      title="Edit User"
+      onClose={onClose}
+    >
       {user && (
         <form onSubmit={(event) => void handleSubmit(event)} className="ops-dialog-form" noValidate>
           {submitError && (
@@ -648,7 +732,7 @@ export function EditUserDialog({
                 }
               }}
               onBlur={() => {
-                if (displayName.length > 0) {
+                if (displayName.length > 0 || displayNameError !== null) {
                   setDisplayNameError(validateDisplayName(displayName));
                 }
               }}
@@ -688,7 +772,7 @@ export function EditUserDialog({
                 }
               }}
               onBlur={() => {
-                if (email.length > 0) {
+                if (email.length > 0 || emailError !== null) {
                   setEmailError(validateEmail(email));
                 }
               }}
@@ -731,7 +815,12 @@ export function EditUserDialog({
           )}
 
           <div className="ops-dialog-actions">
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={isSubmitting}
+              onClick={onClose}
+            >
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
@@ -779,8 +868,11 @@ export function ToggleUserActiveDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const activeUserKey = open && user ? `${user.id}:${String(user.is_active)}` : null;
+  const submissionGuard = useDialogSubmissionGuard(activeUserKey);
   useEffect(() => {
-    if (activeUserKey && prevOpenUserKeyRef.current !== activeUserKey) {
+    if (!activeUserKey) {
+      setIsSubmitting(false);
+    } else if (prevOpenUserKeyRef.current !== activeUserKey) {
       setSubmitError(null);
       setIsSubmitting(false);
       requestAnimationFrame(() => cancelBtnRef.current?.focus());
@@ -796,6 +888,7 @@ export function ToggleUserActiveDialog({
     if (!user || isSubmitting) {
       return;
     }
+    const isCurrentSubmission = submissionGuard.begin();
     setIsSubmitting(true);
     setSubmitError(null);
     try {
@@ -806,10 +899,16 @@ export function ToggleUserActiveDialog({
           body: JSON.stringify({ is_active: targetActive }),
         },
       );
+      if (!isCurrentSubmission()) {
+        return;
+      }
       const sessionRevokedForSelf = isSelf && !updated.is_active;
       onUpdated(updated, sessionRevokedForSelf);
       onClose();
     } catch (error) {
+      if (!isCurrentSubmission()) {
+        return;
+      }
       setSubmitError(
         formatMutationError(
           error,
@@ -817,12 +916,14 @@ export function ToggleUserActiveDialog({
         ),
       );
     } finally {
-      setIsSubmitting(false);
+      if (isCurrentSubmission()) {
+        setIsSubmitting(false);
+      }
     }
   }
 
   return (
-    <UserDialogFrame open={open && user !== null} title={title} onClose={onClose}>
+    <UserDialogFrame open={open && user !== null} busy={isSubmitting} title={title} onClose={onClose}>
       {user && (
         <div className="ops-dialog-form">
           {submitError && (
@@ -857,6 +958,7 @@ export function ToggleUserActiveDialog({
               type="button"
               className="btn btn-secondary"
               autoFocus
+              disabled={isSubmitting}
               onClick={onClose}
             >
               Cancel
@@ -925,8 +1027,11 @@ export function ResetPasswordDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const activeUserKey = open && user ? user.id : null;
+  const submissionGuard = useDialogSubmissionGuard(activeUserKey);
   useEffect(() => {
-    if (activeUserKey && prevOpenUserKeyRef.current !== activeUserKey) {
+    if (!activeUserKey) {
+      setIsSubmitting(false);
+    } else if (prevOpenUserKeyRef.current !== activeUserKey) {
       setNewPassword('');
       setConfirmPassword('');
       setShowPassword(false);
@@ -965,23 +1070,37 @@ export function ResetPasswordDialog({
       return;
     }
 
+    const isCurrentSubmission = submissionGuard.begin();
     setIsSubmitting(true);
     try {
       await apiFetch<void>(`/api/v1/users/${encodeURIComponent(user.id)}/reset-password`, {
         method: 'POST',
         body: JSON.stringify({ password: newPassword }),
       });
+      if (!isCurrentSubmission()) {
+        return;
+      }
       onResetComplete(user, isSelf);
       onClose();
     } catch (error) {
+      if (!isCurrentSubmission()) {
+        return;
+      }
       setSubmitError(formatMutationError(error, 'Unable to reset password.'));
     } finally {
-      setIsSubmitting(false);
+      if (isCurrentSubmission()) {
+        setIsSubmitting(false);
+      }
     }
   }
 
   return (
-    <UserDialogFrame open={open && user !== null} title="Reset Password" onClose={onClose}>
+    <UserDialogFrame
+      open={open && user !== null}
+      busy={isSubmitting}
+      title="Reset Password"
+      onClose={onClose}
+    >
       {user && (
         <form onSubmit={(event) => void handleSubmit(event)} className="ops-dialog-form" noValidate>
           {submitError && (
@@ -1023,7 +1142,7 @@ export function ResetPasswordDialog({
               }
             }}
             onBlur={() => {
-              if (newPassword.length > 0) {
+              if (newPassword.length > 0 || newPasswordError !== null) {
                 setNewPasswordError(validateNewPassword(newPassword));
               }
             }}
@@ -1044,14 +1163,19 @@ export function ResetPasswordDialog({
               }
             }}
             onBlur={() => {
-              if (confirmPassword.length > 0) {
+              if (confirmPassword.length > 0 || confirmPasswordError !== null) {
                 setConfirmPasswordError(validateConfirmPassword(newPassword, confirmPassword));
               }
             }}
           />
 
           <div className="ops-dialog-actions">
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={isSubmitting}
+              onClick={onClose}
+            >
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={isSubmitting}>

@@ -2406,7 +2406,7 @@
     },
     {
       "name": "admin",
-      "description": "Operator user administration"
+      "description": "Deprecated admin user creation alias"
     },
     {
       "name": "sync",
