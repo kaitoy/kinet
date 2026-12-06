@@ -14,15 +14,14 @@ use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AdminUser, AuthUser, Role};
-use crate::error::{ApiError, ConflictErrorResponse, ErrorResponse, FieldConflict};
+use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AuthUser, Role};
+use crate::error::{ApiError, ErrorResponse, FieldConflict};
 use crate::AppState;
 
 pub const REFRESH_COOKIE_NAME: &str = "kinet_refresh";
 pub const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
 
-/// Build the router containing public JWKS, auth session endpoints, and admin user creation.
-#[allow(deprecated)]
+/// Build the router containing public JWKS and auth session endpoints.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/.well-known/jwks.json", get(jwks))
@@ -30,7 +29,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/auth/refresh", post(refresh))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me))
-        .route("/api/v1/admin/users", post(admin_create_user))
 }
 
 /// Public RSA JSON Web Key entry (RFC 7517) published by `GET /.well-known/jwks.json`.
@@ -58,15 +56,6 @@ pub struct LoginRequest {
     pub password: String,
 }
 
-/// Request payload for `POST /api/v1/admin/users`.
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct CreateUserRequest {
-    pub email: String,
-    pub display_name: String,
-    pub password: String,
-    pub role: String,
-}
-
 /// Authenticated user summary embedded in login and refresh responses.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AuthUserSummary {
@@ -85,7 +74,7 @@ pub struct AuthTokenResponse {
     pub user: AuthUserSummary,
 }
 
-/// User profile returned by `GET /api/v1/auth/me` and `POST /api/v1/admin/users`.
+/// User profile returned by `GET /api/v1/auth/me`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct UserProfileResponse {
     pub id: Uuid,
@@ -387,49 +376,6 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<impl In
             email: row.email,
             role: role.as_str(),
             is_active: row.is_active,
-        }),
-    ))
-}
-
-/// Create a new local user account (admin-only, deprecated alias for `POST /api/v1/users`).
-#[utoipa::path(
-    post,
-    path = "/api/v1/admin/users",
-    operation_id = "admin_create_user",
-    tag = "admin",
-    security(("bearer_auth" = [])),
-    request_body = CreateUserRequest,
-    responses(
-        (status = 201, description = "Created user profile", body = UserProfileResponse),
-        (status = 400, description = "Validation error", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
-        (status = 409, description = "Duplicate email conflict", body = ConflictErrorResponse),
-    )
-)]
-#[deprecated(note = "Use POST /api/v1/users instead")]
-pub async fn admin_create_user(
-    State(state): State<AppState>,
-    _admin: AdminUser,
-    Json(req): Json<CreateUserRequest>,
-) -> Result<impl IntoResponse, ApiError> {
-    let created = crate::users::routes::create_managed_user_tx(
-        &state.pool,
-        &req.display_name,
-        &req.email,
-        &req.role,
-        req.password,
-    )
-    .await?;
-
-    Ok((
-        StatusCode::CREATED,
-        Json(UserProfileResponse {
-            id: created.id,
-            display_name: created.display_name,
-            email: created.email,
-            role: created.role,
-            is_active: created.is_active,
         }),
     ))
 }

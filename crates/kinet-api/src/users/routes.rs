@@ -412,7 +412,7 @@ pub async fn reset_user_password(
     Json(req): Json<ResetUserPasswordRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     // Perform Argon2id password hashing outside the database transaction.
-    let password_hash = password::hash_new_password_async(req.password).await?;
+    let password_hash = password::hash_password_async(req.password).await?;
 
     let mut tx = state.pool.begin().await?;
     let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR UPDATE")
@@ -448,7 +448,7 @@ pub async fn reset_user_password(
 
 /// Validate inputs, hash the initial password, and atomically create a local user account
 /// with credentials and shadow-ticket linking.
-pub(crate) async fn create_managed_user_tx(
+async fn create_managed_user_tx(
     pool: &PgPool,
     display_name: &str,
     email: &str,
@@ -459,7 +459,7 @@ pub(crate) async fn create_managed_user_tx(
     let display_name = validate_and_trim_display_name(display_name)?;
     let role = Role::parse(role.trim())?;
     // Perform Argon2id password hashing before opening the database transaction.
-    let password_hash = password::hash_new_password_async(password_plain).await?;
+    let password_hash = password::hash_password_async(password_plain).await?;
 
     let mut tx = pool.begin().await?;
     let exists: bool =

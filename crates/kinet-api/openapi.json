@@ -27,83 +27,6 @@
         }
       }
     },
-    "/api/v1/admin/users": {
-      "post": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "Create a new local user account (admin-only, deprecated alias for `POST /api/v1/users`).",
-        "operationId": "admin_create_user",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateUserRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created user profile",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserProfileResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin role required",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Duplicate email conflict",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConflictErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "deprecated": true,
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ]
-      }
-    },
     "/api/v1/auth/login": {
       "post": {
         "tags": [
@@ -1652,30 +1575,6 @@
           }
         }
       },
-      "CreateUserRequest": {
-        "type": "object",
-        "description": "Request payload for `POST /api/v1/admin/users`.",
-        "required": [
-          "email",
-          "display_name",
-          "password",
-          "role"
-        ],
-        "properties": {
-          "display_name": {
-            "type": "string"
-          },
-          "email": {
-            "type": "string"
-          },
-          "password": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string"
-          }
-        }
-      },
       "CrudOp": {
         "type": "object",
         "description": "Single CRUD operation within a PowerSync upload batch.",
@@ -2358,7 +2257,7 @@
       },
       "UserProfileResponse": {
         "type": "object",
-        "description": "User profile returned by `GET /api/v1/auth/me` and `POST /api/v1/admin/users`.",
+        "description": "User profile returned by `GET /api/v1/auth/me`.",
         "required": [
           "id",
           "display_name",
@@ -2403,10 +2302,6 @@
     {
       "name": "auth",
       "description": "Authentication, session refresh, and JWKS"
-    },
-    {
-      "name": "admin",
-      "description": "Deprecated admin user creation alias"
     },
     {
       "name": "sync",

@@ -4,29 +4,20 @@ use rand::rngs::OsRng;
 
 use crate::error::ApiError;
 
-const MIN_NEW_PASSWORD_CHARS: usize = 8;
+const MIN_PASSWORD_CHARS: usize = 8;
 const MAX_PASSWORD_LEN: usize = 1024;
 
-/// Validate user-supplied plaintext password bounds before hashing.
+/// Validate user-supplied plaintext password bounds (minimum `8` Unicode characters,
+/// maximum `1024` UTF-8 bytes) before hashing.
 pub fn validate_password_input(password: &str) -> Result<(), ApiError> {
     if password.is_empty() {
         return Err(ApiError::Validation(
             "password must not be empty".to_string(),
         ));
     }
-    if password.len() > MAX_PASSWORD_LEN {
-        return Err(ApiError::Validation(
-            "password exceeds maximum length".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Validate a new password against the minimum character count (`8`) and maximum UTF-8 byte length (`1024`).
-pub fn validate_new_password(password: &str) -> Result<(), ApiError> {
-    if password.chars().count() < MIN_NEW_PASSWORD_CHARS {
+    if password.chars().count() < MIN_PASSWORD_CHARS {
         return Err(ApiError::Validation(format!(
-            "password must be at least {MIN_NEW_PASSWORD_CHARS} characters"
+            "password must be at least {MIN_PASSWORD_CHARS} characters"
         )));
     }
     if password.len() > MAX_PASSWORD_LEN {
@@ -72,14 +63,6 @@ pub async fn hash_password_async(password: String) -> Result<String, ApiError> {
         .map_err(|err| ApiError::Internal(anyhow::anyhow!("password hash task failed: {err}")))?
 }
 
-/// Validate new-password bounds and offload Argon2id password hashing to Tokio's blocking thread pool.
-pub async fn hash_new_password_async(password: String) -> Result<String, ApiError> {
-    validate_new_password(&password)?;
-    tokio::task::spawn_blocking(move || hash_password(&password))
-        .await
-        .map_err(|err| ApiError::Internal(anyhow::anyhow!("password hash task failed: {err}")))?
-}
-
 /// Offload Argon2id password verification to Tokio's blocking thread pool.
 pub async fn verify_password_async(
     password: String,
@@ -103,30 +86,17 @@ mod tests {
     }
 
     #[test]
-    fn rejects_empty_or_oversized_password_on_hash() {
+    fn rejects_empty_short_or_oversized_password_on_hash() {
         assert!(matches!(hash_password(""), Err(ApiError::Validation(_))));
+        assert!(matches!(
+            validate_password_input("1234567"),
+            Err(ApiError::Validation(_))
+        ));
+        assert!(validate_password_input("12345678").is_ok());
+        assert!(validate_password_input("あいうえおかきく").is_ok());
         let oversized = "a".repeat(MAX_PASSWORD_LEN + 1);
         assert!(matches!(
             hash_password(&oversized),
-            Err(ApiError::Validation(_))
-        ));
-    }
-
-    #[test]
-    fn validate_new_password_enforces_min_and_max_bounds() {
-        assert!(matches!(
-            validate_new_password(""),
-            Err(ApiError::Validation(_))
-        ));
-        assert!(matches!(
-            validate_new_password("1234567"),
-            Err(ApiError::Validation(_))
-        ));
-        assert!(validate_new_password("12345678").is_ok());
-        assert!(validate_new_password("あいうえおかきく").is_ok());
-        let oversized = "a".repeat(MAX_PASSWORD_LEN + 1);
-        assert!(matches!(
-            validate_new_password(&oversized),
             Err(ApiError::Validation(_))
         ));
     }

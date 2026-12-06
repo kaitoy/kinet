@@ -109,16 +109,6 @@ export type CreatePortalTicketRequest = {
 };
 
 /**
- * Request payload for `POST /api/v1/admin/users`.
- */
-export type CreateUserRequest = {
-    display_name: string;
-    email: string;
-    password: string;
-    role: string;
-};
-
-/**
  * Single CRUD operation within a PowerSync upload batch.
  */
 export type CrudOp = {
@@ -456,7 +446,7 @@ export type UpdateUserRequest = {
 };
 
 /**
- * User profile returned by `GET /api/v1/auth/me` and `POST /api/v1/admin/users`.
+ * User profile returned by `GET /api/v1/auth/me`.
  */
 export type UserProfileResponse = {
     display_name: string;
@@ -481,43 +471,6 @@ export type AuthJwksResponses = {
 };
 
 export type AuthJwksResponse = AuthJwksResponses[keyof AuthJwksResponses];
-
-export type AdminCreateUserData = {
-    body: CreateUserRequest;
-    path?: never;
-    query?: never;
-    url: '/api/v1/admin/users';
-};
-
-export type AdminCreateUserErrors = {
-    /**
-     * Validation error
-     */
-    400: ErrorResponse;
-    /**
-     * Unauthorized
-     */
-    401: ErrorResponse;
-    /**
-     * Admin role required
-     */
-    403: ErrorResponse;
-    /**
-     * Duplicate email conflict
-     */
-    409: ConflictErrorResponse;
-};
-
-export type AdminCreateUserError = AdminCreateUserErrors[keyof AdminCreateUserErrors];
-
-export type AdminCreateUserResponses = {
-    /**
-     * Created user profile
-     */
-    201: UserProfileResponse;
-};
-
-export type AdminCreateUserResponse = AdminCreateUserResponses[keyof AdminCreateUserResponses];
 
 export type AuthLoginData = {
     body: LoginRequest;
