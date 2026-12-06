@@ -31,6 +31,8 @@ import { ConflictToast } from '../components/ConflictToast';
 import { CreateTicketModal } from '../components/CreateTicketModal';
 import { TicketDetail } from '../components/TicketDetail';
 import { TicketList } from '../components/TicketList';
+import { TicketSidebar } from '../components/TicketSidebar';
+import { LIST_TAB_ID, WorkspaceTabs } from '../components/WorkspaceTabs';
 
 function makeMockDb(getAllRows: unknown[] = []) {
   const execute = vi.fn(async () => ({
@@ -1004,5 +1006,170 @@ describe('Operator Workspace UI components', () => {
     expect(seenRequests).toContain(`GET /api/v1/tickets/${encodedId}`);
     expect(seenRequests).toContain(`GET /api/v1/tickets/${encodedId}/audit-logs`);
     expect(seenRequests).toContain(`POST /api/v1/tickets/${encodedId}/reopen`);
+  });
+
+  it('renders TicketSidebar with All Tickets, all six ITSM ticket types, live counts, and Archive Search', () => {
+    const onSelectView = vi.fn();
+    const onOpenArchive = vi.fn();
+
+    render(
+      <TicketSidebar
+        selectedView="problem"
+        archiveOpen={false}
+        totalCount={15}
+        countsByType={{
+          incident: 4,
+          change_request: 2,
+          inquiry: 3,
+          problem: 1,
+          release: 2,
+          request: 3,
+        }}
+        onSelectView={onSelectView}
+        onOpenArchive={onOpenArchive}
+      />,
+    );
+
+    const nav = screen.getByRole('navigation', { name: /ticket types/i });
+    expect(within(nav).getByRole('button', { name: /all tickets.*15/i })).toBeTruthy();
+    expect(within(nav).getByRole('button', { name: /INC-.*Incident.*4/i })).toBeTruthy();
+    expect(within(nav).getByRole('button', { name: /CHG-.*Change Request.*2/i })).toBeTruthy();
+    expect(within(nav).getByRole('button', { name: /INQ-.*Inquiry.*3/i })).toBeTruthy();
+    const problemBtn = within(nav).getByRole('button', { name: /PRB-.*Problem.*1/i });
+    expect(problemBtn.getAttribute('aria-current')).toBe('page');
+    expect(within(nav).getByRole('button', { name: /REL-.*Release.*2/i })).toBeTruthy();
+    expect(within(nav).getByRole('button', { name: /REQ-.*Request.*3/i })).toBeTruthy();
+
+    fireEvent.click(within(nav).getByRole('button', { name: /INC-.*Incident/i }));
+    expect(onSelectView).toHaveBeenCalledWith('incident');
+
+    fireEvent.click(within(nav).getByRole('button', { name: /archive search/i }));
+    expect(onOpenArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it('implements WAI-ARIA tabs pattern, sibling close buttons, middle-click close, and keyboard navigation in WorkspaceTabs', () => {
+    const onSelectTab = vi.fn();
+    const onCloseTab = vi.fn();
+
+    render(
+      <WorkspaceTabs
+        activeTabId="t1"
+        openTabs={[
+          { id: 't1', ticket_key: 'INC-10', title: 'Database latency' },
+          { id: 't2', ticket_key: 'PRB-4', title: 'Connection pool exhaustion' },
+        ]}
+        onSelectTab={onSelectTab}
+        onCloseTab={onCloseTab}
+        listPanel={<div>List panel content</div>}
+        detailPanel={<div>Detail panel content</div>}
+      />,
+    );
+
+    const tablist = screen.getByRole('tablist', { name: /open workspace views/i });
+    const tabs = within(tablist).getAllByRole('tab');
+    expect(tabs).toHaveLength(3);
+
+    const [listTab, firstDetailTab, secondDetailTab] = tabs;
+    expect(listTab.getAttribute('aria-selected')).toBe('false');
+    expect(listTab.tabIndex).toBe(-1);
+    expect(firstDetailTab.getAttribute('aria-selected')).toBe('true');
+    expect(firstDetailTab.tabIndex).toBe(0);
+    expect(secondDetailTab.getAttribute('aria-selected')).toBe('false');
+    expect(secondDetailTab.tabIndex).toBe(-1);
+
+    // Every tab has aria-controls referencing an existing tabpanel.
+    const detailPanelId = firstDetailTab.getAttribute('aria-controls');
+    expect(detailPanelId).toBeTruthy();
+    const visiblePanel = screen.getByRole('tabpanel');
+    expect(visiblePanel.id).toBe(detailPanelId);
+    expect(visiblePanel.getAttribute('aria-labelledby')).toBe(firstDetailTab.id);
+
+    // Close buttons must NEVER be nested inside a role="tab" button.
+    const closeInc10 = screen.getByRole('button', { name: 'Close INC-10' });
+    expect(closeInc10.closest('[role="tab"]')).toBeNull();
+
+    // Keyboard navigation: ArrowRight, ArrowLeft, Home, End, Delete.
+    firstDetailTab.focus();
+    fireEvent.keyDown(firstDetailTab, { key: 'ArrowRight' });
+    expect(onSelectTab).toHaveBeenLastCalledWith('t2');
+    expect(document.activeElement).toBe(secondDetailTab);
+
+    fireEvent.keyDown(secondDetailTab, { key: 'Home' });
+    expect(onSelectTab).toHaveBeenLastCalledWith(LIST_TAB_ID);
+    expect(document.activeElement).toBe(listTab);
+
+    fireEvent.keyDown(listTab, { key: 'End' });
+    expect(onSelectTab).toHaveBeenLastCalledWith('t2');
+    expect(document.activeElement).toBe(secondDetailTab);
+
+    fireEvent.keyDown(secondDetailTab, { key: 'ArrowLeft' });
+    expect(onSelectTab).toHaveBeenLastCalledWith('t1');
+
+    // Delete on pinned Ticket List tab must NOT close anything.
+    fireEvent.keyDown(listTab, { key: 'Delete' });
+    expect(onCloseTab).not.toHaveBeenCalled();
+
+    // Delete on closable tab requests close with adjacent focus.
+    fireEvent.keyDown(firstDetailTab, { key: 'Delete' });
+    expect(onCloseTab).toHaveBeenCalledWith('t1', { focusAdjacent: true });
+
+    // Middle-click (auxclick button === 1) closes the tab.
+    onCloseTab.mockClear();
+    const secondTabWrapper = secondDetailTab.parentElement!;
+    fireEvent.mouseDown(secondTabWrapper, { button: 1 });
+    fireEvent(
+      secondTabWrapper,
+      new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }),
+    );
+    expect(onCloseTab).toHaveBeenCalledWith('t2', { focusAdjacent: false });
+  });
+
+  it('supports hideTypeFilter, distinct j/k highlight vs Enter open, and preserves sidebar ticketType on Clear in TicketList', () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const first = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000101',
+      ticket_key: 'INC-1',
+      title: 'First incident',
+    });
+    const second = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000102',
+      ticket_key: 'INC-2',
+      title: 'Second incident',
+    });
+    const onSelectTicket = vi.fn();
+    const onOpenTicket = vi.fn();
+    const onFiltersChange = vi.fn();
+
+    render(
+      <TicketList
+        tickets={[first, second]}
+        selectedTicketId={first.id}
+        onSelectTicket={onSelectTicket}
+        onOpenTicket={onOpenTicket}
+        filters={{ ticketType: 'incident', status: 'in_progress' }}
+        onFiltersChange={onFiltersChange}
+        operators={[currentUser]}
+        usersById={usersById}
+        hideTypeFilter={true}
+        viewTitle="Incident"
+      />,
+    );
+
+    expect(screen.queryByLabelText(/^type$/i)).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Incident' })).toBeTruthy();
+
+    // j highlights second ticket without opening a detail tab.
+    fireEvent.keyDown(document.body, { key: 'j' });
+    expect(onSelectTicket).toHaveBeenCalledWith(second.id);
+    expect(onOpenTicket).not.toHaveBeenCalled();
+
+    // Enter opens the currently highlighted ticket.
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(onOpenTicket).toHaveBeenCalledWith(first.id);
+
+    // Clear resets list filters while keeping sidebar ticketType.
+    fireEvent.click(screen.getByRole('button', { name: /^clear$/i }));
+    expect(onFiltersChange).toHaveBeenCalledWith({ ticketType: 'incident' });
   });
 });

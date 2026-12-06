@@ -1,18 +1,19 @@
 import { useMemo } from 'react';
 import { useQuery } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
-import type {
-  CommentVisibility,
-  LinkType,
-  Priority,
-  TicketCommentRecord,
-  TicketDetailsByType,
-  TicketLinkRecord,
-  TicketRecord,
-  TicketStatus,
-  TicketType,
-  UserRecord,
-  UserRole,
+import {
+  TICKET_TYPES,
+  type CommentVisibility,
+  type LinkType,
+  type Priority,
+  type TicketCommentRecord,
+  type TicketDetailsByType,
+  type TicketLinkRecord,
+  type TicketRecord,
+  type TicketStatus,
+  type TicketType,
+  type UserRecord,
+  type UserRole,
 } from '../../shared/types';
 
 export interface TicketListFilters {
@@ -428,4 +429,178 @@ export function useUsersDirectory(): UsersDirectoryResult {
       error: result.error,
     };
   }, [result.data, result.isLoading, result.error]);
+}
+
+/** Raw SQLite row returned by grouping active tickets by `ticket_type`. */
+export interface SqliteTicketTypeCountRow {
+  ticket_type: string;
+  count: number | string;
+}
+
+/** Reactive active ticket counts across all ITSM ticket types. */
+export interface ActiveTicketCountsResult {
+  total: number;
+  countsByType: Record<TicketType, number>;
+  isLoading: boolean;
+  error?: Error;
+}
+
+/** Lightweight ticket metadata used to render open workspace detail tabs. */
+export interface TicketTabSummary {
+  id: string;
+  ticket_key: string;
+  ticket_type: TicketType;
+  title: string;
+  status: string;
+  priority: Priority;
+}
+
+/** Raw SQLite row for lightweight ticket tab summaries. */
+export interface SqliteTicketSummaryRow {
+  id: string;
+  ticket_key: string;
+  ticket_type: string;
+  title: string;
+  status: string;
+  priority: string;
+}
+
+/** Reactive map of open ticket summaries keyed by ticket ID. */
+export interface TicketSummariesResult {
+  summariesById: Map<string, TicketTabSummary>;
+  isLoading: boolean;
+  error?: Error;
+}
+
+const ACTIVE_TICKET_COUNTS_BY_TYPE_SQL = `
+  SELECT ticket_type, COUNT(*) AS count
+  FROM tickets
+  GROUP BY ticket_type
+`;
+
+const TICKET_COUNT_ROW_COMPARATOR = {
+  keyBy: (row: SqliteTicketTypeCountRow) => row.ticket_type,
+  compareBy: (row: SqliteTicketTypeCountRow) => String(row.count),
+};
+
+const TICKET_SUMMARY_ROW_COMPARATOR = {
+  keyBy: (row: SqliteTicketSummaryRow) => row.id,
+  compareBy: (row: SqliteTicketSummaryRow) =>
+    `${row.ticket_key}\0${row.ticket_type}\0${row.title}\0${row.status}\0${row.priority}`,
+};
+
+/**
+ * Aggregates grouped SQLite `ticket_type` count rows into a complete record covering all
+ * ITSM ticket types along with the total active count.
+ */
+export function aggregateTicketCountsByType(
+  rows: readonly SqliteTicketTypeCountRow[],
+): { total: number; countsByType: Record<TicketType, number> } {
+  const countsByType: Record<TicketType, number> = {
+    incident: 0,
+    change_request: 0,
+    inquiry: 0,
+    problem: 0,
+    release: 0,
+    request: 0,
+  };
+  let total = 0;
+
+  for (const row of rows) {
+    const count = Number(row.count ?? 0);
+    if (!Number.isFinite(count) || count < 0) {
+      continue;
+    }
+    if ((TICKET_TYPES as readonly string[]).includes(row.ticket_type)) {
+      countsByType[row.ticket_type as TicketType] = count;
+    }
+    total += count;
+  }
+
+  return { total, countsByType };
+}
+
+/**
+ * Subscribes reactively to active ticket counts grouped by `ticket_type` in local SQLite.
+ */
+export function useActiveTicketCountsByType(): ActiveTicketCountsResult {
+  const result = useQuery<SqliteTicketTypeCountRow>(ACTIVE_TICKET_COUNTS_BY_TYPE_SQL, [], {
+    rowComparator: TICKET_COUNT_ROW_COMPARATOR,
+  });
+
+  return useMemo(() => {
+    const { total, countsByType } = aggregateTicketCountsByType(result.data);
+    return {
+      total,
+      countsByType,
+      isLoading: result.isLoading,
+      error: result.error,
+    };
+  }, [result.data, result.isLoading, result.error]);
+}
+
+/**
+ * Builds a parameterized SQLite query for fetching lightweight tab summaries for a set of ticket IDs.
+ */
+export function buildTicketSummariesByIdsQuery(ids: readonly string[]): {
+  sql: string;
+  params: string[];
+  active: boolean;
+} {
+  const uniqueIds = Array.from(new Set(ids.filter((id) => id.length > 0)));
+  if (uniqueIds.length === 0) {
+    return {
+      sql: 'SELECT id, ticket_key, ticket_type, title, status, priority FROM tickets WHERE 1 = 0',
+      params: [],
+      active: false,
+    };
+  }
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  return {
+    sql: `SELECT id, ticket_key, ticket_type, title, status, priority FROM tickets WHERE id IN (${placeholders})`,
+    params: uniqueIds,
+    active: true,
+  };
+}
+
+/**
+ * Subscribes reactively to lightweight ticket metadata (`ticket_key`, `title`, `status`, `priority`)
+ * for currently open workspace detail tabs in local SQLite.
+ */
+export function useTicketSummariesByIds(ids: readonly string[]): TicketSummariesResult {
+  const idsKey = ids.join('\0');
+  const { sql, params, active } = useMemo(
+    () => buildTicketSummariesByIdsQuery(ids),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [idsKey],
+  );
+
+  const result = useQuery<SqliteTicketSummaryRow>(sql, params, {
+    active,
+    rowComparator: TICKET_SUMMARY_ROW_COMPARATOR,
+  });
+
+  const summariesById = useMemo(() => {
+    const map = new Map<string, TicketTabSummary>();
+    if (!active) {
+      return map;
+    }
+    for (const row of result.data) {
+      map.set(row.id, {
+        id: row.id,
+        ticket_key: row.ticket_key,
+        ticket_type: row.ticket_type as TicketType,
+        title: row.title,
+        status: row.status,
+        priority: row.priority as Priority,
+      });
+    }
+    return map;
+  }, [active, result.data]);
+
+  return {
+    summariesById,
+    isLoading: active && result.isLoading,
+    error: result.error,
+  };
 }

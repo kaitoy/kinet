@@ -1,0 +1,510 @@
+import type { CommonPowerSyncDatabase } from '@powersync/web';
+import { PowerSyncContext } from '@powersync/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect, useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TicketRecord, TicketType, UserRecord } from '../../shared/types';
+import { clearAuthSession, setAccessToken } from '../../shared/api';
+import type { TicketLinkWithPeer, TicketListFilters, TicketTabSummary } from '../sync/queries';
+
+// Reactive in-memory store backing mocked query hooks so workbench integration tests
+// verify real-time SQLite updates across sidebar counts, ticket list, tabs, and detail views.
+const storeListeners = new Set<() => void>();
+let storeTickets: TicketRecord[] = [];
+let storeLinksByTicketId: Record<string, TicketLinkWithPeer[]> = {};
+let storeUsers: UserRecord[] = [];
+
+function notifyStore() {
+  for (const listener of storeListeners) {
+    listener();
+  }
+}
+
+function useStoreSnapshot() {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const listener = () => setTick((t) => t + 1);
+    storeListeners.add(listener);
+    return () => {
+      storeListeners.delete(listener);
+    };
+  }, []);
+}
+
+vi.mock('../../auth/AuthContext', () => ({
+  useAuth: () => ({
+    user: {
+      id: '01950000-0000-7000-8000-000000000010',
+      display_name: 'Ops Alice',
+      email: 'ops-alice@kinet.local',
+      role: 'operator' as const,
+      is_active: true,
+    },
+    logout: vi.fn(async () => undefined),
+    ensureFreshToken: vi.fn(async () => 'ops-token'),
+  }),
+}));
+
+vi.mock('@powersync/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@powersync/react')>();
+  return {
+    ...actual,
+    useStatus: () => ({
+      connected: true,
+      connecting: false,
+      downloading: false,
+      uploading: false,
+    }),
+  };
+});
+
+vi.mock('../sync/queries', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../sync/queries')>();
+  return {
+    ...actual,
+    useActiveTickets: (filters: TicketListFilters = {}) => {
+      useStoreSnapshot();
+      const filtered = storeTickets.filter((ticket) => {
+        if (filters.ticketType && filters.ticketType !== 'all' && ticket.ticket_type !== filters.ticketType) {
+          return false;
+        }
+        if (filters.status && filters.status !== 'all' && ticket.status !== filters.status) {
+          return false;
+        }
+        if (filters.priority && filters.priority !== 'all' && ticket.priority !== filters.priority) {
+          return false;
+        }
+        if (filters.assigneeId === 'unassigned' && ticket.assignee_id !== null) {
+          return false;
+        }
+        if (
+          filters.assigneeId &&
+          filters.assigneeId !== 'all' &&
+          filters.assigneeId !== 'unassigned' &&
+          ticket.assignee_id !== filters.assigneeId
+        ) {
+          return false;
+        }
+        const term = filters.search?.trim().toLowerCase();
+        if (term) {
+          const hay = `${ticket.ticket_key} ${ticket.title} ${ticket.description} ${ticket.requester_name ?? ''}`.toLowerCase();
+          if (!hay.includes(term)) {
+            return false;
+          }
+        }
+        return true;
+      });
+      return { tickets: filtered, isLoading: false };
+    },
+    useActiveTicketCountsByType: () => {
+      useStoreSnapshot();
+      const countsByType: Record<TicketType, number> = {
+        incident: 0,
+        change_request: 0,
+        inquiry: 0,
+        problem: 0,
+        release: 0,
+        request: 0,
+      };
+      for (const ticket of storeTickets) {
+        countsByType[ticket.ticket_type] += 1;
+      }
+      return {
+        total: storeTickets.length,
+        countsByType,
+        isLoading: false,
+      };
+    },
+    useTicketSummariesByIds: (ids: readonly string[]) => {
+      useStoreSnapshot();
+      const summariesById = new Map<string, TicketTabSummary>();
+      const idSet = new Set(ids);
+      for (const ticket of storeTickets) {
+        if (idSet.has(ticket.id)) {
+          summariesById.set(ticket.id, {
+            id: ticket.id,
+            ticket_key: ticket.ticket_key,
+            ticket_type: ticket.ticket_type,
+            title: ticket.title,
+            status: ticket.status,
+            priority: ticket.priority,
+          });
+        }
+      }
+      return { summariesById, isLoading: false };
+    },
+    useTicketDetail: (id: string | null) => {
+      useStoreSnapshot();
+      const ticket = id ? (storeTickets.find((item) => item.id === id) ?? null) : null;
+      return {
+        ticket,
+        comments: [],
+        links: id ? (storeLinksByTicketId[id] ?? []) : [],
+        isLoading: false,
+      };
+    },
+    useUsersDirectory: () => {
+      useStoreSnapshot();
+      const usersById = new Map(storeUsers.map((u) => [u.id, u]));
+      const operators = storeUsers.filter((u) => u.role === 'operator' && u.is_active);
+      return { users: storeUsers, usersById, operators, isLoading: false };
+    },
+  };
+});
+
+vi.mock('../sync/mutations', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../sync/mutations')>();
+  return {
+    ...actual,
+    createTicketOptimistic: vi.fn(
+      async (
+        _db: Parameters<typeof actual.createTicketOptimistic>[0],
+        input: Parameters<typeof actual.createTicketOptimistic>[1],
+      ) => {
+      const newId = '01950000-0000-7000-8000-000000000777';
+      const prefixMap: Record<TicketType, string> = {
+        incident: 'INC-',
+        change_request: 'CHG-',
+        inquiry: 'INQ-',
+        problem: 'PRB-',
+        release: 'REL-',
+        request: 'REQ-',
+      };
+      const created: TicketRecord = {
+        id: newId,
+        ticket_key: `${prefixMap[input.ticket_type]}...`,
+        ticket_type: input.ticket_type,
+        title: input.title,
+        description: input.description ?? '',
+        status: (input.status ?? 'new') as TicketRecord['status'],
+        priority: input.priority ?? 'medium',
+        requester_id: input.requester_id ?? null,
+        requester_email: input.requester_email ?? null,
+        requester_name: input.requester_name ?? null,
+        assignee_id: input.assignee_id ?? null,
+        details: (input.details ?? {}) as TicketRecord['details'],
+        version: 1,
+        is_archived: false,
+        created_at: '2026-12-06T01:00:00Z',
+        updated_at: '2026-12-06T01:00:00Z',
+        closed_at: null,
+      };
+      storeTickets = [created, ...storeTickets];
+      notifyStore();
+      return newId;
+    }),
+  };
+});
+
+import { OpsWorkspaceShell } from '../OpsApp';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function makeTicket<T extends TicketType>(
+  ticketType: T,
+  overrides: Partial<TicketRecord<T>> & { id: string; ticket_key: string; title: string; status: TicketRecord<T>['status'] },
+): TicketRecord<T> {
+  return {
+    description: 'Detailed ticket body',
+    priority: 'high',
+    requester_id: '01950000-0000-7000-8000-000000000020',
+    requester_email: 'bob@example.com',
+    requester_name: 'Bob Requester',
+    assignee_id: '01950000-0000-7000-8000-000000000010',
+    details: {},
+    version: 1,
+    is_archived: false,
+    created_at: '2026-12-05T07:00:00Z',
+    updated_at: '2026-12-05T08:00:00Z',
+    closed_at: null,
+    ...overrides,
+    ticket_type: ticketType,
+  } as TicketRecord<T>;
+}
+
+describe('Operator Workbench redesigned layout & tabbed workflows', () => {
+  const originalFetch = globalThis.fetch;
+
+  const operatorUser: UserRecord = {
+    id: '01950000-0000-7000-8000-000000000010',
+    display_name: 'Ops Alice',
+    email: 'ops-alice@kinet.local',
+    role: 'operator',
+    is_active: true,
+    updated_at: '2026-12-05T08:00:00Z',
+  };
+
+  const inc1 = makeTicket('incident', {
+    id: '01950000-0000-7000-8000-000000000101',
+    ticket_key: 'INC-101',
+    title: 'Database latency spike',
+    status: 'mitigated',
+    priority: 'urgent',
+  });
+  const prb1 = makeTicket('problem', {
+    id: '01950000-0000-7000-8000-000000000102',
+    ticket_key: 'PRB-202',
+    title: 'Connection pool exhaustion',
+    status: 'investigating',
+    priority: 'high',
+  });
+  const chg1 = makeTicket('change_request', {
+    id: '01950000-0000-7000-8000-000000000103',
+    ticket_key: 'CHG-303',
+    title: 'Upgrade PostgreSQL minor version',
+    status: 'scheduled',
+    priority: 'medium',
+  });
+
+  function makeMockDb(): CommonPowerSyncDatabase {
+    return {
+      execute: vi.fn(async () => ({
+        rowsAffected: 1,
+        insertId: undefined,
+        rows: { _array: [], length: 0, item: () => undefined },
+      })),
+      getAll: vi.fn(async () =>
+        storeTickets.map((t) => ({
+          ...t,
+          details: JSON.stringify(t.details ?? {}),
+        })),
+      ),
+    } as unknown as CommonPowerSyncDatabase;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearAuthSession();
+    storeUsers = [operatorUser];
+    storeTickets = [inc1, prb1, chg1];
+    storeLinksByTicketId = {
+      [inc1.id]: [
+        {
+          id: '01950000-0000-7000-8000-000000000401',
+          source_ticket_id: inc1.id,
+          target_ticket_id: prb1.id,
+          link_type: 'caused_by',
+          created_by: operatorUser.id,
+          is_archived: false,
+          created_at: '2026-12-05T08:15:00Z',
+          direction: 'outgoing',
+          peer_ticket_id: prb1.id,
+          peer_ticket_key: prb1.ticket_key,
+          peer_title: prb1.title,
+          peer_ticket_type: prb1.ticket_type,
+          peer_status: prb1.status,
+        },
+      ],
+    };
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearAuthSession();
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('filters by sidebar ticket type, clears incompatible status, preserves open detail tabs, and stays live with SQLite updates', () => {
+    const db = makeMockDb();
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+      </PowerSyncContext.Provider>,
+    );
+
+    const sidebar = screen.getByRole('navigation', { name: /ticket types/i });
+    expect(within(sidebar).getByRole('button', { name: /all tickets.*3/i })).toBeTruthy();
+    expect(within(sidebar).getByRole('button', { name: /INC-.*Incident.*1/i })).toBeTruthy();
+    expect(within(sidebar).getByRole('button', { name: /PRB-.*Problem.*1/i })).toBeTruthy();
+    expect(within(sidebar).getByRole('button', { name: /CHG-.*Change Request.*1/i })).toBeTruthy();
+
+    // Select Incident in sidebar and filter to an Incident-only status ("mitigated").
+    fireEvent.click(within(sidebar).getByRole('button', { name: /INC-.*Incident/i }));
+    const statusSelect = screen.getByLabelText(/^status$/i) as HTMLSelectElement;
+    fireEvent.change(statusSelect, { target: { value: 'mitigated' } });
+    expect(statusSelect.value).toBe('mitigated');
+
+    // Open INC-101 detail tab from the list.
+    fireEvent.click(screen.getByRole('button', { name: /INC-101/i }));
+    const tablist = screen.getByRole('tablist', { name: /open workspace views/i });
+    expect(
+      within(tablist).getByRole('tab', { name: /INC-101.*Database latency spike/i }).getAttribute('aria-selected'),
+    ).toBe('true');
+
+    // Switch sidebar to Problem: activates Ticket List tab, clears incompatible "mitigated" status,
+    // and keeps the open INC-101 detail tab intact.
+    fireEvent.click(within(sidebar).getByRole('button', { name: /PRB-.*Problem/i }));
+    expect(within(tablist).getByRole('tab', { name: /ticket list/i }).getAttribute('aria-selected')).toBe('true');
+    expect(within(tablist).getByRole('tab', { name: /INC-101/i })).toBeTruthy();
+    expect((screen.getByLabelText(/^status$/i) as HTMLSelectElement).value).toBe('all');
+    expect(screen.getByRole('button', { name: /PRB-202/i })).toBeTruthy();
+
+    // Live SQLite update to INC-101 title reflects immediately in the open tab even while Problem queue is active.
+    act(() => {
+      storeTickets = storeTickets.map((t) =>
+        t.id === inc1.id ? { ...t, title: 'Database latency resolved' } : t,
+      );
+      notifyStore();
+    });
+    expect(within(tablist).getByRole('tab', { name: /INC-101.*Database latency resolved/i })).toBeTruthy();
+  });
+
+  it('deduplicates open tabs, opens linked tickets and Ctrl+K selections, and closes tabs with adjacent focus via button, middle-click, and Alt+W', async () => {
+    const db = makeMockDb();
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+      </PowerSyncContext.Provider>,
+    );
+
+    const tablist = screen.getByRole('tablist', { name: /open workspace views/i });
+
+    // j highlights PRB-202 without leaving Ticket List tab; k highlights INC-101; Enter opens INC-101.
+    fireEvent.keyDown(document.body, { key: 'j' });
+    expect(within(tablist).getByRole('tab', { name: /ticket list/i }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(document.body, { key: 'k' });
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(2);
+    expect(within(tablist).getByRole('tab', { name: /INC-101/i }).getAttribute('aria-selected')).toBe('true');
+
+    // Click linked ticket PRB-202 inside TicketDetail -> opens PRB-202 detail tab.
+    fireEvent.click(screen.getByRole('button', { name: 'PRB-202' }));
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(3);
+    expect(within(tablist).getByRole('tab', { name: /PRB-202/i }).getAttribute('aria-selected')).toBe('true');
+
+    // Open CHG-303 via Ctrl+K Command Palette.
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const paletteTicketBtn = await screen.findByRole('button', { name: /CHG-303 — Upgrade PostgreSQL/i });
+    fireEvent.click(paletteTicketBtn);
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(4);
+    expect(within(tablist).getByRole('tab', { name: /CHG-303/i }).getAttribute('aria-selected')).toBe('true');
+
+    // Re-opening INC-101 via Command Palette focuses existing tab with no duplicates.
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const paletteIncBtn = await screen.findByRole('button', { name: /INC-101 — Database latency/i });
+    fireEvent.click(paletteIncBtn);
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(4);
+    expect(within(tablist).getByRole('tab', { name: /INC-101/i }).getAttribute('aria-selected')).toBe('true');
+
+    // Close active first detail tab (INC-101) via Alt+W -> prefers next detail tab (PRB-202) and focuses it.
+    fireEvent.keyDown(document.body, { key: 'w', altKey: true });
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(3);
+    const prbTab = within(tablist).getByRole('tab', { name: /PRB-202/i });
+    expect(prbTab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(prbTab);
+
+    // Activate last detail tab (CHG-303) and close via Close button -> falls back to previous detail tab (PRB-202).
+    fireEvent.click(within(tablist).getByRole('tab', { name: /CHG-303/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close CHG-303' }));
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(2);
+    expect(within(tablist).getByRole('tab', { name: /PRB-202/i }).getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(within(tablist).getByRole('tab', { name: /PRB-202/i }));
+
+    // Middle-click the last remaining detail tab (PRB-202) -> falls back to Ticket List tab.
+    const prbTabWrapper = within(tablist).getByRole('tab', { name: /PRB-202/i }).parentElement!;
+    fireEvent.mouseDown(prbTabWrapper, { button: 1 });
+    fireEvent(
+      prbTabWrapper,
+      new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }),
+    );
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(1);
+    const listTab = within(tablist).getByRole('tab', { name: /ticket list/i });
+    expect(listTab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(listTab);
+  });
+
+  it('pre-selects sidebar ticket type on c shortcut, opens new ticket tab, supports / search jump, and reopens archived tickets into tabs', async () => {
+    const db = makeMockDb();
+    const archivedTicket = makeTicket('incident', {
+      id: '01950000-0000-7000-8000-000000000999',
+      ticket_key: 'INC-999',
+      title: 'Archived edge outage',
+      status: 'closed',
+      is_archived: true,
+      closed_at: '2026-01-01T00:00:00Z',
+    });
+    const reopenedTicket: TicketRecord<'incident'> = {
+      ...archivedTicket,
+      status: 'in_progress',
+      is_archived: false,
+      closed_at: null,
+      version: 2,
+    };
+
+    setAccessToken('ops-token');
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/v1/tickets/search')) {
+        return jsonResponse({ items: [archivedTicket], total: 1, limit: 25, offset: 0 });
+      }
+      if (url === `/api/v1/tickets/${archivedTicket.id}`) {
+        return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
+      }
+      if (url === `/api/v1/tickets/${archivedTicket.id}/reopen` && init?.method === 'POST') {
+        return jsonResponse(reopenedTicket);
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+      </PowerSyncContext.Provider>,
+    );
+
+    const sidebar = screen.getByRole('navigation', { name: /ticket types/i });
+
+    // Select Release in sidebar, then press 'c' -> modal pre-selects 'release'.
+    fireEvent.click(within(sidebar).getByRole('button', { name: /REL-.*Release/i }));
+    fireEvent.keyDown(document.body, { key: 'c' });
+
+    const typeSelect = screen.getByLabelText(/^ticket type$/i) as HTMLSelectElement;
+    expect(typeSelect.value).toBe('release');
+
+    fireEvent.change(screen.getByLabelText(/^title$/i), { target: { value: 'Deploy v2.5.0' } });
+    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+
+    // Created ticket opens in a detail tab.
+    await waitFor(() => {
+      const tablist = screen.getByRole('tablist', { name: /open workspace views/i });
+      expect(within(tablist).getByRole('tab', { name: /REL-\.\.\..*Deploy v2\.5\.0/i }).getAttribute('aria-selected')).toBe('true');
+    });
+
+    // Pressing '/' from an open detail tab switches back to Ticket List tab and focuses search input.
+    fireEvent.keyDown(document.body, { key: '/' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText(/search tickets/i));
+    });
+
+    // Open Archive Search from sidebar and reopen archived ticket -> exits archive and opens detail tab.
+    fireEvent.click(within(sidebar).getByRole('button', { name: /archive search/i }));
+    const archivedRow = await screen.findByRole('button', { name: /INC-999/i });
+    fireEvent.click(archivedRow);
+
+    const reopenBtn = await screen.findByRole('button', { name: /reopen ticket/i });
+    fireEvent.click(reopenBtn);
+
+    await waitFor(() => {
+      const tablist = screen.getByRole('tablist', { name: /open workspace views/i });
+      expect(within(tablist).getByRole('tab', { name: /INC-999.*Archived edge outage/i }).getAttribute('aria-selected')).toBe('true');
+    });
+
+    // Clicking Archive Search then clicking a ticket type in sidebar exits Archive Search cleanly.
+    fireEvent.click(within(sidebar).getByRole('button', { name: /archive search/i }));
+    expect(await screen.findByRole('heading', { name: /archive & full history search/i })).toBeTruthy();
+    fireEvent.click(within(sidebar).getByRole('button', { name: /all tickets/i }));
+    expect(screen.queryByRole('heading', { name: /archive & full history search/i })).toBeNull();
+    expect(
+      within(screen.getByRole('tablist', { name: /open workspace views/i }))
+        .getByRole('tab', { name: /ticket list/i })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
+  });
+});

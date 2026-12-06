@@ -15,19 +15,34 @@ import {
   useState,
 } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import type { TicketRecord, TicketType } from '../shared/types';
+import {
+  TICKET_STATUSES,
+  TICKET_TYPE_LABELS,
+  type TicketRecord,
+  type TicketType,
+} from '../shared/types';
 import { ArchiveSearchView } from './components/ArchiveSearchView';
 import { CommandPalette } from './components/CommandPalette';
 import { ConflictToast } from './components/ConflictToast';
 import { CreateTicketModal } from './components/CreateTicketModal';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
+import { TicketSidebar, type SidebarTicketView } from './components/TicketSidebar';
+import {
+  LIST_TAB_ID,
+  WorkspaceTabs,
+  type TabFocusRequest,
+  type WorkspaceTabEntry,
+} from './components/WorkspaceTabs';
 import { KinetPowerSyncConnector } from './sync/connector';
 import {
+  useActiveTicketCountsByType,
   useActiveTickets,
   useTicketDetail,
+  useTicketSummariesByIds,
   useUsersDirectory,
   type TicketListFilters,
+  type TicketTabSummary,
 } from './sync/queries';
 import { AppSchema } from './sync/schema';
 import { isEditableKeyboardTarget } from './ticketFieldMeta';
@@ -156,55 +171,219 @@ function OpsSyncStatusBadge() {
   );
 }
 
-function OpsWorkspaceShell({ onSignOut }: { onSignOut: () => Promise<void> }) {
+/** Props for {@link OpsWorkspaceShell}. */
+export interface OpsWorkspaceShellProps {
+  onSignOut: () => Promise<void>;
+  connector?: KinetPowerSyncConnector;
+}
+
+/**
+ * Main Operator Workbench layout featuring the left ITSM ticket-type sidebar
+ * and the tabbed main panel hosting the full-width virtualized Ticket List
+ * alongside closable Ticket Detail tabs.
+ */
+export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWorkspaceShellProps) {
   const { user } = useAuth();
-  const connector = useOpsConnector();
+  const contextConnector = useContext(OpsConnectorContext);
+  const connector = connectorProp ?? contextConnector;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [filters, setFilters] = useState<TicketListFilters>({});
-  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
-  const [reopenedFallback, setReopenedFallback] = useState<TicketRecord | null>(null);
+  const [highlightedTicketId, setHighlightedTicketId] = useState<string | null>(null);
+  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string>(LIST_TAB_ID);
+  const [tabFocusRequest, setTabFocusRequest] = useState<TabFocusRequest | null>(null);
+  const [tabSnapshots, setTabSnapshots] = useState<Record<string, TicketTabSummary>>({});
+  const [reopenedFallbacks, setReopenedFallbacks] = useState<Record<string, TicketRecord>>({});
+  const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createInitialType, setCreateInitialType] = useState<TicketType>('incident');
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   const { tickets, isLoading: listLoading } = useActiveTickets(filters);
+  const { total: totalActiveTickets, countsByType } = useActiveTicketCountsByType();
+  const { summariesById } = useTicketSummariesByIds(openTabIds);
   const { users, usersById, operators } = useUsersDirectory();
-  const detail = useTicketDetail(selectedTicketId);
+
+  const activeDetailTicketId = activeTabId === LIST_TAB_ID ? null : activeTabId;
+  const detail = useTicketDetail(activeDetailTicketId);
+
+  const selectedSidebarView: SidebarTicketView =
+    filters.ticketType && filters.ticketType !== 'all' ? filters.ticketType : 'all';
+
+  const activeQueueLabel =
+    selectedSidebarView === 'all' ? 'All Tickets' : TICKET_TYPE_LABELS[selectedSidebarView];
 
   useEffect(() => {
-    if (detail.ticket && reopenedFallback && detail.ticket.id === reopenedFallback.id) {
-      setReopenedFallback(null);
+    const syncedTicket = detail.ticket;
+    if (!syncedTicket) {
+      return;
     }
-  }, [detail.ticket, reopenedFallback]);
+    setReopenedFallbacks((prev) => {
+      if (!(syncedTicket.id in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[syncedTicket.id];
+      return next;
+    });
+  }, [detail.ticket]);
 
   useEffect(() => {
-    if (!selectedTicketId && tickets.length > 0) {
-      setSelectedTicketId(tickets[0].id);
+    if (tickets.length === 0) {
+      if (highlightedTicketId !== null) {
+        setHighlightedTicketId(null);
+      }
+      return;
     }
-  }, [selectedTicketId, tickets]);
+    if (!highlightedTicketId || !tickets.some((ticket) => ticket.id === highlightedTicketId)) {
+      setHighlightedTicketId(tickets[0].id);
+    }
+  }, [highlightedTicketId, tickets]);
+
+  useEffect(() => {
+    if (!pendingSearchFocus || archiveOpen || activeTabId !== LIST_TAB_ID) {
+      return;
+    }
+    searchInputRef.current?.focus();
+    setPendingSearchFocus(false);
+  }, [activeTabId, archiveOpen, pendingSearchFocus]);
+
+  const openTicketTab = useCallback(
+    (ticketId: string, snapshot?: TicketTabSummary | TicketRecord) => {
+      const resolvedSnapshot =
+        snapshot ??
+        tickets.find((ticket) => ticket.id === ticketId) ??
+        (detail.ticket?.id === ticketId ? detail.ticket : undefined);
+
+      if (resolvedSnapshot) {
+        setTabSnapshots((prev) => ({
+          ...prev,
+          [ticketId]: {
+            id: resolvedSnapshot.id,
+            ticket_key: resolvedSnapshot.ticket_key,
+            ticket_type: resolvedSnapshot.ticket_type,
+            title: resolvedSnapshot.title,
+            status: resolvedSnapshot.status,
+            priority: resolvedSnapshot.priority,
+          },
+        }));
+      }
+
+      setArchiveOpen(false);
+      setHighlightedTicketId(ticketId);
+      setOpenTabIds((prev) => (prev.includes(ticketId) ? prev : [...prev, ticketId]));
+      setActiveTabId(ticketId);
+    },
+    [detail.ticket, tickets],
+  );
+
+  const closeTicketTab = useCallback(
+    (ticketId: string, options?: { focusAdjacent?: boolean }) => {
+      const closedIndex = openTabIds.indexOf(ticketId);
+      if (closedIndex < 0) {
+        return;
+      }
+      const nextOpenTabIds = openTabIds.filter((id) => id !== ticketId);
+      setOpenTabIds(nextOpenTabIds);
+
+      if (activeTabId === ticketId) {
+        const nextActiveId =
+          nextOpenTabIds[closedIndex] ?? nextOpenTabIds[closedIndex - 1] ?? LIST_TAB_ID;
+        setActiveTabId(nextActiveId);
+        if (options?.focusAdjacent) {
+          setTabFocusRequest((prev) => ({
+            tabId: nextActiveId,
+            seq: (prev?.seq ?? 0) + 1,
+          }));
+        }
+      }
+
+      setTabSnapshots((prev) => {
+        if (!(ticketId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[ticketId];
+        return next;
+      });
+      setReopenedFallbacks((prev) => {
+        if (!(ticketId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[ticketId];
+        return next;
+      });
+    },
+    [activeTabId, openTabIds],
+  );
+
+  const handleSelectSidebarView = useCallback((view: SidebarTicketView) => {
+    setFilters((prev) => {
+      if (view === 'all') {
+        return { ...prev, ticketType: 'all' };
+      }
+      const validStatuses = TICKET_STATUSES[view] as readonly string[];
+      const nextStatus =
+        prev.status && prev.status !== 'all' && !validStatuses.includes(prev.status)
+          ? 'all'
+          : prev.status;
+      return {
+        ...prev,
+        ticketType: view,
+        status: nextStatus,
+      };
+    });
+    setArchiveOpen(false);
+    setActiveTabId(LIST_TAB_ID);
+  }, []);
+
+  const defaultCreateType: TicketType =
+    selectedSidebarView === 'all' ? 'incident' : selectedSidebarView;
 
   useEffect(() => {
     function handleWorkspaceShortcut(event: KeyboardEvent) {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
-        return;
-      }
-      if (createModalOpen || paletteOpen || archiveOpen) {
+      if (createModalOpen || paletteOpen) {
         return;
       }
       if (isEditableKeyboardTarget(event.target)) {
         return;
       }
 
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'w'
+      ) {
+        if (!archiveOpen && activeTabId !== LIST_TAB_ID) {
+          event.preventDefault();
+          closeTicketTab(activeTabId, { focusAdjacent: true });
+        }
+        return;
+      }
+
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+        return;
+      }
+
       const key = event.key.toLowerCase();
-      if (key === 'c') {
+      if (key === 'c' && !archiveOpen) {
         event.preventDefault();
-        setCreateInitialType('incident');
+        setCreateInitialType(defaultCreateType);
         setCreateModalOpen(true);
       } else if (event.key === '/') {
         event.preventDefault();
-        searchInputRef.current?.focus();
+        if (archiveOpen || activeTabId !== LIST_TAB_ID) {
+          setArchiveOpen(false);
+          setActiveTabId(LIST_TAB_ID);
+          setPendingSearchFocus(true);
+        } else {
+          searchInputRef.current?.focus();
+        }
       }
     }
 
@@ -212,11 +391,47 @@ function OpsWorkspaceShell({ onSignOut }: { onSignOut: () => Promise<void> }) {
     return () => {
       window.removeEventListener('keydown', handleWorkspaceShortcut);
     };
-  }, [archiveOpen, createModalOpen, paletteOpen]);
+  }, [activeTabId, archiveOpen, closeTicketTab, createModalOpen, defaultCreateType, paletteOpen]);
+
+  const openTabEntries = useMemo<WorkspaceTabEntry[]>(() => {
+    return openTabIds.map((id) => {
+      const liveSummary = summariesById.get(id);
+      if (liveSummary) {
+        return {
+          id,
+          ticket_key: liveSummary.ticket_key,
+          title: liveSummary.title,
+          ticket_type: liveSummary.ticket_type,
+        };
+      }
+      if (detail.ticket && detail.ticket.id === id) {
+        return {
+          id,
+          ticket_key: detail.ticket.ticket_key,
+          title: detail.ticket.title,
+          ticket_type: detail.ticket.ticket_type,
+        };
+      }
+      const fallback = reopenedFallbacks[id] ?? tabSnapshots[id];
+      if (fallback) {
+        return {
+          id,
+          ticket_key: fallback.ticket_key,
+          title: fallback.title,
+          ticket_type: fallback.ticket_type,
+        };
+      }
+      return {
+        id,
+        ticket_key: '...',
+        title: 'Loading ticket...',
+      };
+    });
+  }, [detail.ticket, openTabIds, reopenedFallbacks, summariesById, tabSnapshots]);
 
   const activeTicket =
     detail.ticket ??
-    (reopenedFallback && reopenedFallback.id === selectedTicketId ? reopenedFallback : null);
+    (activeDetailTicketId ? (reopenedFallbacks[activeDetailTicketId] ?? null) : null);
 
   return (
     <div className="app-shell">
@@ -238,20 +453,11 @@ function OpsWorkspaceShell({ onSignOut }: { onSignOut: () => Promise<void> }) {
             type="button"
             className="btn btn-primary ops-btn-compact"
             onClick={() => {
-              setCreateInitialType('incident');
+              setCreateInitialType(defaultCreateType);
               setCreateModalOpen(true);
             }}
           >
             New Ticket
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary ops-btn-compact"
-            aria-pressed={archiveOpen}
-            onClick={() => setArchiveOpen((prev) => !prev)}
-          >
-            {archiveOpen ? 'Active Queue' : 'Archive Search'}
           </button>
 
           <button
@@ -277,45 +483,76 @@ function OpsWorkspaceShell({ onSignOut }: { onSignOut: () => Promise<void> }) {
       </header>
 
       <main id="ops-main" className="ops-main">
-        {archiveOpen ? (
-          <ArchiveSearchView
-            operators={operators}
-            usersById={usersById}
-            currentUserId={user?.id ?? ''}
-            onBackToActive={() => setArchiveOpen(false)}
-            onTicketReopened={(reopenedTicket) => {
-              setReopenedFallback(reopenedTicket);
-              setSelectedTicketId(reopenedTicket.id);
-              setArchiveOpen(false);
-            }}
+        <div className="ops-workbench-layout">
+          <TicketSidebar
+            selectedView={selectedSidebarView}
+            archiveOpen={archiveOpen}
+            totalCount={totalActiveTickets}
+            countsByType={countsByType}
+            onSelectView={handleSelectSidebarView}
+            onOpenArchive={() => setArchiveOpen(true)}
           />
-        ) : (
-          <div className="ops-split-pane">
-            <TicketList
-              tickets={tickets}
-              selectedTicketId={selectedTicketId}
-              onSelectTicket={(id) => setSelectedTicketId(id)}
-              filters={filters}
-              onFiltersChange={setFilters}
-              operators={operators}
-              usersById={usersById}
-              isLoading={listLoading}
-              keyboardNavigationEnabled={!createModalOpen && !paletteOpen}
-              searchInputRef={searchInputRef}
-            />
 
-            <TicketDetail
-              ticket={activeTicket}
-              comments={detail.comments}
-              links={detail.links}
-              currentUserId={user?.id ?? ''}
-              operators={operators}
-              usersById={usersById}
-              isLoading={detail.isLoading}
-              onSelectTicket={(id) => setSelectedTicketId(id)}
-            />
+          <div className="ops-workbench-main">
+            {archiveOpen ? (
+              <ArchiveSearchView
+                operators={operators}
+                usersById={usersById}
+                currentUserId={user?.id ?? ''}
+                onBackToActive={() => setArchiveOpen(false)}
+                onTicketReopened={(reopenedTicket) => {
+                  setReopenedFallbacks((prev) => ({
+                    ...prev,
+                    [reopenedTicket.id]: reopenedTicket,
+                  }));
+                  openTicketTab(reopenedTicket.id, reopenedTicket);
+                }}
+              />
+            ) : (
+              <WorkspaceTabs
+                activeTabId={activeTabId}
+                openTabs={openTabEntries}
+                onSelectTab={(tabId) => setActiveTabId(tabId)}
+                onCloseTab={closeTicketTab}
+                focusRequest={tabFocusRequest}
+                listPanel={
+                  <TicketList
+                    tickets={tickets}
+                    selectedTicketId={highlightedTicketId}
+                    onSelectTicket={(id) => setHighlightedTicketId(id)}
+                    onOpenTicket={(id) => openTicketTab(id)}
+                    filters={filters}
+                    onFiltersChange={setFilters}
+                    operators={operators}
+                    usersById={usersById}
+                    isLoading={listLoading}
+                    keyboardNavigationEnabled={
+                      !archiveOpen &&
+                      activeTabId === LIST_TAB_ID &&
+                      !createModalOpen &&
+                      !paletteOpen
+                    }
+                    searchInputRef={searchInputRef}
+                    hideTypeFilter={true}
+                    viewTitle={activeQueueLabel}
+                  />
+                }
+                detailPanel={
+                  <TicketDetail
+                    ticket={activeTicket}
+                    comments={detail.comments}
+                    links={detail.links}
+                    currentUserId={user?.id ?? ''}
+                    operators={operators}
+                    usersById={usersById}
+                    isLoading={detail.isLoading}
+                    onSelectTicket={(id) => openTicketTab(id)}
+                  />
+                }
+              />
+            )}
           </div>
-        )}
+        </div>
       </main>
 
       <CreateTicketModal
@@ -326,8 +563,7 @@ function OpsWorkspaceShell({ onSignOut }: { onSignOut: () => Promise<void> }) {
         operators={operators}
         currentUserId={user?.id ?? ''}
         onCreated={(newId) => {
-          setArchiveOpen(false);
-          setSelectedTicketId(newId);
+          openTicketTab(newId);
         }}
       />
 
@@ -340,8 +576,7 @@ function OpsWorkspaceShell({ onSignOut }: { onSignOut: () => Promise<void> }) {
           setPaletteOpen(nextOpen);
         }}
         onSelectTicket={(id) => {
-          setArchiveOpen(false);
-          setSelectedTicketId(id);
+          openTicketTab(id);
         }}
         onCreateTicket={(ticketType) => {
           setCreateInitialType(ticketType);
@@ -350,7 +585,7 @@ function OpsWorkspaceShell({ onSignOut }: { onSignOut: () => Promise<void> }) {
         onOpenArchive={() => setArchiveOpen(true)}
       />
 
-      <ConflictToast connector={connector} suppressed={createModalOpen || paletteOpen} />
+      <ConflictToast connector={connector ?? undefined} suppressed={createModalOpen || paletteOpen} />
     </div>
   );
 }
