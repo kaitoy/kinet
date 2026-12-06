@@ -3,7 +3,8 @@ import { PowerSyncContext } from '@powersync/react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TicketRecord, TicketType, UserRecord } from '../../shared/types';
+import type { CurrentUser, TicketRecord, TicketType, UserRecord } from '../../shared/types';
+import { isWorkbenchRole } from '../../shared/types';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
 import type { TicketLinkWithPeer, TicketListFilters, TicketTabSummary } from '../sync/queries';
 
@@ -13,6 +14,13 @@ const storeListeners = new Set<() => void>();
 let storeTickets: TicketRecord[] = [];
 let storeLinksByTicketId: Record<string, TicketLinkWithPeer[]> = {};
 let storeUsers: UserRecord[] = [];
+let mockAuthUser: CurrentUser = {
+  id: '01950000-0000-7000-8000-000000000010',
+  display_name: 'Ops Alice',
+  email: 'ops-alice@kinet.local',
+  role: 'operator',
+  is_active: true,
+};
 
 function notifyStore() {
   for (const listener of storeListeners) {
@@ -33,13 +41,7 @@ function useStoreSnapshot() {
 
 vi.mock('../../auth/AuthContext', () => ({
   useAuth: () => ({
-    user: {
-      id: '01950000-0000-7000-8000-000000000010',
-      display_name: 'Ops Alice',
-      email: 'ops-alice@kinet.local',
-      role: 'operator' as const,
-      is_active: true,
-    },
+    user: mockAuthUser,
     logout: vi.fn(async () => undefined),
     ensureFreshToken: vi.fn(async () => 'ops-token'),
   }),
@@ -146,7 +148,7 @@ vi.mock('../sync/queries', async (importOriginal) => {
     useUsersDirectory: () => {
       useStoreSnapshot();
       const usersById = new Map(storeUsers.map((u) => [u.id, u]));
-      const operators = storeUsers.filter((u) => u.role === 'operator' && u.is_active);
+      const operators = storeUsers.filter((u) => isWorkbenchRole(u.role) && u.is_active);
       return { users: storeUsers, usersById, operators, isLoading: false };
     },
   };
@@ -280,6 +282,13 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearAuthSession();
+    mockAuthUser = {
+      id: operatorUser.id,
+      display_name: operatorUser.display_name,
+      email: operatorUser.email,
+      role: 'operator',
+      is_active: true,
+    };
     storeUsers = [operatorUser];
     storeTickets = [inc1, prb1, chg1];
     storeLinksByTicketId = {
@@ -506,5 +515,87 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
         .getByRole('tab', { name: /ticket list/i })
         .getAttribute('aria-selected'),
     ).toBe('true');
+  });
+
+  it('shows Users sidebar navigation for admin, preserves open ticket tabs across User Management switches, hides Users for operator, and includes active admin in assignable operators', async () => {
+    const adminUser: UserRecord = {
+      id: '01950000-0000-7000-8000-000000000011',
+      display_name: 'Sys Admin',
+      email: 'admin@kinet.local',
+      role: 'admin',
+      is_active: true,
+      updated_at: '2026-12-06T00:00:00Z',
+    };
+    storeUsers = [operatorUser, adminUser];
+
+    // 1. Operator user does not see Users sidebar button or Open User Management command.
+    const db = makeMockDb();
+    const { unmount } = render(
+      <PowerSyncContext.Provider value={db}>
+        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+      </PowerSyncContext.Provider>,
+    );
+
+    const opSidebar = screen.getByRole('navigation', { name: /ticket types/i });
+    expect(within(opSidebar).queryByRole('button', { name: /users/i })).toBeNull();
+    // Active admin is still included in assignable operators in TicketList Assignee filter.
+    const assigneeFilter = screen.getByLabelText(/^assignee$/i);
+    expect(within(assigneeFilter).getByRole('option', { name: 'Sys Admin' })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(screen.queryByRole('button', { name: /open user management/i })).toBeNull();
+    unmount();
+
+    // 2. Admin user sees Users sidebar button, keeps open tabs when switching to User Management,
+    // and disables ticket shortcuts while User Management is active.
+    mockAuthUser = {
+      id: adminUser.id,
+      display_name: adminUser.display_name,
+      email: adminUser.email,
+      role: 'admin',
+      is_active: true,
+    };
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+      </PowerSyncContext.Provider>,
+    );
+
+    const adminSidebar = screen.getByRole('navigation', { name: /ticket types/i });
+    const usersBtn = within(adminSidebar).getByRole('button', { name: /USR.*Users/i });
+    expect(usersBtn).toBeTruthy();
+
+    // Open INC-101 detail tab before switching to User Management.
+    fireEvent.click(screen.getByRole('button', { name: /INC-101/i }));
+    expect(
+      within(screen.getByRole('tablist', { name: /open workspace views/i })).getByRole('tab', {
+        name: /INC-101/i,
+      }),
+    ).toBeTruthy();
+
+    // Click Users -> renders User Management section and marks Users active.
+    fireEvent.click(usersBtn);
+    const usersSection = await screen.findByRole('region', { name: /user management/i });
+    expect(within(usersSection).getByRole('heading', { name: /user management/i })).toBeTruthy();
+    expect(usersBtn.getAttribute('aria-current')).toBe('page');
+
+    // Single-key ticket shortcuts ('c', '/', 'Alt+W') must not fire while in User Management.
+    fireEvent.keyDown(document.body, { key: 'c' });
+    expect(screen.queryByRole('dialog', { name: /create ticket/i })).toBeNull();
+    fireEvent.keyDown(document.body, { key: '/' });
+    expect(screen.getByRole('region', { name: /user management/i })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'w', altKey: true });
+
+    // Switch back to All Tickets -> open INC-101 tab is still preserved!
+    fireEvent.click(within(adminSidebar).getByRole('button', { name: /all tickets/i }));
+    expect(screen.queryByRole('region', { name: /user management/i })).toBeNull();
+    const tablistAfter = screen.getByRole('tablist', { name: /open workspace views/i });
+    expect(within(tablistAfter).getByRole('tab', { name: /INC-101/i })).toBeTruthy();
+
+    // CommandPalette exposes Open User Management for admin.
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    fireEvent.click(await screen.findByRole('button', { name: /open user management/i }));
+    expect(await screen.findByRole('region', { name: /user management/i })).toBeTruthy();
   });
 });

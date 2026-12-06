@@ -3,6 +3,7 @@ import { useQuery } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import {
   TICKET_TYPES,
+  isWorkbenchRole,
   type CommentVisibility,
   type LinkType,
   type Priority,
@@ -47,6 +48,7 @@ export interface TicketDetailResult {
   error?: Error;
 }
 
+/** Reactive user directory results derived from local synced SQLite `users`. */
 export interface UsersDirectoryResult {
   users: UserRecord[];
   usersById: Map<string, UserRecord>;
@@ -408,6 +410,10 @@ const USERS_DIRECTORY_SQL = `
   ORDER BY display_name ASC, email ASC
 `;
 
+/**
+ * Subscribes reactively to synced user accounts in local SQLite and partitions
+ * active workbench-eligible accounts (`admin` and `operator`) into `operators`.
+ */
 export function useUsersDirectory(): UsersDirectoryResult {
   const result = useQuery<SqliteUserRow>(USERS_DIRECTORY_SQL);
 
@@ -417,7 +423,7 @@ export function useUsersDirectory(): UsersDirectoryResult {
     const operators: UserRecord[] = [];
     for (const user of users) {
       usersById.set(user.id, user);
-      if (user.role === 'operator' && user.is_active) {
+      if (isWorkbenchRole(user.role) && user.is_active) {
         operators.push(user);
       }
     }

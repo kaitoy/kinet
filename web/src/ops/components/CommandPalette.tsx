@@ -11,13 +11,23 @@ import {
 import { querySyncedTicketCandidates } from '../sync/queries';
 import { syncModalDialogOpen } from '../ticketFieldMeta';
 
+/** Props for {@link CommandPalette}. */
 export interface CommandPaletteProps {
+  /** Whether the command palette dialog is currently open. */
   open: boolean;
+  /** Called when the open state should change (e.g. Ctrl+K, Escape, or action selection). */
   onOpenChange: (open: boolean) => void;
+  /** Fallback synced tickets when direct SQLite querying is unavailable. */
   tickets?: TicketRecord[];
+  /** Called when a ticket row is selected from the palette. */
   onSelectTicket: (ticketId: string) => void;
+  /** Called when a "New <Type>" creation action is selected. */
   onCreateTicket: (ticketType: TicketType) => void;
+  /** Called when the "Search Archive" action is selected. */
   onOpenArchive: () => void;
+  /** Optional callback to open User Management (provided for `admin` users only). */
+  onOpenUsers?: () => void;
+  /** Optional PowerSync database override (primarily for tests). */
   db?: CommonPowerSyncDatabase;
 }
 
@@ -29,6 +39,10 @@ interface PaletteItem {
   run: () => void;
 }
 
+/**
+ * Keyboard-driven command palette (`Ctrl+K` / `Cmd+K`) for jumping to tickets,
+ * creating new tickets, opening Archive Search, and (for admins) User Management.
+ */
 export function CommandPalette({
   open,
   onOpenChange,
@@ -36,6 +50,7 @@ export function CommandPalette({
   onSelectTicket,
   onCreateTicket,
   onOpenArchive,
+  onOpenUsers,
   db: dbProp,
 }: CommandPaletteProps) {
   const contextDb = usePowerSyncOrNull();
@@ -152,6 +167,20 @@ export function CommandPalette({
           onOpenArchive();
         },
       },
+      ...(onOpenUsers
+        ? [
+            {
+              id: 'action-users',
+              label: 'Open User Management',
+              hint: 'Admin',
+              kind: 'action' as const,
+              run: () => {
+                onOpenChange(false);
+                onOpenUsers();
+              },
+            },
+          ]
+        : []),
       ...TICKET_TYPES.map((type) => ({
         id: `action-create-${type}`,
         label: `New ${TICKET_TYPE_LABELS[type]} (${TICKET_KEY_PREFIXES[type]})`,
@@ -198,7 +227,16 @@ export function CommandPalette({
     }
 
     return [...matchingTickets, ...matchingActions];
-  }, [queriedTickets, tickets, query, onOpenChange, onOpenArchive, onCreateTicket, onSelectTicket]);
+  }, [
+    queriedTickets,
+    tickets,
+    query,
+    onOpenChange,
+    onOpenArchive,
+    onOpenUsers,
+    onCreateTicket,
+    onSelectTicket,
+  ]);
 
   useEffect(() => {
     if (activeIndex >= items.length) {

@@ -81,6 +81,36 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     expect(getAccessToken()).toBe('op-token');
   });
 
+  it('redirects an admin visiting /portal to /ops and loads OpsApp lazily', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'admin-token',
+          token_type: 'Bearer',
+          expires_in: 900,
+          user: {
+            id: '01950000-0000-7000-8000-000000000011',
+            display_name: 'Sys Admin',
+            email: 'admin@kinet.local',
+            role: 'admin',
+          },
+        });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/portal']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const opsHeading = await screen.findByRole('heading', { name: /operator workbench/i });
+    expect(opsHeading).toBeTruthy();
+    expect(getAccessToken()).toBe('admin-token');
+  });
+
   it('redirects a requester visiting /ops to /portal and loads PortalApp lazily', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();

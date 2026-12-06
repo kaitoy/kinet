@@ -33,6 +33,7 @@ import { TicketDetail } from '../components/TicketDetail';
 import { TicketList } from '../components/TicketList';
 import { TicketSidebar } from '../components/TicketSidebar';
 import { LIST_TAB_ID, WorkspaceTabs } from '../components/WorkspaceTabs';
+import { useUsersDirectory } from '../sync/queries';
 
 function makeMockDb(getAllRows: unknown[] = []) {
   const execute = vi.fn(async () => ({
@@ -1171,5 +1172,204 @@ describe('Operator Workspace UI components', () => {
     // Clear resets list filters while keeping sidebar ticketType.
     fireEvent.click(screen.getByRole('button', { name: /^clear$/i }));
     expect(onFiltersChange).toHaveBeenCalledWith({ ticketType: 'incident' });
+  });
+
+  it('renders TicketSidebar Users navigation under Administration only when showUsersNav and onOpenUsers are provided', () => {
+    const onSelectView = vi.fn();
+    const onOpenArchive = vi.fn();
+    const onOpenUsers = vi.fn();
+
+    const { rerender } = render(
+      <TicketSidebar
+        selectedView="problem"
+        archiveOpen={false}
+        usersOpen={true}
+        showUsersNav={true}
+        totalCount={5}
+        countsByType={{
+          incident: 2,
+          change_request: 0,
+          inquiry: 1,
+          problem: 2,
+          release: 0,
+          request: 0,
+        }}
+        onSelectView={onSelectView}
+        onOpenArchive={onOpenArchive}
+        onOpenUsers={onOpenUsers}
+      />,
+    );
+
+    const nav = screen.getByRole('navigation', { name: /ticket types/i });
+    expect(within(nav).getByRole('heading', { name: /administration/i })).toBeTruthy();
+    const usersBtn = within(nav).getByRole('button', { name: /USR.*Users/i });
+    expect(usersBtn.getAttribute('aria-current')).toBe('page');
+    expect(
+      within(nav).getByRole('button', { name: /PRB-.*Problem/i }).getAttribute('aria-current'),
+    ).toBeNull();
+    expect(
+      within(nav).getByRole('button', { name: /archive search/i }).getAttribute('aria-current'),
+    ).toBeNull();
+
+    fireEvent.click(usersBtn);
+    expect(onOpenUsers).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TicketSidebar
+        selectedView="problem"
+        archiveOpen={false}
+        usersOpen={false}
+        showUsersNav={false}
+        totalCount={5}
+        countsByType={{
+          incident: 2,
+          change_request: 0,
+          inquiry: 1,
+          problem: 2,
+          release: 0,
+          request: 0,
+        }}
+        onSelectView={onSelectView}
+        onOpenArchive={onOpenArchive}
+        onOpenUsers={onOpenUsers}
+      />,
+    );
+
+    expect(within(nav).queryByRole('heading', { name: /administration/i })).toBeNull();
+    expect(within(nav).queryByRole('button', { name: /users/i })).toBeNull();
+
+    rerender(
+      <TicketSidebar
+        selectedView="problem"
+        archiveOpen={false}
+        totalCount={5}
+        countsByType={{
+          incident: 2,
+          change_request: 0,
+          inquiry: 1,
+          problem: 2,
+          release: 0,
+          request: 0,
+        }}
+        onSelectView={onSelectView}
+        onOpenArchive={onOpenArchive}
+      />,
+    );
+
+    expect(within(nav).queryByRole('heading', { name: /administration/i })).toBeNull();
+    expect(within(nav).queryByRole('button', { name: /users/i })).toBeNull();
+  });
+
+  it('exposes Open User Management in CommandPalette only when onOpenUsers is provided', () => {
+    const onOpenChange = vi.fn();
+    const onOpenUsers = vi.fn();
+
+    const { rerender } = render(
+      <CommandPalette
+        open={true}
+        onOpenChange={onOpenChange}
+        tickets={[]}
+        onSelectTicket={vi.fn()}
+        onCreateTicket={vi.fn()}
+        onOpenArchive={vi.fn()}
+        onOpenUsers={onOpenUsers}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /open user management/i }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onOpenUsers).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <CommandPalette
+        open={true}
+        onOpenChange={onOpenChange}
+        tickets={[]}
+        onSelectTicket={vi.fn()}
+        onCreateTicket={vi.fn()}
+        onOpenArchive={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: /open user management/i })).toBeNull();
+  });
+
+  it('includes active admin users alongside active operators in useUsersDirectory().operators', () => {
+    const rows = [
+      {
+        id: 'u-admin-active',
+        display_name: 'Active Admin',
+        email: 'admin@kinet.local',
+        role: 'admin',
+        is_active: 1,
+        updated_at: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'u-admin-inactive',
+        display_name: 'Inactive Admin',
+        email: 'inactive-admin@kinet.local',
+        role: 'admin',
+        is_active: 0,
+        updated_at: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'u-op-active',
+        display_name: 'Active Operator',
+        email: 'op@kinet.local',
+        role: 'operator',
+        is_active: 1,
+        updated_at: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'u-req-active',
+        display_name: 'Active Requester',
+        email: 'req@kinet.local',
+        role: 'requester',
+        is_active: 1,
+        updated_at: '2026-12-06T00:00:00Z',
+      },
+    ];
+
+    const watchableDb = {
+      currentStatus: {},
+      registerListener: () => () => undefined,
+      customQuery: () => ({
+        watch: () => {
+          const state = { isLoading: false, isFetching: false, data: rows, error: undefined };
+          return {
+            state,
+            registerListener: (listener: { onStateChange: (s: typeof state) => void }) => {
+              listener.onStateChange(state);
+              return () => undefined;
+            },
+            updateSettings: () => undefined,
+            close: () => undefined,
+          };
+        },
+      }),
+    } as unknown as CommonPowerSyncDatabase;
+
+    function DirectoryProbe() {
+      const { operators, users } = useUsersDirectory();
+      return (
+        <div
+          data-testid="dir-probe"
+          data-users={users.map((u) => u.id).join(',')}
+          data-operators={operators.map((u) => u.id).join(',')}
+        />
+      );
+    }
+
+    render(
+      <PowerSyncContext.Provider value={watchableDb}>
+        <DirectoryProbe />
+      </PowerSyncContext.Provider>,
+    );
+
+    const probe = screen.getByTestId('dir-probe');
+    expect(probe.getAttribute('data-users')).toBe(
+      'u-admin-active,u-admin-inactive,u-op-active,u-req-active',
+    );
+    expect(probe.getAttribute('data-operators')).toBe('u-admin-active,u-op-active');
   });
 });
