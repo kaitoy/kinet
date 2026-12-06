@@ -556,6 +556,23 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       is_active: true,
     };
 
+    setAccessToken('admin-token');
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/v1/users')) {
+        return jsonResponse({
+          items: [
+            { ...adminUser, created_at: '2026-12-01T00:00:00Z' },
+            { ...operatorUser, created_at: '2026-12-01T00:00:00Z' },
+          ],
+          total: 2,
+          limit: 25,
+          offset: 0,
+        });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
     render(
       <PowerSyncContext.Provider value={db}>
         <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
@@ -578,6 +595,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     fireEvent.click(usersBtn);
     const usersSection = await screen.findByRole('region', { name: /user management/i });
     expect(within(usersSection).getByRole('heading', { name: /user management/i })).toBeTruthy();
+    expect(await within(usersSection).findByText('Sys Admin')).toBeTruthy();
     expect(usersBtn.getAttribute('aria-current')).toBe('page');
 
     // Single-key ticket shortcuts ('c', '/', 'Alt+W') must not fire while in User Management.
@@ -596,6 +614,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     // CommandPalette exposes Open User Management for admin.
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     fireEvent.click(await screen.findByRole('button', { name: /open user management/i }));
-    expect(await screen.findByRole('region', { name: /user management/i })).toBeTruthy();
+    const usersSectionFromPalette = await screen.findByRole('region', { name: /user management/i });
+    expect(await within(usersSectionFromPalette).findByText('Sys Admin')).toBeTruthy();
   });
 });

@@ -29,6 +29,7 @@ import { CreateTicketModal } from './components/CreateTicketModal';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
 import { TicketSidebar, type SidebarTicketView } from './components/TicketSidebar';
+import { UserManagementView } from './components/UserManagementView';
 import {
   LIST_TAB_ID,
   WorkspaceTabs,
@@ -513,9 +514,11 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                 }}
               />
             ) : activeView === 'users' && isAdmin ? (
-              <section className="ops-users-view" aria-label="User Management">
-                <h2>User Management</h2>
-              </section>
+              <UserManagementView
+                currentUserId={user?.id ?? ''}
+                onBackToActive={() => setActiveView('tickets')}
+                onSelfSessionRevoked={() => void onSignOut()}
+              />
             ) : (
               <WorkspaceTabs
                 activeTabId={activeTabId}
