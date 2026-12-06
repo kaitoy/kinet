@@ -1,0 +1,185 @@
+# kinet
+
+A fast, local-first ITSM ticket management application built with a Rust (`Axum` + `SQLx`) backend API, PostgreSQL + PowerSync real-time synchronization, and a single-origin React/TypeScript SPA (`kinet-web`) with role-based code splitting. [README.md](README.md) provides the user-facing overview (features, architecture, quick start). Developer-facing specifications and design documentation live under [docs/](docs/) and [DESIGN.md](DESIGN.md).
+
+## Repository layout
+
+```text
+kinet/
+├── crates/
+│   └── kinet-api/     # Rust API server (Axum, SQLx, RS256 JWT/JWKS, sync upload, portal, archive search)
+├── web/               # Single-origin React 19 + TypeScript + Vite SPA (npm)
+│   └── src/
+│       ├── auth/      # Login UI and AuthContext session provider
+│       ├── ops/       # /ops/* Operator Workbench (PowerSync + WA-SQLite WASM/OPFS)
+│       ├── portal/    # /portal/* Requester Portal (lightweight REST-only, zero WASM)
+│       └── shared/    # Shared API client, domain types, UUIDv7 helper
+├── infra/             # Container and service configuration (nginx/, postgres/, powersync/)
+├── scripts/           # Verification and automation scripts (e2e-verify.mjs)
+├── docs/              # Developer-facing design specs and implementation plans
+├── website/           # User and operator manual site (Docusaurus -> GitHub Pages, when present)
+└── docker-compose.yml # Local full-stack development and E2E compose stack
+```
+
+## Language convention
+
+All documentation, code comments, commit messages, pull request descriptions, and GitHub issues must be written in **English**.
+
+The only exception is `website/i18n/ja/`, which holds Japanese translations of the user/operator manual. (Historical design and plan documents already checked in under `docs/superpowers/` may remain as-is, but all new documentation must be written in English.)
+
+## Toolchain versions
+
+Current pinned toolchains and container base images across the repository:
+
+| Component | Current pin | Source file(s) |
+|---|---|---|
+| Rust | `rust:1-bookworm` builder (`debian:bookworm-slim` runtime), `edition = "2021"` | `crates/kinet-api/Dockerfile`, `crates/kinet-api/Cargo.toml` |
+| Node.js | `node:22-alpine` builder (`@types/node ^22.14.0`) | `web/Dockerfile`, `web/package.json` |
+| Frontend package manager | `npm` (`npm ci` with `web/package-lock.json`) | `web/Dockerfile`, `web/package-lock.json` |
+| Nginx | `nginx:alpine` runtime | `web/Dockerfile`, `infra/nginx/default.conf` |
+| PostgreSQL | `postgres:17` (`wal_level=logical` on primary) | `docker-compose.yml` (`postgres`, `postgres-powersync-storage`) |
+| PowerSync | `journeyapps/powersync-service:latest` (`@powersync/web ^2.7.1`, `@powersync/react ^2.3.0`, `@journeyapps/wa-sqlite ^2.0.10`) | `docker-compose.yml`, `web/package.json` |
+
+If a root `mise.toml` is adopted to pin local development toolchains (Rust, Node.js, etc.), treat `mise.toml` as the single source of truth for local development and run `mise install` after cloning or modifying it.
+
+When bumping any toolchain or runtime image version, update every file that pins the same tool in the **same change**:
+
+| Tool / runtime | Files to update together |
+|---|---|
+| Rust | `crates/kinet-api/Dockerfile` (`rust:...` builder tag), `crates/kinet-api/Cargo.toml` (`edition` / `rust-version` if set), `mise.toml` (when present), and CI workflows (when present) |
+| Node.js | `web/Dockerfile` (`node:...` builder tag), `web/package.json` (`@types/node` / `engines` if set), `mise.toml` (when present), `website/package.json` (when present), and CI workflows (when present) |
+| npm / dependencies | `web/package.json` and `web/package-lock.json` (required by `npm ci` in `web/Dockerfile`), plus `website/package.json` / lockfile (when present) |
+| PostgreSQL | `docker-compose.yml` (both `postgres` and `postgres-powersync-storage` image tags) and `infra/postgres/init-replication.sql` if logical replication settings change |
+| PowerSync | `docker-compose.yml` (`powersync` image tag), `infra/powersync/powersync.yaml`, `infra/powersync/sync-rules.yaml`, and compatible `@powersync/web` / `@powersync/react` / `@journeyapps/wa-sqlite` versions in `web/package.json` and `web/package-lock.json` |
+| Nginx | `web/Dockerfile` (`nginx:...` runtime tag) and `infra/nginx/default.conf` |
+
+## Documentation comments
+
+When adding or modifying any public/exported symbol, write and maintain its documentation comment in the same change:
+
+- **Rust (`crates/kinet-api/`)** — use `///` doc comments on public modules, structs, enums, traits, and functions, and `//!` module-level doc comments where appropriate.
+- **TypeScript (`web/`)** — use JSDoc (`/** ... */`) on exported components, hooks, functions, types, and interfaces.
+
+A change that adds or modifies a public or exported symbol without updating its documentation comment is not considered done.
+
+## Linting, formatting, and type checks
+
+Run all applicable static checks and fix every warning or error before committing:
+
+### Backend (`crates/kinet-api/`)
+
+```bash
+cd crates/kinet-api
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+```
+
+### Frontend (`web/`)
+
+```bash
+cd web
+npx tsc --noEmit
+npm run build
+```
+
+Notes:
+- `web/tsconfig.json` enforces `strict`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`, and `noUncheckedSideEffectImports`.
+- `npm run build` runs `tsc --noEmit && vite build` and writes the production bundle to `web/dist/` (which is also inspected by the bundle-isolation test).
+- Follow existing frontend formatting conventions (2-space indentation, single quotes in TypeScript, semicolons, trailing commas). When a dedicated frontend linter/formatter (e.g., Biome, ESLint, or Prettier) is configured in `web/package.json`, run its check script and resolve all findings before committing.
+
+## Design system & UI consistency
+
+Colors, typography, spacing, surfaces, and component styles are defined in [DESIGN.md](DESIGN.md) and implemented through CSS custom properties and `@layer reset, base, components` in `web/src/styles.css`. Consult [DESIGN.md](DESIGN.md) whenever adding or modifying UI.
+
+### Shared components and tokens
+
+- Pages and views sharing structural elements (headers, forms, badges, modals, detail panes, list layouts) must reuse shared components and CSS tokens — never duplicate markup with hand-written classes or one-off inline styles.
+- If no suitable shared component or token exists yet, extract or extend one rather than copying markup.
+
+### Architectural UI boundaries (CRITICAL)
+
+`kinet-web` serves two strictly separated workspaces from a single origin via route-level `React.lazy` code splitting in `web/src/App.tsx`:
+
+- **Operator Workbench (`/ops/*`, `web/src/ops/`)**: 0ms local-first experience backed by PowerSync Web SDK + WA-SQLite (WASM + OPFS) and optimistic local mutations. Routine list, filter, sort, detail, and status transitions must read/write locally without network-blocking spinners.
+- **Requester Portal (`/portal/*`, `web/src/portal/`)**: Lightweight, REST-only UI with **zero WASM and zero PowerSync overhead**. Never import anything from `web/src/ops/`, `@powersync/*`, or `@journeyapps/wa-sqlite` into `web/src/portal/`, `web/src/auth/`, or `web/src/shared/`. This boundary is automatically enforced by `web/src/ops/__tests__/bundle-isolation.test.ts`.
+
+## Keeping tests in sync
+
+Whenever modifying API routes, request/response schemas, sync rules, CSS class names, DOM structure, or bundle boundaries, update every affected unit, component, and integration test **in the same change**.
+
+Run the test suites before marking any change done:
+
+### Backend (`crates/kinet-api/`)
+
+```bash
+cd crates/kinet-api
+cargo test
+```
+
+- Integration tests under `crates/kinet-api/tests/` use `#[sqlx::test(migrations = "./migrations")]` and require a reachable PostgreSQL instance via `DATABASE_URL` (for example, `docker compose up -d postgres`).
+- Run `cargo test --lib` for fast unit-only checks when iterating without a database, then run full `cargo test` with PostgreSQL before finishing backend changes.
+
+### Frontend (`web/`)
+
+```bash
+cd web
+npm run build
+npm test -- --run
+```
+
+- Always run `npm run build` before `npm test -- --run` when modifying frontend code or build config: `web/src/ops/__tests__/bundle-isolation.test.ts` inspects `web/dist/assets/` to verify that `PortalApp` and the entry chunk never statically reference `OpsApp`, `powersync`, or `wa-sqlite`.
+
+### Full-stack E2E verification
+
+When changing Dockerfiles, Nginx proxy rules, PowerSync configuration, or cross-service flows, verify the complete Docker Compose stack:
+
+```bash
+docker compose up -d --build
+node scripts/e2e-verify.mjs
+```
+
+All tests must pass. A change is not complete while tests are failing.
+
+## Keeping the manual site & API contract in sync
+
+### User/operator manual vs. developer documentation
+
+Keep a strict audience boundary between the Docusaurus manual site (`website/docs/`) and in-repository developer documentation:
+
+| Audience | Content | Lives in |
+|---|---|---|
+| **Users & operators** (using or operating `kinet`) | Feature guides, UI workflows, deployment/operations guides, configuration reference | `website/docs/` (English) and `website/i18n/ja/docusaurus-plugin-content-docs/current/` (Japanese) |
+| **Developers & contributors** (building `kinet`) | Repository conventions, toolchain & test setup, design system, architecture specs, implementation plans | `AGENTS.md`, `DESIGN.md`, `docs/`, `README.md` |
+
+On manual pages under `website/docs/`, describe what the reader sees and does (UI labels, screen names, observable behavior, operator configuration) rather than internal implementation details (Rust module names, internal database columns, or developer-only plumbing).
+
+### Keeping the manual site up to date (`en` & `ja`)
+
+Whenever a change introduces any of the following, update the manual site in the **same change** (once `website/` is present):
+
+- **New or changed user-visible feature** — any capability added or altered in the Operator Workbench or Requester Portal
+- **Architecture change** — modifications to how services, sync, auth, or storage interact
+- **Technology stack change** — adding, removing, or replacing a framework, runtime, database, or major dependency
+
+Bilingual manual rules:
+- Update both the English original (`website/docs/`) and the Japanese translation (`website/i18n/ja/docusaurus-plugin-content-docs/current/`) in the same change so locales never drift.
+- Use relative `.md` links for cross-page references so Docusaurus resolves them per locale and catches broken links at build time.
+- Add explicit `{#anchor}` heading IDs on translated headings matching the English slug so cross-page anchor links work identically in Japanese.
+- Verify the manual build succeeds across locales before finishing (e.g., `cd website && npm run build`).
+
+### Keeping the OpenAPI spec & generated TypeScript API bindings in sync
+
+When OpenAPI export (`crates/kinet-api/openapi.json`) and TypeScript client generation (`web/src/generated/api/`) are configured in the repository, never hand-edit generated files. Whenever backend routes, parameters, or request/response schemas change, update the contract in the **same change**:
+
+1. **Regenerate the OpenAPI specification** from `crates/kinet-api` to update `crates/kinet-api/openapi.json` (via the configured OpenAPI export command in `crates/kinet-api`).
+2. **Regenerate the TypeScript bindings** in `web/src/generated/api/` from `crates/kinet-api/openapi.json` (via the generator script in `web/package.json`).
+3. **Update frontend API callers** in `web/src/shared/api.ts` (and any affected `ops/` or `portal/` modules) if generated operation names or schema types changed.
+4. **Verify compilation and tests**:
+
+```bash
+cd web
+npm run build
+npm test -- --run
+```
+
+(Until OpenAPI code generation is enabled, keep the hand-written request/response contracts in `web/src/shared/types.ts` and `web/src/shared/api.ts` strictly synchronized with the Rust handlers in `crates/kinet-api/src/`.)
