@@ -1,6 +1,7 @@
+use std::fmt;
 use std::str::FromStr;
 
-use axum::http::HeaderValue;
+use axum::http::{HeaderName, HeaderValue};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -25,6 +26,107 @@ pub struct Config {
     pub cookie_secure: bool,
     pub archive_after_days: i64,
     pub cors_allowed_origins: Vec<String>,
+    /// Optional Jev-compatible Decision API configuration (`None` when disabled).
+    pub decision_api: Option<DecisionApiConfig>,
+}
+
+/// Supported Jev-compatible Decision API providers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecisionApiProvider {
+    /// TypeSafe AI Jev Decision API.
+    Jev,
+    /// Microsoft Decision 1.1 on Azure / Microsoft Foundry.
+    Microsoft,
+    /// Google Gemini Decision 1 API.
+    Gemini,
+}
+
+/// JSON property name used to carry the formatted evaluation context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecisionContextField {
+    /// Use `"state"` (default for Jev and Microsoft Decision 1.1).
+    State,
+    /// Use `"input"` (default for Gemini Decision 1).
+    Input,
+}
+
+impl DecisionContextField {
+    /// Return the wire JSON field name corresponding to this context field.
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::State => "state",
+            Self::Input => "input",
+        }
+    }
+}
+
+/// Configuration for the Jev-compatible Decision API client.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DecisionApiConfig {
+    /// Selected or inferred Decision API provider preset.
+    pub provider: DecisionApiProvider,
+    /// Fully resolved Decision API endpoint URL.
+    pub endpoint_url: String,
+    /// Optional API key or bearer token (redacted in `Debug` output).
+    pub api_key: Option<String>,
+    /// Model identifier sent in Decision API requests.
+    pub model: String,
+    /// Upstream HTTP request timeout in milliseconds (`100..=60000`).
+    pub timeout_ms: u64,
+    /// HTTP header name used to transmit `api_key`.
+    pub auth_header: String,
+    /// JSON property name carrying the context string (`"state"` or `"input"`).
+    pub context_field: DecisionContextField,
+}
+
+impl fmt::Debug for DecisionApiConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DecisionApiConfig")
+            .field("provider", &self.provider)
+            .field("endpoint_url", &self.endpoint_url)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
+            .field("model", &self.model)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("auth_header", &self.auth_header)
+            .field("context_field", &self.context_field)
+            .finish()
+    }
+}
+
+struct ProviderPreset {
+    default_base_url: Option<&'static str>,
+    default_path: &'static str,
+    default_model: &'static str,
+    default_auth_header: &'static str,
+    default_context_field: DecisionContextField,
+}
+
+impl DecisionApiProvider {
+    const fn preset(self) -> ProviderPreset {
+        match self {
+            Self::Jev => ProviderPreset {
+                default_base_url: Some("https://api.typesafe.ai"),
+                default_path: "/v1/systemone",
+                default_model: "jev-latest",
+                default_auth_header: "Authorization",
+                default_context_field: DecisionContextField::State,
+            },
+            Self::Microsoft => ProviderPreset {
+                default_base_url: None,
+                default_path: "/providers/microsoft/v1/systemone",
+                default_model: "Decision-1.1",
+                default_auth_header: "api-key",
+                default_context_field: DecisionContextField::State,
+            },
+            Self::Gemini => ProviderPreset {
+                default_base_url: Some("https://generativelanguage.googleapis.com"),
+                default_path: "/v1beta/decisions",
+                default_model: "gemini-decision-1",
+                default_auth_header: "x-goog-api-key",
+                default_context_field: DecisionContextField::Input,
+            },
+        }
+    }
 }
 
 impl Config {
@@ -69,6 +171,7 @@ impl Config {
 
         let cookie_secure = parse_or_default(&lookup, "COOKIE_SECURE", false)?;
         let cors_allowed_origins = parse_cors_origins(&lookup)?;
+        let decision_api = parse_decision_api(&lookup)?;
 
         Ok(Self {
             database_url,
@@ -86,6 +189,7 @@ impl Config {
             cookie_secure,
             archive_after_days,
             cors_allowed_origins,
+            decision_api,
         })
     }
 
@@ -104,6 +208,7 @@ impl Config {
             cookie_secure: false,
             archive_after_days: 90,
             cors_allowed_origins: Vec::new(),
+            decision_api: None,
         }
     }
 }
@@ -171,4 +276,391 @@ where
     }
 
     Ok(origins)
+}
+
+fn parse_decision_api<F>(lookup: &F) -> Result<Option<DecisionApiConfig>, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let provider_raw = optional_non_empty(lookup, "DECISION_API_PROVIDER");
+    let base_url_raw = optional_non_empty(lookup, "DECISION_API_BASE_URL");
+    if provider_raw.is_none() && base_url_raw.is_none() {
+        return Ok(None);
+    }
+
+    let explicit_model = optional_non_empty(lookup, "DECISION_API_MODEL");
+    let provider = match provider_raw.as_deref() {
+        Some(raw) => parse_decision_provider(raw)?,
+        None => infer_decision_provider(
+            base_url_raw.as_deref().unwrap_or_default(),
+            explicit_model.as_deref(),
+        ),
+    };
+    let preset = provider.preset();
+
+    let base_url = match base_url_raw {
+        Some(url) => url,
+        None => preset
+            .default_base_url
+            .map(str::to_string)
+            .ok_or(ConfigError::MissingEnv("DECISION_API_BASE_URL"))?,
+    };
+    let rest = base_url
+        .strip_prefix("https://")
+        .or_else(|| base_url.strip_prefix("http://"));
+    if rest.is_none_or(|r| r.trim_matches('/').is_empty()) {
+        return Err(ConfigError::InvalidValue {
+            name: "DECISION_API_BASE_URL",
+            reason: "must start with http:// or https://".to_string(),
+        });
+    }
+
+    let trimmed_base = base_url.trim_end_matches('/');
+    let endpoint_url = match optional_non_empty(lookup, "DECISION_API_PATH") {
+        Some(path) => {
+            let trimmed_path = path.trim_start_matches('/');
+            if trimmed_path.is_empty() {
+                trimmed_base.to_string()
+            } else {
+                format!("{trimmed_base}/{trimmed_path}")
+            }
+        }
+        None => {
+            if trimmed_base.ends_with("/systemone") || trimmed_base.ends_with("/decisions") {
+                trimmed_base.to_string()
+            } else {
+                format!("{trimmed_base}{}", preset.default_path)
+            }
+        }
+    };
+
+    let api_key = optional_non_empty(lookup, "DECISION_API_KEY");
+    let model = explicit_model.unwrap_or_else(|| preset.default_model.to_string());
+    let timeout_ms = parse_or_default(lookup, "DECISION_API_TIMEOUT_MS", 5000_u64)?;
+    if !(100..=60000).contains(&timeout_ms) {
+        return Err(ConfigError::InvalidValue {
+            name: "DECISION_API_TIMEOUT_MS",
+            reason: "must be between 100 and 60000 milliseconds".to_string(),
+        });
+    }
+
+    let auth_header = optional_non_empty(lookup, "DECISION_API_AUTH_HEADER")
+        .unwrap_or_else(|| preset.default_auth_header.to_string());
+    auth_header
+        .parse::<HeaderName>()
+        .map_err(|err| ConfigError::InvalidValue {
+            name: "DECISION_API_AUTH_HEADER",
+            reason: format!("invalid HTTP header name '{auth_header}': {err}"),
+        })?;
+
+    let context_field = match optional_non_empty(lookup, "DECISION_API_CONTEXT_FIELD") {
+        Some(raw) => parse_decision_context_field(&raw)?,
+        None => preset.default_context_field,
+    };
+
+    Ok(Some(DecisionApiConfig {
+        provider,
+        endpoint_url,
+        api_key,
+        model,
+        timeout_ms,
+        auth_header,
+        context_field,
+    }))
+}
+
+fn parse_decision_provider(raw: &str) -> Result<DecisionApiProvider, ConfigError> {
+    match raw.to_ascii_lowercase().as_str() {
+        "jev" => Ok(DecisionApiProvider::Jev),
+        "microsoft" => Ok(DecisionApiProvider::Microsoft),
+        "gemini" => Ok(DecisionApiProvider::Gemini),
+        _ => Err(ConfigError::InvalidValue {
+            name: "DECISION_API_PROVIDER",
+            reason: format!("unsupported provider '{raw}' (expected jev, microsoft, or gemini)"),
+        }),
+    }
+}
+
+fn infer_decision_provider(base_url: &str, model: Option<&str>) -> DecisionApiProvider {
+    let url_lower = base_url.to_ascii_lowercase();
+    let model_is_gemini = model.is_some_and(|m| m.to_ascii_lowercase().starts_with("gemini-"));
+
+    if url_lower.contains("generativelanguage.googleapis.com") || model_is_gemini {
+        DecisionApiProvider::Gemini
+    } else if url_lower.contains("/providers/microsoft/")
+        || url_lower.contains("services.ai.azure.com")
+        || url_lower.contains("cognitiveservices.azure.com")
+    {
+        DecisionApiProvider::Microsoft
+    } else {
+        DecisionApiProvider::Jev
+    }
+}
+
+fn parse_decision_context_field(raw: &str) -> Result<DecisionContextField, ConfigError> {
+    match raw.to_ascii_lowercase().as_str() {
+        "state" => Ok(DecisionContextField::State),
+        "input" => Ok(DecisionContextField::Input),
+        _ => Err(ConfigError::InvalidValue {
+            name: "DECISION_API_CONTEXT_FIELD",
+            reason: format!("unsupported context field '{raw}' (expected state or input)"),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    fn lookup_from(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let mut map: HashMap<String, String> = HashMap::new();
+        map.insert(
+            "DATABASE_URL".to_string(),
+            "postgres://kinet:kinet@localhost:5432/kinet".to_string(),
+        );
+        for (k, v) in pairs {
+            map.insert((*k).to_string(), (*v).to_string());
+        }
+        move |key: &str| map.get(key).cloned()
+    }
+
+    #[test]
+    fn decision_api_disabled_when_env_unset() {
+        let cfg = Config::from_lookup(lookup_from(&[])).expect("config should load");
+        assert!(cfg.decision_api.is_none());
+
+        let test_cfg = Config::for_test("postgres://localhost/test");
+        assert!(test_cfg.decision_api.is_none());
+    }
+
+    #[test]
+    fn decision_api_provider_presets_resolve_defaults() {
+        let jev = Config::from_lookup(lookup_from(&[("DECISION_API_PROVIDER", "jev")]))
+            .expect("jev preset should load")
+            .decision_api
+            .expect("decision_api should be enabled");
+        assert_eq!(jev.provider, DecisionApiProvider::Jev);
+        assert_eq!(jev.endpoint_url, "https://api.typesafe.ai/v1/systemone");
+        assert_eq!(jev.model, "jev-latest");
+        assert_eq!(jev.auth_header, "Authorization");
+        assert_eq!(jev.context_field, DecisionContextField::State);
+        assert_eq!(jev.timeout_ms, 5000);
+        assert!(jev.api_key.is_none());
+
+        let gemini = Config::from_lookup(lookup_from(&[("DECISION_API_PROVIDER", "GeMiNi")]))
+            .expect("gemini preset should load")
+            .decision_api
+            .expect("decision_api should be enabled");
+        assert_eq!(gemini.provider, DecisionApiProvider::Gemini);
+        assert_eq!(
+            gemini.endpoint_url,
+            "https://generativelanguage.googleapis.com/v1beta/decisions"
+        );
+        assert_eq!(gemini.model, "gemini-decision-1");
+        assert_eq!(gemini.auth_header, "x-goog-api-key");
+        assert_eq!(gemini.context_field, DecisionContextField::Input);
+        assert_eq!(gemini.timeout_ms, 5000);
+
+        let ms_err = Config::from_lookup(lookup_from(&[("DECISION_API_PROVIDER", "microsoft")]))
+            .expect_err("microsoft without base url must fail");
+        assert!(matches!(
+            ms_err,
+            ConfigError::MissingEnv("DECISION_API_BASE_URL")
+        ));
+
+        let ms = Config::from_lookup(lookup_from(&[
+            ("DECISION_API_PROVIDER", "microsoft"),
+            ("DECISION_API_BASE_URL", "https://my.services.ai.azure.com"),
+        ]))
+        .expect("microsoft preset with base url should load")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(ms.provider, DecisionApiProvider::Microsoft);
+        assert_eq!(
+            ms.endpoint_url,
+            "https://my.services.ai.azure.com/providers/microsoft/v1/systemone"
+        );
+        assert_eq!(ms.model, "Decision-1.1");
+        assert_eq!(ms.auth_header, "api-key");
+        assert_eq!(ms.context_field, DecisionContextField::State);
+    }
+
+    #[test]
+    fn decision_api_infers_provider_from_url_and_preserves_full_endpoint() {
+        let gemini = Config::from_lookup(lookup_from(&[(
+            "DECISION_API_BASE_URL",
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+        )]))
+        .expect("gemini inference should succeed")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(gemini.provider, DecisionApiProvider::Gemini);
+        assert_eq!(
+            gemini.endpoint_url,
+            "https://generativelanguage.googleapis.com/v1beta/decisions"
+        );
+
+        let ms = Config::from_lookup(lookup_from(&[(
+            "DECISION_API_BASE_URL",
+            "https://foo.services.ai.azure.com/providers/microsoft/v1/systemone/",
+        )]))
+        .expect("microsoft inference should succeed")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(ms.provider, DecisionApiProvider::Microsoft);
+        assert_eq!(
+            ms.endpoint_url,
+            "https://foo.services.ai.azure.com/providers/microsoft/v1/systemone"
+        );
+
+        let jev_local = Config::from_lookup(lookup_from(&[(
+            "DECISION_API_BASE_URL",
+            "http://127.0.0.1:9999",
+        )]))
+        .expect("local jev inference should succeed")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(jev_local.provider, DecisionApiProvider::Jev);
+        assert_eq!(jev_local.endpoint_url, "http://127.0.0.1:9999/v1/systemone");
+
+        let gemini_by_model = Config::from_lookup(lookup_from(&[
+            ("DECISION_API_BASE_URL", "http://127.0.0.1:9999"),
+            ("DECISION_API_MODEL", "gemini-decision-1-exp"),
+        ]))
+        .expect("gemini inference by model should succeed")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(gemini_by_model.provider, DecisionApiProvider::Gemini);
+        assert_eq!(
+            gemini_by_model.endpoint_url,
+            "http://127.0.0.1:9999/v1beta/decisions"
+        );
+    }
+
+    #[test]
+    fn decision_api_supports_explicit_overrides_and_validates_bounds() {
+        let cfg = Config::from_lookup(lookup_from(&[
+            ("DECISION_API_PROVIDER", "jev"),
+            ("DECISION_API_BASE_URL", "https://gateway.example.com/"),
+            ("DECISION_API_PATH", "/custom/eval"),
+            ("DECISION_API_KEY", "secret-token"),
+            ("DECISION_API_MODEL", "custom-model"),
+            ("DECISION_API_TIMEOUT_MS", "12500"),
+            ("DECISION_API_AUTH_HEADER", "X-Custom-Key"),
+            ("DECISION_API_CONTEXT_FIELD", "input"),
+        ]))
+        .expect("overrides should load")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(cfg.provider, DecisionApiProvider::Jev);
+        assert_eq!(cfg.endpoint_url, "https://gateway.example.com/custom/eval");
+        assert_eq!(cfg.api_key.as_deref(), Some("secret-token"));
+        assert_eq!(cfg.model, "custom-model");
+        assert_eq!(cfg.timeout_ms, 12500);
+        assert_eq!(cfg.auth_header, "X-Custom-Key");
+        assert_eq!(cfg.context_field, DecisionContextField::Input);
+        assert_eq!(cfg.context_field.as_str(), "input");
+        assert_eq!(DecisionContextField::State.as_str(), "state");
+
+        // Invalid base URL (missing http:// or https://)
+        let bad_url = Config::from_lookup(lookup_from(&[("DECISION_API_BASE_URL", "ftp://host")]))
+            .expect_err("non-http url should fail");
+        assert!(matches!(
+            bad_url,
+            ConfigError::InvalidValue {
+                name: "DECISION_API_BASE_URL",
+                ..
+            }
+        ));
+
+        // Invalid provider
+        let bad_provider = Config::from_lookup(lookup_from(&[("DECISION_API_PROVIDER", "openai")]))
+            .expect_err("unknown provider should fail");
+        assert!(matches!(
+            bad_provider,
+            ConfigError::InvalidValue {
+                name: "DECISION_API_PROVIDER",
+                ..
+            }
+        ));
+
+        // Invalid context field
+        let bad_ctx = Config::from_lookup(lookup_from(&[
+            ("DECISION_API_PROVIDER", "jev"),
+            ("DECISION_API_CONTEXT_FIELD", "prompt"),
+        ]))
+        .expect_err("unknown context field should fail");
+        assert!(matches!(
+            bad_ctx,
+            ConfigError::InvalidValue {
+                name: "DECISION_API_CONTEXT_FIELD",
+                ..
+            }
+        ));
+
+        // Invalid auth header name
+        let bad_header = Config::from_lookup(lookup_from(&[
+            ("DECISION_API_PROVIDER", "jev"),
+            ("DECISION_API_AUTH_HEADER", "bad header\nname"),
+        ]))
+        .expect_err("invalid header name should fail");
+        assert!(matches!(
+            bad_header,
+            ConfigError::InvalidValue {
+                name: "DECISION_API_AUTH_HEADER",
+                ..
+            }
+        ));
+
+        // Timeout below 100ms
+        let low_timeout = Config::from_lookup(lookup_from(&[
+            ("DECISION_API_PROVIDER", "jev"),
+            ("DECISION_API_TIMEOUT_MS", "99"),
+        ]))
+        .expect_err("timeout < 100ms should fail");
+        assert!(matches!(
+            low_timeout,
+            ConfigError::InvalidValue {
+                name: "DECISION_API_TIMEOUT_MS",
+                ..
+            }
+        ));
+
+        // Timeout above 60000ms
+        let high_timeout = Config::from_lookup(lookup_from(&[
+            ("DECISION_API_PROVIDER", "jev"),
+            ("DECISION_API_TIMEOUT_MS", "60001"),
+        ]))
+        .expect_err("timeout > 60000ms should fail");
+        assert!(matches!(
+            high_timeout,
+            ConfigError::InvalidValue {
+                name: "DECISION_API_TIMEOUT_MS",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn decision_api_debug_redacts_api_key() {
+        let cfg = Config::from_lookup(lookup_from(&[
+            ("DECISION_API_PROVIDER", "jev"),
+            ("DECISION_API_KEY", "super-secret-api-key-12345"),
+        ]))
+        .expect("config should load")
+        .decision_api
+        .expect("decision_api should be enabled");
+
+        let formatted = format!("{cfg:?}");
+        assert!(
+            !formatted.contains("super-secret-api-key-12345"),
+            "Debug output must not leak api_key: {formatted}"
+        );
+        assert!(
+            formatted.contains("[REDACTED]"),
+            "Debug output must contain [REDACTED]: {formatted}"
+        );
+    }
 }
