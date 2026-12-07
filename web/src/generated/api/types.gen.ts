@@ -125,6 +125,24 @@ export type CrudOp = {
 };
 
 /**
+ * Suggested value and confidence for a type-specific `details` field.
+ */
+export type DetailFieldSuggestion = {
+    /**
+     * Calibrated confidence score in `[0.0, 1.0]`.
+     */
+    confidence: number;
+    /**
+     * Field key inside `tickets.details` (e.g., `"severity"`).
+     */
+    field: string;
+    /**
+     * Suggested enum option value (e.g., `"sev1"`).
+     */
+    value: string;
+};
+
+/**
  * Standard JSON error envelope returned by `kinet-api`.
  */
 export type ErrorResponse = {
@@ -139,6 +157,20 @@ export type FieldConflict = {
     client_value: unknown;
     field: string;
     server_value: unknown;
+};
+
+/**
+ * Suggested value and confidence for a single scalar field.
+ */
+export type FieldSuggestion = {
+    /**
+     * Calibrated confidence score in `[0.0, 1.0]`.
+     */
+    confidence: number;
+    /**
+     * Suggested option value (e.g., `"urgent"`).
+     */
+    value: string;
 };
 
 /**
@@ -182,6 +214,40 @@ export const LinkType = {
  * Directed ITSM traceability relationship between two distinct tickets.
  */
 export type LinkType = typeof LinkType[keyof typeof LinkType];
+
+/**
+ * Suggested linked ticket candidate with proposed `LinkType` and confidence.
+ */
+export type LinkedTicketSuggestion = {
+    /**
+     * Calibrated confidence score in `[0.0, 1.0]`.
+     */
+    confidence: number;
+    /**
+     * Suggested directed link relationship from the current ticket to this candidate.
+     */
+    link_type: LinkType;
+    /**
+     * Current workflow status of the candidate ticket.
+     */
+    status: string;
+    /**
+     * UUID of the suggested active candidate ticket.
+     */
+    ticket_id: string;
+    /**
+     * Human-readable ticket key of the candidate (e.g., `"CHG-000018"`).
+     */
+    ticket_key: string;
+    /**
+     * Ticket type classification of the candidate ticket.
+     */
+    ticket_type: TicketType;
+    /**
+     * Title of the candidate ticket.
+     */
+    title: string;
+};
 
 /**
  * Paginated user list response returned by `GET /api/v1/users`.
@@ -404,6 +470,54 @@ export type TicketSearchResponse = {
     limit: number;
     offset: number;
     total: number;
+};
+
+/**
+ * Request payload for `POST /api/v1/tickets/{id}/suggestions`.
+ */
+export type TicketSuggestionsRequest = {
+    /**
+     * Current draft or persisted ticket description.
+     */
+    description?: string;
+    /**
+     * Current ticket `details` JSON object or `null` (defaults to `{}`).
+     */
+    details?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Ticket UUIDs already linked locally (excluded from candidate link suggestions).
+     */
+    existing_linked_ticket_ids?: Array<string>;
+    priority?: null | Priority;
+    /**
+     * Ticket classification determining which type-specific detail fields are evaluated.
+     */
+    ticket_type: TicketType;
+    /**
+     * Current draft or persisted ticket title.
+     */
+    title: string;
+};
+
+/**
+ * Response returned by `POST /api/v1/tickets/{id}/suggestions`.
+ */
+export type TicketSuggestionsResponse = {
+    /**
+     * Suggested values for applicable type-specific enum fields.
+     */
+    detail_fields: Array<DetailFieldSuggestion>;
+    /**
+     * Whether Decision API suggestions are enabled on the server.
+     */
+    enabled: boolean;
+    /**
+     * Up to 5 suggested linked tickets ordered by confidence descending then key ascending.
+     */
+    linked_tickets: Array<LinkedTicketSuggestion>;
+    priority?: null | FieldSuggestion;
 };
 
 /**
@@ -959,6 +1073,52 @@ export type TicketsReopenResponses = {
 };
 
 export type TicketsReopenResponse = TicketsReopenResponses[keyof TicketsReopenResponses];
+
+export type TicketsSuggestData = {
+    body: TicketSuggestionsRequest;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/tickets/{id}/suggestions';
+};
+
+export type TicketsSuggestErrors = {
+    /**
+     * Invalid request payload
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Decision API upstream failure
+     */
+    502: ErrorResponse;
+    /**
+     * Decision API request timed out
+     */
+    504: ErrorResponse;
+};
+
+export type TicketsSuggestError = TicketsSuggestErrors[keyof TicketsSuggestErrors];
+
+export type TicketsSuggestResponses = {
+    /**
+     * Ticket field and link suggestions (or disabled indicator)
+     */
+    200: TicketSuggestionsResponse;
+};
+
+export type TicketsSuggestResponse = TicketsSuggestResponses[keyof TicketsSuggestResponses];
 
 export type UsersListData = {
     body?: never;

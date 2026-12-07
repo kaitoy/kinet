@@ -300,3 +300,77 @@ export interface ApiErrorEnvelope {
   message: string;
   conflicts?: FieldConflict[];
 }
+
+/**
+ * Suggested value and confidence score for a single scalar ticket field.
+ */
+export interface FieldSuggestion {
+  /** Suggested option value (e.g., `'urgent'`). */
+  value: string;
+  /** Calibrated confidence score in `[0.0, 1.0]`. */
+  confidence: number;
+}
+
+/**
+ * Suggested value and confidence score for a type-specific `details` field.
+ */
+export interface DetailFieldSuggestion {
+  /** Field key inside `tickets.details` (e.g., `'severity'`). */
+  field: string;
+  /** Suggested enum option value (e.g., `'sev1'`). */
+  value: string;
+  /** Calibrated confidence score in `[0.0, 1.0]`. */
+  confidence: number;
+}
+
+/**
+ * Suggested active candidate ticket with proposed link relationship and confidence score.
+ */
+export interface LinkedTicketSuggestion {
+  /** UUID of the suggested active candidate ticket. */
+  ticket_id: string;
+  /** Human-readable ticket key of the candidate (e.g., `'CHG-000018'`). */
+  ticket_key: string;
+  /** Title of the candidate ticket. */
+  title: string;
+  /** Ticket type classification of the candidate ticket. */
+  ticket_type: TicketType;
+  /** Current workflow status of the candidate ticket. */
+  status: string;
+  /** Suggested directed link relationship from the current ticket to this candidate. */
+  link_type: LinkType;
+  /** Calibrated confidence score in `[0.0, 1.0]`. */
+  confidence: number;
+}
+
+/**
+ * Request payload for `POST /api/v1/tickets/{id}/suggestions`.
+ */
+export interface TicketSuggestionsRequest {
+  /** Ticket classification determining which type-specific detail fields are evaluated. */
+  ticket_type: TicketType;
+  /** Current draft or persisted ticket title. */
+  title: string;
+  /** Current draft or persisted ticket description. */
+  description?: string;
+  /** Current ticket priority (suggestions matching this value are suppressed). */
+  priority?: Priority | null;
+  /** Current ticket `details` JSON object or `null` (defaults to `{}`). */
+  details?: Record<string, unknown> | null;
+  /** Ticket UUIDs already linked locally (excluded from candidate link suggestions). */
+  existing_linked_ticket_ids?: string[];
+}
+
+/**
+ * Response returned by `POST /api/v1/tickets/{id}/suggestions`.
+ */
+export interface TicketSuggestionsResponse {
+  /** Whether Decision API suggestions are enabled on the server. */
+  enabled: boolean;
+  /** Suggested priority if above threshold and distinct from current priority. */
+  priority?: FieldSuggestion | null;
+  /** Suggested values for applicable type-specific enum fields. */
+  detail_fields: DetailFieldSuggestion[];
+  /** Up to 5 suggested linked tickets ordered by confidence descending then key ascending. */
+  linked_tickets: LinkedTicketSuggestion[];
+}

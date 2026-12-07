@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, HealthzData, HealthzResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
+import type { AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, HealthzData, HealthzResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -154,6 +154,19 @@ export const ticketsReopen = <ThrowOnError extends boolean = false>(options: Opt
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/tickets/{id}/reopen',
     ...options
+});
+
+/**
+ * Evaluate priority, type-specific enum fields, and candidate ticket links via the Decision API.
+ */
+export const ticketsSuggest = <ThrowOnError extends boolean = false>(options: Options<TicketsSuggestData, ThrowOnError>): RequestResult<TicketsSuggestResponses, TicketsSuggestErrors, ThrowOnError> => (options.client ?? client).post<TicketsSuggestResponses, TicketsSuggestErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/tickets/{id}/suggestions',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**
