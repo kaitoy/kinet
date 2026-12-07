@@ -17,8 +17,10 @@ import {
   type TicketCommentRecord,
   type TicketLinkRecord,
   type TicketRecord,
+  type TicketType,
   type UserRecord,
 } from '../../shared/types';
+import { useTicketSuggestions } from '../hooks/useTicketSuggestions';
 import {
   addCommentOptimistic,
   addLinkOptimistic,
@@ -33,20 +35,36 @@ import {
   formatSnakeLabel,
   formatTimestamp,
 } from '../ticketFieldMeta';
+import { SuggestionChip } from './SuggestionChip';
 import { TicketDetailsFields } from './TicketDetailsFields';
 
+/**
+ * Props for {@link TicketDetail}.
+ */
 export interface TicketDetailProps {
+  /** Active ticket record to inspect or edit, or `null` when none is selected. */
   ticket: TicketRecord | null;
+  /** Comments associated with the active ticket. */
   comments: TicketCommentRecord[];
+  /** Existing ticket links associated with the active ticket. */
   links: TicketLinkRecord[];
+  /** Authenticated operator user ID used for new comments and links. */
   currentUserId: string;
+  /** Assignable operator directory records. */
   operators: UserRecord[];
+  /** Lookup map from user ID to user record. */
   usersById: Map<string, UserRecord>;
+  /** Optional fallback candidate tickets used when local SQLite search is unavailable. */
   activeTickets?: TicketRecord[];
+  /** Renders the detail pane in read-only mode and suppresses suggestion fetching/UI when `true`. */
   readOnly?: boolean;
+  /** Shows a loading indicator while the ticket record is being fetched. */
   isLoading?: boolean;
+  /** Callback invoked when the operator clicks a linked ticket key. */
   onSelectTicket?: (ticketId: string) => void;
+  /** Callback invoked when reopening an archived ticket from Archive Search. */
   onReopen?: () => Promise<void> | void;
+  /** Optional PowerSync database override (defaults to `usePowerSyncOrNull()`). */
   db?: CommonPowerSyncDatabase;
 }
 
@@ -64,6 +82,10 @@ function formatDiffValue(value: unknown): string {
   }
 }
 
+/**
+ * Operator Workbench ticket detail view supporting local-first editing, inline Decision API
+ * suggestions, linked tickets, comments, and on-demand audit history.
+ */
 export function TicketDetail({
   ticket,
   comments,
@@ -85,9 +107,15 @@ export function TicketDetail({
   const auditTabRef = useRef<HTMLButtonElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<'overview' | 'audit'>('overview');
+  const [draftTicketId, setDraftTicketId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
   const [descriptionDraft, setDescriptionDraft] = useState('');
   const [detailsDraft, setDetailsDraft] = useState<Record<string, string>>({});
+  const prevPersistedDetailsRef = useRef<{
+    ticketId: string;
+    ticketType: TicketType;
+    snapshot: Record<string, string>;
+  } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const [isReopening, setIsReopening] = useState(false);
@@ -111,8 +139,40 @@ export function TicketDetail({
   const [auditLoadedTicketId, setAuditLoadedTicketId] = useState<string | null>(null);
 
   const serializedTicketDetails = ticket ? JSON.stringify(ticket.details ?? {}) : '';
+  const isDraftSynced = ticket !== null && draftTicketId === ticket.id;
+  const effectiveTitleDraft = isDraftSynced ? titleDraft : (ticket?.title ?? '');
+  const effectiveDescriptionDraft = isDraftSynced
+    ? descriptionDraft
+    : (ticket?.description ?? '');
+  const effectiveDetailsDraft = useMemo(() => {
+    if (isDraftSynced) {
+      return detailsDraft;
+    }
+    if (!ticket) {
+      return {};
+    }
+    return buildDetailsDraft(ticket.ticket_type, ticket.details as Record<string, unknown>);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDraftSynced, detailsDraft, ticket?.id, ticket?.ticket_type, serializedTicketDetails]);
+
+  const {
+    prioritySuggestion,
+    detailSuggestions,
+    linkedTicketSuggestions,
+    dismissPriority,
+    dismissDetailField,
+    dismissLinkedTicket,
+  } = useTicketSuggestions({
+    ticket,
+    titleDraft: effectiveTitleDraft,
+    descriptionDraft: effectiveDescriptionDraft,
+    detailsDraft: effectiveDetailsDraft,
+    links,
+    readOnly,
+  });
 
   useEffect(() => {
+    setDraftTicketId(ticket?.id ?? null);
     setActionError(null);
     setDetailsError(null);
     setEditingCommentId(null);
@@ -141,9 +201,40 @@ export function TicketDetail({
 
   useEffect(() => {
     if (!ticket) {
+      prevPersistedDetailsRef.current = null;
       return;
     }
-    setDetailsDraft(buildDetailsDraft(ticket.ticket_type, ticket.details as Record<string, unknown>));
+    const nextPersisted = buildDetailsDraft(
+      ticket.ticket_type,
+      ticket.details as Record<string, unknown>,
+    );
+    const prevPersisted = prevPersistedDetailsRef.current;
+    prevPersistedDetailsRef.current = {
+      ticketId: ticket.id,
+      ticketType: ticket.ticket_type,
+      snapshot: nextPersisted,
+    };
+
+    if (
+      !prevPersisted ||
+      prevPersisted.ticketId !== ticket.id ||
+      prevPersisted.ticketType !== ticket.ticket_type
+    ) {
+      setDetailsDraft(nextPersisted);
+      return;
+    }
+
+    // Preserve any locally edited detail fields when PowerSync emits updated ticket.details
+    // for the same ticket (e.g. after accepting a single field suggestion).
+    setDetailsDraft((prevDraft) => {
+      const merged: Record<string, string> = {};
+      for (const key of Object.keys(nextPersisted)) {
+        const currentDraftVal = prevDraft[key] ?? '';
+        const prevPersistedVal = prevPersisted.snapshot[key] ?? '';
+        merged[key] = currentDraftVal !== prevPersistedVal ? currentDraftVal : nextPersisted[key];
+      }
+      return merged;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticket?.id, ticket?.ticket_type, serializedTicketDetails]);
 
@@ -265,8 +356,8 @@ export function TicketDetail({
 
   const currentTicket = ticket;
   const closed = isClosedStatus(currentTicket.ticket_type, currentTicket.status);
-  const titleDirty = titleDraft.trim() !== currentTicket.title;
-  const descriptionDirty = descriptionDraft !== currentTicket.description;
+  const titleDirty = effectiveTitleDraft.trim() !== currentTicket.title;
+  const descriptionDirty = effectiveDescriptionDraft !== currentTicket.description;
   const requesterUser = currentTicket.requester_id
     ? usersById.get(currentTicket.requester_id)
     : undefined;
@@ -292,25 +383,30 @@ export function TicketDetail({
 
   async function handleTitleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!titleDraft.trim()) {
+    if (!effectiveTitleDraft.trim()) {
       setActionError('Title must not be empty.');
       return;
     }
     await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, currentTicket.id, { title: titleDraft }),
+      updateTicketOptimistic(database, currentTicket.id, { title: effectiveTitleDraft }),
     );
   }
 
   async function handleDescriptionSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, currentTicket.id, { description: descriptionDraft }),
+      updateTicketOptimistic(database, currentTicket.id, {
+        description: effectiveDescriptionDraft,
+      }),
     );
   }
 
   async function handleDetailsSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const { details, error } = buildDetailsUpdatePatch(currentTicket.ticket_type, detailsDraft);
+    const { details, error } = buildDetailsUpdatePatch(
+      currentTicket.ticket_type,
+      effectiveDetailsDraft,
+    );
     if (error) {
       setDetailsError(error);
       return;
@@ -318,6 +414,32 @@ export function TicketDetail({
     setDetailsError(null);
     await requireDbAndRun((database) =>
       updateTicketOptimistic(database, currentTicket.id, { details }),
+    );
+  }
+
+  async function handleAcceptDetailSuggestion(field: string, value: string) {
+    if (readOnly) {
+      return;
+    }
+    if (!db) {
+      setActionError('Local PowerSync database is unavailable.');
+      return;
+    }
+    setDetailsDraft((prev) => ({
+      ...(isDraftSynced ? prev : effectiveDetailsDraft),
+      [field]: value,
+    }));
+    const baseDetails =
+      currentTicket.details && typeof currentTicket.details === 'object'
+        ? (currentTicket.details as Record<string, unknown>)
+        : {};
+    await requireDbAndRun((database) =>
+      updateTicketOptimistic(database, currentTicket.id, {
+        details: {
+          ...baseDetails,
+          [field]: value,
+        },
+      }),
     );
   }
 
@@ -429,7 +551,7 @@ export function TicketDetail({
               id={`${idPrefix}-title`}
               type="text"
               className="ops-input ops-title-input"
-              value={titleDraft}
+              value={effectiveTitleDraft}
               onChange={(event) => setTitleDraft(event.target.value)}
             />
             {titleDirty && (
@@ -492,6 +614,23 @@ export function TicketDetail({
                 </option>
               ))}
             </select>
+            {!readOnly && prioritySuggestion && (
+              <SuggestionChip
+                fieldLabel="Priority"
+                valueLabel={formatSnakeLabel(prioritySuggestion.value)}
+                confidence={prioritySuggestion.confidence}
+                disabled={readOnly}
+                onAccept={() => {
+                  const nextPriority = prioritySuggestion.value as Priority;
+                  void requireDbAndRun((database) =>
+                    updateTicketOptimistic(database, currentTicket.id, {
+                      priority: nextPriority,
+                    }),
+                  );
+                }}
+                onDismiss={() => dismissPriority(prioritySuggestion.value)}
+              />
+            )}
           </div>
 
           <div className="ops-field">
@@ -615,7 +754,7 @@ export function TicketDetail({
                   id={`${idPrefix}-description`}
                   className="ops-textarea"
                   rows={4}
-                  value={descriptionDraft}
+                  value={effectiveDescriptionDraft}
                   onChange={(event) => setDescriptionDraft(event.target.value)}
                 />
                 {descriptionDirty && (
@@ -642,10 +781,16 @@ export function TicketDetail({
               <TicketDetailsFields
                 idPrefix={`${idPrefix}-details`}
                 ticketType={currentTicket.ticket_type}
-                values={detailsDraft}
+                values={effectiveDetailsDraft}
                 disabled={readOnly}
+                suggestions={readOnly ? undefined : detailSuggestions}
+                onAcceptSuggestion={(field, value) => void handleAcceptDetailSuggestion(field, value)}
+                onDismissSuggestion={dismissDetailField}
                 onChange={(key, value) =>
-                  setDetailsDraft((prev) => ({ ...prev, [key]: value }))
+                  setDetailsDraft((prev) => ({
+                    ...(isDraftSynced ? prev : effectiveDetailsDraft),
+                    [key]: value,
+                  }))
                 }
               />
               {!readOnly && (
@@ -717,6 +862,73 @@ export function TicketDetail({
                   );
                 })}
               </ul>
+            )}
+
+            {!readOnly && linkedTicketSuggestions.length > 0 && (
+              <div className="ops-suggested-links">
+                <h4
+                  id={`${idPrefix}-suggested-links-heading`}
+                  className="ops-suggested-links-heading"
+                >
+                  Suggested Links
+                </h4>
+                <ul
+                  className="ops-links-list"
+                  aria-labelledby={`${idPrefix}-suggested-links-heading`}
+                >
+                  {linkedTicketSuggestions.map((item) => {
+                    const formattedLinkType = formatSnakeLabel(item.link_type);
+                    const formattedStatus = formatSnakeLabel(item.status);
+                    const confidencePercent = Math.round(
+                      Math.max(0, Math.min(1, item.confidence)) * 100,
+                    );
+
+                    return (
+                      <li
+                        key={`${item.ticket_id}:${item.link_type}`}
+                        className="ops-suggested-link-row"
+                      >
+                        <div className="ops-link-summary">
+                          <span className="ops-badge ops-badge-link">{formattedLinkType}</span>
+                          <span className="ops-ticket-key">{item.ticket_key}</span>
+                          <span>{item.title}</span>
+                          <span className="ops-status-pill">{formattedStatus}</span>
+                          <span className="ops-suggestion-confidence">{confidencePercent}%</span>
+                        </div>
+                        <div className="ops-suggestion-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary ops-btn-compact"
+                            disabled={readOnly}
+                            aria-label={`Accept suggested ${formattedLinkType} link to ${item.ticket_key}`}
+                            onClick={() =>
+                              void requireDbAndRun(async (database) => {
+                                await addLinkOptimistic(database, {
+                                  source_ticket_id: currentTicket.id,
+                                  target_ticket_id: item.ticket_id,
+                                  link_type: item.link_type,
+                                  created_by: currentUserId,
+                                });
+                              })
+                            }
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-inline-toggle"
+                            disabled={readOnly}
+                            aria-label={`Dismiss suggested ${formattedLinkType} link to ${item.ticket_key}`}
+                            onClick={() => dismissLinkedTicket(item.ticket_id, item.link_type)}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
 
             {!readOnly && (

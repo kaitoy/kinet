@@ -1,4 +1,6 @@
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import type { CommonPowerSyncDatabase } from '@powersync/web';
+import { PowerSyncContext } from '@powersync/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAuthSession, clearAuthSession, setAccessToken } from '../../shared/api';
 import type {
@@ -8,7 +10,23 @@ import type {
   TicketRecord,
   TicketSuggestionsRequest,
   TicketSuggestionsResponse,
+  UserRecord,
 } from '../../shared/types';
+
+vi.mock('../sync/mutations', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../sync/mutations')>();
+  return {
+    createTicketOptimistic: vi.fn(actual.createTicketOptimistic),
+    updateTicketOptimistic: vi.fn(actual.updateTicketOptimistic),
+    addCommentOptimistic: vi.fn(actual.addCommentOptimistic),
+    editCommentOptimistic: vi.fn(actual.editCommentOptimistic),
+    addLinkOptimistic: vi.fn(actual.addLinkOptimistic),
+    deleteLinkOptimistic: vi.fn(actual.deleteLinkOptimistic),
+  };
+});
+
+import * as mutations from '../sync/mutations';
+import { TicketDetail } from '../components/TicketDetail';
 import {
   resetDecisionSuggestionsCacheForTests,
   useTicketSuggestions,
@@ -854,5 +872,442 @@ describe('useTicketSuggestions hook', () => {
     // Unmounting aborts the in-flight request cleanly with no React act() warnings.
     unmount();
     expect(calls[1].signal?.aborted).toBe(true);
+  });
+});
+
+function makeMockDb() {
+  const execute = vi.fn(async () => ({
+    rowsAffected: 1,
+    insertId: undefined,
+    rows: { _array: [], length: 0, item: () => undefined },
+  }));
+  return {
+    db: { execute } as unknown as CommonPowerSyncDatabase,
+    execute,
+  };
+}
+
+function makeOperatorUser(overrides: Partial<UserRecord> = {}): UserRecord {
+  return {
+    id: '01950000-0000-7000-8000-000000000010',
+    display_name: 'Ops Alice',
+    email: 'ops@kinet.local',
+    role: 'operator',
+    is_active: true,
+    updated_at: '2026-12-05T08:00:00Z',
+    ...overrides,
+  };
+}
+
+describe('TicketDetail inline suggestions UI', () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearAuthSession();
+    resetDecisionSuggestionsCacheForTests();
+    setAccessToken('ops-token');
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearAuthSession();
+    resetDecisionSuggestionsCacheForTests();
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('renders inline priority, incident severity, and linked ticket suggestions and applies them via optimistic mutations on Accept', async () => {
+    const { fetchMock, calls } = createControlledFetch();
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const { db } = makeMockDb();
+    const operator = makeOperatorUser();
+    const usersById = new Map([[operator.id, operator]]);
+    const peerId = '01950000-0000-7000-8000-000000000212';
+    const ticket = makeIncidentTicket({
+      priority: 'medium',
+      details: {
+        severity: null,
+        affected_service: 'checkout-api',
+        impact: 'Checkout errors',
+      },
+    });
+
+    const { rerender } = render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect(calls).toHaveLength(1);
+    await act(async () => {
+      calls[0].resolve(
+        jsonResponse(
+          makeSuggestionsResponse({
+            priority: { value: 'urgent', confidence: 0.92 },
+            detail_fields: [{ field: 'severity', value: 'sev1', confidence: 0.88 }],
+            linked_tickets: [
+              makeLinkedSuggestion({
+                ticket_id: peerId,
+                ticket_key: 'CHG-12',
+                title: 'Deploy proxy',
+                ticket_type: 'change_request',
+                status: 'completed',
+                link_type: 'caused_by',
+                confidence: 0.81,
+              }),
+            ],
+          }),
+        ),
+      );
+    });
+
+    expect(await screen.findByText('92%')).toBeTruthy();
+    expect(screen.getByText('88%')).toBeTruthy();
+    expect(screen.getAllByText('Suggested:').length).toBeGreaterThanOrEqual(2);
+    const suggestedLinksList = screen.getByRole('list', { name: 'Suggested Links' });
+    expect(within(suggestedLinksList).getByText('81%')).toBeTruthy();
+    expect(within(suggestedLinksList).getByText('CHG-12')).toBeTruthy();
+    expect(within(suggestedLinksList).getByText('Deploy proxy')).toBeTruthy();
+    expect(within(suggestedLinksList).getByText('Caused By')).toBeTruthy();
+    expect(within(suggestedLinksList).getByText('Completed')).toBeTruthy();
+
+    // Edit sibling detail field ('impact') before accepting 'severity' suggestion.
+    const impactInput = screen.getByLabelText(/^impact$/i) as HTMLInputElement;
+    fireEvent.change(impactInput, { target: { value: 'Checkout 503s' } });
+    expect(impactInput.value).toBe('Checkout 503s');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept suggested Severity Sev1' }));
+
+    await waitFor(() => {
+      expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(db, ticket.id, {
+        details: {
+          severity: 'sev1',
+          affected_service: 'checkout-api',
+          impact: 'Checkout errors',
+        },
+      });
+    });
+    expect((screen.getByLabelText(/^impact$/i) as HTMLInputElement).value).toBe('Checkout 503s');
+    expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('sev1');
+
+    // Simulate PowerSync re-emitting ticket.details with persisted severity='sev1' and old impact='Checkout errors':
+    // unsaved sibling draft 'Checkout 503s' must still be preserved!
+    rerender(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={{
+            ...ticket,
+            version: ticket.version + 1,
+            updated_at: '2026-12-05T08:40:00Z',
+            details: {
+              severity: 'sev1',
+              affected_service: 'checkout-api',
+              impact: 'Checkout errors',
+            },
+          }}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect((screen.getByLabelText(/^impact$/i) as HTMLInputElement).value).toBe('Checkout 503s');
+    expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('sev1');
+    expect(screen.queryByRole('button', { name: 'Accept suggested Severity Sev1' })).toBeNull();
+
+    // Accept Priority suggestion.
+    fireEvent.click(screen.getByRole('button', { name: 'Accept suggested Priority Urgent' }));
+    await waitFor(() => {
+      expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(db, ticket.id, {
+        priority: 'urgent',
+      });
+    });
+
+    // Accept Linked Ticket suggestion.
+    fireEvent.click(screen.getByRole('button', { name: 'Accept suggested Caused By link to CHG-12' }));
+    await waitFor(() => {
+      expect(mutations.addLinkOptimistic).toHaveBeenCalledWith(db, {
+        source_ticket_id: ticket.id,
+        target_ticket_id: peerId,
+        link_type: 'caused_by',
+        created_by: operator.id,
+      });
+    });
+  });
+
+  it('dismisses priority, detail, and linked ticket suggestions without mutating ticket', async () => {
+    const { fetchMock, calls } = createControlledFetch();
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const { db } = makeMockDb();
+    const operator = makeOperatorUser();
+    const usersById = new Map([[operator.id, operator]]);
+    const peerId = '01950000-0000-7000-8000-000000000212';
+    const ticket = makeIncidentTicket({
+      priority: 'medium',
+      details: { severity: null, affected_service: 'checkout-api' },
+    });
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect(calls).toHaveLength(1);
+    await act(async () => {
+      calls[0].resolve(
+        jsonResponse(
+          makeSuggestionsResponse({
+            priority: { value: 'urgent', confidence: 0.92 },
+            detail_fields: [{ field: 'severity', value: 'sev1', confidence: 0.88 }],
+            linked_tickets: [
+              makeLinkedSuggestion({
+                ticket_id: peerId,
+                ticket_key: 'CHG-12',
+                title: 'Deploy proxy',
+                link_type: 'caused_by',
+                confidence: 0.81,
+              }),
+            ],
+          }),
+        ),
+      );
+    });
+
+    const dismissPriorityBtn = await screen.findByRole('button', {
+      name: 'Dismiss suggested Priority Urgent',
+    });
+    const dismissSeverityBtn = screen.getByRole('button', {
+      name: 'Dismiss suggested Severity Sev1',
+    });
+    const dismissLinkBtn = screen.getByRole('button', {
+      name: 'Dismiss suggested Caused By link to CHG-12',
+    });
+
+    fireEvent.click(dismissPriorityBtn);
+    fireEvent.click(dismissSeverityBtn);
+    fireEvent.click(dismissLinkBtn);
+
+    expect(screen.queryByText('92%')).toBeNull();
+    expect(screen.queryByText('88%')).toBeNull();
+    expect(screen.queryByText('81%')).toBeNull();
+    expect(screen.queryByText('Suggested Links')).toBeNull();
+    expect(screen.queryByText('Suggested:')).toBeNull();
+    expect(mutations.updateTicketOptimistic).not.toHaveBeenCalled();
+    expect(mutations.addLinkOptimistic).not.toHaveBeenCalled();
+  });
+
+  it('renders no suggestion UI when disabled or readOnly, and keeps editing functional on upstream 502', async () => {
+    const { fetchMock, calls } = createControlledFetch();
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const { db } = makeMockDb();
+    const operator = makeOperatorUser();
+    const usersById = new Map([[operator.id, operator]]);
+    const ticket = makeIncidentTicket({
+      priority: 'medium',
+      details: { severity: null, affected_service: 'checkout-api' },
+    });
+
+    // 1. readOnly=true triggers zero fetches and renders zero suggestion UI.
+    const { unmount } = render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={usersById}
+          readOnly={true}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect(calls).toHaveLength(0);
+    expect(screen.queryByText('Suggested:')).toBeNull();
+    expect(screen.queryByText('Suggested Links')).toBeNull();
+    unmount();
+
+    // 2. Upstream 502 renders no suggestion UI and keeps editing functional.
+    const view = render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect(calls).toHaveLength(1);
+    await act(async () => {
+      calls[0].resolve(
+        jsonResponse({ error: 'bad_gateway', message: 'Decision API request failed' }, 502),
+      );
+    });
+
+    expect(screen.queryByText('Suggested:')).toBeNull();
+    expect(screen.queryByText('Suggested Links')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    const titleInput = screen.getByLabelText(/ticket title/i) as HTMLInputElement;
+    fireEvent.change(titleInput, { target: { value: 'Updated checkout outage title' } });
+    fireEvent.click(screen.getByRole('button', { name: /save title/i }));
+
+    await waitFor(() => {
+      expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(db, ticket.id, {
+        title: 'Updated checkout outage title',
+      });
+    });
+    view.unmount();
+
+    // 3. enabled: false renders zero suggestion UI and suppresses future fetches.
+    const secondTicket = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000102',
+      ticket_key: 'INC-43',
+      title: 'Auth timeout',
+    });
+    const disabledView = render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={secondTicket}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect(calls).toHaveLength(2);
+    await act(async () => {
+      calls[1].resolve(
+        jsonResponse({
+          enabled: false,
+          priority: null,
+          detail_fields: [],
+          linked_tickets: [],
+        }),
+      );
+    });
+
+    expect(screen.queryByText('Suggested:')).toBeNull();
+    expect(screen.queryByText('Suggested Links')).toBeNull();
+
+    disabledView.rerender(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+    expect(calls).toHaveLength(2);
+  });
+
+  it('synchronizes drafts immediately when switching tickets without firing transient suggestions with previous ticket text', async () => {
+    const { fetchMock, calls } = createControlledFetch();
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const { db } = makeMockDb();
+    const operator = makeOperatorUser();
+    const usersById = new Map([[operator.id, operator]]);
+    const ticketA = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000101',
+      ticket_key: 'INC-101',
+      title: 'Ticket A title',
+      description: 'Ticket A description',
+      details: { severity: 'sev2', affected_service: 'service-a', impact: 'Impact A' },
+    });
+    const ticketB = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000102',
+      ticket_key: 'INC-102',
+      title: 'Ticket B title',
+      description: 'Ticket B description',
+      details: { severity: null, affected_service: 'service-b', impact: '' },
+    });
+
+    const { rerender } = render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticketA}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body.title).toBe('Ticket A title');
+    expect(calls[0].body.description).toBe('Ticket A description');
+    expect(calls[0].body.details).toEqual({
+      severity: 'sev2',
+      affected_service: 'service-a',
+      impact: 'Impact A',
+    });
+
+    // Edit Ticket A's drafts locally without saving, then switch directly to Ticket B.
+    fireEvent.change(screen.getByLabelText(/ticket title/i), {
+      target: { value: 'Unsaved Ticket A edit' },
+    });
+    fireEvent.change(screen.getByLabelText(/^impact$/i), {
+      target: { value: 'Unsaved Impact A edit' },
+    });
+
+    rerender(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticketB}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    // Exactly one new request for Ticket B, using Ticket B's own text and details (never Ticket A's!).
+    expect(calls).toHaveLength(2);
+    expect(calls[1].url).toBe(`/api/v1/tickets/${ticketB.id}/suggestions`);
+    expect(calls[1].body.title).toBe('Ticket B title');
+    expect(calls[1].body.description).toBe('Ticket B description');
+    expect(calls[1].body.details).toEqual({ affected_service: 'service-b' });
+    expect((screen.getByLabelText(/ticket title/i) as HTMLInputElement).value).toBe(
+      'Ticket B title',
+    );
+    expect((screen.getByLabelText(/^impact$/i) as HTMLInputElement).value).toBe('');
   });
 });
