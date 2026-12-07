@@ -1162,6 +1162,96 @@
     padding-block-start: 0.5rem;
   }
 
+  .ops-suggestion-chip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.375rem 0.5rem;
+    margin-block-start: 0.25rem;
+    padding-block: 0.375rem;
+    padding-inline: 0.5rem;
+    border: 1px solid var(--color-border-strong);
+    border-inline-start: 3px solid var(--color-accent);
+    border-radius: var(--radius-md);
+    background-color: var(--color-surface-subtle);
+    color: var(--color-text);
+    font-size: 0.8125rem;
+  }
+
+  .ops-suggestion-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+    min-inline-size: 0;
+  }
+
+  .ops-suggestion-label {
+    color: var(--color-text-muted);
+    font-weight: 600;
+  }
+
+  .ops-suggestion-value {
+    color: var(--color-text);
+    font-weight: 700;
+  }
+
+  .ops-suggestion-confidence {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding-block: 0.0625rem;
+    padding-inline: 0.375rem;
+    border-radius: 999px;
+    border: 1px solid var(--color-border-strong);
+    background-color: var(--color-surface);
+    color: var(--color-accent);
+  }
+
+  .ops-suggestion-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+  }
+
+  .ops-suggestion-chip .btn-inline-toggle:hover:not(:disabled) {
+    background-color: var(--color-surface);
+  }
+
+  .ops-suggested-links {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    border: 1px solid var(--color-border-strong);
+    border-inline-start: 3px solid var(--color-accent);
+    border-radius: var(--radius-md);
+    background-color: var(--color-surface-subtle);
+  }
+
+  .ops-suggested-links-heading {
+    margin: 0;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    color: var(--color-text);
+  }
+
+  .ops-suggested-link-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding-block: 0.5rem;
+    padding-inline: 0.625rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background-color: var(--color-surface);
+  }
+
   .ops-comment-card,
   .ops-audit-item {
     padding: 0.75rem;

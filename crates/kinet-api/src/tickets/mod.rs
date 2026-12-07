@@ -1,6 +1,8 @@
 pub mod archive_job;
 pub mod reopen;
 pub mod search;
+/// Operator ticket field and linked-ticket suggestions backed by the Decision API.
+pub mod suggestions;
 
 use axum::routing::{get, post};
 use axum::Router;
@@ -69,7 +71,7 @@ pub(crate) async fn unarchive_ticket_relations(
     Ok(())
 }
 
-/// Build the router for operator on-demand ticket search, detail, audit logs, and reopen endpoints.
+/// Build the router for operator on-demand ticket search, detail, audit logs, reopen, and suggestions endpoints.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/tickets/search", get(search::search_tickets))
@@ -79,4 +81,8 @@ pub fn router() -> Router<AppState> {
             get(search::get_ticket_audit_logs),
         )
         .route("/api/v1/tickets/{id}/reopen", post(reopen::handle_reopen))
+        .route(
+            "/api/v1/tickets/{id}/suggestions",
+            post(suggestions::suggest_ticket_fields),
+        )
 }

@@ -12,13 +12,16 @@ import {
   isClosedStatus,
   type CommentVisibility,
   type LinkType,
+  type LinkedTicketSuggestion,
   type Priority,
   type TicketAuditLogRecord,
   type TicketCommentRecord,
   type TicketLinkRecord,
   type TicketRecord,
+  type TicketType,
   type UserRecord,
 } from '../../shared/types';
+import { useTicketSuggestions } from '../hooks/useTicketSuggestions';
 import {
   addCommentOptimistic,
   addLinkOptimistic,
@@ -33,20 +36,36 @@ import {
   formatSnakeLabel,
   formatTimestamp,
 } from '../ticketFieldMeta';
+import { SuggestionChip, formatConfidencePercent } from './SuggestionChip';
 import { TicketDetailsFields } from './TicketDetailsFields';
 
+/**
+ * Props for {@link TicketDetail}.
+ */
 export interface TicketDetailProps {
+  /** Active ticket record to inspect or edit, or `null` when none is selected. */
   ticket: TicketRecord | null;
+  /** Comments associated with the active ticket. */
   comments: TicketCommentRecord[];
+  /** Existing ticket links associated with the active ticket. */
   links: TicketLinkRecord[];
+  /** Authenticated operator user ID used for new comments and links. */
   currentUserId: string;
+  /** Assignable operator directory records. */
   operators: UserRecord[];
+  /** Lookup map from user ID to user record. */
   usersById: Map<string, UserRecord>;
+  /** Optional fallback candidate tickets used when local SQLite search is unavailable. */
   activeTickets?: TicketRecord[];
+  /** Renders the detail pane in read-only mode and suppresses suggestion fetching/UI when `true`. */
   readOnly?: boolean;
+  /** Shows a loading indicator while the ticket record is being fetched. */
   isLoading?: boolean;
+  /** Callback invoked when the operator clicks a linked ticket key. */
   onSelectTicket?: (ticketId: string) => void;
+  /** Callback invoked when reopening an archived ticket from Archive Search. */
   onReopen?: () => Promise<void> | void;
+  /** Optional PowerSync database override (defaults to `usePowerSyncOrNull()`). */
   db?: CommonPowerSyncDatabase;
 }
 
@@ -64,6 +83,10 @@ function formatDiffValue(value: unknown): string {
   }
 }
 
+/**
+ * Operator Workbench ticket detail view supporting local-first editing, inline Decision API
+ * suggestions, linked tickets, comments, and on-demand audit history.
+ */
 export function TicketDetail({
   ticket,
   comments,
@@ -84,10 +107,50 @@ export function TicketDetail({
   const overviewTabRef = useRef<HTMLButtonElement | null>(null);
   const auditTabRef = useRef<HTMLButtonElement | null>(null);
 
+  const isMountedRef = useRef(true);
+  const pendingLinkAcceptsRef = useRef<
+    Map<
+      string,
+      | { status: 'in_flight'; token: number }
+      | { status: 'succeeded'; token: number; completedLinksVersion: number }
+    >
+  >(new Map());
+  const pendingLinkAcceptSeqRef = useRef(0);
+  const linksVersionRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const pendingLinkAccepts = pendingLinkAcceptsRef.current;
+    return () => {
+      isMountedRef.current = false;
+      pendingLinkAccepts.clear();
+    };
+  }, []);
+
   const [activeTab, setActiveTab] = useState<'overview' | 'audit'>('overview');
+  const [draftTicketId, setDraftTicketId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
   const [descriptionDraft, setDescriptionDraft] = useState('');
   const [detailsDraft, setDetailsDraft] = useState<Record<string, string>>({});
+  const prevPersistedDetailsRef = useRef<{
+    ticketId: string;
+    ticketType: TicketType;
+    snapshot: Record<string, string>;
+  } | null>(null);
+  const pendingAcceptedDetailsRef = useRef<{
+    ticketId: string;
+    ticketType: TicketType;
+    overrides: Record<string, string>;
+    tokens: Record<string, number>;
+  } | null>(null);
+  const pendingAcceptSeqRef = useRef(0);
+  const activeTicketContextRef = useRef<{
+    ticketId: string;
+    ticketType: TicketType;
+  } | null>(null);
+  activeTicketContextRef.current = ticket
+    ? { ticketId: ticket.id, ticketType: ticket.ticket_type }
+    : null;
   const [actionError, setActionError] = useState<string | null>(null);
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const [isReopening, setIsReopening] = useState(false);
@@ -97,6 +160,7 @@ export function TicketDetail({
   const [linkSearch, setLinkSearch] = useState('');
   const [newLinkTargetId, setNewLinkTargetId] = useState('');
   const [queriedLinkTargets, setQueriedLinkTargets] = useState<TicketRecord[] | null>(null);
+  const [pendingLinkAcceptKeys, setPendingLinkAcceptKeys] = useState<Record<string, true>>({});
 
   // Comments state
   const [newCommentVisibility, setNewCommentVisibility] = useState<CommentVisibility>('public');
@@ -111,8 +175,46 @@ export function TicketDetail({
   const [auditLoadedTicketId, setAuditLoadedTicketId] = useState<string | null>(null);
 
   const serializedTicketDetails = ticket ? JSON.stringify(ticket.details ?? {}) : '';
+  const isDraftSynced = ticket !== null && draftTicketId === ticket.id;
+  const effectiveTitleDraft = isDraftSynced ? titleDraft : (ticket?.title ?? '');
+  const effectiveDescriptionDraft = isDraftSynced
+    ? descriptionDraft
+    : (ticket?.description ?? '');
+  const effectiveDetailsDraft = useMemo(() => {
+    if (isDraftSynced) {
+      return detailsDraft;
+    }
+    if (!ticket) {
+      return {};
+    }
+    return buildDetailsDraft(ticket.ticket_type, ticket.details as Record<string, unknown>);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDraftSynced, detailsDraft, ticket?.id, ticket?.ticket_type, serializedTicketDetails]);
+  const isDraftSyncedRef = useRef(isDraftSynced);
+  isDraftSyncedRef.current = isDraftSynced;
+  const effectiveDetailsDraftRef = useRef(effectiveDetailsDraft);
+  effectiveDetailsDraftRef.current = effectiveDetailsDraft;
+
+  const {
+    prioritySuggestion,
+    detailSuggestions,
+    linkedTicketSuggestions,
+    dismissPriority,
+    dismissDetailField,
+    dismissLinkedTicket,
+  } = useTicketSuggestions({
+    ticket,
+    titleDraft: effectiveTitleDraft,
+    descriptionDraft: effectiveDescriptionDraft,
+    detailsDraft: effectiveDetailsDraft,
+    links,
+    readOnly,
+  });
 
   useEffect(() => {
+    pendingLinkAcceptsRef.current.clear();
+    setPendingLinkAcceptKeys({});
+    setDraftTicketId(ticket?.id ?? null);
     setActionError(null);
     setDetailsError(null);
     setEditingCommentId(null);
@@ -124,6 +226,37 @@ export function TicketDetail({
     setAuditError(null);
     setAuditLoadedTicketId(null);
   }, [ticket?.id]);
+
+  useEffect(() => {
+    linksVersionRef.current += 1;
+    const currentLinksVersion = linksVersionRef.current;
+    const keysToClear: string[] = [];
+    for (const [key, entry] of pendingLinkAcceptsRef.current.entries()) {
+      if (
+        entry.status === 'succeeded' &&
+        entry.completedLinksVersion !== currentLinksVersion
+      ) {
+        keysToClear.push(key);
+      }
+    }
+    if (keysToClear.length === 0) {
+      return;
+    }
+    for (const key of keysToClear) {
+      pendingLinkAcceptsRef.current.delete(key);
+    }
+    setPendingLinkAcceptKeys((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of keysToClear) {
+        if (next[key]) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [links]);
 
   useEffect(() => {
     if (!ticket) {
@@ -141,9 +274,61 @@ export function TicketDetail({
 
   useEffect(() => {
     if (!ticket) {
+      prevPersistedDetailsRef.current = null;
+      pendingAcceptedDetailsRef.current = null;
       return;
     }
-    setDetailsDraft(buildDetailsDraft(ticket.ticket_type, ticket.details as Record<string, unknown>));
+    const nextPersisted = buildDetailsDraft(
+      ticket.ticket_type,
+      ticket.details as Record<string, unknown>,
+    );
+    const prevPersisted = prevPersistedDetailsRef.current;
+    prevPersistedDetailsRef.current = {
+      ticketId: ticket.id,
+      ticketType: ticket.ticket_type,
+      snapshot: nextPersisted,
+    };
+
+    if (
+      !prevPersisted ||
+      prevPersisted.ticketId !== ticket.id ||
+      prevPersisted.ticketType !== ticket.ticket_type
+    ) {
+      pendingAcceptedDetailsRef.current = null;
+      setDetailsDraft(nextPersisted);
+      return;
+    }
+
+    const pending = pendingAcceptedDetailsRef.current;
+    if (
+      pending &&
+      pending.ticketId === ticket.id &&
+      pending.ticketType === ticket.ticket_type
+    ) {
+      for (const [key, acceptedVal] of Object.entries(pending.overrides)) {
+        if (nextPersisted[key] === acceptedVal) {
+          delete pending.overrides[key];
+          delete pending.tokens[key];
+        }
+      }
+      if (Object.keys(pending.overrides).length === 0) {
+        pendingAcceptedDetailsRef.current = null;
+      }
+    } else {
+      pendingAcceptedDetailsRef.current = null;
+    }
+
+    // Preserve any locally edited detail fields when PowerSync emits updated ticket.details
+    // for the same ticket (e.g. after accepting a single field suggestion).
+    setDetailsDraft((prevDraft) => {
+      const merged: Record<string, string> = {};
+      for (const key of Object.keys(nextPersisted)) {
+        const currentDraftVal = prevDraft[key] ?? '';
+        const prevPersistedVal = prevPersisted.snapshot[key] ?? '';
+        merged[key] = currentDraftVal !== prevPersistedVal ? currentDraftVal : nextPersisted[key];
+      }
+      return merged;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticket?.id, ticket?.ticket_type, serializedTicketDetails]);
 
@@ -265,8 +450,8 @@ export function TicketDetail({
 
   const currentTicket = ticket;
   const closed = isClosedStatus(currentTicket.ticket_type, currentTicket.status);
-  const titleDirty = titleDraft.trim() !== currentTicket.title;
-  const descriptionDirty = descriptionDraft !== currentTicket.description;
+  const titleDirty = effectiveTitleDraft.trim() !== currentTicket.title;
+  const descriptionDirty = effectiveDescriptionDraft !== currentTicket.description;
   const requesterUser = currentTicket.requester_id
     ? usersById.get(currentTicket.requester_id)
     : undefined;
@@ -277,48 +462,202 @@ export function TicketDetail({
     requesterUser?.email ??
     'Unknown requester';
 
-  async function requireDbAndRun(fn: (database: CommonPowerSyncDatabase) => Promise<void>) {
+  async function requireDbAndRun(
+    fn: (database: CommonPowerSyncDatabase) => Promise<void>,
+  ): Promise<boolean> {
     if (!db) {
       setActionError('Local PowerSync database is unavailable.');
-      return;
+      return false;
     }
     setActionError(null);
     try {
       await fn(db);
+      return true;
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Mutation failed.');
+      if (isMountedRef.current) {
+        setActionError(error instanceof Error ? error.message : 'Mutation failed.');
+      }
+      return false;
     }
   }
 
   async function handleTitleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!titleDraft.trim()) {
+    if (!effectiveTitleDraft.trim()) {
       setActionError('Title must not be empty.');
       return;
     }
     await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, currentTicket.id, { title: titleDraft }),
+      updateTicketOptimistic(database, currentTicket.id, { title: effectiveTitleDraft }),
     );
   }
 
   async function handleDescriptionSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, currentTicket.id, { description: descriptionDraft }),
+      updateTicketOptimistic(database, currentTicket.id, {
+        description: effectiveDescriptionDraft,
+      }),
     );
   }
 
   async function handleDetailsSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const { details, error } = buildDetailsUpdatePatch(currentTicket.ticket_type, detailsDraft);
+    const { details, error } = buildDetailsUpdatePatch(
+      currentTicket.ticket_type,
+      effectiveDetailsDraft,
+    );
     if (error) {
       setDetailsError(error);
       return;
     }
     setDetailsError(null);
-    await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, currentTicket.id, { details }),
+    const targetTicketId = currentTicket.id;
+    const succeeded = await requireDbAndRun((database) =>
+      updateTicketOptimistic(database, targetTicketId, { details }),
     );
+    if (
+      succeeded &&
+      pendingAcceptedDetailsRef.current?.ticketId === targetTicketId
+    ) {
+      pendingAcceptedDetailsRef.current = null;
+    }
+  }
+
+  async function handleAcceptDetailSuggestion(field: string, value: string) {
+    if (readOnly) {
+      return;
+    }
+    if (!db) {
+      setActionError('Local PowerSync database is unavailable.');
+      return;
+    }
+
+    const targetTicketId = currentTicket.id;
+    const targetTicketType = currentTicket.ticket_type;
+    const baseDetails =
+      currentTicket.details &&
+      typeof currentTicket.details === 'object' &&
+      !Array.isArray(currentTicket.details)
+        ? (currentTicket.details as Record<string, unknown>)
+        : {};
+
+    if (
+      !pendingAcceptedDetailsRef.current ||
+      pendingAcceptedDetailsRef.current.ticketId !== targetTicketId ||
+      pendingAcceptedDetailsRef.current.ticketType !== targetTicketType
+    ) {
+      pendingAcceptedDetailsRef.current = {
+        ticketId: targetTicketId,
+        ticketType: targetTicketType,
+        overrides: {},
+        tokens: {},
+      };
+    }
+
+    const pendingState = pendingAcceptedDetailsRef.current;
+    const writeToken = ++pendingAcceptSeqRef.current;
+    pendingState.overrides[field] = value;
+    pendingState.tokens[field] = writeToken;
+
+    const mergedDetails: Record<string, unknown> = {
+      ...baseDetails,
+      ...pendingState.overrides,
+    };
+
+    const succeeded = await requireDbAndRun((database) =>
+      updateTicketOptimistic(database, targetTicketId, {
+        details: mergedDetails,
+      }),
+    );
+
+    if (!isMountedRef.current) {
+      return;
+    }
+
+    if (!succeeded) {
+      if (
+        pendingAcceptedDetailsRef.current === pendingState &&
+        pendingState.tokens[field] === writeToken
+      ) {
+        delete pendingState.overrides[field];
+        delete pendingState.tokens[field];
+        if (Object.keys(pendingState.overrides).length === 0) {
+          pendingAcceptedDetailsRef.current = null;
+        }
+      }
+      return;
+    }
+
+    if (
+      activeTicketContextRef.current?.ticketId === targetTicketId &&
+      activeTicketContextRef.current?.ticketType === targetTicketType &&
+      pendingAcceptedDetailsRef.current?.tokens[field] === writeToken
+    ) {
+      setDetailsDraft((prev) => ({
+        ...(isDraftSyncedRef.current ? prev : effectiveDetailsDraftRef.current),
+        [field]: value,
+      }));
+    }
+  }
+
+  async function handleAcceptLinkedTicketSuggestion(item: LinkedTicketSuggestion) {
+    if (readOnly) {
+      return;
+    }
+    const targetTicketId = currentTicket.id;
+    const linkKey = `${targetTicketId}:${item.ticket_id}:${item.link_type}`;
+    if (pendingLinkAcceptsRef.current.has(linkKey)) {
+      return;
+    }
+    if (!db) {
+      setActionError('Local PowerSync database is unavailable.');
+      return;
+    }
+
+    const token = ++pendingLinkAcceptSeqRef.current;
+    pendingLinkAcceptsRef.current.set(linkKey, {
+      status: 'in_flight',
+      token,
+    });
+    setPendingLinkAcceptKeys((prev) => (prev[linkKey] ? prev : { ...prev, [linkKey]: true }));
+
+    const succeeded = await requireDbAndRun(async (database) => {
+      await addLinkOptimistic(database, {
+        source_ticket_id: targetTicketId,
+        target_ticket_id: item.ticket_id,
+        link_type: item.link_type,
+        created_by: currentUserId,
+      });
+    });
+
+    if (!isMountedRef.current || activeTicketContextRef.current?.ticketId !== targetTicketId) {
+      return;
+    }
+
+    const entry = pendingLinkAcceptsRef.current.get(linkKey);
+    if (!entry || entry.token !== token) {
+      return;
+    }
+
+    if (!succeeded) {
+      pendingLinkAcceptsRef.current.delete(linkKey);
+      setPendingLinkAcceptKeys((prev) => {
+        if (!prev[linkKey]) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[linkKey];
+        return next;
+      });
+      return;
+    }
+
+    pendingLinkAcceptsRef.current.set(linkKey, {
+      status: 'succeeded',
+      token,
+      completedLinksVersion: linksVersionRef.current,
+    });
   }
 
   async function handleReopenClick() {
@@ -429,7 +768,7 @@ export function TicketDetail({
               id={`${idPrefix}-title`}
               type="text"
               className="ops-input ops-title-input"
-              value={titleDraft}
+              value={effectiveTitleDraft}
               onChange={(event) => setTitleDraft(event.target.value)}
             />
             {titleDirty && (
@@ -492,6 +831,22 @@ export function TicketDetail({
                 </option>
               ))}
             </select>
+            {!readOnly && prioritySuggestion && (
+              <SuggestionChip
+                fieldLabel="Priority"
+                valueLabel={formatSnakeLabel(prioritySuggestion.value)}
+                confidence={prioritySuggestion.confidence}
+                onAccept={() => {
+                  const nextPriority = prioritySuggestion.value as Priority;
+                  void requireDbAndRun((database) =>
+                    updateTicketOptimistic(database, currentTicket.id, {
+                      priority: nextPriority,
+                    }),
+                  );
+                }}
+                onDismiss={() => dismissPriority(prioritySuggestion.value)}
+              />
+            )}
           </div>
 
           <div className="ops-field">
@@ -615,7 +970,7 @@ export function TicketDetail({
                   id={`${idPrefix}-description`}
                   className="ops-textarea"
                   rows={4}
-                  value={descriptionDraft}
+                  value={effectiveDescriptionDraft}
                   onChange={(event) => setDescriptionDraft(event.target.value)}
                 />
                 {descriptionDirty && (
@@ -642,11 +997,29 @@ export function TicketDetail({
               <TicketDetailsFields
                 idPrefix={`${idPrefix}-details`}
                 ticketType={currentTicket.ticket_type}
-                values={detailsDraft}
+                values={effectiveDetailsDraft}
                 disabled={readOnly}
-                onChange={(key, value) =>
-                  setDetailsDraft((prev) => ({ ...prev, [key]: value }))
-                }
+                suggestions={readOnly ? undefined : detailSuggestions}
+                onAcceptSuggestion={(field, value) => void handleAcceptDetailSuggestion(field, value)}
+                onDismissSuggestion={dismissDetailField}
+                onChange={(key, value) => {
+                  const pending = pendingAcceptedDetailsRef.current;
+                  if (
+                    pending &&
+                    pending.ticketId === currentTicket.id &&
+                    pending.ticketType === currentTicket.ticket_type
+                  ) {
+                    delete pending.overrides[key];
+                    delete pending.tokens[key];
+                    if (Object.keys(pending.overrides).length === 0) {
+                      pendingAcceptedDetailsRef.current = null;
+                    }
+                  }
+                  setDetailsDraft((prev) => ({
+                    ...(isDraftSynced ? prev : effectiveDetailsDraft),
+                    [key]: value,
+                  }));
+                }}
               />
               {!readOnly && (
                 <div>
@@ -717,6 +1090,63 @@ export function TicketDetail({
                   );
                 })}
               </ul>
+            )}
+
+            {!readOnly && linkedTicketSuggestions.length > 0 && (
+              <div className="ops-suggested-links">
+                <h4
+                  id={`${idPrefix}-suggested-links-heading`}
+                  className="ops-suggested-links-heading"
+                >
+                  Suggested Links
+                </h4>
+                <ul
+                  className="ops-links-list"
+                  aria-labelledby={`${idPrefix}-suggested-links-heading`}
+                >
+                  {linkedTicketSuggestions.map((item) => {
+                    const formattedLinkType = formatSnakeLabel(item.link_type);
+                    const formattedStatus = formatSnakeLabel(item.status);
+                    const confidencePercentLabel = formatConfidencePercent(item.confidence);
+                    const linkAcceptKey = `${currentTicket.id}:${item.ticket_id}:${item.link_type}`;
+                    const isAcceptPending = Boolean(pendingLinkAcceptKeys[linkAcceptKey]);
+
+                    return (
+                      <li
+                        key={`${item.ticket_id}:${item.link_type}`}
+                        className="ops-suggested-link-row"
+                      >
+                        <div className="ops-link-summary">
+                          <span className="ops-badge ops-badge-link">{formattedLinkType}</span>
+                          <span className="ops-ticket-key">{item.ticket_key}</span>
+                          <span>{item.title}</span>
+                          <span className="ops-status-pill">{formattedStatus}</span>
+                          <span className="ops-suggestion-confidence">{confidencePercentLabel}</span>
+                        </div>
+                        <div className="ops-suggestion-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary ops-btn-compact"
+                            disabled={isAcceptPending}
+                            aria-label={`Accept suggested ${formattedLinkType} link to ${item.ticket_key}`}
+                            onClick={() => void handleAcceptLinkedTicketSuggestion(item)}
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-inline-toggle"
+                            aria-label={`Dismiss suggested ${formattedLinkType} link to ${item.ticket_key}`}
+                            onClick={() => dismissLinkedTicket(item.ticket_id, item.link_type)}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
 
             {!readOnly && (

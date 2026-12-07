@@ -46,6 +46,12 @@ pub enum ApiError {
     /// Conflict arising from a domain or business-rule invariant violation.
     #[error("conflict: {0}")]
     BusinessConflict(String),
+    /// Upstream dependency returned an invalid or failed HTTP response.
+    #[error("bad gateway: {0}")]
+    BadGateway(String),
+    /// Upstream dependency timed out before completing the request.
+    #[error("gateway timeout: {0}")]
+    GatewayTimeout(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -112,6 +118,22 @@ impl IntoResponse for ApiError {
                 StatusCode::CONFLICT,
                 Json(json!({
                     "error": "conflict",
+                    "message": message
+                })),
+            )
+                .into_response(),
+            Self::BadGateway(message) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({
+                    "error": "bad_gateway",
+                    "message": message
+                })),
+            )
+                .into_response(),
+            Self::GatewayTimeout(message) => (
+                StatusCode::GATEWAY_TIMEOUT,
+                Json(json!({
+                    "error": "gateway_timeout",
                     "message": message
                 })),
             )

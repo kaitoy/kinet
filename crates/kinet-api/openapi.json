@@ -945,6 +945,104 @@
         ]
       }
     },
+    "/api/v1/tickets/{id}/suggestions": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Evaluate priority, type-specific enum fields, and candidate ticket links via the Decision API.",
+        "operationId": "tickets_suggest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketSuggestionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ticket field and link suggestions (or disabled indicator)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketSuggestionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Decision API upstream failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Decision API request timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/users": {
       "get": {
         "tags": [
@@ -1615,6 +1713,30 @@
           }
         }
       },
+      "DetailFieldSuggestion": {
+        "type": "object",
+        "description": "Suggested value and confidence for a type-specific `details` field.",
+        "required": [
+          "field",
+          "value",
+          "confidence"
+        ],
+        "properties": {
+          "confidence": {
+            "type": "number",
+            "format": "double",
+            "description": "Calibrated confidence score in `[0.0, 1.0]`."
+          },
+          "field": {
+            "type": "string",
+            "description": "Field key inside `tickets.details` (e.g., `\"severity\"`)."
+          },
+          "value": {
+            "type": "string",
+            "description": "Suggested enum option value (e.g., `\"sev1\"`)."
+          }
+        }
+      },
       "ErrorResponse": {
         "type": "object",
         "description": "Standard JSON error envelope returned by `kinet-api`.",
@@ -1645,6 +1767,25 @@
             "type": "string"
           },
           "server_value": {}
+        }
+      },
+      "FieldSuggestion": {
+        "type": "object",
+        "description": "Suggested value and confidence for a single scalar field.",
+        "required": [
+          "value",
+          "confidence"
+        ],
+        "properties": {
+          "confidence": {
+            "type": "number",
+            "format": "double",
+            "description": "Calibrated confidence score in `[0.0, 1.0]`."
+          },
+          "value": {
+            "type": "string",
+            "description": "Suggested option value (e.g., `\"urgent\"`)."
+          }
         }
       },
       "HealthStatusResponse": {
@@ -1716,6 +1857,51 @@
           "duplicates",
           "related_to"
         ]
+      },
+      "LinkedTicketSuggestion": {
+        "type": "object",
+        "description": "Suggested linked ticket candidate with proposed `LinkType` and confidence.",
+        "required": [
+          "ticket_id",
+          "ticket_key",
+          "title",
+          "ticket_type",
+          "status",
+          "link_type",
+          "confidence"
+        ],
+        "properties": {
+          "confidence": {
+            "type": "number",
+            "format": "double",
+            "description": "Calibrated confidence score in `[0.0, 1.0]`."
+          },
+          "link_type": {
+            "$ref": "#/components/schemas/LinkType",
+            "description": "Suggested directed link relationship from the current ticket to this candidate."
+          },
+          "status": {
+            "type": "string",
+            "description": "Current workflow status of the candidate ticket."
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID of the suggested active candidate ticket."
+          },
+          "ticket_key": {
+            "type": "string",
+            "description": "Human-readable ticket key of the candidate (e.g., `\"CHG-000018\"`)."
+          },
+          "ticket_type": {
+            "$ref": "#/components/schemas/TicketType",
+            "description": "Ticket type classification of the candidate ticket."
+          },
+          "title": {
+            "type": "string",
+            "description": "Title of the candidate ticket."
+          }
+        }
       },
       "ListUsersResponse": {
         "type": "object",
@@ -2206,6 +2392,94 @@
           "total": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "TicketSuggestionsRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/tickets/{id}/suggestions`.",
+        "required": [
+          "ticket_type",
+          "title"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Current draft or persisted ticket description."
+          },
+          "details": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Current ticket `details` JSON object or `null` (defaults to `{}`)."
+          },
+          "existing_linked_ticket_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ticket UUIDs already linked locally (excluded from candidate link suggestions)."
+          },
+          "priority": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Priority",
+                "description": "Current ticket priority (suggestions matching this value are suppressed)."
+              }
+            ]
+          },
+          "ticket_type": {
+            "$ref": "#/components/schemas/TicketType",
+            "description": "Ticket classification determining which type-specific detail fields are evaluated."
+          },
+          "title": {
+            "type": "string",
+            "description": "Current draft or persisted ticket title."
+          }
+        }
+      },
+      "TicketSuggestionsResponse": {
+        "type": "object",
+        "description": "Response returned by `POST /api/v1/tickets/{id}/suggestions`.",
+        "required": [
+          "enabled",
+          "detail_fields",
+          "linked_tickets"
+        ],
+        "properties": {
+          "detail_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DetailFieldSuggestion"
+            },
+            "description": "Suggested values for applicable type-specific enum fields."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether Decision API suggestions are enabled on the server."
+          },
+          "linked_tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedTicketSuggestion"
+            },
+            "description": "Up to 5 suggested linked tickets ordered by confidence descending then key ascending."
+          },
+          "priority": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FieldSuggestion",
+                "description": "Suggested priority if above threshold and distinct from current priority."
+              }
+            ]
           }
         }
       },

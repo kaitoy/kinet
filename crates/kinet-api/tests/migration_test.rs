@@ -125,7 +125,12 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .unwrap(),
     );
-    let app = build_router(AppState { pool, config, jwt });
+    let app = build_router(AppState {
+        pool,
+        config,
+        jwt,
+        decision: None,
+    });
 
     let health_resp = app
         .clone()
@@ -234,6 +239,7 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         pool,
         config: Arc::new(config),
         jwt,
+        decision: None,
     });
 
     let preflight = app

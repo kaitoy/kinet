@@ -127,6 +127,7 @@ mod tests {
             pool,
             config: Arc::new(config),
             jwt,
+            decision: None,
         }
     }
 

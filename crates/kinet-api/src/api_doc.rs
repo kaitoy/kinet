@@ -241,6 +241,7 @@ mod tests {
             pool,
             config: Arc::new(config),
             jwt,
+            decision: None,
         };
         let app = build_router(state.clone());
         (app, state)
