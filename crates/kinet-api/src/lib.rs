@@ -1,6 +1,8 @@
 pub mod api_doc;
 pub mod auth;
 pub mod config;
+/// Jev-compatible Decision API client and wire types.
+pub mod decision;
 pub mod domain;
 pub mod error;
 pub mod openapi;
