@@ -3,11 +3,10 @@ FROM rust:1-bookworm AS builder
 WORKDIR /app
 
 # Cache dependency compilation separately from application source edits.
-# Cargo.lock is optional because it is git-ignored in development checkouts.
-COPY Cargo.toml Cargo.lock* ./
+COPY Cargo.toml Cargo.lock ./
 RUN mkdir -p src \
     && printf 'fn main() {}\n' > src/main.rs \
-    && RUSTFLAGS="-Awarnings" cargo build --release \
+    && RUSTFLAGS="-Awarnings" cargo build --release --locked \
     && rm -rf src
 
 COPY assets ./assets
@@ -15,7 +14,7 @@ COPY migrations ./migrations
 COPY src ./src
 
 RUN touch src/main.rs \
-    && cargo build --release --bin kinet-api \
+    && cargo build --release --locked --bin kinet-api \
     && strip /app/target/release/kinet-api
 
 FROM debian:bookworm-slim AS runtime
