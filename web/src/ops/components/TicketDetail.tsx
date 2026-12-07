@@ -106,6 +106,14 @@ export function TicketDetail({
   const overviewTabRef = useRef<HTMLButtonElement | null>(null);
   const auditTabRef = useRef<HTMLButtonElement | null>(null);
 
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const [activeTab, setActiveTab] = useState<'overview' | 'audit'>('overview');
   const [draftTicketId, setDraftTicketId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
@@ -116,6 +124,20 @@ export function TicketDetail({
     ticketType: TicketType;
     snapshot: Record<string, string>;
   } | null>(null);
+  const pendingAcceptedDetailsRef = useRef<{
+    ticketId: string;
+    ticketType: TicketType;
+    overrides: Record<string, string>;
+    tokens: Record<string, number>;
+  } | null>(null);
+  const pendingAcceptSeqRef = useRef(0);
+  const activeTicketContextRef = useRef<{
+    ticketId: string;
+    ticketType: TicketType;
+  } | null>(null);
+  activeTicketContextRef.current = ticket
+    ? { ticketId: ticket.id, ticketType: ticket.ticket_type }
+    : null;
   const [actionError, setActionError] = useState<string | null>(null);
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const [isReopening, setIsReopening] = useState(false);
@@ -154,6 +176,10 @@ export function TicketDetail({
     return buildDetailsDraft(ticket.ticket_type, ticket.details as Record<string, unknown>);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDraftSynced, detailsDraft, ticket?.id, ticket?.ticket_type, serializedTicketDetails]);
+  const isDraftSyncedRef = useRef(isDraftSynced);
+  isDraftSyncedRef.current = isDraftSynced;
+  const effectiveDetailsDraftRef = useRef(effectiveDetailsDraft);
+  effectiveDetailsDraftRef.current = effectiveDetailsDraft;
 
   const {
     prioritySuggestion,
@@ -202,6 +228,7 @@ export function TicketDetail({
   useEffect(() => {
     if (!ticket) {
       prevPersistedDetailsRef.current = null;
+      pendingAcceptedDetailsRef.current = null;
       return;
     }
     const nextPersisted = buildDetailsDraft(
@@ -220,8 +247,28 @@ export function TicketDetail({
       prevPersisted.ticketId !== ticket.id ||
       prevPersisted.ticketType !== ticket.ticket_type
     ) {
+      pendingAcceptedDetailsRef.current = null;
       setDetailsDraft(nextPersisted);
       return;
+    }
+
+    const pending = pendingAcceptedDetailsRef.current;
+    if (
+      pending &&
+      pending.ticketId === ticket.id &&
+      pending.ticketType === ticket.ticket_type
+    ) {
+      for (const [key, acceptedVal] of Object.entries(pending.overrides)) {
+        if (nextPersisted[key] === acceptedVal) {
+          delete pending.overrides[key];
+          delete pending.tokens[key];
+        }
+      }
+      if (Object.keys(pending.overrides).length === 0) {
+        pendingAcceptedDetailsRef.current = null;
+      }
+    } else {
+      pendingAcceptedDetailsRef.current = null;
     }
 
     // Preserve any locally edited detail fields when PowerSync emits updated ticket.details
@@ -368,16 +415,22 @@ export function TicketDetail({
     requesterUser?.email ??
     'Unknown requester';
 
-  async function requireDbAndRun(fn: (database: CommonPowerSyncDatabase) => Promise<void>) {
+  async function requireDbAndRun(
+    fn: (database: CommonPowerSyncDatabase) => Promise<void>,
+  ): Promise<boolean> {
     if (!db) {
       setActionError('Local PowerSync database is unavailable.');
-      return;
+      return false;
     }
     setActionError(null);
     try {
       await fn(db);
+      return true;
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Mutation failed.');
+      if (isMountedRef.current) {
+        setActionError(error instanceof Error ? error.message : 'Mutation failed.');
+      }
+      return false;
     }
   }
 
@@ -412,9 +465,16 @@ export function TicketDetail({
       return;
     }
     setDetailsError(null);
-    await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, currentTicket.id, { details }),
+    const targetTicketId = currentTicket.id;
+    const succeeded = await requireDbAndRun((database) =>
+      updateTicketOptimistic(database, targetTicketId, { details }),
     );
+    if (
+      succeeded &&
+      pendingAcceptedDetailsRef.current?.ticketId === targetTicketId
+    ) {
+      pendingAcceptedDetailsRef.current = null;
+    }
   }
 
   async function handleAcceptDetailSuggestion(field: string, value: string) {
@@ -425,22 +485,70 @@ export function TicketDetail({
       setActionError('Local PowerSync database is unavailable.');
       return;
     }
-    setDetailsDraft((prev) => ({
-      ...(isDraftSynced ? prev : effectiveDetailsDraft),
-      [field]: value,
-    }));
+
+    const targetTicketId = currentTicket.id;
+    const targetTicketType = currentTicket.ticket_type;
     const baseDetails =
       currentTicket.details && typeof currentTicket.details === 'object'
         ? (currentTicket.details as Record<string, unknown>)
         : {};
-    await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, currentTicket.id, {
-        details: {
-          ...baseDetails,
-          [field]: value,
-        },
+
+    if (
+      !pendingAcceptedDetailsRef.current ||
+      pendingAcceptedDetailsRef.current.ticketId !== targetTicketId ||
+      pendingAcceptedDetailsRef.current.ticketType !== targetTicketType
+    ) {
+      pendingAcceptedDetailsRef.current = {
+        ticketId: targetTicketId,
+        ticketType: targetTicketType,
+        overrides: {},
+        tokens: {},
+      };
+    }
+
+    const pendingState = pendingAcceptedDetailsRef.current;
+    const token = ++pendingAcceptSeqRef.current;
+    pendingState.overrides[field] = value;
+    pendingState.tokens[field] = token;
+
+    const mergedDetails: Record<string, unknown> = {
+      ...baseDetails,
+      ...pendingState.overrides,
+    };
+
+    const succeeded = await requireDbAndRun((database) =>
+      updateTicketOptimistic(database, targetTicketId, {
+        details: mergedDetails,
       }),
     );
+
+    if (!isMountedRef.current) {
+      return;
+    }
+
+    if (!succeeded) {
+      if (
+        pendingAcceptedDetailsRef.current === pendingState &&
+        pendingState.tokens[field] === token
+      ) {
+        delete pendingState.overrides[field];
+        delete pendingState.tokens[field];
+        if (Object.keys(pendingState.overrides).length === 0) {
+          pendingAcceptedDetailsRef.current = null;
+        }
+      }
+      return;
+    }
+
+    if (
+      activeTicketContextRef.current?.ticketId === targetTicketId &&
+      activeTicketContextRef.current?.ticketType === targetTicketType
+    ) {
+      setDetailsDraft((prev) => ({
+        ...(isDraftSyncedRef.current ? prev : effectiveDetailsDraftRef.current),
+        [field]: value,
+      }));
+    }
   }
 
   async function handleReopenClick() {
@@ -786,12 +894,24 @@ export function TicketDetail({
                 suggestions={readOnly ? undefined : detailSuggestions}
                 onAcceptSuggestion={(field, value) => void handleAcceptDetailSuggestion(field, value)}
                 onDismissSuggestion={dismissDetailField}
-                onChange={(key, value) =>
+                onChange={(key, value) => {
+                  const pending = pendingAcceptedDetailsRef.current;
+                  if (
+                    pending &&
+                    pending.ticketId === currentTicket.id &&
+                    pending.ticketType === currentTicket.ticket_type
+                  ) {
+                    delete pending.overrides[key];
+                    delete pending.tokens[key];
+                    if (Object.keys(pending.overrides).length === 0) {
+                      pendingAcceptedDetailsRef.current = null;
+                    }
+                  }
                   setDetailsDraft((prev) => ({
                     ...(isDraftSynced ? prev : effectiveDetailsDraft),
                     [key]: value,
-                  }))
-                }
+                  }));
+                }}
               />
               {!readOnly && (
                 <div>

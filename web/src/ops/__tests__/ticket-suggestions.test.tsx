@@ -995,9 +995,9 @@ describe('TicketDetail inline suggestions UI', () => {
           impact: 'Checkout errors',
         },
       });
+      expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('sev1');
     });
     expect((screen.getByLabelText(/^impact$/i) as HTMLInputElement).value).toBe('Checkout 503s');
-    expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('sev1');
 
     // Simulate PowerSync re-emitting ticket.details with persisted severity='sev1' and old impact='Checkout errors':
     // unsaved sibling draft 'Checkout 503s' must still be preserved!
@@ -1309,5 +1309,231 @@ describe('TicketDetail inline suggestions UI', () => {
       'Ticket B title',
     );
     expect((screen.getByLabelText(/^impact$/i) as HTMLInputElement).value).toBe('');
+  });
+
+  it('merges rapid consecutive detail suggestion accepts on change_request without dropping earlier accepted fields', async () => {
+    const { fetchMock, calls } = createControlledFetch();
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const { db } = makeMockDb();
+    const operator = makeOperatorUser();
+    const usersById = new Map([[operator.id, operator]]);
+    const changeTicket: TicketRecord<'change_request'> = {
+      id: '01950000-0000-7000-8000-000000000301',
+      ticket_key: 'CHG-301',
+      ticket_type: 'change_request',
+      title: 'Emergency TLS proxy upgrade',
+      description: 'Roll out TLS fix to edge fleet',
+      status: 'draft',
+      priority: 'high',
+      requester_id: operator.id,
+      requester_email: operator.email,
+      requester_name: operator.display_name,
+      assignee_id: operator.id,
+      details: {
+        change_type: null,
+        risk_level: null,
+        rollback_plan: 'Initial plan',
+      },
+      version: 1,
+      is_archived: false,
+      created_at: '2026-12-05T07:00:00Z',
+      updated_at: '2026-12-05T08:30:00Z',
+      closed_at: null,
+    };
+
+    const deferredWrites: Array<{ resolve: () => void }> = [];
+    const updateSpy = vi.mocked(mutations.updateTicketOptimistic);
+    const previousImpl = updateSpy.getMockImplementation();
+    updateSpy
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            deferredWrites.push({ resolve });
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            deferredWrites.push({ resolve });
+          }),
+      );
+
+    try {
+      const { rerender } = render(
+        <PowerSyncContext.Provider value={db}>
+          <TicketDetail
+            ticket={changeTicket}
+            comments={[]}
+            links={[]}
+            currentUserId={operator.id}
+            operators={[operator]}
+            usersById={usersById}
+          />
+        </PowerSyncContext.Provider>,
+      );
+
+      expect(calls).toHaveLength(1);
+      await act(async () => {
+        calls[0].resolve(
+          jsonResponse(
+            makeSuggestionsResponse({
+              priority: null,
+              detail_fields: [
+                { field: 'change_type', value: 'emergency', confidence: 0.91 },
+                { field: 'risk_level', value: 'high', confidence: 0.85 },
+              ],
+              linked_tickets: [],
+            }),
+          ),
+        );
+      });
+
+      const acceptChangeTypeBtn = await screen.findByRole('button', {
+        name: 'Accept suggested Change Type Emergency',
+      });
+      const acceptRiskLevelBtn = screen.getByRole('button', {
+        name: 'Accept suggested Risk Level High',
+      });
+
+      // Edit sibling detail field before rapid accepts.
+      fireEvent.change(screen.getByLabelText(/^rollback plan$/i), {
+        target: { value: 'Unsaved rollback draft' },
+      });
+
+      // Rapidly accept both enum suggestions before PowerSync re-emits ticket.details (or first write settles).
+      fireEvent.click(acceptChangeTypeBtn);
+      fireEvent.click(acceptRiskLevelBtn);
+
+      expect(mutations.updateTicketOptimistic).toHaveBeenCalledTimes(2);
+      expect(mutations.updateTicketOptimistic).toHaveBeenNthCalledWith(1, db, changeTicket.id, {
+        details: {
+          change_type: 'emergency',
+          risk_level: null,
+          rollback_plan: 'Initial plan',
+        },
+      });
+      expect(mutations.updateTicketOptimistic).toHaveBeenNthCalledWith(2, db, changeTicket.id, {
+        details: {
+          change_type: 'emergency',
+          risk_level: 'high',
+          rollback_plan: 'Initial plan',
+        },
+      });
+
+      await act(async () => {
+        for (const write of deferredWrites) {
+          write.resolve();
+        }
+        await Promise.resolve();
+      });
+
+      expect((screen.getByLabelText(/^change type$/i) as HTMLSelectElement).value).toBe('emergency');
+      expect((screen.getByLabelText(/^risk level$/i) as HTMLSelectElement).value).toBe('high');
+      expect((screen.getByLabelText(/^rollback plan$/i) as HTMLTextAreaElement).value).toBe(
+        'Unsaved rollback draft',
+      );
+
+      // Simulate PowerSync emitting persisted details; dirty sibling draft stays intact.
+      rerender(
+        <PowerSyncContext.Provider value={db}>
+          <TicketDetail
+            ticket={{
+              ...changeTicket,
+              version: 2,
+              updated_at: '2026-12-05T08:40:00Z',
+              details: {
+                change_type: 'emergency',
+                risk_level: 'high',
+                rollback_plan: 'Initial plan',
+              },
+            }}
+            comments={[]}
+            links={[]}
+            currentUserId={operator.id}
+            operators={[operator]}
+            usersById={usersById}
+          />
+        </PowerSyncContext.Provider>,
+      );
+
+      expect((screen.getByLabelText(/^change type$/i) as HTMLSelectElement).value).toBe('emergency');
+      expect((screen.getByLabelText(/^risk level$/i) as HTMLSelectElement).value).toBe('high');
+      expect((screen.getByLabelText(/^rollback plan$/i) as HTMLTextAreaElement).value).toBe(
+        'Unsaved rollback draft',
+      );
+      expect(screen.queryByRole('button', { name: 'Accept suggested Change Type Emergency' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Accept suggested Risk Level High' })).toBeNull();
+    } finally {
+      if (previousImpl) {
+        updateSpy.mockImplementation(previousImpl);
+      }
+    }
+  });
+
+  it('leaves detailsDraft unchanged and displays actionError when updateTicketOptimistic rejects on detail suggestion accept', async () => {
+    const { fetchMock, calls } = createControlledFetch();
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const { db } = makeMockDb();
+    const operator = makeOperatorUser();
+    const usersById = new Map([[operator.id, operator]]);
+    const ticket = makeIncidentTicket({
+      priority: 'medium',
+      details: {
+        severity: null,
+        affected_service: 'checkout-api',
+        impact: 'Checkout errors',
+      },
+    });
+
+    vi.mocked(mutations.updateTicketOptimistic)
+      .mockRejectedValueOnce(new Error('SQLite disk full'))
+      .mockResolvedValueOnce(undefined);
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect(calls).toHaveLength(1);
+    await act(async () => {
+      calls[0].resolve(
+        jsonResponse(
+          makeSuggestionsResponse({
+            priority: null,
+            detail_fields: [{ field: 'severity', value: 'sev1', confidence: 0.88 }],
+            linked_tickets: [],
+          }),
+        ),
+      );
+    });
+
+    const acceptBtn = await screen.findByRole('button', {
+      name: 'Accept suggested Severity Sev1',
+    });
+    fireEvent.click(acceptBtn);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('SQLite disk full');
+    expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('');
+    expect(
+      screen.getByRole('button', { name: 'Accept suggested Severity Sev1' }),
+    ).toBeTruthy();
+
+    // Retrying succeeds cleanly without stale failed override corruption.
+    fireEvent.click(screen.getByRole('button', { name: 'Accept suggested Severity Sev1' }));
+    await waitFor(() => {
+      expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('sev1');
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
