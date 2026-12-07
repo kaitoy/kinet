@@ -27,6 +27,7 @@ use utoipa::ToSchema;
 
 use crate::auth::jwt::JwtService;
 use crate::config::Config;
+use crate::decision::DecisionClient;
 
 /// Liveness and readiness status payload returned by `/healthz` and `/readyz`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -40,6 +41,8 @@ pub struct AppState {
     pub pool: PgPool,
     pub config: Arc<Config>,
     pub jwt: Arc<JwtService>,
+    /// Optional Jev-compatible Decision API client (`None` when disabled).
+    pub decision: Option<Arc<DecisionClient>>,
 }
 
 /// Build the primary HTTP router for the kinet API.

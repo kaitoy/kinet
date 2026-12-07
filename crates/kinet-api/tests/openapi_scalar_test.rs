@@ -28,6 +28,7 @@ fn stateless_app() -> (axum::Router, AppState) {
         pool,
         config: Arc::new(config),
         jwt,
+        decision: None,
     };
     let app = build_router(state.clone());
     (app, state)

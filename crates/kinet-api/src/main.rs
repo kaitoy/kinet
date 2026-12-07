@@ -5,6 +5,7 @@ use anyhow::Context;
 use kinet_api::auth::jwt::JwtService;
 use kinet_api::auth::{seed_admin, seed_operator};
 use kinet_api::config::Config;
+use kinet_api::decision::DecisionClient;
 use kinet_api::{build_router, AppState};
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
@@ -77,6 +78,13 @@ async fn main() -> anyhow::Result<()> {
         }
         CliCommand::Serve => {
             let jwt = Arc::new(init_jwt_service(&config)?);
+            let decision = config
+                .decision_api
+                .clone()
+                .map(DecisionClient::new)
+                .transpose()
+                .context("failed to initialize Decision API client")?
+                .map(Arc::new);
             let addr: SocketAddr = format!("{}:{}", config.host, config.port)
                 .parse()
                 .context("invalid bind address")?;
@@ -85,7 +93,12 @@ async fn main() -> anyhow::Result<()> {
                 pool.clone(),
                 config.archive_after_days,
             );
-            let app = build_router(AppState { pool, config, jwt });
+            let app = build_router(AppState {
+                pool,
+                config,
+                jwt,
+                decision,
+            });
             let listener = TcpListener::bind(addr)
                 .await
                 .with_context(|| format!("failed to bind {addr}"))?;

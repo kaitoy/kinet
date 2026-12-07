@@ -11,6 +11,7 @@ use kinet_api::auth::jwt::JwtService;
 use kinet_api::auth::password::hash_password;
 use kinet_api::auth::Role;
 use kinet_api::config::Config;
+use kinet_api::decision::DecisionClient;
 use kinet_api::{build_router, AppState};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -27,10 +28,14 @@ pub fn test_app_with_config(pool: PgPool, config: Config) -> (Router, AppState) 
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .expect("ephemeral RS256 keypair generation should succeed"),
     );
+    let decision = config.decision_api.clone().map(|cfg| {
+        Arc::new(DecisionClient::new(cfg).expect("valid test DecisionApiConfig should build"))
+    });
     let state = AppState {
         pool,
         config: Arc::new(config),
         jwt,
+        decision,
     };
     let app = build_router(state.clone());
     (app, state)
@@ -116,9 +121,8 @@ pub async fn read_response_json(resp: Response) -> (StatusCode, HeaderMap, Value
     let json = if bytes.is_empty() {
         Value::Null
     } else {
-        serde_json::from_slice(&bytes).unwrap_or(Value::String(
-            String::from_utf8_lossy(&bytes).to_string(),
-        ))
+        serde_json::from_slice(&bytes)
+            .unwrap_or(Value::String(String::from_utf8_lossy(&bytes).to_string()))
     };
     (status, headers, json)
 }
