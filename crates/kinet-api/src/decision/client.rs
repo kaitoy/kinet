@@ -58,6 +58,7 @@ impl DecisionClient {
         };
 
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_millis(config.timeout_ms))
             .build()
             .map_err(|err| {
@@ -94,6 +95,8 @@ impl DecisionClient {
             })?,
         );
 
+        let safe_endpoint = redact_endpoint_query(&self.config.endpoint_url);
+
         let mut request = self
             .http
             .post(&self.config.endpoint_url)
@@ -105,14 +108,14 @@ impl DecisionClient {
         let response = request.send().await.map_err(|err| {
             if err.is_timeout() {
                 tracing::warn!(
-                    endpoint = %self.config.endpoint_url,
+                    endpoint = %safe_endpoint,
                     "decision API request timed out"
                 );
                 DecisionClientError::Timeout
             } else {
                 let sanitized = err.without_url().to_string();
                 tracing::warn!(
-                    endpoint = %self.config.endpoint_url,
+                    endpoint = %safe_endpoint,
                     error = %sanitized,
                     "decision API transport error"
                 );
@@ -124,7 +127,7 @@ impl DecisionClient {
         if !status.is_success() {
             let code = status.as_u16();
             tracing::warn!(
-                endpoint = %self.config.endpoint_url,
+                endpoint = %safe_endpoint,
                 status = code,
                 "decision API returned non-success status"
             );
@@ -134,14 +137,14 @@ impl DecisionClient {
         let body = response.bytes().await.map_err(|err| {
             if err.is_timeout() {
                 tracing::warn!(
-                    endpoint = %self.config.endpoint_url,
+                    endpoint = %safe_endpoint,
                     "decision API response body timed out"
                 );
                 DecisionClientError::Timeout
             } else {
                 let sanitized = err.without_url().to_string();
                 tracing::warn!(
-                    endpoint = %self.config.endpoint_url,
+                    endpoint = %safe_endpoint,
                     error = %sanitized,
                     "decision API response read error"
                 );
@@ -151,7 +154,7 @@ impl DecisionClient {
 
         let parsed: DecisionResponse = serde_json::from_slice(&body).map_err(|err| {
             tracing::warn!(
-                endpoint = %self.config.endpoint_url,
+                endpoint = %safe_endpoint,
                 error = %err,
                 "decision API returned invalid JSON payload"
             );
@@ -159,6 +162,13 @@ impl DecisionClient {
         })?;
 
         Ok(parsed.answers)
+    }
+}
+
+fn redact_endpoint_query(endpoint_url: &str) -> &str {
+    match endpoint_url.find('?') {
+        Some(idx) => &endpoint_url[..idx],
+        None => endpoint_url,
     }
 }
 
@@ -537,5 +547,77 @@ mod tests {
         let api_err: ApiError = parse_err.into();
         assert!(matches!(api_err, ApiError::BadGateway(_)));
         bad_json_handle.abort();
+    }
+
+    #[test]
+    fn redact_endpoint_query_strips_query_strings() {
+        assert_eq!(
+            redact_endpoint_query("https://api.example.com/v1/systemone?key=secret&v=1"),
+            "https://api.example.com/v1/systemone"
+        );
+        assert_eq!(
+            redact_endpoint_query("https://api.example.com/v1/systemone"),
+            "https://api.example.com/v1/systemone"
+        );
+    }
+
+    #[tokio::test]
+    async fn client_does_not_follow_redirects_and_returns_upstream_status_302() {
+        let ok_body = serde_json::to_vec(&json!({ "answers": {} })).expect("serialize ok");
+        let (target_url, target_cap, target_handle) =
+            spawn_mock_server("/redirect-target", StatusCode::OK, ok_body, 0).await;
+
+        let redirect_captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let redirect_captured_clone = Arc::clone(&redirect_captured);
+        let location_header = HeaderValue::from_str(&target_url).expect("valid redirect url");
+        let redirect_app = Router::new().route(
+            "/v1/systemone",
+            post(move |uri: Uri| {
+                let captured = Arc::clone(&redirect_captured_clone);
+                let location = location_header.clone();
+                async move {
+                    captured.lock().expect("lock").push(uri.to_string());
+                    (
+                        StatusCode::FOUND,
+                        [(axum::http::header::LOCATION, location)],
+                    )
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind redirect server");
+        let redirect_addr = listener.local_addr().expect("local addr");
+        let redirect_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, redirect_app).await;
+        });
+
+        let client = DecisionClient::new(DecisionApiConfig {
+            provider: DecisionApiProvider::Jev,
+            endpoint_url: format!("http://{redirect_addr}/v1/systemone?key=super-secret"),
+            api_key: Some("secret-token".to_string()),
+            model: "jev-latest".to_string(),
+            timeout_ms: 2000,
+            auth_header: "Authorization".to_string(),
+            context_field: DecisionContextField::State,
+        })
+        .expect("redirect test client");
+
+        let err = client
+            .evaluate("Redirect safety check", &sample_questions())
+            .await
+            .expect_err("302 redirect must not be followed");
+        assert!(matches!(err, DecisionClientError::UpstreamStatus(302)));
+        assert_eq!(
+            redirect_captured.lock().expect("lock").as_slice(),
+            ["/v1/systemone?key=super-secret"]
+        );
+        assert!(
+            target_cap.lock().expect("lock").is_empty(),
+            "redirect target must never receive forwarded auth headers or context"
+        );
+
+        redirect_handle.abort();
+        target_handle.abort();
     }
 }

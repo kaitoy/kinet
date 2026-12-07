@@ -17,6 +17,16 @@ export interface SuggestionChipProps {
 }
 
 /**
+ * Formats a confidence score in `[0, 1]` as a rounded percentage string (e.g., `'85%'`).
+ * Non-finite inputs default to `'0%'` and finite values outside `[0, 1]` are clamped.
+ */
+export function formatConfidencePercent(confidence: number): string {
+  const normalized = Number.isFinite(confidence) ? confidence : 0;
+  const clamped = Math.max(0, Math.min(1, normalized));
+  return `${Math.round(clamped * 100)}%`;
+}
+
+/**
  * Compact inline banner displaying a Decision API field suggestion with confidence percentage
  * and accessible Accept / Dismiss actions.
  */
@@ -28,15 +38,14 @@ export function SuggestionChip({
   onAccept,
   onDismiss,
 }: SuggestionChipProps) {
-  const normalizedConfidence = Number.isFinite(confidence) ? confidence : 0;
-  const confidencePercent = Math.round(Math.max(0, Math.min(1, normalizedConfidence)) * 100);
+  const confidencePercentLabel = formatConfidencePercent(confidence);
 
   return (
     <div className="ops-suggestion-chip">
       <span className="ops-suggestion-meta">
         <span className="ops-suggestion-label">Suggested:</span>{' '}
         <strong className="ops-suggestion-value">{valueLabel}</strong>{' '}
-        <span className="ops-suggestion-confidence">{confidencePercent}%</span>
+        <span className="ops-suggestion-confidence">{confidencePercentLabel}</span>
       </span>
       <div className="ops-suggestion-actions">
         <button

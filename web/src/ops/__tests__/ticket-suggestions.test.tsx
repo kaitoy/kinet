@@ -26,6 +26,7 @@ vi.mock('../sync/mutations', async (importOriginal) => {
 });
 
 import * as mutations from '../sync/mutations';
+import { formatConfidencePercent } from '../components/SuggestionChip';
 import { TicketDetail } from '../components/TicketDetail';
 import {
   resetDecisionSuggestionsCacheForTests,
@@ -1535,5 +1536,245 @@ describe('TicketDetail inline suggestions UI', () => {
       expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('sev1');
     });
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('prevents duplicate addLinkOptimistic calls on rapid double-click, stays suppressed until links refresh, and recovers on failure', async () => {
+    const { fetchMock, calls } = createControlledFetch();
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const { db } = makeMockDb();
+    const operator = makeOperatorUser();
+    const usersById = new Map([[operator.id, operator]]);
+    const peerId = '01950000-0000-7000-8000-000000000212';
+    const ticket = makeIncidentTicket({
+      priority: 'medium',
+      details: { severity: null, affected_service: 'checkout-api' },
+    });
+
+    const deferredLinks: Array<{
+      resolve: (id: string) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    const addLinkSpy = vi.mocked(mutations.addLinkOptimistic);
+    const previousImpl = addLinkSpy.getMockImplementation();
+    addLinkSpy
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve, reject) => {
+            deferredLinks.push({ resolve, reject });
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve, reject) => {
+            deferredLinks.push({ resolve, reject });
+          }),
+      );
+
+    try {
+      const { rerender } = render(
+        <PowerSyncContext.Provider value={db}>
+          <TicketDetail
+            ticket={ticket}
+            comments={[]}
+            links={[]}
+            currentUserId={operator.id}
+            operators={[operator]}
+            usersById={usersById}
+          />
+        </PowerSyncContext.Provider>,
+      );
+
+      expect(calls).toHaveLength(1);
+      await act(async () => {
+        calls[0].resolve(
+          jsonResponse(
+            makeSuggestionsResponse({
+              priority: null,
+              detail_fields: [],
+              linked_tickets: [
+                makeLinkedSuggestion({
+                  ticket_id: peerId,
+                  ticket_key: 'CHG-12',
+                  title: 'Deploy proxy',
+                  ticket_type: 'change_request',
+                  status: 'completed',
+                  link_type: 'caused_by',
+                  confidence: 0.81,
+                }),
+              ],
+            }),
+          ),
+        );
+      });
+
+      const acceptBtn = (await screen.findByRole('button', {
+        name: 'Accept suggested Caused By link to CHG-12',
+      })) as HTMLButtonElement;
+      expect(acceptBtn.disabled).toBe(false);
+
+      // Rapid double-click while the first write is pending must only invoke addLinkOptimistic once.
+      fireEvent.click(acceptBtn);
+      fireEvent.click(acceptBtn);
+      expect(acceptBtn.disabled).toBe(true);
+      expect(mutations.addLinkOptimistic).toHaveBeenCalledTimes(1);
+
+      // Clicking again while disabled / in-flight still does nothing.
+      fireEvent.click(acceptBtn);
+      expect(mutations.addLinkOptimistic).toHaveBeenCalledTimes(1);
+
+      // Rejecting the write displays the error and re-enables the Accept button for retry.
+      await act(async () => {
+        deferredLinks[0].reject(new Error('SQLite write locked'));
+        await Promise.resolve();
+      });
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain('SQLite write locked');
+      expect(acceptBtn.disabled).toBe(false);
+
+      // Retrying succeeds and stays disabled until `links` refreshes.
+      fireEvent.click(acceptBtn);
+      expect(acceptBtn.disabled).toBe(true);
+      expect(mutations.addLinkOptimistic).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        deferredLinks[1].resolve('01950000-0000-7000-8000-000000000999');
+        await Promise.resolve();
+      });
+
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(acceptBtn.disabled).toBe(true);
+      fireEvent.click(acceptBtn);
+      expect(mutations.addLinkOptimistic).toHaveBeenCalledTimes(2);
+
+      // Once PowerSync emits the refreshed `links` prop, the suggestion is filtered out.
+      rerender(
+        <PowerSyncContext.Provider value={db}>
+          <TicketDetail
+            ticket={ticket}
+            comments={[]}
+            links={[
+              makeLink({
+                id: '01950000-0000-7000-8000-000000000999',
+                source_ticket_id: ticket.id,
+                target_ticket_id: peerId,
+                link_type: 'caused_by',
+              }),
+            ]}
+            currentUserId={operator.id}
+            operators={[operator]}
+            usersById={usersById}
+          />
+        </PowerSyncContext.Provider>,
+      );
+
+      expect(screen.queryByRole('button', { name: 'Accept suggested Caused By link to CHG-12' })).toBeNull();
+
+      // If that link is later removed, the suggestion reappears with Accept re-enabled.
+      rerender(
+        <PowerSyncContext.Provider value={db}>
+          <TicketDetail
+            ticket={ticket}
+            comments={[]}
+            links={[]}
+            currentUserId={operator.id}
+            operators={[operator]}
+            usersById={usersById}
+          />
+        </PowerSyncContext.Provider>,
+      );
+
+      const reappearedAcceptBtn = screen.getByRole('button', {
+        name: 'Accept suggested Caused By link to CHG-12',
+      }) as HTMLButtonElement;
+      expect(reappearedAcceptBtn.disabled).toBe(false);
+    } finally {
+      if (previousImpl) {
+        addLinkSpy.mockImplementation(previousImpl);
+      }
+    }
+  });
+
+  it('guards formatConfidencePercent, non-object array details, and manual detail edits while accept is awaiting', async () => {
+    expect(formatConfidencePercent(0.846)).toBe('85%');
+    expect(formatConfidencePercent(1.5)).toBe('100%');
+    expect(formatConfidencePercent(-0.3)).toBe('0%');
+    expect(formatConfidencePercent(Number.NaN)).toBe('0%');
+    expect(formatConfidencePercent(Number.POSITIVE_INFINITY)).toBe('0%');
+
+    const { fetchMock, calls } = createControlledFetch();
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const { db } = makeMockDb();
+    const operator = makeOperatorUser();
+    const usersById = new Map([[operator.id, operator]]);
+
+    // Array-shaped details must not leak numeric array indices into suggestion requests.
+    const malformedTicket = makeIncidentTicket({
+      details: ['unexpected-array-entry'] as unknown as TicketRecord<'incident'>['details'],
+    });
+
+    let resolveWrite!: () => void;
+    const updateSpy = vi.mocked(mutations.updateTicketOptimistic);
+    const previousImpl = updateSpy.getMockImplementation();
+    updateSpy.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveWrite = resolve;
+        }),
+    );
+
+    try {
+      render(
+        <PowerSyncContext.Provider value={db}>
+          <TicketDetail
+            ticket={malformedTicket}
+            comments={[]}
+            links={[]}
+            currentUserId={operator.id}
+            operators={[operator]}
+            usersById={usersById}
+          />
+        </PowerSyncContext.Provider>,
+      );
+
+      expect(calls).toHaveLength(1);
+      expect(calls[0].body.details).toEqual({});
+
+      await act(async () => {
+        calls[0].resolve(
+          jsonResponse(
+            makeSuggestionsResponse({
+              priority: null,
+              detail_fields: [{ field: 'severity', value: 'sev1', confidence: Number.NaN }],
+              linked_tickets: [],
+            }),
+          ),
+        );
+      });
+
+      expect(await screen.findByText('0%')).toBeTruthy();
+
+      const acceptBtn = screen.getByRole('button', { name: 'Accept suggested Severity Sev1' });
+      fireEvent.click(acceptBtn);
+
+      // Operator manually chooses 'sev2' while accept write for 'sev1' is still awaiting.
+      const severitySelect = screen.getByLabelText(/^severity$/i) as HTMLSelectElement;
+      fireEvent.change(severitySelect, { target: { value: 'sev2' } });
+      expect(severitySelect.value).toBe('sev2');
+
+      await act(async () => {
+        resolveWrite();
+        await Promise.resolve();
+      });
+
+      // Manual edit must not be overwritten by the earlier pending accept resolving.
+      expect(severitySelect.value).toBe('sev2');
+    } finally {
+      if (previousImpl) {
+        updateSpy.mockImplementation(previousImpl);
+      }
+    }
   });
 });

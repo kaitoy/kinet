@@ -12,6 +12,7 @@ import {
   isClosedStatus,
   type CommentVisibility,
   type LinkType,
+  type LinkedTicketSuggestion,
   type Priority,
   type TicketAuditLogRecord,
   type TicketCommentRecord,
@@ -35,7 +36,7 @@ import {
   formatSnakeLabel,
   formatTimestamp,
 } from '../ticketFieldMeta';
-import { SuggestionChip } from './SuggestionChip';
+import { SuggestionChip, formatConfidencePercent } from './SuggestionChip';
 import { TicketDetailsFields } from './TicketDetailsFields';
 
 /**
@@ -107,10 +108,22 @@ export function TicketDetail({
   const auditTabRef = useRef<HTMLButtonElement | null>(null);
 
   const isMountedRef = useRef(true);
+  const pendingLinkAcceptsRef = useRef<
+    Map<
+      string,
+      | { status: 'in_flight'; token: number }
+      | { status: 'succeeded'; token: number; completedLinksVersion: number }
+    >
+  >(new Map());
+  const pendingLinkAcceptSeqRef = useRef(0);
+  const linksVersionRef = useRef(0);
+
   useEffect(() => {
     isMountedRef.current = true;
+    const pendingLinkAccepts = pendingLinkAcceptsRef.current;
     return () => {
       isMountedRef.current = false;
+      pendingLinkAccepts.clear();
     };
   }, []);
 
@@ -147,6 +160,7 @@ export function TicketDetail({
   const [linkSearch, setLinkSearch] = useState('');
   const [newLinkTargetId, setNewLinkTargetId] = useState('');
   const [queriedLinkTargets, setQueriedLinkTargets] = useState<TicketRecord[] | null>(null);
+  const [pendingLinkAcceptKeys, setPendingLinkAcceptKeys] = useState<Record<string, true>>({});
 
   // Comments state
   const [newCommentVisibility, setNewCommentVisibility] = useState<CommentVisibility>('public');
@@ -198,6 +212,8 @@ export function TicketDetail({
   });
 
   useEffect(() => {
+    pendingLinkAcceptsRef.current.clear();
+    setPendingLinkAcceptKeys({});
     setDraftTicketId(ticket?.id ?? null);
     setActionError(null);
     setDetailsError(null);
@@ -210,6 +226,37 @@ export function TicketDetail({
     setAuditError(null);
     setAuditLoadedTicketId(null);
   }, [ticket?.id]);
+
+  useEffect(() => {
+    linksVersionRef.current += 1;
+    const currentLinksVersion = linksVersionRef.current;
+    const keysToClear: string[] = [];
+    for (const [key, entry] of pendingLinkAcceptsRef.current.entries()) {
+      if (
+        entry.status === 'succeeded' &&
+        entry.completedLinksVersion !== currentLinksVersion
+      ) {
+        keysToClear.push(key);
+      }
+    }
+    if (keysToClear.length === 0) {
+      return;
+    }
+    for (const key of keysToClear) {
+      pendingLinkAcceptsRef.current.delete(key);
+    }
+    setPendingLinkAcceptKeys((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of keysToClear) {
+        if (next[key]) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [links]);
 
   useEffect(() => {
     if (!ticket) {
@@ -489,7 +536,9 @@ export function TicketDetail({
     const targetTicketId = currentTicket.id;
     const targetTicketType = currentTicket.ticket_type;
     const baseDetails =
-      currentTicket.details && typeof currentTicket.details === 'object'
+      currentTicket.details &&
+      typeof currentTicket.details === 'object' &&
+      !Array.isArray(currentTicket.details)
         ? (currentTicket.details as Record<string, unknown>)
         : {};
 
@@ -507,9 +556,9 @@ export function TicketDetail({
     }
 
     const pendingState = pendingAcceptedDetailsRef.current;
-    const token = ++pendingAcceptSeqRef.current;
+    const writeToken = ++pendingAcceptSeqRef.current;
     pendingState.overrides[field] = value;
-    pendingState.tokens[field] = token;
+    pendingState.tokens[field] = writeToken;
 
     const mergedDetails: Record<string, unknown> = {
       ...baseDetails,
@@ -529,7 +578,7 @@ export function TicketDetail({
     if (!succeeded) {
       if (
         pendingAcceptedDetailsRef.current === pendingState &&
-        pendingState.tokens[field] === token
+        pendingState.tokens[field] === writeToken
       ) {
         delete pendingState.overrides[field];
         delete pendingState.tokens[field];
@@ -542,13 +591,73 @@ export function TicketDetail({
 
     if (
       activeTicketContextRef.current?.ticketId === targetTicketId &&
-      activeTicketContextRef.current?.ticketType === targetTicketType
+      activeTicketContextRef.current?.ticketType === targetTicketType &&
+      pendingAcceptedDetailsRef.current?.tokens[field] === writeToken
     ) {
       setDetailsDraft((prev) => ({
         ...(isDraftSyncedRef.current ? prev : effectiveDetailsDraftRef.current),
         [field]: value,
       }));
     }
+  }
+
+  async function handleAcceptLinkedTicketSuggestion(item: LinkedTicketSuggestion) {
+    if (readOnly) {
+      return;
+    }
+    const targetTicketId = currentTicket.id;
+    const linkKey = `${targetTicketId}:${item.ticket_id}:${item.link_type}`;
+    if (pendingLinkAcceptsRef.current.has(linkKey)) {
+      return;
+    }
+    if (!db) {
+      setActionError('Local PowerSync database is unavailable.');
+      return;
+    }
+
+    const token = ++pendingLinkAcceptSeqRef.current;
+    pendingLinkAcceptsRef.current.set(linkKey, {
+      status: 'in_flight',
+      token,
+    });
+    setPendingLinkAcceptKeys((prev) => (prev[linkKey] ? prev : { ...prev, [linkKey]: true }));
+
+    const succeeded = await requireDbAndRun(async (database) => {
+      await addLinkOptimistic(database, {
+        source_ticket_id: targetTicketId,
+        target_ticket_id: item.ticket_id,
+        link_type: item.link_type,
+        created_by: currentUserId,
+      });
+    });
+
+    if (!isMountedRef.current || activeTicketContextRef.current?.ticketId !== targetTicketId) {
+      return;
+    }
+
+    const entry = pendingLinkAcceptsRef.current.get(linkKey);
+    if (!entry || entry.token !== token) {
+      return;
+    }
+
+    if (!succeeded) {
+      pendingLinkAcceptsRef.current.delete(linkKey);
+      setPendingLinkAcceptKeys((prev) => {
+        if (!prev[linkKey]) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[linkKey];
+        return next;
+      });
+      return;
+    }
+
+    pendingLinkAcceptsRef.current.set(linkKey, {
+      status: 'succeeded',
+      token,
+      completedLinksVersion: linksVersionRef.current,
+    });
   }
 
   async function handleReopenClick() {
@@ -727,7 +836,6 @@ export function TicketDetail({
                 fieldLabel="Priority"
                 valueLabel={formatSnakeLabel(prioritySuggestion.value)}
                 confidence={prioritySuggestion.confidence}
-                disabled={readOnly}
                 onAccept={() => {
                   const nextPriority = prioritySuggestion.value as Priority;
                   void requireDbAndRun((database) =>
@@ -999,9 +1107,9 @@ export function TicketDetail({
                   {linkedTicketSuggestions.map((item) => {
                     const formattedLinkType = formatSnakeLabel(item.link_type);
                     const formattedStatus = formatSnakeLabel(item.status);
-                    const confidencePercent = Math.round(
-                      Math.max(0, Math.min(1, item.confidence)) * 100,
-                    );
+                    const confidencePercentLabel = formatConfidencePercent(item.confidence);
+                    const linkAcceptKey = `${currentTicket.id}:${item.ticket_id}:${item.link_type}`;
+                    const isAcceptPending = Boolean(pendingLinkAcceptKeys[linkAcceptKey]);
 
                     return (
                       <li
@@ -1013,31 +1121,21 @@ export function TicketDetail({
                           <span className="ops-ticket-key">{item.ticket_key}</span>
                           <span>{item.title}</span>
                           <span className="ops-status-pill">{formattedStatus}</span>
-                          <span className="ops-suggestion-confidence">{confidencePercent}%</span>
+                          <span className="ops-suggestion-confidence">{confidencePercentLabel}</span>
                         </div>
                         <div className="ops-suggestion-actions">
                           <button
                             type="button"
                             className="btn btn-secondary ops-btn-compact"
-                            disabled={readOnly}
+                            disabled={isAcceptPending}
                             aria-label={`Accept suggested ${formattedLinkType} link to ${item.ticket_key}`}
-                            onClick={() =>
-                              void requireDbAndRun(async (database) => {
-                                await addLinkOptimistic(database, {
-                                  source_ticket_id: currentTicket.id,
-                                  target_ticket_id: item.ticket_id,
-                                  link_type: item.link_type,
-                                  created_by: currentUserId,
-                                });
-                              })
-                            }
+                            onClick={() => void handleAcceptLinkedTicketSuggestion(item)}
                           >
                             Accept
                           </button>
                           <button
                             type="button"
                             className="btn-inline-toggle"
-                            disabled={readOnly}
                             aria-label={`Dismiss suggested ${formattedLinkType} link to ${item.ticket_key}`}
                             onClick={() => dismissLinkedTicket(item.ticket_id, item.link_type)}
                           >

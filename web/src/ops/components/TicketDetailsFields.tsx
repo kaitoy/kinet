@@ -78,7 +78,6 @@ export function TicketDetailsFields({
                     fieldLabel={field.label}
                     valueLabel={formatSnakeLabel(suggestion.value)}
                     confidence={suggestion.confidence}
-                    disabled={disabled}
                     onAccept={() => onAcceptSuggestion?.(field.key, suggestion.value)}
                     onDismiss={() => onDismissSuggestion?.(field.key, suggestion.value)}
                   />

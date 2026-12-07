@@ -136,7 +136,7 @@ function buildRequestDetails(
   detailsDraft: Record<string, string>,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = {};
-  if (ticketDetails && typeof ticketDetails === 'object') {
+  if (ticketDetails && typeof ticketDetails === 'object' && !Array.isArray(ticketDetails)) {
     for (const [key, value] of Object.entries(ticketDetails)) {
       if (value !== null && value !== undefined && value !== '') {
         merged[key] = value;
@@ -161,7 +161,10 @@ function getEffectiveAffectedService(
   if (Object.prototype.hasOwnProperty.call(detailsDraft, 'affected_service')) {
     return (detailsDraft.affected_service ?? '').trim();
   }
-  const persisted = ticketDetails?.affected_service;
+  const persisted =
+    ticketDetails && typeof ticketDetails === 'object' && !Array.isArray(ticketDetails)
+      ? ticketDetails.affected_service
+      : undefined;
   return typeof persisted === 'string' ? persisted.trim() : '';
 }
 
@@ -427,7 +430,7 @@ export function useTicketSuggestions({
 
     const nextDetailSuggestions: Record<string, FieldSuggestion> = {};
     const persistedDetails =
-      ticket.details && typeof ticket.details === 'object'
+      ticket.details && typeof ticket.details === 'object' && !Array.isArray(ticket.details)
         ? (ticket.details as Record<string, unknown>)
         : {};
     for (const item of response.detail_fields ?? []) {

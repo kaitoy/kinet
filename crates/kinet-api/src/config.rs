@@ -308,31 +308,19 @@ where
     let rest = base_url
         .strip_prefix("https://")
         .or_else(|| base_url.strip_prefix("http://"));
-    if rest.is_none_or(|r| r.trim_matches('/').is_empty()) {
+    if rest.is_none_or(|r| {
+        let before_query = r.split('?').next().unwrap_or(r);
+        before_query.trim_matches('/').is_empty()
+    }) {
         return Err(ConfigError::InvalidValue {
             name: "DECISION_API_BASE_URL",
             reason: "must start with http:// or https://".to_string(),
         });
     }
 
-    let trimmed_base = base_url.trim_end_matches('/');
-    let endpoint_url = match optional_non_empty(lookup, "DECISION_API_PATH") {
-        Some(path) => {
-            let trimmed_path = path.trim_start_matches('/');
-            if trimmed_path.is_empty() {
-                trimmed_base.to_string()
-            } else {
-                format!("{trimmed_base}/{trimmed_path}")
-            }
-        }
-        None => {
-            if trimmed_base.ends_with("/systemone") || trimmed_base.ends_with("/decisions") {
-                trimmed_base.to_string()
-            } else {
-                format!("{trimmed_base}{}", preset.default_path)
-            }
-        }
-    };
+    let explicit_path = optional_non_empty(lookup, "DECISION_API_PATH");
+    let endpoint_url =
+        resolve_endpoint_url(&base_url, explicit_path.as_deref(), preset.default_path);
 
     let api_key = optional_non_empty(lookup, "DECISION_API_KEY");
     let model = explicit_model.unwrap_or_else(|| preset.default_model.to_string());
@@ -369,6 +357,48 @@ where
     }))
 }
 
+fn resolve_endpoint_url(base_url: &str, explicit_path: Option<&str>, default_path: &str) -> String {
+    let (base_part, query_part) = match base_url.find('?') {
+        Some(idx) => (&base_url[..idx], Some(&base_url[idx..])),
+        None => (base_url, None),
+    };
+    let trimmed_base = base_part.trim_end_matches('/');
+
+    let resolved_path = match explicit_path {
+        Some(path) => {
+            let trimmed_path = path.trim_start_matches('/');
+            if trimmed_path.is_empty() {
+                trimmed_base.to_string()
+            } else {
+                format!("{trimmed_base}/{trimmed_path}")
+            }
+        }
+        None => {
+            if trimmed_base.ends_with("/systemone") || trimmed_base.ends_with("/decisions") {
+                trimmed_base.to_string()
+            } else {
+                format!("{trimmed_base}{default_path}")
+            }
+        }
+    };
+
+    match query_part {
+        Some(query) => {
+            if resolved_path.contains('?') {
+                let suffix = query.trim_start_matches('?');
+                if suffix.is_empty() {
+                    resolved_path
+                } else {
+                    format!("{resolved_path}&{suffix}")
+                }
+            } else {
+                format!("{resolved_path}{query}")
+            }
+        }
+        None => resolved_path,
+    }
+}
+
 fn parse_decision_provider(raw: &str) -> Result<DecisionApiProvider, ConfigError> {
     match raw.to_ascii_lowercase().as_str() {
         "jev" => Ok(DecisionApiProvider::Jev),
@@ -382,7 +412,8 @@ fn parse_decision_provider(raw: &str) -> Result<DecisionApiProvider, ConfigError
 }
 
 fn infer_decision_provider(base_url: &str, model: Option<&str>) -> DecisionApiProvider {
-    let url_lower = base_url.to_ascii_lowercase();
+    let base_part = base_url.split('?').next().unwrap_or(base_url);
+    let url_lower = base_part.to_ascii_lowercase();
     let model_is_gemini = model.is_some_and(|m| m.to_ascii_lowercase().starts_with("gemini-"));
 
     if url_lower.contains("generativelanguage.googleapis.com") || model_is_gemini {
@@ -661,6 +692,75 @@ mod tests {
         assert!(
             formatted.contains("[REDACTED]"),
             "Debug output must contain [REDACTED]: {formatted}"
+        );
+    }
+
+    #[test]
+    fn decision_api_resolves_endpoint_path_before_query_string() {
+        let ms = Config::from_lookup(lookup_from(&[(
+            "DECISION_API_BASE_URL",
+            "https://my.services.ai.azure.com?api-version=2026-01-01",
+        )]))
+        .expect("microsoft base url with query string should load")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(ms.provider, DecisionApiProvider::Microsoft);
+        assert_eq!(
+            ms.endpoint_url,
+            "https://my.services.ai.azure.com/providers/microsoft/v1/systemone?api-version=2026-01-01"
+        );
+
+        let ms_trailing_slash = Config::from_lookup(lookup_from(&[(
+            "DECISION_API_BASE_URL",
+            "https://my.services.ai.azure.com/?api-version=2026-01-01",
+        )]))
+        .expect("microsoft base url with trailing slash and query string should load")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(
+            ms_trailing_slash.endpoint_url,
+            "https://my.services.ai.azure.com/providers/microsoft/v1/systemone?api-version=2026-01-01"
+        );
+
+        let ms_full = Config::from_lookup(lookup_from(&[(
+            "DECISION_API_BASE_URL",
+            "https://my.services.ai.azure.com/providers/microsoft/v1/systemone?api-version=2026-01-01",
+        )]))
+        .expect("full microsoft url with query string should preserve verbatim")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(
+            ms_full.endpoint_url,
+            "https://my.services.ai.azure.com/providers/microsoft/v1/systemone?api-version=2026-01-01"
+        );
+
+        let gemini_full = Config::from_lookup(lookup_from(&[(
+            "DECISION_API_BASE_URL",
+            "https://generativelanguage.googleapis.com/v1beta/decisions?alt=json",
+        )]))
+        .expect("full gemini url with query string should preserve verbatim")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(gemini_full.provider, DecisionApiProvider::Gemini);
+        assert_eq!(
+            gemini_full.endpoint_url,
+            "https://generativelanguage.googleapis.com/v1beta/decisions?alt=json"
+        );
+
+        let custom_path = Config::from_lookup(lookup_from(&[
+            ("DECISION_API_PROVIDER", "jev"),
+            (
+                "DECISION_API_BASE_URL",
+                "https://gateway.example.com?api-version=2026-01-01",
+            ),
+            ("DECISION_API_PATH", "/custom/eval"),
+        ]))
+        .expect("explicit path with query string should insert path before query")
+        .decision_api
+        .expect("decision_api should be enabled");
+        assert_eq!(
+            custom_path.endpoint_url,
+            "https://gateway.example.com/custom/eval?api-version=2026-01-01"
         );
     }
 }

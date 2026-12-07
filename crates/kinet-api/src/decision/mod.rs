@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
 
+/// Async HTTP client implementation for Jev-compatible Decision APIs.
 pub mod client;
 
 pub use client::DecisionClient;
