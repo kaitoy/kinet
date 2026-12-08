@@ -1,0 +1,431 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { CommonPowerSyncDatabase } from '@powersync/web';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
+import type { TicketFieldDefinition, TicketRecord, TicketSchemaBundle, UserRecord } from '../../shared/types';
+import { TicketSchemaProvider } from '../TicketSchemaContext';
+import { ArchiveSearchView } from '../components/ArchiveSearchView';
+import { CreateTicketModal } from '../components/CreateTicketModal';
+import { TicketDetail } from '../components/TicketDetail';
+import { TicketList } from '../components/TicketList';
+import { resetDecisionSuggestionsCacheForTests } from '../hooks/useTicketSuggestions';
+
+function makeDynamicOpsSchema(): TicketSchemaBundle {
+  const fields: TicketFieldDefinition[] = [
+    ...DEFAULT_TICKET_SCHEMA.fields.map((field) => {
+      if (field.storage_kind === 'priority') {
+        return {
+          ...field,
+          default_value: 'p0_blocker',
+          options: [
+            {
+              id: 'opt-p0',
+              field_definition_id: field.id,
+              option_key: 'p0_blocker',
+              label: 'P0 Blocker',
+              description: null,
+              display_order: 0,
+              is_active: true,
+              is_closed: false,
+              is_initial: false,
+              is_reopen_target: false,
+            },
+            ...field.options.map((opt, idx) => ({ ...opt, display_order: idx + 1 })),
+            {
+              id: 'opt-p9',
+              field_definition_id: field.id,
+              option_key: 'legacy_p9',
+              label: 'Legacy P9',
+              description: null,
+              display_order: 99,
+              is_active: false,
+              is_closed: false,
+              is_initial: false,
+              is_reopen_target: false,
+            },
+          ],
+        };
+      }
+      if (field.storage_kind === 'status' && field.scope === 'incident') {
+        return {
+          ...field,
+          options: [
+            {
+              id: 'st-awaiting',
+              field_definition_id: field.id,
+              option_key: 'awaiting_vendor',
+              label: 'Awaiting Vendor',
+              description: null,
+              display_order: 0,
+              is_active: true,
+              is_closed: false,
+              is_initial: true,
+              is_reopen_target: false,
+            },
+            ...field.options.map((opt, idx) => ({
+              ...opt,
+              is_initial: false,
+              display_order: idx + 1,
+            })),
+            {
+              id: 'st-old-open',
+              field_definition_id: field.id,
+              option_key: 'old_open',
+              label: 'Old Open',
+              description: null,
+              display_order: 99,
+              is_active: false,
+              is_closed: false,
+              is_initial: false,
+              is_reopen_target: false,
+            },
+          ],
+        };
+      }
+      return field;
+    }),
+    {
+      id: 'fld-sla',
+      field_key: 'sla_hours',
+      label: 'SLA Hours',
+      scope: 'global',
+      field_kind: 'number',
+      storage_kind: 'detail',
+      is_system: false,
+      is_required: false,
+      default_value: 4,
+      placeholder: '4',
+      display_order: 1,
+      requester_visible: false,
+      is_active: true,
+      options: [],
+    },
+    {
+      id: 'fld-escalated',
+      field_key: 'escalated',
+      label: 'Escalated',
+      scope: 'global',
+      field_kind: 'boolean',
+      storage_kind: 'detail',
+      is_system: false,
+      is_required: false,
+      default_value: null,
+      placeholder: null,
+      display_order: 2,
+      requester_visible: false,
+      is_active: true,
+      options: [],
+    },
+    {
+      id: 'fld-tags',
+      field_key: 'tags',
+      label: 'Tags',
+      scope: 'global',
+      field_kind: 'multi_select',
+      storage_kind: 'detail',
+      is_system: false,
+      is_required: false,
+      default_value: null,
+      placeholder: null,
+      display_order: 3,
+      requester_visible: false,
+      is_active: true,
+      options: [
+        {
+          id: 'tag-billing',
+          field_definition_id: 'fld-tags',
+          option_key: 'billing',
+          label: 'Billing',
+          description: null,
+          display_order: 0,
+          is_active: true,
+          is_closed: false,
+          is_initial: false,
+          is_reopen_target: false,
+        },
+        {
+          id: 'tag-security',
+          field_definition_id: 'fld-tags',
+          option_key: 'security',
+          label: 'Security',
+          description: null,
+          display_order: 1,
+          is_active: true,
+          is_closed: false,
+          is_initial: false,
+          is_reopen_target: false,
+        },
+        {
+          id: 'tag-legacy',
+          field_definition_id: 'fld-tags',
+          option_key: 'legacy_tag',
+          label: 'Legacy Tag',
+          description: null,
+          display_order: 2,
+          is_active: false,
+          is_closed: false,
+          is_initial: false,
+          is_reopen_target: false,
+        },
+      ],
+    },
+    {
+      id: 'fld-component',
+      field_key: 'component',
+      label: 'Component',
+      scope: 'incident',
+      field_kind: 'select',
+      storage_kind: 'detail',
+      is_system: false,
+      is_required: false,
+      default_value: null,
+      placeholder: null,
+      display_order: 20,
+      requester_visible: false,
+      is_active: true,
+      options: [
+        {
+          id: 'comp-api',
+          field_definition_id: 'fld-component',
+          option_key: 'api',
+          label: 'Backend API',
+          description: null,
+          display_order: 0,
+          is_active: true,
+          is_closed: false,
+          is_initial: false,
+          is_reopen_target: false,
+        },
+        {
+          id: 'comp-web',
+          field_definition_id: 'fld-component',
+          option_key: 'web',
+          label: 'Web Frontend',
+          description: null,
+          display_order: 1,
+          is_active: true,
+          is_closed: false,
+          is_initial: false,
+          is_reopen_target: false,
+        },
+      ],
+    },
+    {
+      id: 'fld-cost-center',
+      field_key: 'cost_center',
+      label: 'Cost Center',
+      scope: 'incident',
+      field_kind: 'text',
+      storage_kind: 'detail',
+      is_system: false,
+      is_required: true,
+      default_value: null,
+      placeholder: 'CC-100',
+      display_order: 21,
+      requester_visible: false,
+      is_active: true,
+      options: [],
+    },
+  ];
+  return { fields };
+}
+
+const OP_USER: UserRecord = {
+  id: '01950000-0000-7000-8000-000000000010',
+  display_name: 'Ops Alice',
+  email: 'alice@kinet.local',
+  role: 'operator',
+  is_active: true,
+  updated_at: '2026-12-08T00:00:00Z',
+};
+
+describe('Operator Workbench dynamic schema rendering', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    cleanup();
+    globalThis.fetch = originalFetch;
+    resetDecisionSuggestionsCacheForTests();
+    vi.restoreAllMocks();
+  });
+
+  it('CreateTicketModal renders custom priority, status, and typed fields, validates required, and omits unset boolean', async () => {
+    const schema = makeDynamicOpsSchema();
+    const executeMock = vi.fn(async () => ({ rows: { _array: [], length: 0 } }));
+    const mockDb = { execute: executeMock } as unknown as CommonPowerSyncDatabase;
+
+    render(
+      <TicketSchemaProvider schema={schema}>
+        <CreateTicketModal
+          open={true}
+          onClose={vi.fn()}
+          initialTicketType="incident"
+          users={[OP_USER]}
+          operators={[OP_USER]}
+          currentUserId={OP_USER.id}
+          db={mockDb}
+        />
+      </TicketSchemaProvider>,
+    );
+
+    const statusSelect = screen.getByLabelText(/^status$/i) as HTMLSelectElement;
+    expect(statusSelect.value).toBe('awaiting_vendor');
+
+    const prioSelect = screen.getByLabelText(/^priority$/i) as HTMLSelectElement;
+    expect(prioSelect.value).toBe('p0_blocker');
+
+    fireEvent.change(screen.getByLabelText(/^title$/i), { target: { value: 'Dynamic outage' } });
+
+    // Submit missing required Cost Center -> validation alert
+    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+    expect(screen.getByRole('alert').textContent).toMatch(/cost center/i);
+    expect(executeMock).not.toHaveBeenCalled();
+
+    // Fill Cost Center, select Billing tag, leave Escalated boolean unset (Not set)
+    fireEvent.change(screen.getByLabelText(/cost center/i), { target: { value: 'CC-404' } });
+    fireEvent.click(screen.getByLabelText('Billing'));
+    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+
+    await waitFor(() => expect(executeMock).toHaveBeenCalledTimes(1));
+    const params = (executeMock.mock.calls[0] as unknown[])[1] as unknown[];
+    expect(params[5]).toBe('awaiting_vendor');
+    expect(params[6]).toBe('p0_blocker');
+    const storedDetails = JSON.parse(String(params[11])) as Record<string, unknown>;
+    expect(storedDetails).toEqual({
+      sla_hours: 4,
+      tags: ['billing'],
+      cost_center: 'CC-404',
+    });
+    expect('escalated' in storedDetails).toBe(false);
+  });
+
+  it('TicketDetail preserves deactivated status/priority/multi_select options and renders dynamic suggestion labels', async () => {
+    const schema = makeDynamicOpsSchema();
+    const executeMock = vi.fn(async () => ({ rows: { _array: [], length: 0 } }));
+    const mockDb = { execute: executeMock } as unknown as CommonPowerSyncDatabase;
+
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          enabled: true,
+          priority: { value: 'p0_blocker', confidence: 0.92 },
+          detail_fields: [{ field: 'component', value: 'api', confidence: 0.88 }],
+          linked_tickets: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    ) as typeof fetch;
+
+    const ticket: TicketRecord<'incident'> = {
+      id: '01950000-0000-7000-8000-000000000777',
+      ticket_key: 'INC-77',
+      ticket_type: 'incident',
+      title: 'Legacy outage',
+      description: 'API down',
+      status: 'old_open',
+      priority: 'legacy_p9',
+      requester_id: OP_USER.id,
+      requester_email: OP_USER.email,
+      requester_name: OP_USER.display_name,
+      assignee_id: null,
+      details: { tags: ['legacy_tag', 'billing'] },
+      version: 1,
+      is_archived: false,
+      created_at: '2026-12-08T00:00:00Z',
+      updated_at: '2026-12-08T00:00:00Z',
+      closed_at: null,
+    };
+
+    render(
+      <TicketSchemaProvider schema={schema}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={[]}
+          currentUserId={OP_USER.id}
+          operators={[OP_USER]}
+          usersById={new Map([[OP_USER.id, OP_USER]])}
+          db={mockDb}
+        />
+      </TicketSchemaProvider>,
+    );
+
+    // Deactivated options appear labeled with (Inactive)
+    expect(screen.getByRole('option', { name: 'Old Open (Inactive)' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Legacy P9 (Inactive)' })).toBeTruthy();
+    expect(screen.getByLabelText('Legacy Tag (Inactive)')).toBeTruthy();
+
+    // Dynamic Decision API suggestions display configured labels
+    await waitFor(() => {
+      expect(screen.getByText(/P0 Blocker/i)).toBeTruthy();
+      expect(screen.getByText(/Backend API/i)).toBeTruthy();
+    });
+
+    // Unchecking Billing keeps Legacy Tag and saves cleanly
+    fireEvent.click(screen.getByLabelText('Billing'));
+    fireEvent.click(screen.getByRole('button', { name: /save details/i }));
+    await waitFor(() => expect(executeMock).toHaveBeenCalled());
+  });
+
+  it('TicketList and ArchiveSearchView populate filters and badges from dynamic schema', async () => {
+    const schema = makeDynamicOpsSchema();
+    globalThis.fetch = vi.fn(async () =>
+      new Response(JSON.stringify({ items: [], total: 0, limit: 25, offset: 0 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    ) as typeof fetch;
+
+    const ticket: TicketRecord<'incident'> = {
+      id: '01950000-0000-7000-8000-000000000778',
+      ticket_key: 'INC-78',
+      ticket_type: 'incident',
+      title: 'Custom labels test',
+      description: '',
+      status: 'awaiting_vendor',
+      priority: 'p0_blocker',
+      requester_id: OP_USER.id,
+      requester_email: OP_USER.email,
+      requester_name: OP_USER.display_name,
+      assignee_id: null,
+      details: {},
+      version: 1,
+      is_archived: false,
+      created_at: '2026-12-08T00:00:00Z',
+      updated_at: '2026-12-08T00:00:00Z',
+      closed_at: null,
+    };
+
+    const { unmount } = render(
+      <TicketSchemaProvider schema={schema}>
+        <TicketList
+          tickets={[ticket]}
+          selectedTicketId={ticket.id}
+          onSelectTicket={vi.fn()}
+          filters={{ ticketType: 'incident' }}
+          onFiltersChange={vi.fn()}
+          operators={[OP_USER]}
+          usersById={new Map([[OP_USER.id, OP_USER]])}
+        />
+      </TicketSchemaProvider>,
+    );
+
+    expect(screen.getByRole('option', { name: 'Awaiting Vendor' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'P0 Blocker' })).toBeTruthy();
+    unmount();
+
+    render(
+      <TicketSchemaProvider schema={schema}>
+        <ArchiveSearchView
+          operators={[OP_USER]}
+          usersById={new Map([[OP_USER.id, OP_USER]])}
+          onTicketReopened={vi.fn()}
+        />
+      </TicketSchemaProvider>,
+    );
+
+    // ArchiveSearchView includes inactive options too so historical records remain searchable
+    expect(screen.getByRole('option', { name: 'Legacy P9 (Inactive)' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Old Open (Inactive)' })).toBeTruthy();
+  });
+});

@@ -3,13 +3,22 @@ import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../../shared/api';
 import {
+  DEFAULT_TICKET_SCHEMA,
+  buildDynamicDetailsDraft,
+  buildDynamicDetailsPayload,
+  formatPriorityLabel,
+  formatStatusLabel,
+  getDetailFields,
+  getPriorityOptions,
+  getReopenTargetStatus,
+  getStatusOptions,
+  isClosedStatusFromSchema,
+  type DetailDraftValue,
+} from '../../shared/ticketSchema';
+import {
   COMMENT_VISIBILITIES,
   LINK_TYPES,
-  PRIORITIES,
-  REOPEN_TARGET_STATUS,
-  TICKET_STATUSES,
   TICKET_TYPE_LABELS,
-  isClosedStatus,
   type CommentVisibility,
   type LinkType,
   type LinkedTicketSuggestion,
@@ -21,6 +30,7 @@ import {
   type TicketType,
   type UserRecord,
 } from '../../shared/types';
+import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { useTicketSuggestions } from '../hooks/useTicketSuggestions';
 import {
   addCommentOptimistic,
@@ -30,12 +40,7 @@ import {
   updateTicketOptimistic,
 } from '../sync/mutations';
 import { querySyncedTicketCandidates } from '../sync/queries';
-import {
-  buildDetailsDraft,
-  buildDetailsUpdatePatch,
-  formatSnakeLabel,
-  formatTimestamp,
-} from '../ticketFieldMeta';
+import { formatSnakeLabel, formatTimestamp } from '../ticketFieldMeta';
 import { SuggestionChip, formatConfidencePercent } from './SuggestionChip';
 import { TicketDetailsFields } from './TicketDetailsFields';
 
@@ -83,6 +88,13 @@ function formatDiffValue(value: unknown): string {
   }
 }
 
+function isSameDraftValue(a: DetailDraftValue | undefined, b: DetailDraftValue | undefined): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, idx) => item === b[idx]);
+  }
+  return (a ?? '') === (b ?? '');
+}
+
 /**
  * Operator Workbench ticket detail view supporting local-first editing, inline Decision API
  * suggestions, linked tickets, comments, and on-demand audit history.
@@ -103,6 +115,7 @@ export function TicketDetail({
 }: TicketDetailProps) {
   const contextDb = usePowerSyncOrNull();
   const db = dbProp ?? contextDb;
+  const schema = useOpsTicketSchema();
   const idPrefix = useId();
   const overviewTabRef = useRef<HTMLButtonElement | null>(null);
   const auditTabRef = useRef<HTMLButtonElement | null>(null);
@@ -131,11 +144,11 @@ export function TicketDetail({
   const [draftTicketId, setDraftTicketId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
   const [descriptionDraft, setDescriptionDraft] = useState('');
-  const [detailsDraft, setDetailsDraft] = useState<Record<string, string>>({});
+  const [detailsDraft, setDetailsDraft] = useState<Record<string, DetailDraftValue>>({});
   const prevPersistedDetailsRef = useRef<{
     ticketId: string;
     ticketType: TicketType;
-    snapshot: Record<string, string>;
+    snapshot: Record<string, DetailDraftValue>;
   } | null>(null);
   const pendingAcceptedDetailsRef = useRef<{
     ticketId: string;
@@ -175,6 +188,16 @@ export function TicketDetail({
   const [auditLoadedTicketId, setAuditLoadedTicketId] = useState<string | null>(null);
 
   const serializedTicketDetails = ticket ? JSON.stringify(ticket.details ?? {}) : '';
+  const detailFieldsForTicket = useMemo(
+    () =>
+      ticket
+        ? getDetailFields(schema, ticket.ticket_type, {
+            existingDetails: (ticket.details as Record<string, unknown> | null) ?? null,
+          })
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [schema, ticket?.ticket_type, serializedTicketDetails],
+  );
   const isDraftSynced = ticket !== null && draftTicketId === ticket.id;
   const effectiveTitleDraft = isDraftSynced ? titleDraft : (ticket?.title ?? '');
   const effectiveDescriptionDraft = isDraftSynced
@@ -187,9 +210,19 @@ export function TicketDetail({
     if (!ticket) {
       return {};
     }
-    return buildDetailsDraft(ticket.ticket_type, ticket.details as Record<string, unknown>);
+    return buildDynamicDetailsDraft(
+      detailFieldsForTicket,
+      ticket.details as Record<string, unknown>,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDraftSynced, detailsDraft, ticket?.id, ticket?.ticket_type, serializedTicketDetails]);
+  }, [
+    isDraftSynced,
+    detailsDraft,
+    detailFieldsForTicket,
+    ticket?.id,
+    ticket?.ticket_type,
+    serializedTicketDetails,
+  ]);
   const isDraftSyncedRef = useRef(isDraftSynced);
   isDraftSyncedRef.current = isDraftSynced;
   const effectiveDetailsDraftRef = useRef(effectiveDetailsDraft);
@@ -278,8 +311,8 @@ export function TicketDetail({
       pendingAcceptedDetailsRef.current = null;
       return;
     }
-    const nextPersisted = buildDetailsDraft(
-      ticket.ticket_type,
+    const nextPersisted = buildDynamicDetailsDraft(
+      detailFieldsForTicket,
       ticket.details as Record<string, unknown>,
     );
     const prevPersisted = prevPersistedDetailsRef.current;
@@ -321,16 +354,19 @@ export function TicketDetail({
     // Preserve any locally edited detail fields when PowerSync emits updated ticket.details
     // for the same ticket (e.g. after accepting a single field suggestion).
     setDetailsDraft((prevDraft) => {
-      const merged: Record<string, string> = {};
+      const merged: Record<string, DetailDraftValue> = {};
       for (const key of Object.keys(nextPersisted)) {
-        const currentDraftVal = prevDraft[key] ?? '';
-        const prevPersistedVal = prevPersisted.snapshot[key] ?? '';
-        merged[key] = currentDraftVal !== prevPersistedVal ? currentDraftVal : nextPersisted[key];
+        const currentDraftVal = prevDraft[key];
+        const prevPersistedVal = prevPersisted.snapshot[key];
+        merged[key] =
+          currentDraftVal !== undefined && !isSameDraftValue(currentDraftVal, prevPersistedVal)
+            ? currentDraftVal
+            : nextPersisted[key];
       }
       return merged;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ticket?.id, ticket?.ticket_type, serializedTicketDetails]);
+  }, [ticket?.id, ticket?.ticket_type, serializedTicketDetails, detailFieldsForTicket]);
 
   const loadAuditLogs = useCallback(async (ticketId: string, signal?: AbortSignal) => {
     setAuditLoading(true);
@@ -449,7 +485,13 @@ export function TicketDetail({
   }
 
   const currentTicket = ticket;
-  const closed = isClosedStatus(currentTicket.ticket_type, currentTicket.status);
+  const closed = isClosedStatusFromSchema(schema, currentTicket.ticket_type, currentTicket.status);
+  const statusOptions = getStatusOptions(schema, currentTicket.ticket_type, {
+    includeCurrentKey: currentTicket.status,
+  });
+  const priorityOptions = getPriorityOptions(schema, {
+    includeCurrentKey: currentTicket.priority,
+  });
   const titleDirty = effectiveTitleDraft.trim() !== currentTicket.title;
   const descriptionDirty = effectiveDescriptionDraft !== currentTicket.description;
   const requesterUser = currentTicket.requester_id
@@ -503,9 +545,13 @@ export function TicketDetail({
 
   async function handleDetailsSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const { details, error } = buildDetailsUpdatePatch(
-      currentTicket.ticket_type,
+    const { details, error } = buildDynamicDetailsPayload(
+      detailFieldsForTicket,
       effectiveDetailsDraft,
+      {
+        mode: 'update',
+        existingDetails: (currentTicket.details as Record<string, unknown> | null) ?? null,
+      },
     );
     if (error) {
       setDetailsError(error);
@@ -514,7 +560,9 @@ export function TicketDetail({
     setDetailsError(null);
     const targetTicketId = currentTicket.id;
     const succeeded = await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, targetTicketId, { details }),
+      schema === DEFAULT_TICKET_SCHEMA
+        ? updateTicketOptimistic(database, targetTicketId, { details })
+        : updateTicketOptimistic(database, targetTicketId, { details }, schema),
     );
     if (
       succeeded &&
@@ -679,12 +727,15 @@ export function TicketDetail({
     if (readOnly) {
       return;
     }
-    await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, currentTicket.id, {
-        status: REOPEN_TARGET_STATUS[currentTicket.ticket_type],
+    await requireDbAndRun((database) => {
+      const patch = {
+        status: getReopenTargetStatus(schema, currentTicket.ticket_type),
         ticket_type: currentTicket.ticket_type,
-      }),
-    );
+      };
+      return schema === DEFAULT_TICKET_SCHEMA
+        ? updateTicketOptimistic(database, currentTicket.id, patch)
+        : updateTicketOptimistic(database, currentTicket.id, patch, schema);
+    });
   }
 
   async function handleAddLink(event: FormEvent<HTMLFormElement>) {
@@ -791,17 +842,22 @@ export function TicketDetail({
               disabled={readOnly}
               onChange={(event) => {
                 const nextStatus = event.target.value;
-                void requireDbAndRun((database) =>
-                  updateTicketOptimistic(database, currentTicket.id, {
+                void requireDbAndRun((database) => {
+                  const patch = {
                     status: nextStatus,
                     ticket_type: currentTicket.ticket_type,
-                  }),
-                );
+                  };
+                  return schema === DEFAULT_TICKET_SCHEMA
+                    ? updateTicketOptimistic(database, currentTicket.id, patch)
+                    : updateTicketOptimistic(database, currentTicket.id, patch, schema);
+                });
               }}
             >
-              {TICKET_STATUSES[currentTicket.ticket_type].map((item) => (
-                <option key={item} value={item}>
-                  {formatSnakeLabel(item)}
+              {statusOptions.map((item) => (
+                <option key={item.id} value={item.option_key}>
+                  {formatStatusLabel(schema, currentTicket.ticket_type, item.option_key, {
+                    markInactive: true,
+                  })}
                 </option>
               ))}
             </select>
@@ -819,29 +875,41 @@ export function TicketDetail({
               onChange={(event) => {
                 const nextPriority = event.target.value as Priority;
                 void requireDbAndRun((database) =>
-                  updateTicketOptimistic(database, currentTicket.id, {
-                    priority: nextPriority,
-                  }),
+                  schema === DEFAULT_TICKET_SCHEMA
+                    ? updateTicketOptimistic(database, currentTicket.id, { priority: nextPriority })
+                    : updateTicketOptimistic(
+                        database,
+                        currentTicket.id,
+                        { priority: nextPriority },
+                        schema,
+                      ),
                 );
               }}
             >
-              {PRIORITIES.map((item) => (
-                <option key={item} value={item}>
-                  {formatSnakeLabel(item)}
+              {priorityOptions.map((item) => (
+                <option key={item.id} value={item.option_key}>
+                  {formatPriorityLabel(schema, item.option_key, { markInactive: true })}
                 </option>
               ))}
             </select>
             {!readOnly && prioritySuggestion && (
               <SuggestionChip
                 fieldLabel="Priority"
-                valueLabel={formatSnakeLabel(prioritySuggestion.value)}
+                valueLabel={formatPriorityLabel(schema, prioritySuggestion.value)}
                 confidence={prioritySuggestion.confidence}
                 onAccept={() => {
                   const nextPriority = prioritySuggestion.value as Priority;
                   void requireDbAndRun((database) =>
-                    updateTicketOptimistic(database, currentTicket.id, {
-                      priority: nextPriority,
-                    }),
+                    schema === DEFAULT_TICKET_SCHEMA
+                      ? updateTicketOptimistic(database, currentTicket.id, {
+                          priority: nextPriority,
+                        })
+                      : updateTicketOptimistic(
+                          database,
+                          currentTicket.id,
+                          { priority: nextPriority },
+                          schema,
+                        ),
                   );
                 }}
                 onDismiss={() => dismissPriority(prioritySuggestion.value)}
@@ -993,10 +1061,12 @@ export function TicketDetail({
                 {detailsError}
               </div>
             )}
-            <form onSubmit={handleDetailsSubmit} className="ops-stack-sm">
+            <form onSubmit={handleDetailsSubmit} className="ops-stack-sm" noValidate>
               <TicketDetailsFields
                 idPrefix={`${idPrefix}-details`}
                 ticketType={currentTicket.ticket_type}
+                fields={detailFieldsForTicket}
+                existingDetails={(currentTicket.details as Record<string, unknown> | null) ?? null}
                 values={effectiveDetailsDraft}
                 disabled={readOnly}
                 suggestions={readOnly ? undefined : detailSuggestions}

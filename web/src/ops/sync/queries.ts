@@ -1,16 +1,23 @@
 import { useMemo } from 'react';
 import { useQuery } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
+import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
 import {
   TICKET_TYPES,
   isWorkbenchRole,
   type CommentVisibility,
+  type FieldKind,
+  type FieldScope,
   type LinkType,
   type Priority,
+  type StorageKind,
   type TicketCommentRecord,
   type TicketDetailsByType,
+  type TicketFieldDefinition,
+  type TicketFieldOption,
   type TicketLinkRecord,
   type TicketRecord,
+  type TicketSchemaBundle,
   type TicketStatus,
   type TicketType,
   type UserRecord,
@@ -609,4 +616,161 @@ export function useTicketSummariesByIds(ids: readonly string[]): TicketSummaries
     isLoading: active && result.isLoading,
     error: result.error,
   };
+}
+
+interface SqliteFieldDefinitionRow {
+  id: string;
+  field_key: string;
+  label: string;
+  scope: string;
+  field_kind: string;
+  storage_kind: string;
+  is_system: number | boolean | null;
+  is_required: number | boolean | null;
+  default_value: string | null;
+  placeholder: string | null;
+  display_order: number | null;
+  requester_visible: number | boolean | null;
+  is_active: number | boolean | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface SqliteFieldOptionRow {
+  id: string;
+  field_definition_id: string;
+  option_key: string;
+  label: string;
+  description: string | null;
+  display_order: number | null;
+  is_active: number | boolean | null;
+  is_closed: number | boolean | null;
+  is_initial: number | boolean | null;
+  is_reopen_target: number | boolean | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const FIELD_DEF_ROW_COMPARATOR = {
+  keyBy: (row: SqliteFieldDefinitionRow) => row.id,
+  compareBy: (row: SqliteFieldDefinitionRow) => JSON.stringify(row),
+};
+
+const FIELD_OPT_ROW_COMPARATOR = {
+  keyBy: (row: SqliteFieldOptionRow) => row.id,
+  compareBy: (row: SqliteFieldOptionRow) => JSON.stringify(row),
+};
+
+function parseSqliteBool(raw: number | boolean | null | undefined): boolean {
+  return raw === 1 || raw === true;
+}
+
+function parseSqliteJsonValue(raw: string | null | undefined): unknown {
+  if (raw === null || raw === undefined || raw === '') {
+    return null;
+  }
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
+/** Reactive schema result derived from PowerSync-synced `ticket_field_definitions` and `ticket_field_options`. */
+export interface TicketSchemaQueryResult {
+  schema: TicketSchemaBundle;
+  isSynced: boolean;
+  isLoading: boolean;
+  error?: Error;
+}
+
+/**
+ * Subscribes reactively to local SQLite `ticket_field_definitions` and `ticket_field_options`
+ * for 0ms Operator Workbench rendering, falling back to {@link DEFAULT_TICKET_SCHEMA}
+ * before initial sync completes.
+ */
+export function useTicketSchema(): TicketSchemaQueryResult {
+  const defsResult = useQuery<SqliteFieldDefinitionRow>(
+    `SELECT id, field_key, label, scope, field_kind, storage_kind, is_system,
+            is_required, default_value, placeholder, display_order,
+            requester_visible, is_active, created_at, updated_at
+     FROM ticket_field_definitions
+     ORDER BY scope ASC, display_order ASC, id ASC`,
+    [],
+    { rowComparator: FIELD_DEF_ROW_COMPARATOR },
+  );
+
+  const optsResult = useQuery<SqliteFieldOptionRow>(
+    `SELECT id, field_definition_id, option_key, label, description,
+            display_order, is_active, is_closed, is_initial, is_reopen_target,
+            created_at, updated_at
+     FROM ticket_field_options
+     ORDER BY display_order ASC, id ASC`,
+    [],
+    { rowComparator: FIELD_OPT_ROW_COMPARATOR },
+  );
+
+  return useMemo(() => {
+    if (defsResult.data.length === 0) {
+      return {
+        schema: DEFAULT_TICKET_SCHEMA,
+        isSynced: false,
+        isLoading: defsResult.isLoading || optsResult.isLoading,
+        error: defsResult.error ?? optsResult.error,
+      };
+    }
+
+    const optsByField = new Map<string, TicketFieldOption[]>();
+    for (const row of optsResult.data) {
+      const list = optsByField.get(row.field_definition_id) ?? [];
+      list.push({
+        id: row.id,
+        field_definition_id: row.field_definition_id,
+        option_key: row.option_key,
+        label: row.label,
+        description: row.description ?? null,
+        display_order: row.display_order ?? 0,
+        is_active: parseSqliteBool(row.is_active),
+        is_closed: parseSqliteBool(row.is_closed),
+        is_initial: parseSqliteBool(row.is_initial),
+        is_reopen_target: parseSqliteBool(row.is_reopen_target),
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      });
+      optsByField.set(row.field_definition_id, list);
+    }
+
+    const fields: TicketFieldDefinition[] = defsResult.data.map((row) => ({
+      id: row.id,
+      field_key: row.field_key,
+      label: row.label,
+      scope: row.scope as FieldScope,
+      field_kind: row.field_kind as FieldKind,
+      storage_kind: row.storage_kind as StorageKind,
+      is_system: parseSqliteBool(row.is_system),
+      is_required: parseSqliteBool(row.is_required),
+      default_value: parseSqliteJsonValue(row.default_value),
+      placeholder: row.placeholder ?? null,
+      display_order: row.display_order ?? 0,
+      requester_visible: parseSqliteBool(row.requester_visible),
+      is_active: parseSqliteBool(row.is_active),
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      options: optsByField.get(row.id) ?? [],
+    }));
+
+    return {
+      schema: { fields },
+      isSynced: true,
+      isLoading: defsResult.isLoading || optsResult.isLoading,
+      error: defsResult.error ?? optsResult.error,
+    };
+  }, [
+    defsResult.data,
+    defsResult.isLoading,
+    defsResult.error,
+    optsResult.data,
+    optsResult.isLoading,
+    optsResult.error,
+  ]);
 }

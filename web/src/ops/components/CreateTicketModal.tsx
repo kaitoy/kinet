@@ -1,10 +1,18 @@
 import { usePowerSyncOrNull } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  DEFAULT_INITIAL_STATUS,
-  PRIORITIES,
-  TICKET_STATUSES,
+  DEFAULT_TICKET_SCHEMA,
+  buildDynamicDetailsDraft,
+  buildDynamicDetailsPayload,
+  getDefaultPriority,
+  getDetailFields,
+  getInitialStatus,
+  getPriorityOptions,
+  getStatusOptions,
+  type DetailDraftValue,
+} from '../../shared/ticketSchema';
+import {
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
   type Priority,
@@ -12,13 +20,9 @@ import {
   type TicketType,
   type UserRecord,
 } from '../../shared/types';
+import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { createTicketOptimistic } from '../sync/mutations';
-import {
-  buildDetailsCreatePayload,
-  buildDetailsDraft,
-  formatSnakeLabel,
-  syncModalDialogOpen,
-} from '../ticketFieldMeta';
+import { syncModalDialogOpen } from '../ticketFieldMeta';
 import { TicketDetailsFields } from './TicketDetailsFields';
 
 export interface CreateTicketModalProps {
@@ -44,6 +48,7 @@ export function CreateTicketModal({
 }: CreateTicketModalProps) {
   const contextDb = usePowerSyncOrNull();
   const db = dbProp ?? contextDb;
+  const schema = useOpsTicketSchema();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const headingId = useId();
@@ -52,18 +57,30 @@ export function CreateTicketModal({
   const [ticketType, setTicketType] = useState<TicketType>(initialTicketType);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [status, setStatus] = useState<string>(DEFAULT_INITIAL_STATUS[initialTicketType]);
-  const [priority, setPriority] = useState<Priority>('medium');
+  const [status, setStatus] = useState<string>(() => getInitialStatus(schema, initialTicketType));
+  const [priority, setPriority] = useState<Priority>(() => getDefaultPriority(schema));
   const [assigneeId, setAssigneeId] = useState<string>('');
   const [isExternalRequester, setIsExternalRequester] = useState(false);
   const [requesterId, setRequesterId] = useState<string>(currentUserId);
   const [requesterEmail, setRequesterEmail] = useState('');
   const [requesterName, setRequesterName] = useState('');
-  const [detailsDraft, setDetailsDraft] = useState<Record<string, string>>(() =>
-    buildDetailsDraft(initialTicketType),
+  const [detailsDraft, setDetailsDraft] = useState<Record<string, DetailDraftValue>>(() =>
+    buildDynamicDetailsDraft(getDetailFields(schema, initialTicketType), null, {
+      applyDefaults: true,
+    }),
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const activeStatusOptions = useMemo(
+    () => getStatusOptions(schema, ticketType),
+    [schema, ticketType],
+  );
+  const activePriorityOptions = useMemo(() => getPriorityOptions(schema), [schema]);
+  const activeDetailFields = useMemo(
+    () => getDetailFields(schema, ticketType),
+    [schema, ticketType],
+  );
 
   const wasOpenRef = useRef(false);
 
@@ -75,8 +92,8 @@ export function CreateTicketModal({
       setTicketType(initialTicketType);
       setTitle('');
       setDescription('');
-      setStatus(DEFAULT_INITIAL_STATUS[initialTicketType]);
-      setPriority('medium');
+      setStatus(getInitialStatus(schema, initialTicketType));
+      setPriority(getDefaultPriority(schema));
       setAssigneeId('');
       const hasUsers = users.length > 0;
       setIsExternalRequester(!hasUsers);
@@ -85,11 +102,15 @@ export function CreateTicketModal({
       setRequesterId(defaultUser?.id ?? currentUserId);
       setRequesterEmail('');
       setRequesterName('');
-      setDetailsDraft(buildDetailsDraft(initialTicketType));
+      setDetailsDraft(
+        buildDynamicDetailsDraft(getDetailFields(schema, initialTicketType), null, {
+          applyDefaults: true,
+        }),
+      );
       setErrorMessage(null);
       requestAnimationFrame(() => titleInputRef.current?.focus());
     }
-  }, [open, initialTicketType, users, currentUserId]);
+  }, [open, initialTicketType, users, currentUserId, schema]);
 
   useEffect(() => {
     if (
@@ -111,8 +132,10 @@ export function CreateTicketModal({
 
   function handleTicketTypeChange(nextType: TicketType) {
     setTicketType(nextType);
-    setStatus(DEFAULT_INITIAL_STATUS[nextType]);
-    setDetailsDraft(buildDetailsDraft(nextType));
+    setStatus(getInitialStatus(schema, nextType));
+    setDetailsDraft(
+      buildDynamicDetailsDraft(getDetailFields(schema, nextType), null, { applyDefaults: true }),
+    );
     setErrorMessage(null);
   }
 
@@ -153,7 +176,11 @@ export function CreateTicketModal({
       resolvedRequesterName = selectedUser?.display_name.trim() ?? null;
     }
 
-    const { details, error: detailsError } = buildDetailsCreatePayload(ticketType, detailsDraft);
+    const { details, error: detailsError } = buildDynamicDetailsPayload(
+      activeDetailFields,
+      detailsDraft,
+      { mode: 'create' },
+    );
     if (detailsError) {
       setErrorMessage(detailsError);
       return;
@@ -162,7 +189,7 @@ export function CreateTicketModal({
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
-      const createdId = await createTicketOptimistic(db, {
+      const payload = {
         ticket_type: ticketType,
         title: trimmedTitle,
         description: description.trim(),
@@ -173,7 +200,11 @@ export function CreateTicketModal({
         requester_name: resolvedRequesterName,
         assignee_id: assigneeId || null,
         details,
-      });
+      };
+      const createdId =
+        schema === DEFAULT_TICKET_SCHEMA
+          ? await createTicketOptimistic(db, payload)
+          : await createTicketOptimistic(db, payload, schema);
       onCreated?.(createdId);
       onClose();
     } catch (error) {
@@ -244,9 +275,9 @@ export function CreateTicketModal({
                 value={status}
                 onChange={(event) => setStatus(event.target.value)}
               >
-                {TICKET_STATUSES[ticketType].map((item) => (
-                  <option key={item} value={item}>
-                    {formatSnakeLabel(item)}
+                {activeStatusOptions.map((item) => (
+                  <option key={item.id} value={item.option_key}>
+                    {item.label}
                   </option>
                 ))}
               </select>
@@ -262,9 +293,9 @@ export function CreateTicketModal({
                 value={priority}
                 onChange={(event) => setPriority(event.target.value as Priority)}
               >
-                {PRIORITIES.map((item) => (
-                  <option key={item} value={item}>
-                    {formatSnakeLabel(item)}
+                {activePriorityOptions.map((item) => (
+                  <option key={item.id} value={item.option_key}>
+                    {item.label}
                   </option>
                 ))}
               </select>
@@ -389,6 +420,7 @@ export function CreateTicketModal({
             <TicketDetailsFields
               idPrefix={`${idPrefix}-detail`}
               ticketType={ticketType}
+              fields={activeDetailFields}
               values={detailsDraft}
               onChange={(key, value) =>
                 setDetailsDraft((prev) => ({ ...prev, [key]: value }))

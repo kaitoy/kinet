@@ -3,6 +3,7 @@ import { PowerSyncContext } from '@powersync/react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
 import type { CurrentUser, TicketRecord, TicketType, UserRecord } from '../../shared/types';
 import { isWorkbenchRole } from '../../shared/types';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
@@ -64,6 +65,11 @@ vi.mock('../sync/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../sync/queries')>();
   return {
     ...actual,
+    useTicketSchema: () => ({
+      schema: DEFAULT_TICKET_SCHEMA,
+      isSynced: true,
+      isLoading: false,
+    }),
     useActiveTickets: (filters: TicketListFilters = {}) => {
       useStoreSnapshot();
       const filtered = storeTickets.filter((ticket) => {

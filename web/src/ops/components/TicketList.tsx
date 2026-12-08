@@ -1,8 +1,13 @@
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import {
-  PRIORITIES,
-  TICKET_STATUSES,
+  formatPriorityLabel,
+  formatStatusLabel,
+  getAllStatusOptions,
+  getPriorityOptions,
+  getStatusOptions,
+} from '../../shared/ticketSchema';
+import {
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
   type Priority,
@@ -10,11 +15,10 @@ import {
   type TicketType,
   type UserRecord,
 } from '../../shared/types';
+import { useOpsTicketSchema } from '../TicketSchemaContext';
 import type { TicketListFilters } from '../sync/queries';
 import {
-  ALL_TICKET_STATUSES,
   formatRelativeTime,
-  formatSnakeLabel,
   formatTimestamp,
   isEditableKeyboardTarget,
 } from '../ticketFieldMeta';
@@ -70,6 +74,7 @@ export function TicketList({
   viewTitle,
 }: TicketListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const schema = useOpsTicketSchema();
 
   const virtualizer = useVirtualizer({
     count: tickets.length,
@@ -90,10 +95,12 @@ export function TicketList({
 
   const statusOptions = useMemo(() => {
     if (filters.ticketType && filters.ticketType !== 'all') {
-      return TICKET_STATUSES[filters.ticketType];
+      return getStatusOptions(schema, filters.ticketType);
     }
-    return ALL_TICKET_STATUSES;
-  }, [filters.ticketType]);
+    return getAllStatusOptions(schema);
+  }, [filters.ticketType, schema]);
+
+  const priorityOptions = useMemo(() => getPriorityOptions(schema), [schema]);
 
   const hasActiveFilters = Boolean(
     (!hideTypeFilter && filters.ticketType && filters.ticketType !== 'all') ||
@@ -226,7 +233,9 @@ export function TicketList({
                 onChange={(event) => {
                   const nextType = event.target.value as TicketType | 'all';
                   const validStatuses =
-                    nextType !== 'all' ? (TICKET_STATUSES[nextType] as readonly string[]) : null;
+                    nextType !== 'all'
+                      ? getStatusOptions(schema, nextType).map((o) => o.option_key)
+                      : null;
                   const nextStatus =
                     validStatuses && filters.status && !validStatuses.includes(filters.status)
                       ? 'all'
@@ -256,8 +265,8 @@ export function TicketList({
             >
               <option value="all">All statuses</option>
               {statusOptions.map((status) => (
-                <option key={status} value={status}>
-                  {formatSnakeLabel(status)}
+                <option key={status.option_key} value={status.option_key}>
+                  {status.label}
                 </option>
               ))}
             </select>
@@ -276,9 +285,9 @@ export function TicketList({
               }
             >
               <option value="all">All priorities</option>
-              {PRIORITIES.map((priority) => (
-                <option key={priority} value={priority}>
-                  {formatSnakeLabel(priority)}
+              {priorityOptions.map((priority) => (
+                <option key={priority.id} value={priority.option_key}>
+                  {priority.label}
                 </option>
               ))}
             </select>
@@ -365,12 +374,14 @@ export function TicketList({
                         {TICKET_TYPE_LABELS[ticket.ticket_type]}
                       </span>
                       <span className={`ops-badge ops-badge-priority ops-prio-${ticket.priority}`}>
-                        {ticket.priority}
+                        {formatPriorityLabel(schema, ticket.priority)}
                       </span>
                     </div>
                     <div className="ops-row-title">{ticket.title}</div>
                     <div className="ops-row-meta">
-                      <span className="ops-status-pill">{formatSnakeLabel(ticket.status)}</span>
+                      <span className="ops-status-pill">
+                        {formatStatusLabel(schema, ticket.ticket_type, ticket.status)}
+                      </span>
                       <span className="ops-row-assignee">{assigneeName}</span>
                       <time
                         className="ops-row-updated"

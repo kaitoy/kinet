@@ -78,6 +78,51 @@ const users = new Table(
   },
 );
 
+const ticket_field_definitions = new Table(
+  {
+    field_key: column.text,
+    label: column.text,
+    scope: column.text,
+    field_kind: column.text,
+    storage_kind: column.text,
+    is_system: column.integer,
+    is_required: column.integer,
+    default_value: column.text,
+    placeholder: column.text,
+    display_order: column.integer,
+    requester_visible: column.integer,
+    is_active: column.integer,
+    created_at: column.text,
+    updated_at: column.text,
+  },
+  {
+    indexes: {
+      idx_field_defs_scope_order: ['scope', 'display_order'],
+    },
+  },
+);
+
+const ticket_field_options = new Table(
+  {
+    field_definition_id: column.text,
+    option_key: column.text,
+    label: column.text,
+    description: column.text,
+    display_order: column.integer,
+    is_active: column.integer,
+    is_closed: column.integer,
+    is_initial: column.integer,
+    is_reopen_target: column.integer,
+    created_at: column.text,
+    updated_at: column.text,
+  },
+  {
+    indexes: {
+      idx_field_opts_field_order: ['field_definition_id', 'display_order'],
+    },
+  },
+);
+
 const ops_meta = Table.createLocalOnly({
   value: column.text,
 });
@@ -87,6 +132,8 @@ export const AppSchema = new Schema({
   ticket_comments,
   ticket_links,
   users,
+  ticket_field_definitions,
+  ticket_field_options,
   ops_meta,
 });
 
@@ -95,4 +142,6 @@ export type TicketsRow = Database['tickets'];
 export type TicketCommentsRow = Database['ticket_comments'];
 export type TicketLinksRow = Database['ticket_links'];
 export type UsersRow = Database['users'];
+export type TicketFieldDefinitionsRow = Database['ticket_field_definitions'];
+export type TicketFieldOptionsRow = Database['ticket_field_options'];
 export type OpsMetaRow = Database['ops_meta'];

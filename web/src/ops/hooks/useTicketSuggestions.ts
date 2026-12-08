@@ -5,6 +5,7 @@ import {
   getSessionEpoch,
   subscribeAuthSession,
 } from '../../shared/api';
+import type { DetailDraftValue } from '../../shared/ticketSchema';
 import type {
   FieldSuggestion,
   LinkType,
@@ -55,7 +56,7 @@ export interface UseTicketSuggestionsParams {
   /** Current draft description in the ticket editor. */
   descriptionDraft: string;
   /** Current draft values for type-specific `details` fields. */
-  detailsDraft: Record<string, string>;
+  detailsDraft: Record<string, DetailDraftValue>;
   /** Existing ticket links (both outgoing and incoming) for the active ticket. */
   links: TicketLinkRecord[];
   /** Suppresses suggestion fetching and output when `true` (e.g., closed or archived tickets). */
@@ -133,7 +134,7 @@ function extractExistingLinkedTicketIds(
 
 function buildRequestDetails(
   ticketDetails: Record<string, unknown> | null | undefined,
-  detailsDraft: Record<string, string>,
+  detailsDraft: Record<string, DetailDraftValue>,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = {};
   if (ticketDetails && typeof ticketDetails === 'object' && !Array.isArray(ticketDetails)) {
@@ -144,11 +145,19 @@ function buildRequestDetails(
     }
   }
   for (const [key, rawValue] of Object.entries(detailsDraft)) {
-    const trimmed = rawValue.trim();
-    if (trimmed.length > 0) {
-      merged[key] = trimmed;
+    if (Array.isArray(rawValue)) {
+      if (rawValue.length > 0) {
+        merged[key] = rawValue;
+      } else {
+        delete merged[key];
+      }
     } else {
-      delete merged[key];
+      const trimmed = rawValue.trim();
+      if (trimmed.length > 0) {
+        merged[key] = trimmed;
+      } else {
+        delete merged[key];
+      }
     }
   }
   return merged;
@@ -156,10 +165,11 @@ function buildRequestDetails(
 
 function getEffectiveAffectedService(
   ticketDetails: Record<string, unknown> | null | undefined,
-  detailsDraft: Record<string, string>,
+  detailsDraft: Record<string, DetailDraftValue>,
 ): string {
   if (Object.prototype.hasOwnProperty.call(detailsDraft, 'affected_service')) {
-    return (detailsDraft.affected_service ?? '').trim();
+    const val = detailsDraft.affected_service;
+    return typeof val === 'string' ? val.trim() : '';
   }
   const persisted =
     ticketDetails && typeof ticketDetails === 'object' && !Array.isArray(ticketDetails)

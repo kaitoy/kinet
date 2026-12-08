@@ -579,13 +579,15 @@ describe('KinetPowerSyncConnector', () => {
 });
 
 describe('AppSchema', () => {
-  it('defines all four synced tables matching sync-rules.yaml, tracks previous values, and includes local-only ops_meta', () => {
+  it('defines all six synced tables matching sync-rules.yaml, tracks previous values, and includes local-only ops_meta', () => {
     expect(() => AppSchema.validate()).not.toThrow();
 
     const tableByName = new Map(AppSchema.tables.map((t) => [t.name, t]));
     expect(Array.from(tableByName.keys()).sort()).toEqual([
       'ops_meta',
       'ticket_comments',
+      'ticket_field_definitions',
+      'ticket_field_options',
       'ticket_links',
       'tickets',
       'users',

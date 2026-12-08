@@ -1,8 +1,13 @@
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { apiFetch } from '../../shared/api';
 import {
-  PRIORITIES,
-  TICKET_STATUSES,
+  formatPriorityLabel,
+  formatStatusLabel,
+  getAllStatusOptions,
+  getPriorityOptions,
+  getStatusOptions,
+} from '../../shared/ticketSchema';
+import {
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
   type Priority,
@@ -12,7 +17,8 @@ import {
   type TicketType,
   type UserRecord,
 } from '../../shared/types';
-import { ALL_TICKET_STATUSES, formatRelativeTime, formatSnakeLabel } from '../ticketFieldMeta';
+import { useOpsTicketSchema } from '../TicketSchemaContext';
+import { formatRelativeTime } from '../ticketFieldMeta';
 import { TicketDetail } from './TicketDetail';
 
 export interface TicketSearchResponse {
@@ -68,6 +74,7 @@ export function ArchiveSearchView({
   onBackToActive,
 }: ArchiveSearchViewProps) {
   const idPrefix = useId();
+  const schema = useOpsTicketSchema();
   const [draftFilters, setDraftFilters] = useState<ArchiveSearchFilters>(INITIAL_FILTERS);
   const [submittedFilters, setSubmittedFilters] = useState<ArchiveSearchFilters>(INITIAL_FILTERS);
   const [offset, setOffset] = useState(0);
@@ -249,7 +256,9 @@ export function ArchiveSearchView({
                   const compatibleStatus =
                     !nextType ||
                     !prev.status ||
-                    (TICKET_STATUSES[nextType] as readonly string[]).includes(prev.status)
+                    getStatusOptions(schema, nextType, { includeInactive: true }).some(
+                      (o) => o.option_key === prev.status,
+                    )
                       ? prev.status
                       : '';
                   return {
@@ -283,11 +292,11 @@ export function ArchiveSearchView({
             >
               <option value="">All statuses</option>
               {(draftFilters.ticketType
-                ? TICKET_STATUSES[draftFilters.ticketType]
-                : ALL_TICKET_STATUSES
+                ? getStatusOptions(schema, draftFilters.ticketType, { includeInactive: true })
+                : getAllStatusOptions(schema, { includeInactive: true })
               ).map((s) => (
-                <option key={s} value={s}>
-                  {formatSnakeLabel(s)}
+                <option key={s.option_key} value={s.option_key}>
+                  {s.is_active ? s.label : `${s.label} (Inactive)`}
                 </option>
               ))}
             </select>
@@ -309,9 +318,9 @@ export function ArchiveSearchView({
               }
             >
               <option value="">All priorities</option>
-              {PRIORITIES.map((p) => (
-                <option key={p} value={p}>
-                  {formatSnakeLabel(p)}
+              {getPriorityOptions(schema, { includeInactive: true }).map((p) => (
+                <option key={p.id} value={p.option_key}>
+                  {p.is_active ? p.label : `${p.label} (Inactive)`}
                 </option>
               ))}
             </select>
@@ -420,8 +429,10 @@ export function ArchiveSearchView({
                         </div>
                         <div className="ops-row-title">{item.title}</div>
                         <div className="ops-row-meta">
-                          <span className="ops-status-pill">{formatSnakeLabel(item.status)}</span>
-                          <span>{item.priority}</span>
+                          <span className="ops-status-pill">
+                            {formatStatusLabel(schema, item.ticket_type, item.status)}
+                          </span>
+                          <span>{formatPriorityLabel(schema, item.priority)}</span>
                           <span>{formatRelativeTime(item.updated_at)}</span>
                         </div>
                       </button>

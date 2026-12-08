@@ -1,12 +1,17 @@
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import {
-  DEFAULT_INITIAL_STATUS,
+  DEFAULT_TICKET_SCHEMA,
+  getDefaultPriority,
+  getInitialStatus,
+  isClosedStatusFromSchema,
+} from '../../shared/ticketSchema';
+import {
   TICKET_KEY_PREFIXES,
-  isClosedStatus,
   type CommentVisibility,
   type LinkType,
   type Priority,
   type TicketDetailsByType,
+  type TicketSchemaBundle,
   type TicketStatus,
   type TicketType,
 } from '../../shared/types';
@@ -71,6 +76,7 @@ function normalizeOptionalTrimmed(value: string | null | undefined): string | nu
 export async function createTicketOptimistic<T extends TicketType>(
   db: CommonPowerSyncDatabase,
   input: CreateTicketInput<T>,
+  schema: TicketSchemaBundle = DEFAULT_TICKET_SCHEMA,
 ): Promise<string> {
   const title = input.title.trim();
   if (!title) {
@@ -86,13 +92,13 @@ export async function createTicketOptimistic<T extends TicketType>(
 
   const id = generateUuidV7();
   const placeholderKey = `${TICKET_KEY_PREFIXES[input.ticket_type]}...`;
-  const status = input.status ?? DEFAULT_INITIAL_STATUS[input.ticket_type];
-  const priority = input.priority ?? 'medium';
+  const status = input.status ?? getInitialStatus(schema, input.ticket_type);
+  const priority = input.priority ?? getDefaultPriority(schema);
   const description = input.description ?? '';
   const assigneeId = input.assignee_id ?? null;
   const detailsJson = JSON.stringify(input.details ?? {});
   const nowIso = new Date().toISOString();
-  const closedAt = isClosedStatus(input.ticket_type, status) ? nowIso : null;
+  const closedAt = isClosedStatusFromSchema(schema, input.ticket_type, status) ? nowIso : null;
 
   await db.execute(
     `INSERT INTO tickets (
@@ -127,6 +133,7 @@ export async function updateTicketOptimistic(
   db: CommonPowerSyncDatabase,
   id: string,
   patch: UpdateTicketPatch,
+  schema: TicketSchemaBundle = DEFAULT_TICKET_SCHEMA,
 ): Promise<void> {
   const assignments: string[] = [];
   const params: unknown[] = [];
@@ -187,7 +194,7 @@ export async function updateTicketOptimistic(
   const nowIso = new Date().toISOString();
   if (patch.status !== undefined && patch.ticket_type !== undefined) {
     assignments.push('closed_at = ?');
-    params.push(isClosedStatus(patch.ticket_type, patch.status) ? nowIso : null);
+    params.push(isClosedStatusFromSchema(schema, patch.ticket_type, patch.status) ? nowIso : null);
   }
 
   assignments.push('updated_at = ?');

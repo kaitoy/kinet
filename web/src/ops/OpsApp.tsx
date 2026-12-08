@@ -15,13 +15,14 @@ import {
   useState,
 } from 'react';
 import { useAuth } from '../auth/AuthContext';
+import { getStatusOptions } from '../shared/ticketSchema';
 import {
-  TICKET_STATUSES,
   TICKET_TYPE_LABELS,
   isWorkbenchRole,
   type TicketRecord,
   type TicketType,
 } from '../shared/types';
+import { TicketSchemaProvider } from './TicketSchemaContext';
 import { ArchiveSearchView } from './components/ArchiveSearchView';
 import { CommandPalette } from './components/CommandPalette';
 import { ConflictToast } from './components/ConflictToast';
@@ -41,6 +42,7 @@ import {
   useActiveTicketCountsByType,
   useActiveTickets,
   useTicketDetail,
+  useTicketSchema,
   useTicketSummariesByIds,
   useUsersDirectory,
   type TicketListFilters,
@@ -208,6 +210,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
   const { total: totalActiveTickets, countsByType } = useActiveTicketCountsByType();
   const { summariesById } = useTicketSummariesByIds(openTabIds);
   const { users, usersById, operators } = useUsersDirectory();
+  const { schema: ticketSchema } = useTicketSchema();
 
   const activeDetailTicketId = activeTabId === LIST_TAB_ID ? null : activeTabId;
   const detail = useTicketDetail(activeDetailTicketId);
@@ -323,25 +326,28 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
     [activeTabId, openTabIds],
   );
 
-  const handleSelectSidebarView = useCallback((view: SidebarTicketView) => {
-    setFilters((prev) => {
-      if (view === 'all') {
-        return { ...prev, ticketType: 'all' };
-      }
-      const validStatuses = TICKET_STATUSES[view] as readonly string[];
-      const nextStatus =
-        prev.status && prev.status !== 'all' && !validStatuses.includes(prev.status)
-          ? 'all'
-          : prev.status;
-      return {
-        ...prev,
-        ticketType: view,
-        status: nextStatus,
-      };
-    });
-    setActiveView('tickets');
-    setActiveTabId(LIST_TAB_ID);
-  }, []);
+  const handleSelectSidebarView = useCallback(
+    (view: SidebarTicketView) => {
+      setFilters((prev) => {
+        if (view === 'all') {
+          return { ...prev, ticketType: 'all' };
+        }
+        const validStatuses = getStatusOptions(ticketSchema, view).map((o) => o.option_key);
+        const nextStatus =
+          prev.status && prev.status !== 'all' && !validStatuses.includes(prev.status)
+            ? 'all'
+            : prev.status;
+        return {
+          ...prev,
+          ticketType: view,
+          status: nextStatus,
+        };
+      });
+      setActiveView('tickets');
+      setActiveTabId(LIST_TAB_ID);
+    },
+    [ticketSchema],
+  );
 
   const defaultCreateType: TicketType =
     selectedSidebarView === 'all' ? 'incident' : selectedSidebarView;
@@ -436,7 +442,8 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
     (activeDetailTicketId ? (reopenedFallbacks[activeDetailTicketId] ?? null) : null);
 
   return (
-    <div className="app-shell">
+    <TicketSchemaProvider schema={ticketSchema}>
+      <div className="app-shell">
       <a href="#ops-heading" className="skip-link visually-hidden">
         Skip to main content
       </a>
@@ -598,7 +605,8 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
       />
 
       <ConflictToast connector={connector ?? undefined} suppressed={createModalOpen || paletteOpen} />
-    </div>
+      </div>
+    </TicketSchemaProvider>
   );
 }
 
