@@ -57,6 +57,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(api_doc::router())
         .merge(auth::routes::router())
         .merge(portal::router())
+        .merge(schema::router())
         .merge(sync::router())
         .merge(tickets::router())
         .merge(users::router())

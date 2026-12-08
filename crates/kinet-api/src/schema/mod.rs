@@ -1,5 +1,10 @@
 //! Runtime-customizable ticket field definitions, selectable options, and dynamic validation.
 
+/// HTTP route handlers for schema inspection, admin customization, and audit logs.
+pub mod routes;
+
+pub use routes::router;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -427,13 +432,20 @@ fn is_value_present(kind: FieldKind, value: Option<&Value>) -> bool {
 }
 
 impl TicketSchemaSnapshot {
-    /// Load all ticket field definitions and options ordered by `display_order ASC, id ASC`.
-    pub async fn load<'c, A>(acquire: A) -> Result<Self, ApiError>
-    where
-        A: sqlx::Acquire<'c, Database = sqlx::Postgres>,
-    {
-        let mut conn = acquire.acquire().await?;
+    /// Load all ticket field definitions and options from a connection pool ordered by `display_order ASC, id ASC`.
+    pub async fn load(pool: &sqlx::PgPool) -> Result<Self, ApiError> {
+        let mut conn = pool.acquire().await?;
+        Self::load_conn(&mut conn).await
+    }
 
+    /// Load all ticket field definitions and options inside an active database transaction.
+    pub async fn load_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<Self, ApiError> {
+        Self::load_conn(tx).await
+    }
+
+    async fn load_conn(conn: &mut sqlx::PgConnection) -> Result<Self, ApiError> {
         let definitions: Vec<FieldDefinitionRecord> = sqlx::query_as(
             "SELECT id, field_key, label, scope, field_kind, storage_kind, is_system,
                     is_required, default_value, placeholder, display_order,
