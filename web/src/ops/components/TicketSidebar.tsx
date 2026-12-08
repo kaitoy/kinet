@@ -16,6 +16,8 @@ export interface TicketSidebarProps {
   archiveOpen: boolean;
   /** Whether the User Management view is currently active. */
   usersOpen?: boolean;
+  /** Whether the Ticket Fields customization view is currently active. */
+  fieldsOpen?: boolean;
   /** Whether the Administration navigation section should be shown (admin-only). */
   showUsersNav?: boolean;
   /** Total active ticket count across all types from local SQLite. */
@@ -28,25 +30,29 @@ export interface TicketSidebarProps {
   onOpenArchive: () => void;
   /** Called when an admin selects Users in the sidebar. */
   onOpenUsers?: () => void;
+  /** Called when an admin selects Ticket Fields in the sidebar. */
+  onOpenFields?: () => void;
 }
 
 /**
  * Left navigation sidebar for the Operator Workbench displaying All Tickets,
  * the six ITSM ticket types with live active counts, Archive Search access,
- * and admin-only User Management navigation.
+ * and admin-only User Management & Ticket Fields navigation.
  */
 export function TicketSidebar({
   selectedView,
   archiveOpen,
   usersOpen = false,
+  fieldsOpen = false,
   showUsersNav = false,
   totalCount,
   countsByType,
   onSelectView,
   onOpenArchive,
   onOpenUsers,
+  onOpenFields,
 }: TicketSidebarProps) {
-  const showQueueSelection = !archiveOpen && !usersOpen;
+  const showQueueSelection = !archiveOpen && !usersOpen && !fieldsOpen;
 
   return (
     <aside className="ops-sidebar" aria-label="Ticket views">
@@ -101,8 +107,8 @@ export function TicketSidebar({
             <li>
               <button
                 type="button"
-                className={`ops-sidebar-item${archiveOpen && !usersOpen ? ' is-active' : ''}`}
-                aria-current={archiveOpen && !usersOpen ? 'page' : undefined}
+                className={`ops-sidebar-item${archiveOpen && !usersOpen && !fieldsOpen ? ' is-active' : ''}`}
+                aria-current={archiveOpen && !usersOpen && !fieldsOpen ? 'page' : undefined}
                 onClick={onOpenArchive}
               >
                 <span className="ops-sidebar-item-main">
@@ -114,23 +120,40 @@ export function TicketSidebar({
           </ul>
         </div>
 
-        {showUsersNav && onOpenUsers && (
+        {showUsersNav && (onOpenUsers || onOpenFields) && (
           <div className="ops-sidebar-section ops-sidebar-section-secondary">
             <h2 className="ops-sidebar-heading">Administration</h2>
             <ul className="ops-sidebar-list">
-              <li>
-                <button
-                  type="button"
-                  className={`ops-sidebar-item${usersOpen ? ' is-active' : ''}`}
-                  aria-current={usersOpen ? 'page' : undefined}
-                  onClick={onOpenUsers}
-                >
-                  <span className="ops-sidebar-item-main">
-                    <span className="ops-sidebar-prefix ops-sidebar-prefix-users">USR</span>
-                    <span className="ops-sidebar-label">Users</span>
-                  </span>
-                </button>
-              </li>
+              {onOpenUsers && (
+                <li>
+                  <button
+                    type="button"
+                    className={`ops-sidebar-item${usersOpen ? ' is-active' : ''}`}
+                    aria-current={usersOpen ? 'page' : undefined}
+                    onClick={onOpenUsers}
+                  >
+                    <span className="ops-sidebar-item-main">
+                      <span className="ops-sidebar-prefix ops-sidebar-prefix-users">USR</span>
+                      <span className="ops-sidebar-label">Users</span>
+                    </span>
+                  </button>
+                </li>
+              )}
+              {onOpenFields && (
+                <li>
+                  <button
+                    type="button"
+                    className={`ops-sidebar-item${fieldsOpen ? ' is-active' : ''}`}
+                    aria-current={fieldsOpen ? 'page' : undefined}
+                    onClick={onOpenFields}
+                  >
+                    <span className="ops-sidebar-item-main">
+                      <span className="ops-sidebar-prefix ops-sidebar-prefix-users">FLD</span>
+                      <span className="ops-sidebar-label">Ticket Fields</span>
+                    </span>
+                  </button>
+                </li>
+              )}
             </ul>
           </div>
         )}

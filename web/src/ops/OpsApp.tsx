@@ -27,6 +27,7 @@ import { ArchiveSearchView } from './components/ArchiveSearchView';
 import { CommandPalette } from './components/CommandPalette';
 import { ConflictToast } from './components/ConflictToast';
 import { CreateTicketModal } from './components/CreateTicketModal';
+import { FieldCustomizationView } from './components/FieldCustomizationView';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
 import { TicketSidebar, type SidebarTicketView } from './components/TicketSidebar';
@@ -200,7 +201,9 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
   const [tabSnapshots, setTabSnapshots] = useState<Record<string, TicketTabSummary>>({});
   const [reopenedFallbacks, setReopenedFallbacks] = useState<Record<string, TicketRecord>>({});
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
-  const [activeView, setActiveView] = useState<'tickets' | 'archive' | 'users'>('tickets');
+  const [activeView, setActiveView] = useState<'tickets' | 'archive' | 'users' | 'fields'>(
+    'tickets',
+  );
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createInitialType, setCreateInitialType] = useState<TicketType>('incident');
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -497,12 +500,14 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
             selectedView={selectedSidebarView}
             archiveOpen={activeView === 'archive'}
             usersOpen={activeView === 'users'}
+            fieldsOpen={activeView === 'fields'}
             showUsersNav={isAdmin}
             totalCount={totalActiveTickets}
             countsByType={countsByType}
             onSelectView={handleSelectSidebarView}
             onOpenArchive={() => setActiveView('archive')}
             onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
+            onOpenFields={isAdmin ? () => setActiveView('fields') : undefined}
           />
 
           <div className="ops-workbench-main">
@@ -526,6 +531,8 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                 onBackToActive={() => setActiveView('tickets')}
                 onSelfSessionRevoked={() => void onSignOut()}
               />
+            ) : activeView === 'fields' && isAdmin ? (
+              <FieldCustomizationView onBackToActive={() => setActiveView('tickets')} />
             ) : (
               <WorkspaceTabs
                 activeTabId={activeTabId}
@@ -602,6 +609,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
         }}
         onOpenArchive={() => setActiveView('archive')}
         onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
+        onOpenFields={isAdmin ? () => setActiveView('fields') : undefined}
       />
 
       <ConflictToast connector={connector ?? undefined} suppressed={createModalOpen || paletteOpen} />

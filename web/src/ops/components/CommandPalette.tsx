@@ -27,6 +27,8 @@ export interface CommandPaletteProps {
   onOpenArchive: () => void;
   /** Optional callback to open User Management (provided for `admin` users only). */
   onOpenUsers?: () => void;
+  /** Optional callback to open Ticket Fields customization (provided for `admin` users only). */
+  onOpenFields?: () => void;
   /** Optional PowerSync database override (primarily for tests). */
   db?: CommonPowerSyncDatabase;
 }
@@ -51,6 +53,7 @@ export function CommandPalette({
   onCreateTicket,
   onOpenArchive,
   onOpenUsers,
+  onOpenFields,
   db: dbProp,
 }: CommandPaletteProps) {
   const contextDb = usePowerSyncOrNull();
@@ -177,6 +180,20 @@ export function CommandPalette({
               run: () => {
                 onOpenChange(false);
                 onOpenUsers();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenFields
+        ? [
+            {
+              id: 'action-fields',
+              label: 'Open Ticket Fields & Options',
+              hint: 'Admin',
+              kind: 'action' as const,
+              run: () => {
+                onOpenChange(false);
+                onOpenFields();
               },
             },
           ]
