@@ -16,3 +16,11 @@ bucket_definitions:
         WHERE is_archived = false
       - SELECT id, display_name, email, role, is_active, updated_at
         FROM users
+      - SELECT id, field_key, label, scope, field_kind, storage_kind, is_system,
+               is_required, default_value, placeholder, display_order,
+               requester_visible, is_active, created_at, updated_at
+        FROM ticket_field_definitions
+      - SELECT id, field_definition_id, option_key, label, description,
+               display_order, is_active, is_closed, is_initial, is_reopen_target,
+               created_at, updated_at
+        FROM ticket_field_options
