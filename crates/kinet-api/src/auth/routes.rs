@@ -353,7 +353,10 @@ pub async fn logout(
         (status = 401, description = "Unauthorized", body = ErrorResponse),
     )
 )]
-pub async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<impl IntoResponse, ApiError> {
+pub async fn me(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<impl IntoResponse, ApiError> {
     let row: Option<UserRow> = sqlx::query_as(
         "SELECT id, display_name, email, role, is_active
          FROM users

@@ -186,26 +186,17 @@ fn parse_seed_args(subcommand: &str, args: &[String]) -> anyhow::Result<(String,
             match arg {
                 "--email" => {
                     i += 1;
-                    let val = args
-                        .get(i)
-                        .context("missing value for --email")?
-                        .clone();
+                    let val = args.get(i).context("missing value for --email")?.clone();
                     email = Some(val);
                 }
                 "--name" => {
                     i += 1;
-                    let val = args
-                        .get(i)
-                        .context("missing value for --name")?
-                        .clone();
+                    let val = args.get(i).context("missing value for --name")?.clone();
                     name = Some(val);
                 }
                 "--password" => {
                     i += 1;
-                    let val = args
-                        .get(i)
-                        .context("missing value for --password")?
-                        .clone();
+                    let val = args.get(i).context("missing value for --password")?.clone();
                     password = Some(val);
                 }
                 other => {
@@ -300,7 +291,13 @@ mod tests {
             }
         );
 
-        assert!(parse_cli_args(&["kinet-api".into(), "seed-operator".into(), "--email".into(), "a@b.c".into()]).is_err());
+        assert!(parse_cli_args(&[
+            "kinet-api".into(),
+            "seed-operator".into(),
+            "--email".into(),
+            "a@b.c".into()
+        ])
+        .is_err());
         assert!(parse_cli_args(&["kinet-api".into(), "unknown".into()]).is_err());
     }
 }

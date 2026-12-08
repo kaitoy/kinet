@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, HealthzData, HealthzResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
+import type { AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, HealthzData, HealthzResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalGetSchemaData, PortalGetSchemaErrors, PortalGetSchemaResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SchemaCreateFieldData, SchemaCreateFieldErrors, SchemaCreateFieldResponses, SchemaCreateOptionData, SchemaCreateOptionErrors, SchemaCreateOptionResponses, SchemaDeleteFieldData, SchemaDeleteFieldErrors, SchemaDeleteFieldResponses, SchemaDeleteOptionData, SchemaDeleteOptionErrors, SchemaDeleteOptionResponses, SchemaGetData, SchemaGetErrors, SchemaGetResponses, SchemaListAuditLogsData, SchemaListAuditLogsErrors, SchemaListAuditLogsResponses, SchemaReorderFieldsData, SchemaReorderFieldsErrors, SchemaReorderFieldsResponses, SchemaReorderOptionsData, SchemaReorderOptionsErrors, SchemaReorderOptionsResponses, SchemaUpdateFieldData, SchemaUpdateFieldErrors, SchemaUpdateFieldResponses, SchemaUpdateOptionData, SchemaUpdateOptionErrors, SchemaUpdateOptionResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -55,6 +55,15 @@ export const authMe = <ThrowOnError extends boolean = false>(options?: Options<A
 export const authRefresh = <ThrowOnError extends boolean = false>(options?: Options<AuthRefreshData, ThrowOnError>): RequestResult<AuthRefreshResponses, AuthRefreshErrors, ThrowOnError> => (options?.client ?? client).post<AuthRefreshResponses, AuthRefreshErrors, ThrowOnError>({ url: '/api/v1/auth/refresh', ...options });
 
 /**
+ * Return the requester-safe subset of ticket field definitions and options for the Requester Portal.
+ */
+export const portalGetSchema = <ThrowOnError extends boolean = false>(options?: Options<PortalGetSchemaData, ThrowOnError>): RequestResult<PortalGetSchemaResponses, PortalGetSchemaErrors, ThrowOnError> => (options?.client ?? client).get<PortalGetSchemaResponses, PortalGetSchemaErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/portal/schema',
+    ...options
+});
+
+/**
  * List the authenticated requester's own `inquiry` and `request` tickets newest-first.
  */
 export const portalListTickets = <ThrowOnError extends boolean = false>(options?: Options<PortalListTicketsData, ThrowOnError>): RequestResult<PortalListTicketsResponses, PortalListTicketsErrors, ThrowOnError> => (options?.client ?? client).get<PortalListTicketsResponses, PortalListTicketsErrors, ThrowOnError>({
@@ -100,6 +109,120 @@ export const portalCancelTicket = <ThrowOnError extends boolean = false>(options
 export const portalAddComment = <ThrowOnError extends boolean = false>(options: Options<PortalAddCommentData, ThrowOnError>): RequestResult<PortalAddCommentResponses, PortalAddCommentErrors, ThrowOnError> => (options.client ?? client).post<PortalAddCommentResponses, PortalAddCommentErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/portal/tickets/{id}/comments',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Return all ticket field definitions and selectable options (active and inactive) for operators/admins.
+ */
+export const schemaGet = <ThrowOnError extends boolean = false>(options?: Options<SchemaGetData, ThrowOnError>): RequestResult<SchemaGetResponses, SchemaGetErrors, ThrowOnError> => (options?.client ?? client).get<SchemaGetResponses, SchemaGetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/schema',
+    ...options
+});
+
+/**
+ * List paginated schema customization audit logs newest-first (admin-only).
+ */
+export const schemaListAuditLogs = <ThrowOnError extends boolean = false>(options?: Options<SchemaListAuditLogsData, ThrowOnError>): RequestResult<SchemaListAuditLogsResponses, SchemaListAuditLogsErrors, ThrowOnError> => (options?.client ?? client).get<SchemaListAuditLogsResponses, SchemaListAuditLogsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/schema/audit-logs',
+    ...options
+});
+
+/**
+ * Create a custom `tickets.details` field definition (and optional initial options for select fields).
+ */
+export const schemaCreateField = <ThrowOnError extends boolean = false>(options: Options<SchemaCreateFieldData, ThrowOnError>): RequestResult<SchemaCreateFieldResponses, SchemaCreateFieldErrors, ThrowOnError> => (options.client ?? client).post<SchemaCreateFieldResponses, SchemaCreateFieldErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/schema/fields',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Reorder all field definitions belonging to a single scope.
+ */
+export const schemaReorderFields = <ThrowOnError extends boolean = false>(options: Options<SchemaReorderFieldsData, ThrowOnError>): RequestResult<SchemaReorderFieldsResponses, SchemaReorderFieldsErrors, ThrowOnError> => (options.client ?? client).post<SchemaReorderFieldsResponses, SchemaReorderFieldsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/schema/fields/reorder',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Permanently delete an unused non-system custom field definition.
+ */
+export const schemaDeleteField = <ThrowOnError extends boolean = false>(options: Options<SchemaDeleteFieldData, ThrowOnError>): RequestResult<SchemaDeleteFieldResponses, SchemaDeleteFieldErrors, ThrowOnError> => (options.client ?? client).delete<SchemaDeleteFieldResponses, SchemaDeleteFieldErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/schema/fields/{id}',
+    ...options
+});
+
+/**
+ * Update mutable metadata properties on an existing ticket field definition.
+ */
+export const schemaUpdateField = <ThrowOnError extends boolean = false>(options: Options<SchemaUpdateFieldData, ThrowOnError>): RequestResult<SchemaUpdateFieldResponses, SchemaUpdateFieldErrors, ThrowOnError> => (options.client ?? client).patch<SchemaUpdateFieldResponses, SchemaUpdateFieldErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/schema/fields/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Add a selectable option to a `select` or `multi_select` field (`status`, `priority`, or detail).
+ */
+export const schemaCreateOption = <ThrowOnError extends boolean = false>(options: Options<SchemaCreateOptionData, ThrowOnError>): RequestResult<SchemaCreateOptionResponses, SchemaCreateOptionErrors, ThrowOnError> => (options.client ?? client).post<SchemaCreateOptionResponses, SchemaCreateOptionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/schema/fields/{id}/options',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Reorder all options belonging to a single `select` or `multi_select` field.
+ */
+export const schemaReorderOptions = <ThrowOnError extends boolean = false>(options: Options<SchemaReorderOptionsData, ThrowOnError>): RequestResult<SchemaReorderOptionsResponses, SchemaReorderOptionsErrors, ThrowOnError> => (options.client ?? client).post<SchemaReorderOptionsResponses, SchemaReorderOptionsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/schema/fields/{id}/options/reorder',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Permanently delete an unused selectable option while preserving workflow invariants.
+ */
+export const schemaDeleteOption = <ThrowOnError extends boolean = false>(options: Options<SchemaDeleteOptionData, ThrowOnError>): RequestResult<SchemaDeleteOptionResponses, SchemaDeleteOptionErrors, ThrowOnError> => (options.client ?? client).delete<SchemaDeleteOptionResponses, SchemaDeleteOptionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/schema/options/{id}',
+    ...options
+});
+
+/**
+ * Update an existing selectable option (label, description, active state, order, and status flags).
+ */
+export const schemaUpdateOption = <ThrowOnError extends boolean = false>(options: Options<SchemaUpdateOptionData, ThrowOnError>): RequestResult<SchemaUpdateOptionResponses, SchemaUpdateOptionErrors, ThrowOnError> => (options.client ?? client).patch<SchemaUpdateOptionResponses, SchemaUpdateOptionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/schema/options/{id}',
     ...options,
     headers: {
         'Content-Type': 'application/json',

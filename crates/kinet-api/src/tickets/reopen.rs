@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::auth::OperatorUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
+use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
 
@@ -50,6 +51,7 @@ pub async fn handle_reopen(
         .map(ToString::to_string);
 
     let mut tx = state.pool.begin().await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
 
     let row: ReopenLockRow = sqlx::query_as(
         "SELECT ticket_type, status, is_archived
@@ -63,14 +65,14 @@ pub async fn handle_reopen(
     .ok_or(ApiError::NotFound)?;
 
     let ticket_type = TicketType::parse(&row.ticket_type)?;
-    if !ticket_type.is_closed_status(&row.status) {
+    if !schema.is_closed_status(ticket_type, &row.status) {
         return Err(ApiError::Validation(format!(
             "ticket is already in open status '{}'",
             row.status
         )));
     }
 
-    let target_status = ticket_type.reopen_target_status();
+    let target_status = schema.reopen_target_status(ticket_type)?;
     let update_sql = format!(
         "UPDATE tickets
          SET status = $2,

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -16,10 +16,10 @@ use crate::domain::comment::validate_visibility_unchanged;
 use crate::domain::conflict::parse_details_value;
 use crate::domain::link::validate_not_self_link;
 use crate::domain::{
-    resolve_ticket_patch, CommentVisibility, LinkType, Priority, TicketPatch, TicketSnapshot,
-    TicketType,
+    resolve_ticket_patch, CommentVisibility, LinkType, TicketPatch, TicketSnapshot, TicketType,
 };
 use crate::error::{ApiError, ConflictErrorResponse, ErrorResponse};
+use crate::schema::TicketSchemaSnapshot;
 use crate::AppState;
 
 /// Batch upload payload sent by PowerSync `uploadData()`.
@@ -81,11 +81,13 @@ pub async fn handle_upload(
 ) -> Result<impl IntoResponse, ApiError> {
     let request_id = resolve_request_id(&headers, &req);
     let mut tx = state.pool.begin().await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
     let mut ticket_keys = BTreeMap::new();
 
     for op in &req.ops {
         process_op(
             &mut tx,
+            &schema,
             operator.user_id,
             request_id.as_deref(),
             op,
@@ -124,14 +126,17 @@ fn resolve_request_id(headers: &HeaderMap, req: &SyncUploadRequest) -> Option<St
 
 async fn process_op(
     tx: &mut Transaction<'_, Postgres>,
+    schema: &TicketSchemaSnapshot,
     operator_id: Uuid,
     request_id: Option<&str>,
     op: &CrudOp,
     ticket_keys: &mut BTreeMap<String, String>,
 ) -> Result<(), ApiError> {
     match (op.table.as_str(), op.op.as_str()) {
-        ("tickets", "PUT") => put_ticket(tx, operator_id, request_id, op, ticket_keys).await,
-        ("tickets", "PATCH") => patch_ticket(tx, operator_id, request_id, op).await,
+        ("tickets", "PUT") => {
+            put_ticket(tx, schema, operator_id, request_id, op, ticket_keys).await
+        }
+        ("tickets", "PATCH") => patch_ticket(tx, schema, operator_id, request_id, op).await,
         ("tickets", "DELETE") => Err(ApiError::MethodNotAllowed(
             "tickets cannot be deleted; transition to cancelled instead".to_string(),
         )),
@@ -156,6 +161,7 @@ async fn process_op(
 
 async fn put_ticket(
     tx: &mut Transaction<'_, Postgres>,
+    schema: &TicketSchemaSnapshot,
     operator_id: Uuid,
     request_id: Option<&str>,
     op: &CrudOp,
@@ -175,13 +181,15 @@ async fn put_ticket(
     let ticket_type = TicketType::parse(require_str(data, "ticket_type")?)?;
     let title = require_non_empty_trimmed_str(data, "title")?;
     let description = optional_str_default(data, "description", "")?;
-    let status = optional_str_default(data, "status", ticket_type.default_initial_status())?;
-    ticket_type.validate_status(&status)?;
+    let default_status = schema.default_initial_status(ticket_type)?;
+    let status = optional_str_default(data, "status", default_status)?;
+    schema.validate_status(ticket_type, &status, None)?;
 
-    let priority_raw = optional_str_default(data, "priority", Priority::Medium.as_str())?;
-    let priority = Priority::parse(&priority_raw)?.as_str().to_string();
+    let default_priority = schema.default_priority()?;
+    let priority = optional_str_default(data, "priority", default_priority)?;
+    schema.validate_priority(&priority, None)?;
 
-    let details = match data.get("details") {
+    let raw_details = match data.get("details") {
         None | Some(Value::Null) => Map::new(),
         Some(val) => parse_details_value(val).ok_or_else(|| {
             ApiError::Validation(
@@ -189,7 +197,8 @@ async fn put_ticket(
             )
         })?,
     };
-    ticket_type.validate_details(&Value::Object(details.clone()))?;
+    let details =
+        schema.normalize_and_validate_details_for_create(ticket_type, &raw_details, false)?;
 
     let mut requester_id = optional_nullable_uuid(data, "requester_id")?.flatten();
     let requester_email =
@@ -222,7 +231,7 @@ async fn put_ticket(
     let seq_sql = format!("SELECT nextval('{}')", ticket_type.sequence_name());
     let seq_num: i64 = sqlx::query_scalar(&seq_sql).fetch_one(&mut **tx).await?;
     let ticket_key = format!("{}{}", ticket_type.key_prefix(), seq_num);
-    let closed_at = ticket_type.is_closed_status(&status).then(Utc::now);
+    let closed_at = schema.is_closed_status(ticket_type, &status).then(Utc::now);
 
     let inserted_key: Option<String> = sqlx::query_scalar(
         "INSERT INTO tickets (
@@ -312,6 +321,7 @@ struct TicketLockRow {
 
 async fn patch_ticket(
     tx: &mut Transaction<'_, Postgres>,
+    schema: &TicketSchemaSnapshot,
     operator_id: Uuid,
     request_id: Option<&str>,
     op: &CrudOp,
@@ -341,7 +351,7 @@ async fn patch_ticket(
 
     let ticket_type = TicketType::parse(&row.ticket_type)?;
     let expected_version = resolve_expected_version(op, row.version)?;
-    let patch = parse_ticket_patch(tx, ticket_type, data).await?;
+    let patch = parse_ticket_patch(tx, data).await?;
     let previous = normalize_previous_map(op.previous.as_ref());
 
     let snapshot = TicketSnapshot {
@@ -361,17 +371,25 @@ async fn patch_ticket(
         .map_err(|fields| ApiError::Conflict { fields })?
         .into_fields();
 
-    ticket_type.validate_status(&merged.status)?;
-    Priority::parse(&merged.priority)?;
-    let mut details_to_validate = merged.details.clone();
+    schema.validate_status(ticket_type, &merged.status, Some(&row.status))?;
+    schema.validate_priority(&merged.priority, Some(&row.priority))?;
+    let mut touched_keys = HashSet::new();
     if let Some(patch_details) = &patch.details {
         for key in patch_details.keys() {
-            details_to_validate
-                .entry(key.clone())
-                .or_insert(Value::Null);
+            touched_keys.insert(key.clone());
         }
     }
-    ticket_type.validate_details(&Value::Object(details_to_validate))?;
+    for key in merged.details.keys() {
+        if merged.details.get(key) != snapshot.details.get(key) {
+            touched_keys.insert(key.clone());
+        }
+    }
+    schema.validate_details_for_patch(
+        ticket_type,
+        &snapshot.details,
+        &merged.details,
+        &touched_keys,
+    )?;
 
     if merged.requester_id.is_none() && merged.requester_email.is_none() {
         return Err(ApiError::Validation(
@@ -383,8 +401,8 @@ async fn patch_ticket(
         return Ok(());
     }
 
-    let was_closed = ticket_type.is_closed_status(&row.status);
-    let is_closed = ticket_type.is_closed_status(&merged.status);
+    let was_closed = schema.is_closed_status(ticket_type, &row.status);
+    let is_closed = schema.is_closed_status(ticket_type, &merged.status);
     let status_changed = row.status != merged.status;
 
     let (closed_at, is_archived, action) = match (was_closed, is_closed, status_changed) {
@@ -457,7 +475,6 @@ async fn patch_ticket(
 
 async fn parse_ticket_patch(
     tx: &mut Transaction<'_, Postgres>,
-    ticket_type: TicketType,
     data: &Map<String, Value>,
 ) -> Result<TicketPatch, ApiError> {
     let title = if data.contains_key("title") {
@@ -477,7 +494,6 @@ async fn parse_ticket_patch(
 
     let status = if data.contains_key("status") {
         let s = require_str(data, "status")?;
-        ticket_type.validate_status(s)?;
         Some(s.to_string())
     } else {
         None
@@ -485,8 +501,7 @@ async fn parse_ticket_patch(
 
     let priority = if data.contains_key("priority") {
         let s = require_str(data, "priority")?;
-        let parsed = Priority::parse(s)?;
-        Some(parsed.as_str().to_string())
+        Some(s.to_string())
     } else {
         None
     };

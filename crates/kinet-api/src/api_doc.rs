@@ -107,8 +107,9 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn serve_openapi_json(_auth: OperatorDocAuth) -> Result<impl IntoResponse, ApiError> {
-    let body = openapi_json_pretty()
-        .map_err(|err| ApiError::Internal(anyhow::anyhow!("failed to serialize OpenAPI spec: {err}")))?;
+    let body = openapi_json_pretty().map_err(|err| {
+        ApiError::Internal(anyhow::anyhow!("failed to serialize OpenAPI spec: {err}"))
+    })?;
     Ok((
         StatusCode::OK,
         [
@@ -369,7 +370,9 @@ mod tests {
         assert!(!nonce.is_empty());
 
         // Self-hosted bundle + nonce on every script tag + zero CDN URLs
-        assert!(html.contains(&format!(r#"<script src="/api-doc/scalar.js" nonce="{nonce}"></script>"#)));
+        assert!(html.contains(&format!(
+            r#"<script src="/api-doc/scalar.js" nonce="{nonce}"></script>"#
+        )));
         assert!(html.contains(&format!(r#"<script nonce="{nonce}">"#)));
         assert!(!html.contains("http://") && !html.contains("https://"));
         assert!(!html.contains("jsdelivr") && !html.contains("unpkg"));

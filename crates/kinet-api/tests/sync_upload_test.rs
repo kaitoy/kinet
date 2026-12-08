@@ -1182,12 +1182,11 @@ async fn handles_default_version_fallback_idempotent_comments_links_and_404_erro
     .await;
     assert_eq!(clear_valid_detail.status(), StatusCode::OK);
 
-    let updated_details: Value =
-        sqlx::query_scalar("SELECT details FROM tickets WHERE id = $1")
-            .bind(inc_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let updated_details: Value = sqlx::query_scalar("SELECT details FROM tickets WHERE id = $1")
+        .bind(inc_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(updated_details, json!({ "severity": "sev2" }));
 }
 
@@ -1609,13 +1608,12 @@ async fn patch_reopen_archived_ticket_unarchives_comments_and_links_in_same_tx(p
         closed_at: Option<DateTime<Utc>>,
         version: i32,
     }
-    let a_after: TicketState = sqlx::query_as(
-        "SELECT status, is_archived, closed_at, version FROM tickets WHERE id = $1",
-    )
-    .bind(ticket_a)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let a_after: TicketState =
+        sqlx::query_as("SELECT status, is_archived, closed_at, version FROM tickets WHERE id = $1")
+            .bind(ticket_a)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(a_after.status, "in_progress");
     assert!(!a_after.is_archived);
     assert!(a_after.closed_at.is_none());
@@ -1640,12 +1638,11 @@ async fn patch_reopen_archived_ticket_unarchives_comments_and_links_in_same_tx(p
         (link_ca, false, "incoming link C -> A"),
         (link_bc, true, "unrelated link B -> C"),
     ] {
-        let actual: bool =
-            sqlx::query_scalar("SELECT is_archived FROM ticket_links WHERE id = $1")
-                .bind(link_id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let actual: bool = sqlx::query_scalar("SELECT is_archived FROM ticket_links WHERE id = $1")
+            .bind(link_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(actual, expected_archived, "{label}");
     }
 

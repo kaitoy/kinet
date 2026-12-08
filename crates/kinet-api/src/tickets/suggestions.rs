@@ -14,8 +14,9 @@ use uuid::Uuid;
 
 use crate::auth::OperatorUser;
 use crate::decision::{resolve_choice_answer, DecisionAnswer, DecisionQuestion};
-use crate::domain::{LinkType, Priority, TicketType};
+use crate::domain::{LinkType, TicketType};
 use crate::error::{ApiError, ErrorResponse};
+use crate::schema::{FieldOptionRecord, TicketSchemaSnapshot};
 use crate::AppState;
 
 const MIN_FIELD_CONFIDENCE: f64 = 0.50;
@@ -32,110 +33,6 @@ const MAX_CANDIDATE_DESCRIPTION_CHARS: usize = 300;
 const MAX_CANDIDATE_SERVICE_CHARS: usize = 100;
 
 const PRIORITY_INSTRUCTIONS: &str = "Select the most appropriate ITSM ticket priority.";
-const PRIORITY_CRITERIA: &[(&str, &str)] = &[
-    (
-        "urgent",
-        "Critical production outage or severe security/business impact requiring immediate action.",
-    ),
-    (
-        "high",
-        "Major degradation or time-sensitive issue affecting multiple users or key workflows.",
-    ),
-    (
-        "medium",
-        "Standard operational issue or request with moderate impact or workaround.",
-    ),
-    (
-        "low",
-        "Minor inconvenience, cosmetic issue, or non-urgent informational inquiry.",
-    ),
-];
-const PRIORITY_ALLOWED: &[&str] = &["urgent", "high", "medium", "low"];
-
-const INCIDENT_DETAIL_FIELDS: &[SuggestableDetailField] = &[SuggestableDetailField {
-    field: "severity",
-    instructions: "Select the incident severity level based on blast radius and operational impact.",
-    criteria: &[
-        (
-            "sev1",
-            "Critical outage affecting all users or core revenue/security systems with no workaround.",
-        ),
-        (
-            "sev2",
-            "Major service degradation or partial outage impacting significant workflows.",
-        ),
-        (
-            "sev3",
-            "Moderate impact affecting a subset of users or non-critical workflow with a workaround.",
-        ),
-        (
-            "sev4",
-            "Minor issue or localized glitch with minimal operational impact.",
-        ),
-    ],
-}];
-
-const CHANGE_REQUEST_DETAIL_FIELDS: &[SuggestableDetailField] = &[
-    SuggestableDetailField {
-        field: "change_type",
-        instructions: "Classify the ITSM change request type.",
-        criteria: &[
-            (
-                "standard",
-                "Pre-approved, low-risk, repeatable routine change following an established procedure.",
-            ),
-            (
-                "normal",
-                "Non-routine change requiring standard impact review, testing, and approval before execution.",
-            ),
-            (
-                "emergency",
-                "Urgent change required immediately to resolve or prevent a critical incident or security risk.",
-            ),
-        ],
-    },
-    SuggestableDetailField {
-        field: "risk_level",
-        instructions: "Assess the operational risk level of executing this change request.",
-        criteria: &[
-            (
-                "low",
-                "Minimal risk of service disruption; isolated scope and straightforward rollback.",
-            ),
-            (
-                "medium",
-                "Moderate risk; affects shared components or requires coordinated deployment and rollback.",
-            ),
-            (
-                "high",
-                "High risk of widespread disruption, data impact, or complex rollback.",
-            ),
-        ],
-    },
-];
-
-const INQUIRY_DETAIL_FIELDS: &[SuggestableDetailField] = &[SuggestableDetailField {
-    field: "channel",
-    instructions: "Identify the primary communication channel associated with this inquiry.",
-    criteria: &[
-        (
-            "portal",
-            "Submitted or tracked through the self-service web portal.",
-        ),
-        (
-            "email",
-            "Received via email correspondence or mail support queue.",
-        ),
-        (
-            "chat",
-            "Originated from real-time messaging or live chat support.",
-        ),
-        (
-            "phone",
-            "Originated from a telephone call or voice support interaction.",
-        ),
-    ],
-}];
 
 const LINK_ALLOWED_OPTIONS: &[&str] = &[
     "none",
@@ -150,15 +47,20 @@ fn default_empty_details() -> Value {
     Value::Object(serde_json::Map::new())
 }
 
-/// Metadata describing a type-specific enum detail field eligible for Decision API suggestion.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SuggestableDetailField {
-    /// Target field key inside `tickets.details` (e.g., `"severity"`).
-    pub field: &'static str,
-    /// Prompt instructions sent to the Decision API for this field.
-    pub instructions: &'static str,
-    /// Allowed option keys mapped to their classification criteria descriptions.
-    pub criteria: &'static [(&'static str, &'static str)],
+fn option_criteria_text(field_label: &str, opt: &FieldOptionRecord) -> String {
+    if let Some(desc) = opt
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        desc.to_string()
+    } else {
+        format!(
+            "Select '{}' ({}) for {}.",
+            opt.label, opt.option_key, field_label
+        )
+    }
 }
 
 /// Request payload for `POST /api/v1/tickets/{id}/suggestions`.
@@ -171,9 +73,9 @@ pub struct TicketSuggestionsRequest {
     /// Current draft or persisted ticket description.
     #[serde(default)]
     pub description: String,
-    /// Current ticket priority (suggestions matching this value are suppressed).
+    /// Current ticket priority key (suggestions matching this value are suppressed).
     #[serde(default)]
-    pub priority: Option<Priority>,
+    pub priority: Option<String>,
     /// Current ticket `details` JSON object or `null` (defaults to `{}`).
     #[serde(default = "default_empty_details")]
     #[schema(value_type = Option<Object>)]
@@ -276,16 +178,6 @@ pub fn format_relative_time(timestamp: DateTime<Utc>, now: DateTime<Utc>) -> Str
     }
 }
 
-/// Return the static list of enum detail fields eligible for suggestions for `ticket_type`.
-pub fn suggestable_detail_fields(ticket_type: TicketType) -> &'static [SuggestableDetailField] {
-    match ticket_type {
-        TicketType::Incident => INCIDENT_DETAIL_FIELDS,
-        TicketType::ChangeRequest => CHANGE_REQUEST_DETAIL_FIELDS,
-        TicketType::Inquiry => INQUIRY_DETAIL_FIELDS,
-        TicketType::Problem | TicketType::Release | TicketType::Request => &[],
-    }
-}
-
 fn truncate_chars(raw: &str, max_chars: usize) -> String {
     let total = raw.chars().count();
     if total <= max_chars {
@@ -318,33 +210,57 @@ fn normalize_existing_linked_ids(ids: &[Uuid]) -> Vec<Uuid> {
     deduped
 }
 
-fn criteria_map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs
-        .iter()
-        .map(|(key, desc)| ((*key).to_string(), (*desc).to_string()))
-        .collect()
-}
-
 fn build_suggestion_questions(
+    schema: &TicketSchemaSnapshot,
     ticket_type: TicketType,
     candidates: &[CandidateTicket],
 ) -> BTreeMap<String, DecisionQuestion> {
     let mut questions = BTreeMap::new();
 
-    questions.insert(
-        "priority".to_string(),
-        DecisionQuestion::Choice {
-            instructions: PRIORITY_INSTRUCTIONS.to_string(),
-            criteria: criteria_map(PRIORITY_CRITERIA),
-        },
-    );
-
-    for detail_field in suggestable_detail_fields(ticket_type) {
+    let active_priorities = schema.active_priority_options();
+    if active_priorities.len() >= 2 {
+        let criteria: BTreeMap<String, String> = active_priorities
+            .iter()
+            .map(|opt| {
+                (
+                    opt.option_key.clone(),
+                    option_criteria_text("Priority", opt),
+                )
+            })
+            .collect();
         questions.insert(
-            format!("detail__{}", detail_field.field),
+            "priority".to_string(),
             DecisionQuestion::Choice {
-                instructions: detail_field.instructions.to_string(),
-                criteria: criteria_map(detail_field.criteria),
+                instructions: PRIORITY_INSTRUCTIONS.to_string(),
+                criteria,
+            },
+        );
+    }
+
+    for detail_field in schema.suggestable_select_detail_fields(ticket_type) {
+        let criteria: BTreeMap<String, String> = detail_field
+            .options
+            .iter()
+            .filter(|opt| opt.is_active)
+            .map(|opt| {
+                (
+                    opt.option_key.clone(),
+                    option_criteria_text(&detail_field.definition.label, opt),
+                )
+            })
+            .collect();
+        if criteria.len() < 2 {
+            continue;
+        }
+        questions.insert(
+            format!("detail__{}", detail_field.definition.field_key),
+            DecisionQuestion::Choice {
+                instructions: format!(
+                    "Select the most appropriate '{}' value for this {} ticket.",
+                    detail_field.definition.label,
+                    ticket_type.as_str()
+                ),
+                criteria,
             },
         );
     }
@@ -427,6 +343,17 @@ fn format_suggestion_context(
                     }
                 }
                 Value::Number(_) | Value::Bool(_) => Some((key.as_str(), val.to_string())),
+                Value::Array(items) => {
+                    let joined: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+                    if joined.is_empty() {
+                        None
+                    } else {
+                        Some((
+                            key.as_str(),
+                            normalize_single_line(&joined.join("|"), MAX_DETAIL_VALUE_CHARS),
+                        ))
+                    }
+                }
                 _ => None,
             })
             .collect();
@@ -477,30 +404,49 @@ fn format_suggestion_context(
 }
 
 fn filter_and_build_response(
+    schema: &TicketSchemaSnapshot,
     req: &TicketSuggestionsRequest,
     candidates: &[CandidateTicket],
     answers: &BTreeMap<String, DecisionAnswer>,
 ) -> TicketSuggestionsResponse {
-    let priority = answers
-        .get("priority")
-        .and_then(|ans| resolve_choice_answer(ans, PRIORITY_ALLOWED))
-        .filter(|res| res.confidence >= MIN_FIELD_CONFIDENCE)
-        .filter(|res| {
-            req.priority
-                .is_none_or(|current| current.as_str() != res.value)
-        })
-        .map(|res| FieldSuggestion {
-            value: res.value,
-            confidence: res.confidence,
-        });
+    let active_priority_keys: Vec<&str> = schema
+        .active_priority_options()
+        .into_iter()
+        .map(|opt| opt.option_key.as_str())
+        .collect();
+    let current_priority = req
+        .priority
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let priority = if active_priority_keys.len() >= 2 {
+        answers
+            .get("priority")
+            .and_then(|ans| resolve_choice_answer(ans, &active_priority_keys))
+            .filter(|res| res.confidence >= MIN_FIELD_CONFIDENCE)
+            .filter(|res| current_priority.is_none_or(|current| current != res.value))
+            .map(|res| FieldSuggestion {
+                value: res.value,
+                confidence: res.confidence,
+            })
+    } else {
+        None
+    };
 
     let mut detail_fields = Vec::new();
-    for detail_field in suggestable_detail_fields(req.ticket_type) {
-        let q_key = format!("detail__{}", detail_field.field);
+    for detail_field in schema.suggestable_select_detail_fields(req.ticket_type) {
+        let field_key = detail_field.definition.field_key.as_str();
+        let q_key = format!("detail__{field_key}");
         let Some(ans) = answers.get(&q_key) else {
             continue;
         };
-        let allowed: Vec<&str> = detail_field.criteria.iter().map(|(k, _)| *k).collect();
+        let allowed: Vec<&str> = detail_field
+            .options
+            .iter()
+            .filter(|opt| opt.is_active)
+            .map(|opt| opt.option_key.as_str())
+            .collect();
         let Some(res) = resolve_choice_answer(ans, &allowed) else {
             continue;
         };
@@ -509,7 +455,7 @@ fn filter_and_build_response(
         }
         let current_val = req
             .details
-            .get(detail_field.field)
+            .get(field_key)
             .and_then(Value::as_str)
             .map(str::trim);
         if current_val == Some(res.value.as_str()) {
@@ -517,7 +463,7 @@ fn filter_and_build_response(
         }
 
         detail_fields.push(DetailFieldSuggestion {
-            field: detail_field.field.to_string(),
+            field: field_key.to_string(),
             value: res.value,
             confidence: res.confidence,
         });
@@ -675,11 +621,12 @@ pub async fn suggest_ticket_fields(
     .fetch_all(&state.pool)
     .await?;
 
+    let schema = TicketSchemaSnapshot::load(&state.pool).await?;
     let context = format_suggestion_context(&req, &candidates, Utc::now());
-    let questions = build_suggestion_questions(req.ticket_type, &candidates);
+    let questions = build_suggestion_questions(&schema, req.ticket_type, &candidates);
     let answers = decision_client.evaluate(&context, &questions).await?;
 
-    let response = filter_and_build_response(&req, &candidates, &answers);
+    let response = filter_and_build_response(&schema, &req, &candidates, &answers);
     Ok((StatusCode::OK, Json(response)))
 }
 
@@ -747,19 +694,136 @@ mod tests {
         );
     }
 
+    fn sample_schema() -> TicketSchemaSnapshot {
+        use crate::schema::{FieldDefinitionRecord, FieldWithOptions};
+        let now = Utc::now();
+        let make_select = |scope: &str,
+                           key: &str,
+                           label: &str,
+                           storage_kind: &str,
+                           opts: &[(&str, &str, Option<&str>)]| {
+            let fid = Uuid::now_v7();
+            FieldWithOptions {
+                definition: FieldDefinitionRecord {
+                    id: fid,
+                    field_key: key.to_string(),
+                    label: label.to_string(),
+                    scope: scope.to_string(),
+                    field_kind: "select".to_string(),
+                    storage_kind: storage_kind.to_string(),
+                    is_system: storage_kind != "detail",
+                    is_required: storage_kind != "detail",
+                    default_value: None,
+                    placeholder: None,
+                    display_order: 0,
+                    requester_visible: false,
+                    is_active: true,
+                    created_at: now,
+                    updated_at: now,
+                },
+                options: opts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (ok, ol, desc))| FieldOptionRecord {
+                        id: Uuid::now_v7(),
+                        field_definition_id: fid,
+                        option_key: (*ok).to_string(),
+                        label: (*ol).to_string(),
+                        description: desc.map(ToString::to_string),
+                        display_order: i as i32,
+                        is_active: true,
+                        is_closed: false,
+                        is_initial: false,
+                        is_reopen_target: false,
+                        created_at: now,
+                        updated_at: now,
+                    })
+                    .collect(),
+            }
+        };
+
+        TicketSchemaSnapshot::from_parts(vec![
+            make_select(
+                "global",
+                "priority",
+                "Priority",
+                "priority",
+                &[
+                    ("urgent", "Urgent", Some("Critical outage")),
+                    ("high", "High", Some("Major degradation")),
+                    ("medium", "Medium", Some("Standard issue")),
+                    ("low", "Low", None),
+                ],
+            ),
+            make_select(
+                "incident",
+                "severity",
+                "Severity",
+                "detail",
+                &[
+                    ("sev1", "Sev1", Some("Critical")),
+                    ("sev2", "Sev2", Some("Major")),
+                    ("sev3", "Sev3", Some("Moderate")),
+                    ("sev4", "Sev4", Some("Minor")),
+                ],
+            ),
+            make_select(
+                "change_request",
+                "change_type",
+                "Change Type",
+                "detail",
+                &[
+                    ("standard", "Standard", Some("Routine")),
+                    ("normal", "Normal", Some("Standard review")),
+                    ("emergency", "Emergency", Some("Urgent")),
+                ],
+            ),
+            make_select(
+                "change_request",
+                "risk_level",
+                "Risk Level",
+                "detail",
+                &[
+                    ("low", "Low", Some("Low risk")),
+                    ("medium", "Medium", Some("Medium risk")),
+                    ("high", "High", Some("High risk")),
+                ],
+            ),
+            make_select(
+                "inquiry",
+                "channel",
+                "Channel",
+                "detail",
+                &[
+                    ("portal", "Portal", Some("Portal")),
+                    ("email", "Email", Some("Email")),
+                    ("chat", "Chat", Some("Chat")),
+                    ("phone", "Phone", Some("Phone")),
+                ],
+            ),
+        ])
+    }
+
     #[test]
     fn builds_expected_questions_per_ticket_type() {
         let now = Utc::now();
+        let schema = sample_schema();
         let candidates = vec![
             make_candidate("INC-000041", "incident", "Payment gateway pool", now),
             make_candidate("CHG-000018", "change_request", "Upgrade TLS proxy", now),
         ];
 
-        let incident_qs = build_suggestion_questions(TicketType::Incident, &candidates);
+        let incident_qs = build_suggestion_questions(&schema, TicketType::Incident, &candidates);
         assert_eq!(
             incident_qs.keys().cloned().collect::<Vec<_>>(),
             vec!["detail__severity", "link__0", "link__1", "priority"]
         );
+        match &incident_qs["priority"] {
+            DecisionQuestion::Choice { criteria, .. } => {
+                assert_eq!(criteria["low"], "Select 'Low' (low) for Priority.");
+            }
+            other => panic!("expected Choice for priority, got {other:?}"),
+        }
         match &incident_qs["detail__severity"] {
             DecisionQuestion::Choice { criteria, .. } => {
                 assert_eq!(
@@ -786,13 +850,13 @@ mod tests {
             other => panic!("expected Choice for link__0, got {other:?}"),
         }
 
-        let change_qs = build_suggestion_questions(TicketType::ChangeRequest, &[]);
+        let change_qs = build_suggestion_questions(&schema, TicketType::ChangeRequest, &[]);
         assert_eq!(
             change_qs.keys().cloned().collect::<Vec<_>>(),
             vec!["detail__change_type", "detail__risk_level", "priority"]
         );
 
-        let inquiry_qs = build_suggestion_questions(TicketType::Inquiry, &[]);
+        let inquiry_qs = build_suggestion_questions(&schema, TicketType::Inquiry, &[]);
         assert_eq!(
             inquiry_qs.keys().cloned().collect::<Vec<_>>(),
             vec!["detail__channel", "priority"]
@@ -803,8 +867,8 @@ mod tests {
             TicketType::Release,
             TicketType::Request,
         ] {
-            assert!(suggestable_detail_fields(tt).is_empty());
-            let qs = build_suggestion_questions(tt, &candidates);
+            assert!(schema.suggestable_select_detail_fields(tt).is_empty());
+            let qs = build_suggestion_questions(&schema, tt, &candidates);
             assert_eq!(
                 qs.keys().cloned().collect::<Vec<_>>(),
                 vec!["link__0", "link__1", "priority"]
@@ -815,6 +879,7 @@ mod tests {
     #[test]
     fn filters_thresholds_matching_values_and_caps_links() {
         let now = Utc::now();
+        let schema = sample_schema();
         let candidates = vec![
             make_candidate("INC-000010", "incident", "Cand 0", now),
             make_candidate("CHG-000020", "change_request", "Cand 1", now),
@@ -832,7 +897,7 @@ mod tests {
             ticket_type: TicketType::ChangeRequest,
             title: "Deploy proxy upgrade".to_string(),
             description: "Rolling update to payments proxy".to_string(),
-            priority: Some(Priority::High),
+            priority: Some("high".to_string()),
             details: json!({
                 "change_type": "normal",
                 "risk_level": "low"
@@ -859,7 +924,7 @@ mod tests {
         answers.insert("link__6".to_string(), choice_answer("related_to", 0.72));
         answers.insert("link__7".to_string(), choice_answer("related_to", 0.55));
 
-        let resp = filter_and_build_response(&req, &candidates, &answers);
+        let resp = filter_and_build_response(&schema, &req, &candidates, &answers);
         assert!(resp.enabled);
         assert!(
             resp.priority.is_none(),
@@ -896,7 +961,8 @@ mod tests {
             "detail__risk_level".to_string(),
             choice_answer("medium", 0.49),
         );
-        let resp_matching = filter_and_build_response(&req, &candidates, &answers_matching);
+        let resp_matching =
+            filter_and_build_response(&schema, &req, &candidates, &answers_matching);
         assert!(resp_matching.priority.is_none());
         assert!(resp_matching.detail_fields.is_empty());
         assert!(resp_matching.linked_tickets.is_empty());
@@ -904,7 +970,7 @@ mod tests {
         // Case 3: keeps priority when >= 0.50 and distinct from req.priority.
         let mut answers_kept = BTreeMap::new();
         answers_kept.insert("priority".to_string(), choice_answer("urgent", 0.50));
-        let resp_kept = filter_and_build_response(&req, &candidates, &answers_kept);
+        let resp_kept = filter_and_build_response(&schema, &req, &candidates, &answers_kept);
         assert_eq!(
             resp_kept.priority,
             Some(FieldSuggestion {
@@ -941,7 +1007,7 @@ mod tests {
             ticket_type: TicketType::Incident,
             title: "Checkout API returning 503 timeouts".to_string(),
             description: "Customers report failed payments since 14:00 UTC".to_string(),
-            priority: Some(Priority::Medium),
+            priority: Some("medium".to_string()),
             details: json!({
                 "impact": "checkout blocked",
                 "affected_service": "payments",

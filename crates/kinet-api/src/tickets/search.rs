@@ -10,8 +10,9 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::OperatorUser;
-use crate::domain::{Priority, TicketType};
+use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
+use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
 
@@ -110,7 +111,7 @@ struct ParsedSearchFilters {
     q_pattern: Option<String>,
     ticket_type: Option<TicketType>,
     status: Option<String>,
-    priority: Option<Priority>,
+    priority: Option<String>,
     assignee_id: Option<Uuid>,
     include_archived: bool,
     limit: i64,
@@ -137,7 +138,8 @@ pub async fn search_tickets(
     _operator: OperatorUser,
     Query(params): Query<TicketSearchParams>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let filters = parse_search_filters(&params)?;
+    let schema = TicketSchemaSnapshot::load(&state.pool).await?;
+    let filters = parse_search_filters(&params, &schema)?;
 
     let mut count_qb = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM tickets");
     apply_search_filters(&mut count_qb, &filters);
@@ -317,15 +319,25 @@ pub fn escape_ilike_pattern(raw: &str) -> String {
     escaped
 }
 
-fn parse_search_filters(params: &TicketSearchParams) -> Result<ParsedSearchFilters, ApiError> {
+fn parse_search_filters(
+    params: &TicketSearchParams,
+    schema: &TicketSchemaSnapshot,
+) -> Result<ParsedSearchFilters, ApiError> {
     let q_pattern = normalize_optional_text(params.q.as_deref()).map(escape_ilike_pattern);
     let ticket_type = normalize_optional_text(params.ticket_type.as_deref())
         .map(TicketType::parse)
         .transpose()?;
     let status = normalize_optional_text(params.status.as_deref()).map(ToString::to_string);
-    let priority = normalize_optional_text(params.priority.as_deref())
-        .map(Priority::parse)
-        .transpose()?;
+    let priority = match normalize_optional_text(params.priority.as_deref()) {
+        Some(raw) => {
+            if schema.is_known_priority(raw) {
+                Some(raw.to_string())
+            } else {
+                return Err(ApiError::Validation(format!("invalid priority: {raw}")));
+            }
+        }
+        None => None,
+    };
     let assignee_id =
         match normalize_optional_text(params.assignee_id.as_deref()) {
             Some(raw) => Some(Uuid::parse_str(raw).map_err(|_| {
@@ -384,7 +396,7 @@ fn apply_search_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filters: &'a Pa
         qb.push(" AND status = ");
         qb.push_bind(status.as_str());
     }
-    if let Some(priority) = filters.priority {
+    if let Some(ref priority) = filters.priority {
         qb.push(" AND priority = ");
         qb.push_bind(priority.as_str());
     }

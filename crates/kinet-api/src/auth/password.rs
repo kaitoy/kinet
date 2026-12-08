@@ -44,8 +44,9 @@ pub fn verify_password(password: &str, password_hash: &str) -> Result<bool, ApiE
     if password.is_empty() || password.len() > MAX_PASSWORD_LEN {
         return Ok(false);
     }
-    let parsed_hash = PasswordHash::new(password_hash)
-        .map_err(|err| ApiError::Internal(anyhow::anyhow!("invalid stored password hash: {err}")))?;
+    let parsed_hash = PasswordHash::new(password_hash).map_err(|err| {
+        ApiError::Internal(anyhow::anyhow!("invalid stored password hash: {err}"))
+    })?;
     match Argon2::default().verify_password(password.as_bytes(), &parsed_hash) {
         Ok(()) => Ok(true),
         Err(argon2::password_hash::Error::Password) => Ok(false),

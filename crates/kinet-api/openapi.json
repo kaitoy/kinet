@@ -169,6 +169,52 @@
         }
       }
     },
+    "/api/v1/portal/schema": {
+      "get": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Return the requester-safe subset of ticket field definitions and options for the Requester Portal.",
+        "operationId": "portal_get_schema",
+        "responses": {
+          "200": {
+            "description": "Portal-visible ticket field and option schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketSchemaResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/portal/tickets": {
       "get": {
         "tags": [
@@ -497,6 +543,790 @@
           },
           "404": {
             "description": "Ticket not found or not owned by requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schema": {
+      "get": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Return all ticket field definitions and selectable options (active and inactive) for operators/admins.",
+        "operationId": "schema_get",
+        "responses": {
+          "200": {
+            "description": "Full ticket field and option schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketSchemaResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator or admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schema/audit-logs": {
+      "get": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "List paginated schema customization audit logs newest-first (admin-only).",
+        "operationId": "schema_list_audit_logs",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated schema audit logs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaAuditLogsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schema/fields": {
+      "post": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Create a custom `tickets.details` field definition (and optional initial options for select fields).",
+        "operationId": "schema_create_field",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFieldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created field definition with options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldWithOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Field key conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schema/fields/reorder": {
+      "post": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Reorder all field definitions belonging to a single scope.",
+        "operationId": "schema_reorder_fields",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderFieldsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated schema after reordering fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketSchemaResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schema/fields/{id}": {
+      "delete": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Permanently delete an unused non-system custom field definition.",
+        "operationId": "schema_delete_field",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Field definition UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Field deleted"
+          },
+          "400": {
+            "description": "System field cannot be deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Field definition not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Field is referenced by existing or archived tickets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Update mutable metadata properties on an existing ticket field definition.",
+        "operationId": "schema_update_field",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Field definition UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateFieldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated field definition with options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldWithOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Field definition not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schema/fields/{id}/options": {
+      "post": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Add a selectable option to a `select` or `multi_select` field (`status`, `priority`, or detail).",
+        "operationId": "schema_create_option",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Parent field definition UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created option record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldOptionRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Parent field definition not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Option key already exists on this field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schema/fields/{id}/options/reorder": {
+      "post": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Reorder all options belonging to a single `select` or `multi_select` field.",
+        "operationId": "schema_reorder_options",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Parent field definition UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderOptionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated field with reordered options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldWithOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Parent field definition not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/schema/options/{id}": {
+      "delete": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Permanently delete an unused selectable option while preserving workflow invariants.",
+        "operationId": "schema_delete_option",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Option UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Option deleted"
+          },
+          "400": {
+            "description": "Workflow invariant violation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Option not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Option is referenced by existing or archived tickets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Update an existing selectable option (label, description, active state, order, and status flags).",
+        "operationId": "schema_update_option",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Option UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated option record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldOptionRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation or workflow invariant error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Option not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot change is_closed while tickets use this status",
             "content": {
               "application/json": {
                 "schema": {
@@ -1599,6 +2429,71 @@
           }
         }
       },
+      "CreateFieldRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/schema/fields`.",
+        "required": [
+          "field_key",
+          "label",
+          "scope",
+          "field_kind"
+        ],
+        "properties": {
+          "default_value": {},
+          "field_key": {
+            "type": "string"
+          },
+          "field_kind": {
+            "type": "string"
+          },
+          "is_required": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreateInitialOptionInput"
+            }
+          },
+          "placeholder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requester_visible": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateInitialOptionInput": {
+        "type": "object",
+        "description": "Initial option specification accepted when creating a `select` or `multi_select` custom field.",
+        "required": [
+          "option_key",
+          "label"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "option_key": {
+            "type": "string"
+          }
+        }
+      },
       "CreateManagedUserRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/users`.",
@@ -1624,6 +2519,37 @@
           "role": {
             "type": "string",
             "description": "Assigned authorization role (`\"admin\"`, `\"operator\"`, or `\"requester\"`)."
+          }
+        }
+      },
+      "CreateOptionRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/schema/fields/{id}/options`.",
+        "required": [
+          "option_key",
+          "label"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_closed": {
+            "type": "boolean"
+          },
+          "is_initial": {
+            "type": "boolean"
+          },
+          "is_reopen_target": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "option_key": {
+            "type": "string"
           }
         }
       },
@@ -1769,6 +2695,166 @@
           "server_value": {}
         }
       },
+      "FieldDefinitionRecord": {
+        "type": "object",
+        "description": "Field definition row persisted in `ticket_field_definitions`.",
+        "required": [
+          "id",
+          "field_key",
+          "label",
+          "scope",
+          "field_kind",
+          "storage_kind",
+          "is_system",
+          "is_required",
+          "display_order",
+          "requester_visible",
+          "is_active",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "default_value": {},
+          "display_order": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "field_key": {
+            "type": "string"
+          },
+          "field_kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "is_required": {
+            "type": "boolean"
+          },
+          "is_system": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "placeholder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requester_visible": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "storage_kind": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "FieldKind": {
+        "type": "string",
+        "description": "Supported input and value types for customizable ticket fields.",
+        "enum": [
+          "text",
+          "textarea",
+          "select",
+          "multi_select",
+          "number",
+          "datetime",
+          "boolean"
+        ]
+      },
+      "FieldOptionRecord": {
+        "type": "object",
+        "description": "Selectable option belonging to a `select` or `multi_select` field definition.",
+        "required": [
+          "id",
+          "field_definition_id",
+          "option_key",
+          "label",
+          "display_order",
+          "is_active",
+          "is_closed",
+          "is_initial",
+          "is_reopen_target",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_order": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "field_definition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "is_closed": {
+            "type": "boolean"
+          },
+          "is_initial": {
+            "type": "boolean"
+          },
+          "is_reopen_target": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "option_key": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "FieldScope": {
+        "type": "string",
+        "description": "Scope determining whether a ticket field applies globally or to a specific ticket type.",
+        "enum": [
+          "global",
+          "incident",
+          "change_request",
+          "inquiry",
+          "problem",
+          "release",
+          "request"
+        ]
+      },
       "FieldSuggestion": {
         "type": "object",
         "description": "Suggested value and confidence for a single scalar field.",
@@ -1787,6 +2873,28 @@
             "description": "Suggested option value (e.g., `\"urgent\"`)."
           }
         }
+      },
+      "FieldWithOptions": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FieldDefinitionRecord"
+          },
+          {
+            "type": "object",
+            "required": [
+              "options"
+            ],
+            "properties": {
+              "options": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FieldOptionRecord"
+                }
+              }
+            }
+          }
+        ],
+        "description": "Field definition enriched with its ordered selectable options."
       },
       "HealthStatusResponse": {
         "type": "object",
@@ -2059,6 +3167,42 @@
           "low"
         ]
       },
+      "ReorderFieldsRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/schema/fields/reorder`.",
+        "required": [
+          "scope",
+          "field_ids"
+        ],
+        "properties": {
+          "field_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      },
+      "ReorderOptionsRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/schema/fields/{id}/options/reorder`.",
+        "required": [
+          "option_ids"
+        ],
+        "properties": {
+          "option_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
       "ResetUserPasswordRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/users/{id}/reset-password`.",
@@ -2079,6 +3223,95 @@
           "admin",
           "operator",
           "requester"
+        ]
+      },
+      "SchemaAuditLogItem": {
+        "type": "object",
+        "description": "Schema audit log entry enriched with actor display name.",
+        "required": [
+          "id",
+          "actor_id",
+          "actor_display_name",
+          "entity_type",
+          "entity_id",
+          "action",
+          "diffs",
+          "created_at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "actor_display_name": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "diffs": {
+            "type": "object"
+          },
+          "entity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SchemaAuditLogsResponse": {
+        "type": "object",
+        "description": "Paginated response returned by `GET /api/v1/schema/audit-logs`.",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaAuditLogItem"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "StorageKind": {
+        "type": "string",
+        "description": "Storage backing target for a ticket field definition.",
+        "enum": [
+          "status",
+          "priority",
+          "detail"
         ]
       },
       "SyncUploadRequest": {
@@ -2365,6 +3598,21 @@
           }
         }
       },
+      "TicketSchemaResponse": {
+        "type": "object",
+        "description": "Full or portal-scoped ticket field and option schema response.",
+        "required": [
+          "fields"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldWithOptions"
+            }
+          }
+        }
+      },
       "TicketSearchResponse": {
         "type": "object",
         "description": "Paginated search response returned by `GET /api/v1/tickets/search`.",
@@ -2423,15 +3671,11 @@
             "description": "Ticket UUIDs already linked locally (excluded from candidate link suggestions)."
           },
           "priority": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Priority",
-                "description": "Current ticket priority (suggestions matching this value are suppressed)."
-              }
-            ]
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Current ticket priority key (suggestions matching this value are suppressed)."
           },
           "ticket_type": {
             "$ref": "#/components/schemas/TicketType",
@@ -2494,6 +3738,99 @@
           "release",
           "request"
         ]
+      },
+      "UpdateFieldRequest": {
+        "type": "object",
+        "description": "Request payload for `PATCH /api/v1/schema/fields/{id}`.",
+        "properties": {
+          "default_value": {},
+          "display_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "is_active": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_required": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "placeholder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requester_visible": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateOptionRequest": {
+        "type": "object",
+        "description": "Request payload for `PATCH /api/v1/schema/options/{id}`.",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "is_active": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_closed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_initial": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "is_reopen_target": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "UpdateUserRequest": {
         "type": "object",
@@ -2588,6 +3925,10 @@
     {
       "name": "portal",
       "description": "Requester self-service portal endpoints"
+    },
+    {
+      "name": "schema",
+      "description": "Ticket field and selectable option schema management"
     },
     {
       "name": "users",

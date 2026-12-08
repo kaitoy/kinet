@@ -10,8 +10,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::RequesterUser;
-use crate::domain::{Priority, TicketType};
+use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
+use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::search::TicketCommentItem;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
@@ -99,6 +100,7 @@ pub async fn list_tickets(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
 ) -> Result<impl IntoResponse, ApiError> {
+    let schema = TicketSchemaSnapshot::load(&state.pool).await?;
     let sql = format!(
         "SELECT {TICKET_COLUMNS}
          FROM tickets
@@ -106,10 +108,15 @@ pub async fn list_tickets(
            AND ticket_type IN ('inquiry', 'request')
          ORDER BY created_at DESC, id DESC"
     );
-    let items: Vec<TicketRecord> = sqlx::query_as(&sql)
+    let mut items: Vec<TicketRecord> = sqlx::query_as(&sql)
         .bind(requester.user_id)
         .fetch_all(&state.pool)
         .await?;
+    for item in &mut items {
+        if let Ok(tt) = TicketType::parse(&item.ticket_type) {
+            item.details = schema.filter_portal_details(tt, &item.details);
+        }
+    }
 
     Ok((StatusCode::OK, Json(PortalTicketListResponse { items })))
 }
@@ -143,14 +150,20 @@ pub async fn create_ticket(
         ));
     }
     let description = req.description.unwrap_or_default();
-    let priority = match req.priority.as_deref() {
-        None => Priority::Medium,
-        Some(raw) => Priority::parse(raw)?,
-    };
-    let details = normalize_and_validate_details(ticket_type, req.details)?;
     let request_id = extract_request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
+
+    let priority = match req.priority.as_deref() {
+        None => schema.default_priority()?.to_string(),
+        Some(raw) => {
+            schema.validate_priority(raw, None)?;
+            raw.to_string()
+        }
+    };
+    let initial_status = schema.default_initial_status(ticket_type)?.to_string();
+    let details = normalize_and_validate_details(&schema, ticket_type, req.details)?;
 
     let profile: RequesterProfileRow = sqlx::query_as(
         "SELECT email, display_name, is_active
@@ -175,16 +188,17 @@ pub async fn create_ticket(
              id, ticket_key, ticket_type, title, description, status, priority,
              requester_id, requester_email, requester_name, details, version, is_archived
          )
-         VALUES ($1, $2, $3, $4, $5, 'new', $6, $7, $8, $9, $10, 1, FALSE)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, FALSE)
          RETURNING {TICKET_COLUMNS}"
     );
-    let ticket: TicketRecord = sqlx::query_as(&insert_sql)
+    let mut ticket: TicketRecord = sqlx::query_as(&insert_sql)
         .bind(ticket_id)
         .bind(&ticket_key)
         .bind(ticket_type.as_str())
         .bind(&title)
         .bind(&description)
-        .bind(priority.as_str())
+        .bind(&initial_status)
+        .bind(&priority)
         .bind(requester.user_id)
         .bind(&profile.email)
         .bind(&profile.display_name)
@@ -216,6 +230,7 @@ pub async fn create_ticket(
 
     tx.commit().await?;
 
+    ticket.details = schema.filter_portal_details(ticket_type, &ticket.details);
     Ok((StatusCode::CREATED, Json(ticket)))
 }
 
@@ -241,6 +256,7 @@ pub async fn get_ticket_detail(
     RequesterUser(requester): RequesterUser,
     Path(ticket_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let schema = TicketSchemaSnapshot::load(&state.pool).await?;
     let ticket_sql = format!(
         "SELECT {TICKET_COLUMNS}
          FROM tickets
@@ -248,12 +264,15 @@ pub async fn get_ticket_detail(
            AND requester_id = $2
            AND ticket_type IN ('inquiry', 'request')"
     );
-    let ticket: TicketRecord = sqlx::query_as(&ticket_sql)
+    let mut ticket: TicketRecord = sqlx::query_as(&ticket_sql)
         .bind(ticket_id)
         .bind(requester.user_id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
+    if let Ok(tt) = TicketType::parse(&ticket.ticket_type) {
+        ticket.details = schema.filter_portal_details(tt, &ticket.details);
+    }
 
     // Enforce visibility = 'public' in SQL so internal comments never enter the portal handler.
     let comments: Vec<TicketCommentItem> = sqlx::query_as(
@@ -316,9 +335,10 @@ pub async fn add_comment(
     let request_id = extract_request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
     let row = lock_own_portal_ticket(&mut tx, ticket_id, requester.user_id).await?;
     let ticket_type = TicketType::parse(&row.ticket_type)?;
-    if ticket_type.is_closed_status(&row.status) {
+    if schema.is_closed_status(ticket_type, &row.status) {
         return Err(ApiError::Validation(format!(
             "cannot comment on ticket in closed status '{}'",
             row.status
@@ -368,7 +388,9 @@ pub async fn add_comment(
     )
     .await?;
 
-    let ticket_status = if row.status == "waiting_on_requester" {
+    let ticket_status = if row.status == "waiting_on_requester"
+        && schema.has_active_open_status(ticket_type, "in_progress")
+    {
         let next_status = "in_progress";
         sqlx::query(
             "UPDATE tickets
@@ -438,30 +460,35 @@ pub async fn cancel_ticket(
     let request_id = extract_request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
     let row = lock_own_portal_ticket(&mut tx, ticket_id, requester.user_id).await?;
-    if row.status != "new" {
+    let ticket_type = TicketType::parse(&row.ticket_type)?;
+    if !schema.is_initial_status(ticket_type, &row.status) {
+        let initial = schema.default_initial_status(ticket_type).unwrap_or("new");
         return Err(ApiError::Validation(format!(
-            "only tickets in 'new' status can be cancelled (current status: '{}')",
+            "only tickets in '{initial}' status can be cancelled (current status: '{}')",
             row.status
         )));
     }
 
+    let cancel_status = schema.cancel_target_status(ticket_type)?.to_string();
     let update_sql = format!(
         "UPDATE tickets
-         SET status = 'cancelled',
+         SET status = $2,
              closed_at = NOW(),
              version = version + 1,
              updated_at = NOW()
          WHERE id = $1
          RETURNING {TICKET_COLUMNS}"
     );
-    let updated_ticket: TicketRecord = sqlx::query_as(&update_sql)
+    let mut updated_ticket: TicketRecord = sqlx::query_as(&update_sql)
         .bind(ticket_id)
+        .bind(&cancel_status)
         .fetch_one(&mut *tx)
         .await?;
 
     let diffs = json!({
-        "status": { "before": "new", "after": "cancelled" }
+        "status": { "before": row.status, "after": cancel_status }
     });
     insert_audit_log(
         &mut tx,
@@ -475,6 +502,7 @@ pub async fn cancel_ticket(
 
     tx.commit().await?;
 
+    updated_ticket.details = schema.filter_portal_details(ticket_type, &updated_ticket.details);
     Ok((StatusCode::OK, Json(updated_ticket)))
 }
 
@@ -491,24 +519,32 @@ fn parse_portal_ticket_type(raw: &str) -> Result<TicketType, ApiError> {
 }
 
 fn normalize_and_validate_details(
+    schema: &TicketSchemaSnapshot,
     ticket_type: TicketType,
     raw_details: Option<Value>,
 ) -> Result<Value, ApiError> {
-    let mut details = match raw_details {
-        None | Some(Value::Null) => Value::Object(Map::new()),
-        Some(val) => val,
+    let raw_map = match raw_details {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(map)) => map,
+        Some(_) => {
+            return Err(ApiError::Validation(format!(
+                "invalid details for ticket type '{}': details must be a JSON object",
+                ticket_type.as_str()
+            )));
+        }
     };
 
-    if ticket_type == TicketType::Inquiry {
-        if let Some(obj) = details.as_object_mut() {
-            if matches!(obj.get("channel"), None | Some(Value::Null)) {
-                obj.insert("channel".to_string(), json!("portal"));
-            }
-        }
+    let mut normalized =
+        schema.normalize_and_validate_details_for_create(ticket_type, &raw_map, true)?;
+
+    if ticket_type == TicketType::Inquiry
+        && !normalized.contains_key("channel")
+        && schema.has_active_detail_option(TicketType::Inquiry, "channel", "portal")
+    {
+        normalized.insert("channel".to_string(), json!("portal"));
     }
 
-    ticket_type.validate_details(&details)?;
-    Ok(details)
+    Ok(Value::Object(normalized))
 }
 
 async fn lock_own_portal_ticket(

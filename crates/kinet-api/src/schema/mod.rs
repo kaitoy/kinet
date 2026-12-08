@@ -62,7 +62,9 @@ impl FieldScope {
             "problem" => Ok(Self::Problem),
             "release" => Ok(Self::Release),
             "request" => Ok(Self::Request),
-            other => Err(ApiError::Validation(format!("invalid field scope '{other}'"))),
+            other => Err(ApiError::Validation(format!(
+                "invalid field scope '{other}'"
+            ))),
         }
     }
 
@@ -127,7 +129,9 @@ impl FieldKind {
             "number" => Ok(Self::Number),
             "datetime" => Ok(Self::Datetime),
             "boolean" => Ok(Self::Boolean),
-            other => Err(ApiError::Validation(format!("invalid field kind '{other}'"))),
+            other => Err(ApiError::Validation(format!(
+                "invalid field kind '{other}'"
+            ))),
         }
     }
 
@@ -439,9 +443,7 @@ impl TicketSchemaSnapshot {
     }
 
     /// Load all ticket field definitions and options inside an active database transaction.
-    pub async fn load_tx(
-        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    ) -> Result<Self, ApiError> {
+    pub async fn load_tx(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<Self, ApiError> {
         Self::load_conn(tx).await
     }
 
@@ -556,10 +558,15 @@ impl TicketSchemaSnapshot {
 
     /// Return the active default priority key (`priority.default_value` if active, else first active option).
     pub fn default_priority(&self) -> Result<&str, ApiError> {
-        let field = self
-            .priority_field()
-            .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("priority schema definition missing")))?;
-        if let Some(default_key) = field.definition.default_value.as_ref().and_then(Value::as_str) {
+        let field = self.priority_field().ok_or_else(|| {
+            ApiError::Internal(anyhow::anyhow!("priority schema definition missing"))
+        })?;
+        if let Some(default_key) = field
+            .definition
+            .default_value
+            .as_ref()
+            .and_then(Value::as_str)
+        {
             if field
                 .options
                 .iter()
@@ -573,7 +580,9 @@ impl TicketSchemaSnapshot {
             .iter()
             .find(|opt| opt.is_active)
             .map(|opt| opt.option_key.as_str())
-            .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("no active priority options configured")))
+            .ok_or_else(|| {
+                ApiError::Internal(anyhow::anyhow!("no active priority options configured"))
+            })
     }
 
     /// Return the active `is_initial = true` status key for `ticket_type`.
@@ -587,7 +596,12 @@ impl TicketSchemaSnapshot {
             .options
             .iter()
             .find(|opt| opt.is_active && opt.is_initial)
-            .or_else(|| field.options.iter().find(|opt| opt.is_active && !opt.is_closed))
+            .or_else(|| {
+                field
+                    .options
+                    .iter()
+                    .find(|opt| opt.is_active && !opt.is_closed)
+            })
             .map(|opt| opt.option_key.as_str())
             .ok_or_else(|| {
                 ApiError::Internal(anyhow::anyhow!(
@@ -607,7 +621,12 @@ impl TicketSchemaSnapshot {
             .options
             .iter()
             .find(|opt| opt.is_active && opt.is_reopen_target)
-            .or_else(|| field.options.iter().find(|opt| opt.is_active && !opt.is_closed))
+            .or_else(|| {
+                field
+                    .options
+                    .iter()
+                    .find(|opt| opt.is_active && !opt.is_closed)
+            })
             .map(|opt| opt.option_key.as_str())
             .ok_or_else(|| {
                 ApiError::Internal(anyhow::anyhow!(
@@ -628,7 +647,12 @@ impl TicketSchemaSnapshot {
             .options
             .iter()
             .find(|opt| opt.is_active && opt.is_closed && opt.option_key == "cancelled")
-            .or_else(|| field.options.iter().find(|opt| opt.is_active && opt.is_closed))
+            .or_else(|| {
+                field
+                    .options
+                    .iter()
+                    .find(|opt| opt.is_active && opt.is_closed)
+            })
             .map(|opt| opt.option_key.as_str())
             .ok_or_else(|| {
                 ApiError::Internal(anyhow::anyhow!(
@@ -709,9 +733,9 @@ impl TicketSchemaSnapshot {
         priority: &str,
         existing: Option<&str>,
     ) -> Result<(), ApiError> {
-        let field = self
-            .priority_field()
-            .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("priority schema definition missing")))?;
+        let field = self.priority_field().ok_or_else(|| {
+            ApiError::Internal(anyhow::anyhow!("priority schema definition missing"))
+        })?;
         let Some(opt) = field.options.iter().find(|o| o.option_key == priority) else {
             return Err(ApiError::Validation(format!(
                 "invalid priority: {priority}"
@@ -966,6 +990,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[allow(clippy::too_many_arguments)]
     fn make_opt(
         field_id: Uuid,
         key: &str,
@@ -1054,7 +1079,16 @@ mod tests {
                 vec![
                     make_opt(prio_id, "urgent", "Urgent", 0, true, false, false, false),
                     make_opt(prio_id, "medium", "Medium", 1, true, false, false, false),
-                    make_opt(prio_id, "legacy_p5", "Legacy P5", 2, false, false, false, false),
+                    make_opt(
+                        prio_id,
+                        "legacy_p5",
+                        "Legacy P5",
+                        2,
+                        false,
+                        false,
+                        false,
+                        false,
+                    ),
                 ],
             ),
             make_field(
@@ -1069,10 +1103,46 @@ mod tests {
                 true,
                 vec![
                     make_opt(inc_status_id, "new", "New", 0, true, false, true, false),
-                    make_opt(inc_status_id, "in_progress", "In Progress", 1, true, false, false, true),
-                    make_opt(inc_status_id, "old_open", "Old Open", 2, false, false, false, false),
-                    make_opt(inc_status_id, "closed", "Closed", 3, true, true, false, false),
-                    make_opt(inc_status_id, "old_closed", "Old Closed", 4, false, true, false, false),
+                    make_opt(
+                        inc_status_id,
+                        "in_progress",
+                        "In Progress",
+                        1,
+                        true,
+                        false,
+                        false,
+                        true,
+                    ),
+                    make_opt(
+                        inc_status_id,
+                        "old_open",
+                        "Old Open",
+                        2,
+                        false,
+                        false,
+                        false,
+                        false,
+                    ),
+                    make_opt(
+                        inc_status_id,
+                        "closed",
+                        "Closed",
+                        3,
+                        true,
+                        true,
+                        false,
+                        false,
+                    ),
+                    make_opt(
+                        inc_status_id,
+                        "old_closed",
+                        "Old Closed",
+                        4,
+                        false,
+                        true,
+                        false,
+                        false,
+                    ),
                 ],
             ),
             make_field(
@@ -1086,10 +1156,37 @@ mod tests {
                 true,
                 true,
                 vec![
-                    make_opt(inq_status_id, "intake", "Intake", 0, true, false, true, false),
-                    make_opt(inq_status_id, "working", "Working", 1, true, false, false, true),
+                    make_opt(
+                        inq_status_id,
+                        "intake",
+                        "Intake",
+                        0,
+                        true,
+                        false,
+                        true,
+                        false,
+                    ),
+                    make_opt(
+                        inq_status_id,
+                        "working",
+                        "Working",
+                        1,
+                        true,
+                        false,
+                        false,
+                        true,
+                    ),
                     make_opt(inq_status_id, "done", "Done", 2, true, true, false, false),
-                    make_opt(inq_status_id, "cancelled", "Cancelled", 3, false, true, false, false),
+                    make_opt(
+                        inq_status_id,
+                        "cancelled",
+                        "Cancelled",
+                        3,
+                        false,
+                        true,
+                        false,
+                        false,
+                    ),
                 ],
             ),
             make_field(
@@ -1105,7 +1202,9 @@ mod tests {
                 vec![
                     make_opt(sev_id, "sev1", "Sev1", 0, true, false, false, false),
                     make_opt(sev_id, "sev2", "Sev2", 1, true, false, false, false),
-                    make_opt(sev_id, "sev0_old", "Sev0 Old", 2, false, false, false, false),
+                    make_opt(
+                        sev_id, "sev0_old", "Sev0 Old", 2, false, false, false, false,
+                    ),
                 ],
             ),
             make_field(
@@ -1120,13 +1219,57 @@ mod tests {
                 true,
                 vec![
                     make_opt(tags_id, "billing", "Billing", 0, true, false, false, false),
-                    make_opt(tags_id, "security", "Security", 1, true, false, false, false),
-                    make_opt(tags_id, "deprecated_tag", "Deprecated", 2, false, false, false, false),
+                    make_opt(
+                        tags_id, "security", "Security", 1, true, false, false, false,
+                    ),
+                    make_opt(
+                        tags_id,
+                        "deprecated_tag",
+                        "Deprecated",
+                        2,
+                        false,
+                        false,
+                        false,
+                        false,
+                    ),
                 ],
             ),
-            make_field("sla_hours", "global", "number", "detail", false, false, None, true, true, vec![]),
-            make_field("escalated", "global", "boolean", "detail", false, false, None, true, true, vec![]),
-            make_field("due_at", "global", "datetime", "detail", false, false, None, true, true, vec![]),
+            make_field(
+                "sla_hours",
+                "global",
+                "number",
+                "detail",
+                false,
+                false,
+                None,
+                true,
+                true,
+                vec![],
+            ),
+            make_field(
+                "escalated",
+                "global",
+                "boolean",
+                "detail",
+                false,
+                false,
+                None,
+                true,
+                true,
+                vec![],
+            ),
+            make_field(
+                "due_at",
+                "global",
+                "datetime",
+                "detail",
+                false,
+                false,
+                None,
+                true,
+                true,
+                vec![],
+            ),
             make_field(
                 "internal_note",
                 "inquiry",
@@ -1183,14 +1326,27 @@ mod tests {
             "has space",
             &"a".repeat(65),
         ] {
-            assert!(validate_field_key(bad).is_err(), "expected invalid field key: {bad}");
+            assert!(
+                validate_field_key(bad).is_err(),
+                "expected invalid field key: {bad}"
+            );
         }
 
         assert!(validate_option_key("sev1").is_ok());
         assert!(validate_option_key("p0_critical").is_ok());
         assert!(validate_option_key("tier-2").is_ok());
-        for bad in ["", "Sev1", "_leading", "-leading", "bad space", &"a".repeat(65)] {
-            assert!(validate_option_key(bad).is_err(), "expected invalid option key: {bad}");
+        for bad in [
+            "",
+            "Sev1",
+            "_leading",
+            "-leading",
+            "bad space",
+            &"a".repeat(65),
+        ] {
+            assert!(
+                validate_option_key(bad).is_err(),
+                "expected invalid option key: {bad}"
+            );
         }
     }
 
@@ -1198,13 +1354,22 @@ mod tests {
     fn resolves_status_workflow_and_cancel_fallback() {
         let snap = sample_snapshot();
         assert_eq!(snap.default_priority().unwrap(), "medium");
-        assert_eq!(snap.default_initial_status(TicketType::Incident).unwrap(), "new");
-        assert_eq!(snap.reopen_target_status(TicketType::Incident).unwrap(), "in_progress");
+        assert_eq!(
+            snap.default_initial_status(TicketType::Incident).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            snap.reopen_target_status(TicketType::Incident).unwrap(),
+            "in_progress"
+        );
         assert!(snap.is_closed_status(TicketType::Incident, "closed"));
         assert!(snap.is_closed_status(TicketType::Incident, "old_closed"));
         assert!(!snap.is_closed_status(TicketType::Incident, "new"));
         // Inquiry has `cancelled` inactive, so cancel_target_status falls back to first active closed (`done`).
-        assert_eq!(snap.cancel_target_status(TicketType::Inquiry).unwrap(), "done");
+        assert_eq!(
+            snap.cancel_target_status(TicketType::Inquiry).unwrap(),
+            "done"
+        );
         assert!(snap.is_initial_status(TicketType::Inquiry, "intake"));
         assert!(!snap.is_initial_status(TicketType::Inquiry, "working"));
     }
@@ -1228,7 +1393,10 @@ mod tests {
             .normalize_and_validate_details_for_create(TicketType::Inquiry, &raw, true)
             .unwrap();
         assert_eq!(normalized.get("customer_ref"), Some(&json!("ACME-42")));
-        assert_eq!(normalized.get("internal_note"), Some(&json!("triage_pending")));
+        assert_eq!(
+            normalized.get("internal_note"),
+            Some(&json!("triage_pending"))
+        );
         assert_eq!(normalized.get("escalated"), Some(&json!(false)));
 
         // Portal create rejects submitting hidden `internal_note` directly
@@ -1279,7 +1447,9 @@ mod tests {
         let snap = sample_snapshot();
 
         // Status & priority grandfathering
-        assert!(snap.validate_priority("legacy_p5", Some("legacy_p5")).is_ok());
+        assert!(snap
+            .validate_priority("legacy_p5", Some("legacy_p5"))
+            .is_ok());
         assert!(snap.validate_priority("legacy_p5", Some("medium")).is_err());
         assert!(snap
             .validate_status(TicketType::Incident, "old_open", Some("old_open"))

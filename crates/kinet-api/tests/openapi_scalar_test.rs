@@ -69,8 +69,8 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         }
     }
     assert_eq!(
-        op_count, 22,
-        "expected all 22 REST operations in OpenAPI spec"
+        op_count, 33,
+        "expected all 33 REST operations in OpenAPI spec"
     );
 
     // Sanity check ApiDoc::openapi() directly too.
@@ -200,10 +200,7 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers() {
     let html = String::from_utf8(html_bytes.to_vec()).unwrap();
 
     let nonce_marker = "script-src 'self' 'nonce-";
-    let start = csp
-        .find(nonce_marker)
-        .expect("CSP script-src with nonce")
-        + nonce_marker.len();
+    let start = csp.find(nonce_marker).expect("CSP script-src with nonce") + nonce_marker.len();
     let end = csp[start..].find('\'').expect("end of nonce") + start;
     let nonce = &csp[start..end];
     assert!(!nonce.is_empty());
@@ -216,12 +213,19 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers() {
     assert!(html.contains("agent: { disabled: true }"));
     assert!(html.contains("telemetry: false"));
 
-    let script_tags: Vec<&str> = html.match_indices("<script").map(|(i, _)| {
-        let rest = &html[i..];
-        let close = rest.find('>').expect("closing >");
-        &rest[..=close]
-    }).collect();
-    assert_eq!(script_tags.len(), 2, "expected bundle + inline bootstrap scripts");
+    let script_tags: Vec<&str> = html
+        .match_indices("<script")
+        .map(|(i, _)| {
+            let rest = &html[i..];
+            let close = rest.find('>').expect("closing >");
+            &rest[..=close]
+        })
+        .collect();
+    assert_eq!(
+        script_tags.len(),
+        2,
+        "expected bundle + inline bootstrap scripts"
+    );
     for tag in script_tags {
         assert!(
             tag.contains(&format!(r#"nonce="{nonce}""#)),

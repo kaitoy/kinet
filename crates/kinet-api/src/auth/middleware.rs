@@ -27,9 +27,7 @@ impl FromRequestParts<AppState> for AuthUser {
             .and_then(|val| val.to_str().ok())
             .ok_or(ApiError::Unauthorized)?;
 
-        let (scheme, token) = raw_header
-            .split_once(' ')
-            .ok_or(ApiError::Unauthorized)?;
+        let (scheme, token) = raw_header.split_once(' ').ok_or(ApiError::Unauthorized)?;
         if !scheme.eq_ignore_ascii_case("bearer") {
             return Err(ApiError::Unauthorized);
         }

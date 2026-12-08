@@ -67,6 +67,30 @@ export type ConflictErrorResponse = {
 };
 
 /**
+ * Request payload for `POST /api/v1/schema/fields`.
+ */
+export type CreateFieldRequest = {
+    default_value?: unknown;
+    field_key: string;
+    field_kind: string;
+    is_required?: boolean;
+    label: string;
+    options?: Array<CreateInitialOptionInput>;
+    placeholder?: string | null;
+    requester_visible?: boolean;
+    scope: string;
+};
+
+/**
+ * Initial option specification accepted when creating a `select` or `multi_select` custom field.
+ */
+export type CreateInitialOptionInput = {
+    description?: string | null;
+    label: string;
+    option_key: string;
+};
+
+/**
  * Request payload for `POST /api/v1/users`.
  */
 export type CreateManagedUserRequest = {
@@ -86,6 +110,18 @@ export type CreateManagedUserRequest = {
      * Assigned authorization role (`"admin"`, `"operator"`, or `"requester"`).
      */
     role: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/schema/fields/{id}/options`.
+ */
+export type CreateOptionRequest = {
+    description?: string | null;
+    is_closed?: boolean;
+    is_initial?: boolean;
+    is_reopen_target?: boolean;
+    label: string;
+    option_key: string;
 };
 
 /**
@@ -160,6 +196,81 @@ export type FieldConflict = {
 };
 
 /**
+ * Field definition row persisted in `ticket_field_definitions`.
+ */
+export type FieldDefinitionRecord = {
+    created_at: string;
+    default_value?: unknown;
+    display_order: number;
+    field_key: string;
+    field_kind: string;
+    id: string;
+    is_active: boolean;
+    is_required: boolean;
+    is_system: boolean;
+    label: string;
+    placeholder?: string | null;
+    requester_visible: boolean;
+    scope: string;
+    storage_kind: string;
+    updated_at: string;
+};
+
+/**
+ * Supported input and value types for customizable ticket fields.
+ */
+export const FieldKind = {
+    TEXT: 'text',
+    TEXTAREA: 'textarea',
+    SELECT: 'select',
+    MULTI_SELECT: 'multi_select',
+    NUMBER: 'number',
+    DATETIME: 'datetime',
+    BOOLEAN: 'boolean'
+} as const;
+
+/**
+ * Supported input and value types for customizable ticket fields.
+ */
+export type FieldKind = typeof FieldKind[keyof typeof FieldKind];
+
+/**
+ * Selectable option belonging to a `select` or `multi_select` field definition.
+ */
+export type FieldOptionRecord = {
+    created_at: string;
+    description?: string | null;
+    display_order: number;
+    field_definition_id: string;
+    id: string;
+    is_active: boolean;
+    is_closed: boolean;
+    is_initial: boolean;
+    is_reopen_target: boolean;
+    label: string;
+    option_key: string;
+    updated_at: string;
+};
+
+/**
+ * Scope determining whether a ticket field applies globally or to a specific ticket type.
+ */
+export const FieldScope = {
+    GLOBAL: 'global',
+    INCIDENT: 'incident',
+    CHANGE_REQUEST: 'change_request',
+    INQUIRY: 'inquiry',
+    PROBLEM: 'problem',
+    RELEASE: 'release',
+    REQUEST: 'request'
+} as const;
+
+/**
+ * Scope determining whether a ticket field applies globally or to a specific ticket type.
+ */
+export type FieldScope = typeof FieldScope[keyof typeof FieldScope];
+
+/**
  * Suggested value and confidence for a single scalar field.
  */
 export type FieldSuggestion = {
@@ -171,6 +282,13 @@ export type FieldSuggestion = {
      * Suggested option value (e.g., `"urgent"`).
      */
     value: string;
+};
+
+/**
+ * Field definition enriched with its ordered selectable options.
+ */
+export type FieldWithOptions = FieldDefinitionRecord & {
+    options: Array<FieldOptionRecord>;
 };
 
 /**
@@ -352,6 +470,21 @@ export const Priority = {
 export type Priority = typeof Priority[keyof typeof Priority];
 
 /**
+ * Request payload for `POST /api/v1/schema/fields/reorder`.
+ */
+export type ReorderFieldsRequest = {
+    field_ids: Array<string>;
+    scope: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/schema/fields/{id}/options/reorder`.
+ */
+export type ReorderOptionsRequest = {
+    option_ids: Array<string>;
+};
+
+/**
  * Request payload for `POST /api/v1/users/{id}/reset-password`.
  */
 export type ResetUserPasswordRequest = {
@@ -374,6 +507,47 @@ export const Role = {
  * Authorization role assigned to kinet users and embedded in JWT claims.
  */
 export type Role = typeof Role[keyof typeof Role];
+
+/**
+ * Schema audit log entry enriched with actor display name.
+ */
+export type SchemaAuditLogItem = {
+    action: string;
+    actor_display_name: string;
+    actor_id: string;
+    created_at: string;
+    diffs: {
+        [key: string]: unknown;
+    };
+    entity_id: string;
+    entity_type: string;
+    id: string;
+    request_id?: string | null;
+};
+
+/**
+ * Paginated response returned by `GET /api/v1/schema/audit-logs`.
+ */
+export type SchemaAuditLogsResponse = {
+    items: Array<SchemaAuditLogItem>;
+    limit: number;
+    offset: number;
+    total: number;
+};
+
+/**
+ * Storage backing target for a ticket field definition.
+ */
+export const StorageKind = {
+    STATUS: 'status',
+    PRIORITY: 'priority',
+    DETAIL: 'detail'
+} as const;
+
+/**
+ * Storage backing target for a ticket field definition.
+ */
+export type StorageKind = typeof StorageKind[keyof typeof StorageKind];
 
 /**
  * Batch upload payload sent by PowerSync `uploadData()`.
@@ -463,6 +637,13 @@ export type TicketRecord = {
 };
 
 /**
+ * Full or portal-scoped ticket field and option schema response.
+ */
+export type TicketSchemaResponse = {
+    fields: Array<FieldWithOptions>;
+};
+
+/**
  * Paginated search response returned by `GET /api/v1/tickets/search`.
  */
 export type TicketSearchResponse = {
@@ -490,7 +671,10 @@ export type TicketSuggestionsRequest = {
      * Ticket UUIDs already linked locally (excluded from candidate link suggestions).
      */
     existing_linked_ticket_ids?: Array<string>;
-    priority?: null | Priority;
+    /**
+     * Current ticket priority key (suggestions matching this value are suppressed).
+     */
+    priority?: string | null;
     /**
      * Ticket classification determining which type-specific detail fields are evaluated.
      */
@@ -536,6 +720,32 @@ export const TicketType = {
  * The six supported ITSM ticket classifications in kinet.
  */
 export type TicketType = typeof TicketType[keyof typeof TicketType];
+
+/**
+ * Request payload for `PATCH /api/v1/schema/fields/{id}`.
+ */
+export type UpdateFieldRequest = {
+    default_value?: unknown;
+    display_order?: number | null;
+    is_active?: boolean | null;
+    is_required?: boolean | null;
+    label?: string | null;
+    placeholder?: string | null;
+    requester_visible?: boolean | null;
+};
+
+/**
+ * Request payload for `PATCH /api/v1/schema/options/{id}`.
+ */
+export type UpdateOptionRequest = {
+    description?: string | null;
+    display_order?: number | null;
+    is_active?: boolean | null;
+    is_closed?: boolean | null;
+    is_initial?: boolean | null;
+    is_reopen_target?: boolean | null;
+    label?: string | null;
+};
 
 /**
  * Request payload for `PATCH /api/v1/users/{id}`.
@@ -684,6 +894,35 @@ export type AuthRefreshResponses = {
 };
 
 export type AuthRefreshResponse = AuthRefreshResponses[keyof AuthRefreshResponses];
+
+export type PortalGetSchemaData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/portal/schema';
+};
+
+export type PortalGetSchemaErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+};
+
+export type PortalGetSchemaError = PortalGetSchemaErrors[keyof PortalGetSchemaErrors];
+
+export type PortalGetSchemaResponses = {
+    /**
+     * Portal-visible ticket field and option schema
+     */
+    200: TicketSchemaResponse;
+};
+
+export type PortalGetSchemaResponse = PortalGetSchemaResponses[keyof PortalGetSchemaResponses];
 
 export type PortalListTicketsData = {
     body?: never;
@@ -868,6 +1107,405 @@ export type PortalAddCommentResponses = {
 };
 
 export type PortalAddCommentResponse = PortalAddCommentResponses[keyof PortalAddCommentResponses];
+
+export type SchemaGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/schema';
+};
+
+export type SchemaGetErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator or admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type SchemaGetError = SchemaGetErrors[keyof SchemaGetErrors];
+
+export type SchemaGetResponses = {
+    /**
+     * Full ticket field and option schema
+     */
+    200: TicketSchemaResponse;
+};
+
+export type SchemaGetResponse = SchemaGetResponses[keyof SchemaGetResponses];
+
+export type SchemaListAuditLogsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/schema/audit-logs';
+};
+
+export type SchemaListAuditLogsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type SchemaListAuditLogsError = SchemaListAuditLogsErrors[keyof SchemaListAuditLogsErrors];
+
+export type SchemaListAuditLogsResponses = {
+    /**
+     * Paginated schema audit logs
+     */
+    200: SchemaAuditLogsResponse;
+};
+
+export type SchemaListAuditLogsResponse = SchemaListAuditLogsResponses[keyof SchemaListAuditLogsResponses];
+
+export type SchemaCreateFieldData = {
+    body: CreateFieldRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/schema/fields';
+};
+
+export type SchemaCreateFieldErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Field key conflict
+     */
+    409: ErrorResponse;
+};
+
+export type SchemaCreateFieldError = SchemaCreateFieldErrors[keyof SchemaCreateFieldErrors];
+
+export type SchemaCreateFieldResponses = {
+    /**
+     * Created field definition with options
+     */
+    201: FieldWithOptions;
+};
+
+export type SchemaCreateFieldResponse = SchemaCreateFieldResponses[keyof SchemaCreateFieldResponses];
+
+export type SchemaReorderFieldsData = {
+    body: ReorderFieldsRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/schema/fields/reorder';
+};
+
+export type SchemaReorderFieldsErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type SchemaReorderFieldsError = SchemaReorderFieldsErrors[keyof SchemaReorderFieldsErrors];
+
+export type SchemaReorderFieldsResponses = {
+    /**
+     * Updated schema after reordering fields
+     */
+    200: TicketSchemaResponse;
+};
+
+export type SchemaReorderFieldsResponse = SchemaReorderFieldsResponses[keyof SchemaReorderFieldsResponses];
+
+export type SchemaDeleteFieldData = {
+    body?: never;
+    path: {
+        /**
+         * Field definition UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/schema/fields/{id}';
+};
+
+export type SchemaDeleteFieldErrors = {
+    /**
+     * System field cannot be deleted
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Field definition not found
+     */
+    404: ErrorResponse;
+    /**
+     * Field is referenced by existing or archived tickets
+     */
+    409: ErrorResponse;
+};
+
+export type SchemaDeleteFieldError = SchemaDeleteFieldErrors[keyof SchemaDeleteFieldErrors];
+
+export type SchemaDeleteFieldResponses = {
+    /**
+     * Field deleted
+     */
+    204: void;
+};
+
+export type SchemaDeleteFieldResponse = SchemaDeleteFieldResponses[keyof SchemaDeleteFieldResponses];
+
+export type SchemaUpdateFieldData = {
+    body: UpdateFieldRequest;
+    path: {
+        /**
+         * Field definition UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/schema/fields/{id}';
+};
+
+export type SchemaUpdateFieldErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Field definition not found
+     */
+    404: ErrorResponse;
+};
+
+export type SchemaUpdateFieldError = SchemaUpdateFieldErrors[keyof SchemaUpdateFieldErrors];
+
+export type SchemaUpdateFieldResponses = {
+    /**
+     * Updated field definition with options
+     */
+    200: FieldWithOptions;
+};
+
+export type SchemaUpdateFieldResponse = SchemaUpdateFieldResponses[keyof SchemaUpdateFieldResponses];
+
+export type SchemaCreateOptionData = {
+    body: CreateOptionRequest;
+    path: {
+        /**
+         * Parent field definition UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/schema/fields/{id}/options';
+};
+
+export type SchemaCreateOptionErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Parent field definition not found
+     */
+    404: ErrorResponse;
+    /**
+     * Option key already exists on this field
+     */
+    409: ErrorResponse;
+};
+
+export type SchemaCreateOptionError = SchemaCreateOptionErrors[keyof SchemaCreateOptionErrors];
+
+export type SchemaCreateOptionResponses = {
+    /**
+     * Created option record
+     */
+    201: FieldOptionRecord;
+};
+
+export type SchemaCreateOptionResponse = SchemaCreateOptionResponses[keyof SchemaCreateOptionResponses];
+
+export type SchemaReorderOptionsData = {
+    body: ReorderOptionsRequest;
+    path: {
+        /**
+         * Parent field definition UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/schema/fields/{id}/options/reorder';
+};
+
+export type SchemaReorderOptionsErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Parent field definition not found
+     */
+    404: ErrorResponse;
+};
+
+export type SchemaReorderOptionsError = SchemaReorderOptionsErrors[keyof SchemaReorderOptionsErrors];
+
+export type SchemaReorderOptionsResponses = {
+    /**
+     * Updated field with reordered options
+     */
+    200: FieldWithOptions;
+};
+
+export type SchemaReorderOptionsResponse = SchemaReorderOptionsResponses[keyof SchemaReorderOptionsResponses];
+
+export type SchemaDeleteOptionData = {
+    body?: never;
+    path: {
+        /**
+         * Option UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/schema/options/{id}';
+};
+
+export type SchemaDeleteOptionErrors = {
+    /**
+     * Workflow invariant violation
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Option not found
+     */
+    404: ErrorResponse;
+    /**
+     * Option is referenced by existing or archived tickets
+     */
+    409: ErrorResponse;
+};
+
+export type SchemaDeleteOptionError = SchemaDeleteOptionErrors[keyof SchemaDeleteOptionErrors];
+
+export type SchemaDeleteOptionResponses = {
+    /**
+     * Option deleted
+     */
+    204: void;
+};
+
+export type SchemaDeleteOptionResponse = SchemaDeleteOptionResponses[keyof SchemaDeleteOptionResponses];
+
+export type SchemaUpdateOptionData = {
+    body: UpdateOptionRequest;
+    path: {
+        /**
+         * Option UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/schema/options/{id}';
+};
+
+export type SchemaUpdateOptionErrors = {
+    /**
+     * Validation or workflow invariant error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Option not found
+     */
+    404: ErrorResponse;
+    /**
+     * Cannot change is_closed while tickets use this status
+     */
+    409: ErrorResponse;
+};
+
+export type SchemaUpdateOptionError = SchemaUpdateOptionErrors[keyof SchemaUpdateOptionErrors];
+
+export type SchemaUpdateOptionResponses = {
+    /**
+     * Updated option record
+     */
+    200: FieldOptionRecord;
+};
+
+export type SchemaUpdateOptionResponse = SchemaUpdateOptionResponses[keyof SchemaUpdateOptionResponses];
 
 export type SyncUploadData = {
     body: SyncUploadRequest;

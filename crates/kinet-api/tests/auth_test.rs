@@ -27,9 +27,7 @@ struct VerifiedClaims {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn login_issues_rs256_jwt_verifiable_by_jwks_and_rotates_refresh_cookie(
-    pool: sqlx::PgPool,
-) {
+async fn login_issues_rs256_jwt_verifiable_by_jwks_and_rotates_refresh_cookie(pool: sqlx::PgPool) {
     let (app, state) = common::test_app(pool.clone());
     let ops_id = seed_operator(&pool, "ops@example.com", "Ops Lead", "OpsPassword123!")
         .await
@@ -107,8 +105,7 @@ async fn login_issues_rs256_jwt_verifiable_by_jwks_and_rotates_refresh_cookie(
     assert!(!n.contains('=') && !n.contains('+') && !n.contains('/'));
     assert!(!e.contains('=') && !e.contains('+') && !e.contains('/'));
 
-    let decoding_key =
-        DecodingKey::from_rsa_components(n, e).expect("valid RSA components in JWK");
+    let decoding_key = DecodingKey::from_rsa_components(n, e).expect("valid RSA components in JWK");
     let mut validation = Validation::new(Algorithm::RS256);
     validation.set_issuer(&["kinet-api"]);
     validation.set_audience(&["kinet-api"]);
@@ -166,7 +163,11 @@ async fn login_issues_rs256_jwt_verifiable_by_jwks_and_rotates_refresh_cookie(
     .await;
     let (refresh_status, refresh_headers, refresh_body) =
         common::read_response_json(refresh_resp).await;
-    assert_eq!(refresh_status, StatusCode::OK, "refresh body: {refresh_body}");
+    assert_eq!(
+        refresh_status,
+        StatusCode::OK,
+        "refresh body: {refresh_body}"
+    );
     let rotated_access_token = refresh_body["access_token"]
         .as_str()
         .expect("refreshed access_token");
@@ -230,8 +231,7 @@ async fn login_issues_rs256_jwt_verifiable_by_jwks_and_rotates_refresh_cookie(
     )
     .await;
     let (_, relogin_headers, _) = common::read_response_json(relogin_resp).await;
-    let refresh_cookie_3 =
-        common::extract_cookie_value(&relogin_headers, "kinet_refresh").unwrap();
+    let refresh_cookie_3 = common::extract_cookie_value(&relogin_headers, "kinet_refresh").unwrap();
 
     let logout_resp = common::send_request(
         &app,
@@ -323,18 +323,16 @@ async fn first_login_auto_links_all_shadow_requester_tickets_case_insensitively(
     assert_eq!(status, StatusCode::OK, "login body: {login_body}");
     assert_eq!(login_body["user"]["role"], "requester");
 
-    let req1: Option<Uuid> =
-        sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
-            .bind(shadow_t1)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    let req2: Option<Uuid> =
-        sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
-            .bind(shadow_t2)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let req1: Option<Uuid> = sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
+        .bind(shadow_t1)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let req2: Option<Uuid> = sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
+        .bind(shadow_t2)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let req_other: Option<Uuid> =
         sqlx::query_scalar("SELECT requester_id FROM tickets WHERE id = $1")
             .bind(other_shadow)
@@ -438,18 +436,12 @@ fn jwt_service_supports_pem_keys_rotation_and_rejects_invalid_tokens() {
     let old_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
     let new_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
 
-    let old_priv_pem = old_key
-        .to_pkcs8_pem(LineEnding::LF)
-        .unwrap()
-        .to_string();
+    let old_priv_pem = old_key.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
     let old_pub_pem = old_key
         .to_public_key()
         .to_public_key_pem(LineEnding::LF)
         .unwrap();
-    let new_priv_pem = new_key
-        .to_pkcs8_pem(LineEnding::LF)
-        .unwrap()
-        .to_string();
+    let new_priv_pem = new_key.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
 
     let old_svc = JwtService::from_pem(&old_priv_pem, "key-old", "kinet-api".into(), 900, None)
         .expect("old JwtService from_pem");
@@ -484,9 +476,11 @@ fn jwt_service_supports_pem_keys_rotation_and_rejects_invalid_tokens() {
     assert_eq!(verified_new.role, Role::Requester);
 
     // Wrong issuer rejected
-    let other_issuer = JwtService::from_pem(&new_priv_pem, "key-new", "evil-iss".into(), 900, None)
+    let other_issuer =
+        JwtService::from_pem(&new_priv_pem, "key-new", "evil-iss".into(), 900, None).unwrap();
+    let wrong_iss_token = other_issuer
+        .issue_access_token(uid, Role::Operator)
         .unwrap();
-    let wrong_iss_token = other_issuer.issue_access_token(uid, Role::Operator).unwrap();
     assert!(new_svc.verify_access_token(&wrong_iss_token).is_err());
 
     // Tampered token rejected
@@ -587,9 +581,7 @@ async fn refresh_rejects_expired_token_deactivated_user_and_parses_multi_cookie_
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn retrying_expired_refresh_token_does_not_revoke_other_active_sessions(
-    pool: sqlx::PgPool,
-) {
+async fn retrying_expired_refresh_token_does_not_revoke_other_active_sessions(pool: sqlx::PgPool) {
     let (app, _state) = common::test_app(pool.clone());
     let uid = common::create_local_user(
         &pool,
@@ -770,7 +762,11 @@ async fn api_doc_accepts_active_operator_refresh_cookie_and_rejects_requester_or
             Some(&format!("kinet_refresh={ops_cookie}")),
         )
         .await;
-        assert_eq!(ops_resp.status(), StatusCode::OK, "operator cookie on {path}");
+        assert_eq!(
+            ops_resp.status(),
+            StatusCode::OK,
+            "operator cookie on {path}"
+        );
 
         let req_resp = common::send_request(
             &app,

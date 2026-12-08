@@ -182,7 +182,11 @@ async fn migration_seeds_builtin_fields_options_and_drops_priority_check(pool: P
             "change_type",
             vec!["standard", "normal", "emergency"],
         ),
-        ("change_request", "risk_level", vec!["low", "medium", "high"]),
+        (
+            "change_request",
+            "risk_level",
+            vec!["low", "medium", "high"],
+        ),
         (
             "inquiry",
             "channel",
@@ -236,6 +240,7 @@ async fn migration_seeds_builtin_fields_options_and_drops_priority_check(pool: P
 
 use axum::http::{Method, StatusCode};
 
+#[allow(clippy::too_many_arguments)]
 async fn insert_test_ticket(
     pool: &PgPool,
     ticket_key: &str,
@@ -306,7 +311,15 @@ async fn schema_rbac_and_portal_filtering(pool: PgPool) {
 
     // Operator can read full schema, but cannot mutate or read audit logs or portal schema.
     let (st, _, body) = common::read_response_json(
-        common::send_request(&app, Method::GET, "/api/v1/schema", None, Some(&op_auth), None).await,
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema",
+            None,
+            Some(&op_auth),
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(st, StatusCode::OK, "operator GET /api/v1/schema: {body}");
@@ -347,8 +360,15 @@ async fn schema_rbac_and_portal_filtering(pool: PgPool) {
 
     // Requester is forbidden from /api/v1/schema and admin mutations, allowed on /api/v1/portal/schema.
     let (st, _, _) = common::read_response_json(
-        common::send_request(&app, Method::GET, "/api/v1/schema", None, Some(&req_auth), None)
-            .await,
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema",
+            None,
+            Some(&req_auth),
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
@@ -372,7 +392,11 @@ async fn schema_rbac_and_portal_filtering(pool: PgPool) {
         .await,
     )
     .await;
-    assert_eq!(st, StatusCode::CREATED, "create hidden field: {hidden_created}");
+    assert_eq!(
+        st,
+        StatusCode::CREATED,
+        "create hidden field: {hidden_created}"
+    );
 
     let (st, _, portal_body) = common::read_response_json(
         common::send_request(
@@ -386,7 +410,11 @@ async fn schema_rbac_and_portal_filtering(pool: PgPool) {
         .await,
     )
     .await;
-    assert_eq!(st, StatusCode::OK, "GET /api/v1/portal/schema: {portal_body}");
+    assert_eq!(
+        st,
+        StatusCode::OK,
+        "GET /api/v1/portal/schema: {portal_body}"
+    );
     let portal_fields = portal_body["fields"].as_array().unwrap();
     // 1 priority + 2 statuses (inquiry, request) + 5 seeded requester_visible details = 8
     assert_eq!(portal_fields.len(), 8);
@@ -435,7 +463,11 @@ async fn schema_field_crud_reorder_safe_delete_and_audit(pool: PgPool) {
         .await,
     )
     .await;
-    assert_eq!(st, StatusCode::CREATED, "create customer_tier: {tier_field}");
+    assert_eq!(
+        st,
+        StatusCode::CREATED,
+        "create customer_tier: {tier_field}"
+    );
     let tier_id = tier_field["id"].as_str().unwrap().to_string();
     assert_eq!(tier_field["options"].as_array().unwrap().len(), 2);
 
@@ -523,8 +555,15 @@ async fn schema_field_crud_reorder_safe_delete_and_audit(pool: PgPool) {
 
     // Reorder incident fields: move sla_hours to the front
     let (st, _, full_schema) = common::read_response_json(
-        common::send_request(&app, Method::GET, "/api/v1/schema", None, Some(&admin_auth), None)
-            .await,
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema",
+            None,
+            Some(&admin_auth),
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(st, StatusCode::OK);
@@ -636,7 +675,11 @@ async fn schema_field_crud_reorder_safe_delete_and_audit(pool: PgPool) {
         .await,
     )
     .await;
-    assert_eq!(st, StatusCode::CONFLICT, "archived ref delete: {del_conflict}");
+    assert_eq!(
+        st,
+        StatusCode::CONFLICT,
+        "archived ref delete: {del_conflict}"
+    );
 
     let (st, _, deactivated) = common::read_response_json(
         common::send_request(
@@ -696,12 +739,22 @@ async fn schema_option_crud_workflow_invariants_and_archived_guards(pool: PgPool
     let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
 
     let (_, _, schema) = common::read_response_json(
-        common::send_request(&app, Method::GET, "/api/v1/schema", None, Some(&admin_auth), None)
-            .await,
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema",
+            None,
+            Some(&admin_auth),
+            None,
+        )
+        .await,
     )
     .await;
     let fields = schema["fields"].as_array().unwrap();
-    let prio_field = fields.iter().find(|f| f["storage_kind"] == "priority").unwrap();
+    let prio_field = fields
+        .iter()
+        .find(|f| f["storage_kind"] == "priority")
+        .unwrap();
     let prio_id = prio_field["id"].as_str().unwrap();
     let medium_id = prio_field["options"]
         .as_array()
@@ -727,8 +780,15 @@ async fn schema_option_crud_workflow_invariants_and_archived_guards(pool: PgPool
     .await;
     assert_eq!(st, StatusCode::OK);
     let (_, _, after_prio) = common::read_response_json(
-        common::send_request(&app, Method::GET, "/api/v1/schema", None, Some(&admin_auth), None)
-            .await,
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema",
+            None,
+            Some(&admin_auth),
+            None,
+        )
+        .await,
     )
     .await;
     let updated_prio = after_prio["fields"]
@@ -771,7 +831,11 @@ async fn schema_option_crud_workflow_invariants_and_archived_guards(pool: PgPool
         .await,
     )
     .await;
-    assert_eq!(st, StatusCode::CREATED, "atomic initial transfer: {intake_opt}");
+    assert_eq!(
+        st,
+        StatusCode::CREATED,
+        "atomic initial transfer: {intake_opt}"
+    );
     assert_eq!(intake_opt["is_initial"], true);
     let intake_id = intake_opt["id"].as_str().unwrap();
 
@@ -788,7 +852,11 @@ async fn schema_option_crud_workflow_invariants_and_archived_guards(pool: PgPool
         .await,
     )
     .await;
-    assert_eq!(st, StatusCode::OK, "atomic reopen transfer: {patched_triaged}");
+    assert_eq!(
+        st,
+        StatusCode::OK,
+        "atomic reopen transfer: {patched_triaged}"
+    );
     assert_eq!(patched_triaged["is_reopen_target"], true);
 
     // Reject directly unsetting is_initial -> 400
@@ -930,4 +998,864 @@ async fn schema_option_crud_workflow_invariants_and_archived_guards(pool: PgPool
     )
     .await;
     assert_eq!(st, StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn dynamic_sync_upload_put_patch_grandfathering_and_reopen(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-dyn@kinet.local",
+        "Dyn Admin",
+        "Password123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let op_id = common::create_local_user(
+        &pool,
+        "op-dyn@kinet.local",
+        "Dyn Op",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+    let op_auth = common::bearer_for(&state, op_id, Role::Operator);
+
+    let (_, _, schema) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema",
+            None,
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let fields = schema["fields"].as_array().unwrap();
+    let prio_id = fields
+        .iter()
+        .find(|f| f["storage_kind"] == "priority")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let inc_status_id = fields
+        .iter()
+        .find(|f| f["storage_kind"] == "status" && f["scope"] == "incident")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+
+    // Add custom priority `p0_blocker`, custom statuses `triage_hold` & `awaiting_vendor` (reopen target)
+    let (st, _, p0_opt) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/schema/fields/{prio_id}/options"),
+            Some(json!({ "option_key": "p0_blocker", "label": "P0 Blocker" })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let p0_id = p0_opt["id"].as_str().unwrap();
+
+    let (st, _, hold_opt) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/schema/fields/{inc_status_id}/options"),
+            Some(
+                json!({ "option_key": "triage_hold", "label": "Triage Hold", "is_closed": false }),
+            ),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let hold_id = hold_opt["id"].as_str().unwrap();
+
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/schema/fields/{inc_status_id}/options"),
+            Some(json!({
+                "option_key": "awaiting_vendor",
+                "label": "Awaiting Vendor",
+                "is_closed": false,
+                "is_reopen_target": true
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // Add custom global number, boolean, multi_select, and incident text field with default
+    let (st, _, sla_field) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "sla_hours",
+                "label": "SLA Hours",
+                "scope": "global",
+                "field_kind": "number"
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let sla_id = sla_field["id"].as_str().unwrap();
+
+    for payload in [
+        json!({
+            "field_key": "escalated",
+            "label": "Escalated",
+            "scope": "global",
+            "field_kind": "boolean"
+        }),
+        json!({
+            "field_key": "tags",
+            "label": "Tags",
+            "scope": "global",
+            "field_kind": "multi_select",
+            "options": [
+                { "option_key": "billing", "label": "Billing" },
+                { "option_key": "security", "label": "Security" }
+            ]
+        }),
+        json!({
+            "field_key": "runbook_url",
+            "label": "Runbook URL",
+            "scope": "incident",
+            "field_kind": "text",
+            "default_value": "https://runbooks.local/default"
+        }),
+    ] {
+        let (st, _, body) = common::read_response_json(
+            common::send_request(
+                &app,
+                Method::POST,
+                "/api/v1/schema/fields",
+                Some(payload),
+                Some(&admin_auth),
+                None,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "create custom field: {body}");
+    }
+
+    // Operator creates incident via sync/upload PUT using custom priority, status, and typed fields
+    let ticket_id = Uuid::now_v7();
+    let (st, _, put_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(json!({
+                "ops": [{
+                    "op": "PUT",
+                    "table": "tickets",
+                    "id": ticket_id,
+                    "data": {
+                        "ticket_type": "incident",
+                        "title": "Checkout 503 storm",
+                        "status": "triage_hold",
+                        "priority": "p0_blocker",
+                        "requester_id": op_id,
+                        "details": {
+                            "sla_hours": 2.5,
+                            "escalated": true,
+                            "tags": ["billing"]
+                        }
+                    }
+                }]
+            })),
+            Some(&op_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "PUT custom incident: {put_body}");
+
+    let stored_details: Value = sqlx::query_scalar("SELECT details FROM tickets WHERE id = $1")
+        .bind(ticket_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored_details["sla_hours"], json!(2.5));
+    assert_eq!(stored_details["escalated"], json!(true));
+    assert_eq!(stored_details["tags"], json!(["billing"]));
+    assert_eq!(
+        stored_details["runbook_url"],
+        json!("https://runbooks.local/default")
+    );
+
+    // Admin deactivates p0_blocker and triage_hold, marks sla_hours required, and adds a new required field
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/schema/options/{p0_id}"),
+            Some(json!({ "is_active": false })),
+            Some(&admin_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/schema/options/{hold_id}"),
+            Some(json!({ "is_active": false })),
+            Some(&admin_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/schema/fields/{sla_id}"),
+            Some(json!({ "is_required": true })),
+            Some(&admin_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "incident_commander",
+                "label": "Incident Commander",
+                "scope": "incident",
+                "field_kind": "text",
+                "is_required": true
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+
+    // New ticket missing required incident_commander -> 400
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(json!({
+                "ops": [{
+                    "op": "PUT",
+                    "table": "tickets",
+                    "id": Uuid::now_v7(),
+                    "data": {
+                        "ticket_type": "incident",
+                        "title": "Missing required field",
+                        "requester_id": op_id,
+                        "details": { "sla_hours": 1 }
+                    }
+                }]
+            })),
+            Some(&op_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // PATCH title on existing ticket with grandfathered inactive priority/status & missing new required field -> 200
+    let (st, _, patch_ok) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(json!({
+                "ops": [{
+                    "op": "PATCH",
+                    "table": "tickets",
+                    "id": ticket_id,
+                    "expected_version": 1,
+                    "data": { "title": "Checkout 503 storm (updated)" }
+                }]
+            })),
+            Some(&op_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "PATCH grandfathered ticket: {patch_ok}");
+
+    // Clearing an already-populated required field (`sla_hours: null`) -> 400
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(json!({
+                "ops": [{
+                    "op": "PATCH",
+                    "table": "tickets",
+                    "id": ticket_id,
+                    "expected_version": 2,
+                    "data": { "details": { "sla_hours": null } }
+                }]
+            })),
+            Some(&op_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Close ticket and reopen -> transitions to custom reopen target `awaiting_vendor`
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(json!({
+                "ops": [{
+                    "op": "PATCH",
+                    "table": "tickets",
+                    "id": ticket_id,
+                    "expected_version": 2,
+                    "data": { "status": "closed" }
+                }]
+            })),
+            Some(&op_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, reopened) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/tickets/{ticket_id}/reopen"),
+            None,
+            Some(&op_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "reopen custom target: {reopened}");
+    assert_eq!(reopened["status"], "awaiting_vendor");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn dynamic_portal_privacy_workflow_and_search(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-portal-dyn@kinet.local",
+        "Portal Admin",
+        "Password123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let op_id = common::create_local_user(
+        &pool,
+        "op-portal-dyn@kinet.local",
+        "Portal Op",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let req_id = common::create_local_user(
+        &pool,
+        "req-portal-dyn@kinet.local",
+        "Portal Req",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+    let op_auth = common::bearer_for(&state, op_id, Role::Operator);
+    let req_auth = common::bearer_for(&state, req_id, Role::Requester);
+
+    let (_, _, schema) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema",
+            None,
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let fields = schema["fields"].as_array().unwrap();
+    let prio_id = fields
+        .iter()
+        .find(|f| f["storage_kind"] == "priority")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let inq_status_id = fields
+        .iter()
+        .find(|f| f["storage_kind"] == "status" && f["scope"] == "inquiry")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+
+    // Add custom priority `vip`, custom initial status `intake`, hidden field `internal_cost`, visible required field `department`
+    let (_, _, vip_opt) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/schema/fields/{prio_id}/options"),
+            Some(json!({ "option_key": "vip", "label": "VIP" })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let vip_id = vip_opt["id"].as_str().unwrap();
+
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/schema/fields/{inq_status_id}/options"),
+            Some(json!({
+                "option_key": "intake",
+                "label": "Intake",
+                "is_closed": false,
+                "is_initial": true
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "internal_cost",
+                "label": "Internal Cost",
+                "scope": "inquiry",
+                "field_kind": "text",
+                "requester_visible": false
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "department",
+                "label": "Department",
+                "scope": "inquiry",
+                "field_kind": "text",
+                "is_required": true,
+                "requester_visible": true
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+
+    // Submitting hidden operator-only field -> 400
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/portal/tickets",
+            Some(json!({
+                "ticket_type": "inquiry",
+                "title": "Hidden inject",
+                "details": { "department": "finance", "internal_cost": "500" }
+            })),
+            Some(&req_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // Missing required visible field -> 400
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/portal/tickets",
+            Some(json!({
+                "ticket_type": "inquiry",
+                "title": "Missing dept",
+                "details": {}
+            })),
+            Some(&req_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // Valid portal create uses custom initial status `intake` and custom priority `vip`
+    let (st, _, created) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/portal/tickets",
+            Some(json!({
+                "ticket_type": "inquiry",
+                "title": "Billing question",
+                "priority": "vip",
+                "details": { "department": "finance" }
+            })),
+            Some(&req_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "portal create: {created}");
+    assert_eq!(created["status"], "intake");
+    assert_eq!(created["priority"], "vip");
+    assert_eq!(
+        created["details"],
+        json!({ "department": "finance", "channel": "portal" })
+    );
+    let ticket_id = created["id"].as_str().unwrap();
+
+    // Operator sets internal_cost via sync/upload PATCH
+    let (st, _, op_patch) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/sync/upload",
+            Some(json!({
+                "ops": [{
+                    "op": "PATCH",
+                    "table": "tickets",
+                    "id": ticket_id,
+                    "expected_version": 1,
+                    "data": { "details": { "internal_cost": "999" } }
+                }]
+            })),
+            Some(&op_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "op set internal_cost: {op_patch}");
+
+    // Portal list, detail, and cancel NEVER leak `internal_cost`
+    let (st, _, list_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/portal/tickets",
+            None,
+            Some(&req_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(list_body["items"][0]["details"]
+        .get("internal_cost")
+        .is_none());
+    assert_eq!(list_body["items"][0]["details"]["department"], "finance");
+
+    let (st, _, detail_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!("/api/v1/portal/tickets/{ticket_id}"),
+            None,
+            Some(&req_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(detail_body["ticket"]["details"]
+        .get("internal_cost")
+        .is_none());
+
+    // Cancel from custom initial status `intake` succeeds and strips `internal_cost`
+    let (st, _, cancelled) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/portal/tickets/{ticket_id}/cancel"),
+            None,
+            Some(&req_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "cancel custom initial: {cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+    assert!(cancelled["details"].get("internal_cost").is_none());
+
+    // Deactivate `vip` priority and verify archive search still finds tickets with `?priority=vip`
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/schema/options/{vip_id}"),
+            Some(json!({ "is_active": false })),
+            Some(&admin_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+
+    let (st, _, search_ok) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/tickets/search?priority=vip",
+            None,
+            Some(&op_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::OK,
+        "search custom/deactivated priority: {search_ok}"
+    );
+    assert_eq!(search_ok["total"], 1);
+
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/tickets/search?priority=no_such_priority",
+            None,
+            Some(&op_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn dynamic_decision_api_suggestions_uses_custom_options(pool: PgPool) {
+    use axum::routing::post as axum_post;
+    use axum::{Json as AxumJson, Router as AxumRouter};
+    use kinet_api::config::{Config, DecisionApiConfig, DecisionApiProvider, DecisionContextField};
+    use std::sync::{Arc, Mutex};
+
+    let captured_body: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+    let captured_clone = Arc::clone(&captured_body);
+
+    let mock_router = AxumRouter::new().route(
+        "/v1/systemone",
+        axum_post(move |AxumJson(payload): AxumJson<Value>| {
+            let captured = Arc::clone(&captured_clone);
+            async move {
+                *captured.lock().unwrap() = Some(payload);
+                AxumJson(json!({
+                    "answers": {
+                        "priority": { "choice": "p0_blocker", "probabilities": { "p0_blocker": 0.91 } },
+                        "detail__component": { "choice": "api", "probabilities": { "api": 0.87 } }
+                    }
+                }))
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_router).await;
+    });
+
+    let mut cfg = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    cfg.decision_api = Some(DecisionApiConfig {
+        provider: DecisionApiProvider::Jev,
+        endpoint_url: format!("http://{addr}/v1/systemone"),
+        api_key: None,
+        model: "jev-latest".to_string(),
+        timeout_ms: 5000,
+        auth_header: "Authorization".to_string(),
+        context_field: DecisionContextField::State,
+    });
+    let (app, state) = common::test_app_with_config(pool.clone(), cfg);
+
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-sug@kinet.local",
+        "Sug Admin",
+        "Password123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+
+    let (_, _, schema) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema",
+            None,
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let prio_id = schema["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["storage_kind"] == "priority")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/schema/fields/{prio_id}/options"),
+            Some(json!({
+                "option_key": "p0_blocker",
+                "label": "P0 Blocker",
+                "description": "Total production blackout."
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "component",
+                "label": "Component",
+                "scope": "incident",
+                "field_kind": "select",
+                "options": [
+                    { "option_key": "api", "label": "API", "description": "Backend REST API" },
+                    { "option_key": "web", "label": "Web", "description": "Frontend SPA" }
+                ]
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+
+    let ticket_id = Uuid::now_v7();
+    let (st, _, resp) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/tickets/{ticket_id}/suggestions"),
+            Some(json!({
+                "ticket_type": "incident",
+                "title": "API gateway total blackout",
+                "description": "All REST endpoints returning 503",
+                "priority": "medium",
+                "details": {}
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "dynamic suggestions: {resp}");
+    assert_eq!(resp["enabled"], true);
+    assert_eq!(resp["priority"]["value"], "p0_blocker");
+    assert!(resp["detail_fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["field"] == "component" && d["value"] == "api"));
+
+    let sent = captured_body.lock().unwrap().clone().expect("mock called");
+    assert_eq!(
+        sent["questions"]["priority"]["criteria"]["p0_blocker"],
+        "Total production blackout."
+    );
+    assert_eq!(
+        sent["questions"]["detail__component"]["criteria"]["api"],
+        "Backend REST API"
+    );
 }

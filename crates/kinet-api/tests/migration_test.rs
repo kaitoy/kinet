@@ -59,12 +59,11 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
         );
     }
 
-    let has_trgm: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm')",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let has_trgm: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm')")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert!(has_trgm, "expected pg_trgm extension to be enabled");
 
     // Verify CHECK constraint: requester_id IS NOT NULL OR requester_email IS NOT NULL
@@ -120,7 +119,9 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
 
 #[sqlx::test(migrations = "./migrations")]
 async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
-    let config = Arc::new(Config::for_test("postgres://kinet:kinet@localhost:5432/kinet"));
+    let config = Arc::new(Config::for_test(
+        "postgres://kinet:kinet@localhost:5432/kinet",
+    ));
     let jwt = Arc::new(
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .unwrap(),
@@ -166,14 +167,26 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
 fn config_from_lookup_parses_defaults_and_rejects_invalid_values() {
     let empty: HashMap<&str, &str> = HashMap::new();
     let missing = Config::from_lookup(|k| empty.get(k).map(|v| (*v).to_string()));
-    assert!(matches!(missing, Err(ConfigError::MissingEnv("DATABASE_URL"))));
+    assert!(matches!(
+        missing,
+        Err(ConfigError::MissingEnv("DATABASE_URL"))
+    ));
 
     let valid = HashMap::from([
-        ("DATABASE_URL", "postgres://kinet:kinet@localhost:5432/kinet"),
-        ("CORS_ALLOWED_ORIGINS", "http://localhost:5173, https://kinet.local"),
+        (
+            "DATABASE_URL",
+            "postgres://kinet:kinet@localhost:5432/kinet",
+        ),
+        (
+            "CORS_ALLOWED_ORIGINS",
+            "http://localhost:5173, https://kinet.local",
+        ),
     ]);
     let cfg = Config::from_lookup(|k| valid.get(k).map(|v| (*v).to_string())).unwrap();
-    assert_eq!(cfg.database_url, "postgres://kinet:kinet@localhost:5432/kinet");
+    assert_eq!(
+        cfg.database_url,
+        "postgres://kinet:kinet@localhost:5432/kinet"
+    );
     assert_eq!(cfg.host, "0.0.0.0");
     assert_eq!(cfg.port, 8080);
     assert_eq!(cfg.archive_after_days, 90);
@@ -187,7 +200,10 @@ fn config_from_lookup_parses_defaults_and_rejects_invalid_values() {
     );
 
     let bad_port = HashMap::from([
-        ("DATABASE_URL", "postgres://kinet:kinet@localhost:5432/kinet"),
+        (
+            "DATABASE_URL",
+            "postgres://kinet:kinet@localhost:5432/kinet",
+        ),
         ("PORT", "not-a-number"),
     ]);
     let invalid = Config::from_lookup(|k| bad_port.get(k).map(|v| (*v).to_string()));
@@ -200,7 +216,10 @@ fn config_from_lookup_parses_defaults_and_rejects_invalid_values() {
 #[test]
 fn config_from_lookup_rejects_wildcard_and_invalid_cors_origins() {
     let wildcard = HashMap::from([
-        ("DATABASE_URL", "postgres://kinet:kinet@localhost:5432/kinet"),
+        (
+            "DATABASE_URL",
+            "postgres://kinet:kinet@localhost:5432/kinet",
+        ),
         ("CORS_ALLOWED_ORIGINS", "http://localhost:5173, *"),
     ]);
     let err = Config::from_lookup(|k| wildcard.get(k).map(|v| (*v).to_string())).unwrap_err();
@@ -213,11 +232,16 @@ fn config_from_lookup_rejects_wildcard_and_invalid_cors_origins() {
     ));
 
     let invalid_header = HashMap::from([
-        ("DATABASE_URL", "postgres://kinet:kinet@localhost:5432/kinet"),
-        ("CORS_ALLOWED_ORIGINS", "https://valid.local,https://bad\norigin"),
+        (
+            "DATABASE_URL",
+            "postgres://kinet:kinet@localhost:5432/kinet",
+        ),
+        (
+            "CORS_ALLOWED_ORIGINS",
+            "https://valid.local,https://bad\norigin",
+        ),
     ]);
-    let err =
-        Config::from_lookup(|k| invalid_header.get(k).map(|v| (*v).to_string())).unwrap_err();
+    let err = Config::from_lookup(|k| invalid_header.get(k).map(|v| (*v).to_string())).unwrap_err();
     assert!(matches!(
         err,
         ConfigError::InvalidValue {

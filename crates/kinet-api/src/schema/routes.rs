@@ -265,7 +265,11 @@ pub async fn create_field(
     let label = validate_label(&req.label)?;
     let scope = FieldScope::parse(req.scope.trim())?;
     let field_kind = FieldKind::parse(req.field_kind.trim())?;
-    let placeholder = normalize_optional_limited(req.placeholder.as_deref(), MAX_PLACEHOLDER_CHARS, "placeholder")?;
+    let placeholder = normalize_optional_limited(
+        req.placeholder.as_deref(),
+        MAX_PLACEHOLDER_CHARS,
+        "placeholder",
+    )?;
 
     if !field_kind.has_options() && !req.options.is_empty() {
         return Err(ApiError::Validation(format!(
@@ -946,13 +950,12 @@ pub async fn update_option(
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
-    let parent_id: Uuid = sqlx::query_scalar(
-        "SELECT field_definition_id FROM ticket_field_options WHERE id = $1",
-    )
-    .bind(option_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ApiError::NotFound)?;
+    let parent_id: Uuid =
+        sqlx::query_scalar("SELECT field_definition_id FROM ticket_field_options WHERE id = $1")
+            .bind(option_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
 
     let parent = lock_field_definition(&mut tx, parent_id).await?;
     let siblings = lock_field_options(&mut tx, parent_id).await?;
@@ -1093,7 +1096,13 @@ pub async fn update_option(
     } else if parent.storage_kind == "priority" {
         let remaining_active = siblings
             .iter()
-            .filter(|o| if o.id == option_id { next_active } else { o.is_active })
+            .filter(|o| {
+                if o.id == option_id {
+                    next_active
+                } else {
+                    o.is_active
+                }
+            })
             .count();
         if remaining_active == 0 {
             return Err(ApiError::Validation(
@@ -1311,13 +1320,12 @@ pub async fn delete_option(
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
-    let parent_id: Uuid = sqlx::query_scalar(
-        "SELECT field_definition_id FROM ticket_field_options WHERE id = $1",
-    )
-    .bind(option_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ApiError::NotFound)?;
+    let parent_id: Uuid =
+        sqlx::query_scalar("SELECT field_definition_id FROM ticket_field_options WHERE id = $1")
+            .bind(option_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
 
     let parent = lock_field_definition(&mut tx, parent_id).await?;
     let siblings = lock_field_options(&mut tx, parent_id).await?;
