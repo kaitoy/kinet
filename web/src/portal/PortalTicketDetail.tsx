@@ -6,6 +6,7 @@ import {
   formatPriorityLabel,
   formatStatusLabel,
   getDetailFields,
+  getStatusOptions,
   isClosedStatusFromSchema,
   isInitialStatusFromSchema,
 } from '../shared/ticketSchema';
@@ -198,8 +199,10 @@ export function PortalTicketDetail({
         onTicketUpdated?.(nextTicket);
 
         if (previousStatus === 'waiting_on_requester' && result.ticket_status === 'in_progress') {
+          const fromLabel = formatStatusLabel(schema, ticket.ticket_type, previousStatus);
+          const toLabel = formatStatusLabel(schema, ticket.ticket_type, result.ticket_status);
           setStatusNotice(
-            'Reply posted. Status automatically resumed from Waiting On Requester to In Progress.',
+            `Reply posted. Status automatically resumed from ${fromLabel} to ${toLabel}.`,
           );
         } else {
           setStatusNotice(
@@ -259,6 +262,11 @@ export function PortalTicketDetail({
 
   const closed = isClosedStatusFromSchema(schema, ticket.ticket_type, ticket.status);
   const canCancel = isInitialStatusFromSchema(schema, ticket.ticket_type, ticket.status);
+  const canAutoResume =
+    ticket.status === 'waiting_on_requester' &&
+    getStatusOptions(schema, ticket.ticket_type).some(
+      (opt) => opt.option_key === 'in_progress' && !opt.is_closed,
+    );
   const ticketDetails = (ticket.details as Record<string, unknown> | undefined) ?? {};
   const visibleDetailRows = getDetailFields(schema, ticket.ticket_type, {
     requesterOnly: true,
@@ -387,9 +395,10 @@ export function PortalTicketDetail({
             <label htmlFor={replyInputId} className="field-label">
               Reply
             </label>
-            {ticket.status === 'waiting_on_requester' ? (
+            {canAutoResume ? (
               <p className="ops-muted">
-                Sending a reply will automatically resume this ticket to In Progress.
+                Sending a reply will automatically resume this ticket to{' '}
+                {formatStatusLabel(schema, ticket.ticket_type, 'in_progress')}.
               </p>
             ) : null}
             <textarea

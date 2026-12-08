@@ -271,4 +271,177 @@ describe('Admin FieldCustomizationView', () => {
     fireEvent.click(screen.getByRole('button', { name: /ticket fields/i }));
     expect(onOpenFields).toHaveBeenCalledTimes(1);
   });
+
+  it('hides non-effective controls when editing system fields and select fields', async () => {
+    const schema = cloneSchema();
+    const patchBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (url === '/api/v1/schema' && method === 'GET') {
+        return jsonResponse(schema);
+      }
+      if (url.startsWith('/api/v1/schema/fields/') && method === 'PATCH') {
+        const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        patchBodies.push({ url, body: parsed });
+        const id = url.split('/').pop()!;
+        const target = schema.fields.find((f) => f.id === id)!;
+        return jsonResponse(target);
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(<FieldCustomizationView />);
+    await waitFor(() => expect(screen.getByText('Priority')).toBeTruthy());
+
+    // Editing Priority (system, storage_kind='priority'): shows Default Value, hides Placeholder and Visible in Requester Portal
+    const priorityRow = screen.getByText('Priority').closest('li')!;
+    fireEvent.click(within(priorityRow).getByRole('button', { name: /^edit$/i }));
+    expect(within(priorityRow).getByLabelText(/default value/i)).toBeTruthy();
+    expect(within(priorityRow).queryByLabelText(/placeholder/i)).toBeNull();
+    expect(within(priorityRow).queryByLabelText(/visible in requester portal/i)).toBeNull();
+
+    fireEvent.click(within(priorityRow).getByRole('button', { name: /save field/i }));
+    await waitFor(() => expect(patchBodies.length).toBe(1));
+    expect(patchBodies[0].body).not.toHaveProperty('requester_visible');
+    expect(patchBodies[0].body).not.toHaveProperty('placeholder');
+
+    // Switch to Incident -> edit Status (system, storage_kind='status'): hides Default Value, Placeholder, and Visible in Requester Portal
+    fireEvent.click(screen.getByRole('button', { name: 'Incident' }));
+    await waitFor(() => expect(screen.getByText('Status')).toBeTruthy());
+    const statusRow = screen.getByText('Status').closest('li')!;
+    fireEvent.click(within(statusRow).getByRole('button', { name: /^edit$/i }));
+    expect(within(statusRow).queryByLabelText(/default value/i)).toBeNull();
+    expect(within(statusRow).queryByLabelText(/placeholder/i)).toBeNull();
+    expect(within(statusRow).queryByLabelText(/visible in requester portal/i)).toBeNull();
+
+    fireEvent.click(within(statusRow).getByRole('button', { name: /save field/i }));
+    await waitFor(() => expect(patchBodies.length).toBe(2));
+    expect(patchBodies[1].body).not.toHaveProperty('default_value');
+    expect(patchBodies[1].body).not.toHaveProperty('requester_visible');
+
+    // Edit Severity (non-system select detail field): shows Default Value & Portal toggle, hides Placeholder
+    const severityRow = screen.getByText('Severity').closest('li')!;
+    fireEvent.click(within(severityRow).getByRole('button', { name: /^edit$/i }));
+    expect(within(severityRow).getByLabelText(/default value/i)).toBeTruthy();
+    expect(within(severityRow).getByLabelText(/visible in requester portal/i)).toBeTruthy();
+    expect(within(severityRow).queryByLabelText(/placeholder/i)).toBeNull();
+  });
+
+  it('clears initial and reopen flags when marking an edited status option as closed', async () => {
+    const schema = cloneSchema();
+    const patchBodies: Array<Record<string, unknown>> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (url === '/api/v1/schema' && method === 'GET') {
+        return jsonResponse(schema);
+      }
+      if (url.startsWith('/api/v1/schema/options/') && method === 'PATCH') {
+        const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        patchBodies.push(parsed);
+        return jsonResponse(parsed);
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(<FieldCustomizationView />);
+    await waitFor(() => expect(screen.getByText('Priority')).toBeTruthy());
+
+    // Switch to Incident -> Status options -> edit `mitigated` (open, non-initial, non-reopen)
+    fireEvent.click(screen.getByRole('button', { name: 'Incident' }));
+    await waitFor(() => expect(screen.getByText('Mitigated')).toBeTruthy());
+
+    const mitigatedRow = screen.getByText('Mitigated').closest('li')!;
+    fireEvent.click(within(mitigatedRow).getByRole('button', { name: /^edit$/i }));
+
+    const initialCheckbox = within(mitigatedRow).getByLabelText(/set as initial/i) as HTMLInputElement;
+    const closedCheckbox = within(mitigatedRow).getByLabelText(/closed status/i) as HTMLInputElement;
+
+    fireEvent.click(initialCheckbox);
+    expect(initialCheckbox.checked).toBe(true);
+
+    // Checking Closed Status must clear Set as Initial so contradictory payload is never submitted
+    fireEvent.click(closedCheckbox);
+    expect(closedCheckbox.checked).toBe(true);
+    expect(initialCheckbox.checked).toBe(false);
+
+    fireEvent.click(within(mitigatedRow).getByRole('button', { name: /update option/i }));
+    await waitFor(() => expect(patchBodies.length).toBe(1));
+    expect(patchBodies[0].is_closed).toBe(true);
+    expect(patchBodies[0].is_initial).toBeUndefined();
+  });
+
+  it('paginates schema audit logs using offset and total', async () => {
+    const schema = cloneSchema();
+    const auditUrls: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (url === '/api/v1/schema' && method === 'GET') {
+        return jsonResponse(schema);
+      }
+      if (url.startsWith('/api/v1/schema/audit-logs') && method === 'GET') {
+        auditUrls.push(url);
+        const offsetMatch = /offset=(\d+)/.exec(url);
+        const offset = offsetMatch ? Number(offsetMatch[1]) : 0;
+        const pageItems =
+          offset === 0
+            ? Array.from({ length: 50 }, (_, idx) => ({
+                id: `aud-${idx}`,
+                actor_id: 'admin-1',
+                actor_display_name: 'Admin User',
+                entity_type: 'field_definition',
+                entity_id: `fld-${idx}`,
+                action: `page1_action_${idx}`,
+                diffs: {},
+                request_id: null,
+                created_at: '2026-12-08T12:00:00Z',
+              }))
+            : Array.from({ length: 10 }, (_, idx) => ({
+                id: `aud-${50 + idx}`,
+                actor_id: 'admin-1',
+                actor_display_name: 'Admin User',
+                entity_type: 'field_definition',
+                entity_id: `fld-${50 + idx}`,
+                action: `page2_action_${idx}`,
+                diffs: {},
+                request_id: null,
+                created_at: '2026-12-08T11:00:00Z',
+              }));
+        return jsonResponse({
+          items: pageItems,
+          total: 60,
+          limit: 50,
+          offset,
+        });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(<FieldCustomizationView />);
+    await waitFor(() => expect(screen.getByText('Priority')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('tab', { name: /audit log/i }));
+    await waitFor(() => expect(screen.getByText(/showing 1–50 of 60/i)).toBeTruthy());
+
+    const prevBtn = screen.getByRole('button', { name: /^previous$/i }) as HTMLButtonElement;
+    const nextBtn = screen.getByRole('button', { name: /^next$/i }) as HTMLButtonElement;
+    expect(prevBtn.disabled).toBe(true);
+    expect(nextBtn.disabled).toBe(false);
+
+    fireEvent.click(nextBtn);
+    await waitFor(() => expect(screen.getByText(/showing 51–60 of 60/i)).toBeTruthy());
+    expect(screen.getByText('page2_action_0')).toBeTruthy();
+    expect(auditUrls).toContain('/api/v1/schema/audit-logs?limit=50&offset=50');
+    expect((screen.getByRole('button', { name: /^next$/i }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /^previous$/i }));
+    await waitFor(() => expect(screen.getByText(/showing 1–50 of 60/i)).toBeTruthy());
+  });
 });

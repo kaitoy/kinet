@@ -1859,3 +1859,121 @@ async fn dynamic_decision_api_suggestions_uses_custom_options(pool: PgPool) {
         "Backend REST API"
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn update_field_rejects_ineffective_system_field_mutations(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-sys-guard@kinet.local",
+        "Admin Guard",
+        "Password123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+
+    let (_, _, schema_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema",
+            None,
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let fields = schema_body["fields"].as_array().unwrap();
+    let prio_id = fields
+        .iter()
+        .find(|f| f["storage_kind"] == "priority")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let incident_status_id = fields
+        .iter()
+        .find(|f| f["storage_kind"] == "status" && f["scope"] == "incident")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+
+    // Reject toggling requester_visible on system status field -> 400
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/schema/fields/{incident_status_id}"),
+            Some(json!({ "requester_visible": true })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::BAD_REQUEST,
+        "mutating status requester_visible should fail: {body}"
+    );
+
+    // Reject setting non-null default_value on system status field -> 400
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/schema/fields/{incident_status_id}"),
+            Some(json!({ "default_value": "new" })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::BAD_REQUEST,
+        "setting status default_value should fail: {body}"
+    );
+
+    // Reject toggling requester_visible on system priority field -> 400
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/schema/fields/{prio_id}"),
+            Some(json!({ "requester_visible": false })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::BAD_REQUEST,
+        "mutating priority requester_visible should fail: {body}"
+    );
+
+    // Setting valid default_value on priority still succeeds -> 200
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/schema/fields/{prio_id}"),
+            Some(json!({ "default_value": "high" })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::OK,
+        "setting priority default_value should succeed: {body}"
+    );
+    assert_eq!(body["default_value"], "high");
+}

@@ -733,4 +733,100 @@ describe('Requester Portal UI', () => {
     expect(screen.queryByLabelText(/^reply$/i)).toBeNull();
     expect(screen.queryByRole('button', { name: /cancel ticket/i })).toBeNull();
   });
+
+  it('uses configured status label and active check for waiting_on_requester auto-resume hint and notice', async () => {
+    const waitingTicket = makeInquiryTicket({
+      id: '01950000-0000-7000-8000-000000000299',
+      ticket_key: 'INQ-299',
+      title: 'Waiting ticket',
+      status: 'waiting_on_requester',
+    });
+
+    const renamedSchema: TicketSchemaBundle = {
+      fields: DEFAULT_TICKET_SCHEMA.fields.map((field) => {
+        if (field.storage_kind === 'status' && field.scope === 'inquiry') {
+          return {
+            ...field,
+            options: field.options.map((opt) =>
+              opt.option_key === 'in_progress'
+                ? { ...opt, label: 'Active Work' }
+                : opt.option_key === 'waiting_on_requester'
+                  ? { ...opt, label: 'Needs Customer Input' }
+                  : opt,
+            ),
+          };
+        }
+        return field;
+      }),
+    };
+
+    const deactivatedInProgressSchema: TicketSchemaBundle = {
+      fields: DEFAULT_TICKET_SCHEMA.fields.map((field) => {
+        if (field.storage_kind === 'status' && field.scope === 'inquiry') {
+          return {
+            ...field,
+            options: field.options.map((opt) =>
+              opt.option_key === 'in_progress' ? { ...opt, is_active: false } : opt,
+            ),
+          };
+        }
+        return field;
+      }),
+    };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === `/api/v1/portal/tickets/${waitingTicket.id}` && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({ ticket: waitingTicket, comments: [] });
+      }
+      if (url === `/api/v1/portal/tickets/${waitingTicket.id}/comments` && init?.method === 'POST') {
+        return jsonResponse(
+          {
+            comment: makeComment({ ticket_id: waitingTicket.id, body: 'Here is the info' }),
+            ticket_status: 'in_progress',
+          },
+          201,
+        );
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    const { rerender } = render(
+      <PortalTicketDetail
+        ticketId={waitingTicket.id}
+        schema={renamedSchema}
+        onBack={vi.fn()}
+      />,
+    );
+
+    await screen.findByText(
+      /sending a reply will automatically resume this ticket to Active Work\./i,
+    );
+
+    // When `in_progress` is deactivated, the auto-resume hint must not be rendered
+    rerender(
+      <PortalTicketDetail
+        ticketId={waitingTicket.id}
+        schema={deactivatedInProgressSchema}
+        onBack={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/automatically resume this ticket/i)).toBeNull();
+
+    // Switch back to renamedSchema and submit reply -> post-reply notice uses configured labels
+    rerender(
+      <PortalTicketDetail
+        ticketId={waitingTicket.id}
+        schema={renamedSchema}
+        onBack={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/^reply$/i), {
+      target: { value: 'Here is the info' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /send reply/i }));
+    await screen.findByText(
+      /automatically resumed from Needs Customer Input to Active Work\./i,
+    );
+  });
 });

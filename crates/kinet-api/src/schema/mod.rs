@@ -897,16 +897,21 @@ impl TicketSchemaSnapshot {
             .collect();
 
         for key in touched_keys {
+            let existing_val = existing.get(key);
+            let merged_val = merged.get(key);
+
+            // Untouched key present in authoritative DB state is always grandfathered,
+            // including legacy/unmapped keys that have no matching field definition.
+            if existing_val.is_some() && existing_val == merged_val {
+                continue;
+            }
+
             let Some(field) = by_key.get(key.as_str()) else {
                 return Err(ApiError::Validation(format!(
                     "invalid details for ticket type '{ticket_type}': unknown key '{key}'"
                 )));
             };
 
-            let existing_val = existing.get(key);
-            let merged_val = merged.get(key);
-
-            // Untouched key (identical to authoritative DB state) is always grandfathered.
             if existing_val == merged_val {
                 continue;
             }
@@ -1529,6 +1534,57 @@ mod tests {
                 &HashSet::new()
             )
             .is_ok());
+    }
+
+    #[test]
+    fn grandfathers_untouched_unknown_legacy_keys_on_patch_but_rejects_new_or_mutated_unknown_keys()
+    {
+        let snap = sample_snapshot();
+        let existing = json!({
+            "severity": "sev2",
+            "legacy_unmapped_key": "imported-value"
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+
+        // Full-object PowerSync PATCH sends every key including untouched legacy_unmapped_key
+        let mut merged_other = existing.clone();
+        merged_other.insert("severity".to_string(), json!("sev1"));
+        let full_touched =
+            HashSet::from(["severity".to_string(), "legacy_unmapped_key".to_string()]);
+        assert!(
+            snap.validate_details_for_patch(
+                TicketType::Incident,
+                &existing,
+                &merged_other,
+                &full_touched
+            )
+            .is_ok(),
+            "untouched unknown legacy key must be grandfathered on PATCH"
+        );
+
+        // Mutating an existing unknown legacy key must fail
+        let mut mutated_unknown = existing.clone();
+        mutated_unknown.insert("legacy_unmapped_key".to_string(), json!("changed"));
+        assert!(snap
+            .validate_details_for_patch(
+                TicketType::Incident,
+                &existing,
+                &mutated_unknown,
+                &HashSet::from(["legacy_unmapped_key".to_string()])
+            )
+            .is_err());
+
+        // Sending {"unknown_field": null} when the key did not exist in existing must still fail
+        assert!(snap
+            .validate_details_for_patch(
+                TicketType::Incident,
+                &existing,
+                &existing,
+                &HashSet::from(["unknown_field".to_string()])
+            )
+            .is_err());
     }
 
     #[test]

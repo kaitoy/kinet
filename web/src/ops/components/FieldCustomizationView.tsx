@@ -21,10 +21,21 @@ export interface FieldCustomizationViewProps {
   onBackToActive?: () => void;
 }
 
+const AUDIT_PAGE_SIZE = 50;
+
 const SCOPES: readonly { value: FieldScope; label: string }[] = [
   { value: 'global', label: 'Global' },
   ...TICKET_TYPES.map((t) => ({ value: t as FieldScope, label: TICKET_TYPE_LABELS[t] })),
 ];
+
+function supportsPlaceholder(field: Pick<TicketFieldDefinition, 'is_system' | 'field_kind'>): boolean {
+  return (
+    !field.is_system &&
+    field.field_kind !== 'select' &&
+    field.field_kind !== 'multi_select' &&
+    field.field_kind !== 'boolean'
+  );
+}
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
@@ -137,6 +148,8 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
 
   // Audit Log state
   const [auditItems, setAuditItems] = useState<SchemaAuditLogRecord[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditOffset, setAuditOffset] = useState(0);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
 
@@ -165,7 +178,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
     }
   }, []);
 
-  const loadAuditLogs = useCallback(async () => {
+  const loadAuditLogs = useCallback(async (targetOffset = 0) => {
     auditAbortRef.current?.abort();
     const controller = new AbortController();
     auditAbortRef.current = controller;
@@ -174,11 +187,13 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
     setAuditError(null);
     try {
       const data = await apiFetch<SchemaAuditLogsResponse>(
-        '/api/v1/schema/audit-logs?limit=50&offset=0',
+        `/api/v1/schema/audit-logs?limit=${AUDIT_PAGE_SIZE}&offset=${targetOffset}`,
         { signal: controller.signal },
       );
       if (!controller.signal.aborted) {
         setAuditItems(data.items);
+        setAuditTotal(data.total);
+        setAuditOffset(data.offset);
       }
     } catch (error) {
       if (!isAbortError(error) && !controller.signal.aborted) {
@@ -201,7 +216,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
 
   useEffect(() => {
     if (activeTab === 'audit') {
-      void loadAuditLogs();
+      void loadAuditLogs(0);
     }
   }, [activeTab, loadAuditLogs]);
 
@@ -308,10 +323,26 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
     setErrorMessage(null);
     setStatusBanner(null);
 
-    const parsedDefault = parseDefaultValueInput(field.field_kind, editFieldDefault);
-    if (parsedDefault.error) {
-      setErrorMessage(parsedDefault.error);
-      return;
+    const payload: Record<string, unknown> = {
+      label: editFieldLabel.trim(),
+    };
+
+    if (!field.is_system) {
+      payload.is_required = editFieldRequired;
+      payload.requester_visible = editFieldRequesterVisible;
+    }
+
+    if (supportsPlaceholder(field)) {
+      payload.placeholder = editFieldPlaceholder.trim();
+    }
+
+    if (field.storage_kind !== 'status') {
+      const parsedDefault = parseDefaultValueInput(field.field_kind, editFieldDefault);
+      if (parsedDefault.error) {
+        setErrorMessage(parsedDefault.error);
+        return;
+      }
+      payload.default_value = parsedDefault.value;
     }
 
     setBusy(true);
@@ -320,13 +351,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
         `/api/v1/schema/fields/${encodeURIComponent(field.id)}`,
         {
           method: 'PATCH',
-          body: JSON.stringify({
-            label: editFieldLabel.trim(),
-            is_required: field.is_system ? field.is_required : editFieldRequired,
-            requester_visible: editFieldRequesterVisible,
-            placeholder: editFieldPlaceholder.trim(),
-            default_value: parsedDefault.value,
-          }),
+          body: JSON.stringify(payload),
         },
       );
       setEditingFieldId(null);
@@ -626,6 +651,31 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
               {auditError}
             </div>
           )}
+          <div className="ops-list-summary">
+            <span>
+              {auditTotal === 0 || auditItems.length === 0
+                ? 'Showing 0 of 0'
+                : `Showing ${auditOffset + 1}–${auditOffset + auditItems.length} of ${auditTotal}`}
+            </span>
+            <div className="ops-inline-actions">
+              <button
+                type="button"
+                className="btn btn-secondary ops-btn-compact"
+                disabled={auditOffset === 0 || auditLoading}
+                onClick={() => void loadAuditLogs(Math.max(0, auditOffset - AUDIT_PAGE_SIZE))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary ops-btn-compact"
+                disabled={auditOffset + auditItems.length >= auditTotal || auditLoading}
+                onClick={() => void loadAuditLogs(auditOffset + AUDIT_PAGE_SIZE)}
+              >
+                Next
+              </button>
+            </div>
+          </div>
           {auditLoading && auditItems.length === 0 ? (
             <p className="ops-muted">Loading schema audit history...</p>
           ) : auditItems.length === 0 ? (
@@ -915,39 +965,43 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                                   required
                                 />
                               </div>
+                              {field.storage_kind !== 'status' && (
+                                <div className="ops-field">
+                                  <label
+                                    htmlFor={`${idPrefix}-edit-default-${field.id}`}
+                                    className="ops-field-label"
+                                  >
+                                    Default Value
+                                  </label>
+                                  <input
+                                    id={`${idPrefix}-edit-default-${field.id}`}
+                                    type="text"
+                                    className="ops-input ops-input-compact"
+                                    value={editFieldDefault}
+                                    onChange={(e) => setEditFieldDefault(e.target.value)}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                            {supportsPlaceholder(field) && (
                               <div className="ops-field">
                                 <label
-                                  htmlFor={`${idPrefix}-edit-default-${field.id}`}
+                                  htmlFor={`${idPrefix}-edit-ph-${field.id}`}
                                   className="ops-field-label"
                                 >
-                                  Default Value
+                                  Placeholder
                                 </label>
                                 <input
-                                  id={`${idPrefix}-edit-default-${field.id}`}
+                                  id={`${idPrefix}-edit-ph-${field.id}`}
                                   type="text"
                                   className="ops-input ops-input-compact"
-                                  value={editFieldDefault}
-                                  onChange={(e) => setEditFieldDefault(e.target.value)}
+                                  value={editFieldPlaceholder}
+                                  onChange={(e) => setEditFieldPlaceholder(e.target.value)}
                                 />
                               </div>
-                            </div>
-                            <div className="ops-field">
-                              <label
-                                htmlFor={`${idPrefix}-edit-ph-${field.id}`}
-                                className="ops-field-label"
-                              >
-                                Placeholder
-                              </label>
-                              <input
-                                id={`${idPrefix}-edit-ph-${field.id}`}
-                                type="text"
-                                className="ops-input ops-input-compact"
-                                value={editFieldPlaceholder}
-                                onChange={(e) => setEditFieldPlaceholder(e.target.value)}
-                              />
-                            </div>
-                            <div className="ops-inline-actions">
-                              {!field.is_system && (
+                            )}
+                            {!field.is_system && (
+                              <div className="ops-inline-actions">
                                 <label className="ops-checkbox-row">
                                   <input
                                     type="checkbox"
@@ -956,16 +1010,16 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                                   />
                                   <span>Required</span>
                                 </label>
-                              )}
-                              <label className="ops-checkbox-row">
-                                <input
-                                  type="checkbox"
-                                  checked={editFieldRequesterVisible}
-                                  onChange={(e) => setEditFieldRequesterVisible(e.target.checked)}
-                                />
-                                <span>Visible in Requester Portal</span>
-                              </label>
-                            </div>
+                                <label className="ops-checkbox-row">
+                                  <input
+                                    type="checkbox"
+                                    checked={editFieldRequesterVisible}
+                                    onChange={(e) => setEditFieldRequesterVisible(e.target.checked)}
+                                  />
+                                  <span>Visible in Requester Portal</span>
+                                </label>
+                              </div>
+                            )}
                             <button
                               type="submit"
                               className="btn btn-primary ops-btn-compact"
@@ -1211,7 +1265,14 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                                         type="checkbox"
                                         checked={editOptClosed}
                                         disabled={opt.is_initial || opt.is_reopen_target}
-                                        onChange={(e) => setEditOptClosed(e.target.checked)}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked;
+                                          setEditOptClosed(checked);
+                                          if (checked) {
+                                            setEditOptInitial(false);
+                                            setEditOptReopen(false);
+                                          }
+                                        }}
                                       />
                                       <span>Closed Status</span>
                                     </label>

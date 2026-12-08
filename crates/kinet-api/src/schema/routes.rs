@@ -496,6 +496,12 @@ pub async fn update_field(
         None => current.placeholder.clone(),
     };
     let next_requester_visible = req.requester_visible.unwrap_or(current.requester_visible);
+    if current.is_system && next_requester_visible != current.requester_visible {
+        return Err(ApiError::Validation(format!(
+            "system field '{}' portal visibility cannot be changed",
+            current.field_key
+        )));
+    }
     let next_order = req.display_order.unwrap_or(current.display_order);
 
     let active_opt_keys: Vec<&str> = options
@@ -507,6 +513,12 @@ pub async fn update_field(
         None => current.default_value.clone(),
         Some(Value::Null) => None,
         Some(val) => {
+            if current.storage_kind == "status" {
+                return Err(ApiError::Validation(
+                    "status fields use the option's is_initial flag instead of default_value"
+                        .to_string(),
+                ));
+            }
             validate_default_value(field_kind, &val, &active_opt_keys)?;
             Some(val)
         }
