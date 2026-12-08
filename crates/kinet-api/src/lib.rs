@@ -7,6 +7,8 @@ pub mod domain;
 pub mod error;
 pub mod openapi;
 pub mod portal;
+/// Runtime-customizable ticket field and selectable option metadata, validation, and admin routes.
+pub mod schema;
 pub mod sync;
 pub mod tickets;
 /// Admin user account management module.

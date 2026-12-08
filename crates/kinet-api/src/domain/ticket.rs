@@ -265,7 +265,8 @@ fn validate_detail_value(
     }
 }
 
-fn is_valid_iso8601(raw: &str) -> bool {
+/// Return whether `raw` is a valid ISO-8601 date or timestamp accepted by kinet detail fields.
+pub(crate) fn is_valid_iso8601(raw: &str) -> bool {
     chrono::DateTime::parse_from_rfc3339(raw).is_ok()
         || chrono::DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M%:z").is_ok()
         || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%MZ").is_ok()
