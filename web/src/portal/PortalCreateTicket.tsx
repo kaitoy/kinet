@@ -1,26 +1,47 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../shared/api';
 import {
-  PRIORITIES,
+  DEFAULT_TICKET_SCHEMA,
+  buildDynamicDetailsDraft,
+  buildDynamicDetailsPayload,
+  formatDetailOptionLabel,
+  getDefaultPriority,
+  getDetailFieldOptions,
+  getDetailFields,
+  getPriorityOptions,
+  type DetailDraftValue,
+} from '../shared/ticketSchema';
+import {
   TICKET_TYPE_LABELS,
   type Priority,
   type TicketRecord,
+  type TicketSchemaBundle,
 } from '../shared/types';
 import {
   PORTAL_TICKET_TYPES,
   type PortalTicketType,
-  formatPortalLabel,
   getPortalErrorMessage,
   isAbortError,
-  isValidIso8601Input,
 } from './portalFormat';
 
+/** Props for {@link PortalCreateTicket}. */
 export interface PortalCreateTicketProps {
+  /** Active portal ticket schema (defaults to {@link DEFAULT_TICKET_SCHEMA}). */
+  schema?: TicketSchemaBundle;
+  /** Callback invoked after the server creates the new ticket. */
   onCreated: (ticket: TicketRecord) => void;
+  /** Callback invoked when the requester cancels ticket creation. */
   onCancel: () => void;
 }
 
-export function PortalCreateTicket({ onCreated, onCancel }: PortalCreateTicketProps) {
+/**
+ * Requester Portal ticket creation form dynamically driven by `GET /api/v1/portal/schema`.
+ */
+export function PortalCreateTicket({
+  schema = DEFAULT_TICKET_SCHEMA,
+  onCreated,
+  onCancel,
+}: PortalCreateTicketProps) {
   const headingId = useId();
   const idPrefix = useId();
   const submitControllerRef = useRef<AbortController | null>(null);
@@ -28,19 +49,40 @@ export function PortalCreateTicket({ onCreated, onCancel }: PortalCreateTicketPr
   const [ticketType, setTicketType] = useState<PortalTicketType>('inquiry');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [priority, setPriority] = useState<Priority>('medium');
+  const [priority, setPriority] = useState<Priority>(() => getDefaultPriority(schema));
 
-  // Inquiry-specific field
-  const [inquiryCategory, setInquiryCategory] = useState('');
+  const priorityOptions = useMemo(() => getPriorityOptions(schema), [schema]);
+  const visibleDetailFields = useMemo(
+    () => getDetailFields(schema, ticketType, { requesterOnly: true }),
+    [schema, ticketType],
+  );
 
-  // Request-specific fields
-  const [requestCategory, setRequestCategory] = useState('');
-  const [targetSystem, setTargetSystem] = useState('');
-  const [requestedDueAt, setRequestedDueAt] = useState('');
+  const [detailsDraft, setDetailsDraft] = useState<Record<string, DetailDraftValue>>(() =>
+    buildDynamicDetailsDraft(getDetailFields(schema, 'inquiry', { requesterOnly: true }), null, {
+      applyDefaults: true,
+    }),
+  );
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [dueDateError, setDueDateError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!priorityOptions.some((o) => o.option_key === priority)) {
+      setPriority(getDefaultPriority(schema));
+    }
+  }, [priority, priorityOptions, schema]);
+
+  useEffect(() => {
+    setDetailsDraft((prev) => {
+      const defaults = buildDynamicDetailsDraft(visibleDetailFields, null, { applyDefaults: true });
+      const next: Record<string, DetailDraftValue> = {};
+      for (const field of visibleDetailFields) {
+        next[field.field_key] =
+          prev[field.field_key] !== undefined ? prev[field.field_key] : defaults[field.field_key];
+      }
+      return next;
+    });
+  }, [visibleDetailFields]);
 
   useEffect(() => {
     return () => {
@@ -50,14 +92,17 @@ export function PortalCreateTicket({ onCreated, onCancel }: PortalCreateTicketPr
 
   const handleTypeChange = (nextType: PortalTicketType) => {
     setTicketType(nextType);
+    setDetailsDraft(
+      buildDynamicDetailsDraft(getDetailFields(schema, nextType, { requesterOnly: true }), null, {
+        applyDefaults: true,
+      }),
+    );
     setErrorMessage(null);
-    setDueDateError(null);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage(null);
-    setDueDateError(null);
 
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
@@ -65,32 +110,14 @@ export function PortalCreateTicket({ onCreated, onCancel }: PortalCreateTicketPr
       return;
     }
 
-    const details: Record<string, string> = {};
-    if (ticketType === 'inquiry') {
-      const trimmedCategory = inquiryCategory.trim();
-      if (trimmedCategory) {
-        details.category = trimmedCategory;
-      }
-    } else {
-      const trimmedRequestCategory = requestCategory.trim();
-      if (trimmedRequestCategory) {
-        details.request_category = trimmedRequestCategory;
-      }
-      const trimmedTargetSystem = targetSystem.trim();
-      if (trimmedTargetSystem) {
-        details.target_system = trimmedTargetSystem;
-      }
-      const trimmedDueAt = requestedDueAt.trim();
-      if (trimmedDueAt) {
-        if (!isValidIso8601Input(trimmedDueAt)) {
-          const message =
-            'Requested Due At must be a valid ISO-8601 date or timestamp (e.g. 2026-12-10 or 2026-12-10T17:00:00Z).';
-          setDueDateError(message);
-          setErrorMessage(message);
-          return;
-        }
-        details.requested_due_at = trimmedDueAt;
-      }
+    const { details, error: detailsError } = buildDynamicDetailsPayload(
+      visibleDetailFields,
+      detailsDraft,
+      { mode: 'create' },
+    );
+    if (detailsError) {
+      setErrorMessage(detailsError);
+      return;
     }
 
     submitControllerRef.current?.abort();
@@ -177,9 +204,9 @@ export function PortalCreateTicket({ onCreated, onCancel }: PortalCreateTicketPr
               onChange={(e) => setPriority(e.target.value as Priority)}
               disabled={isSubmitting}
             >
-              {PRIORITIES.map((item) => (
-                <option key={item} value={item}>
-                  {formatPortalLabel(item)}
+              {priorityOptions.map((item) => (
+                <option key={item.id} value={item.option_key}>
+                  {item.label}
                 </option>
               ))}
             </select>
@@ -217,93 +244,183 @@ export function PortalCreateTicket({ onCreated, onCancel }: PortalCreateTicketPr
           />
         </div>
 
-        <fieldset className="ops-fieldset">
-          <legend className="ops-fieldset-legend">
-            {ticketType === 'inquiry' ? 'Inquiry Details' : 'Request Details'}
-          </legend>
+        {visibleDetailFields.length > 0 && (
+          <fieldset className="ops-fieldset">
+            <legend className="ops-fieldset-legend">
+              {ticketType === 'inquiry' ? 'Inquiry Details' : 'Request Details'}
+            </legend>
 
-          {ticketType === 'inquiry' ? (
-            <div className="field-group portal-fieldset-field">
-              <label htmlFor={`${idPrefix}-category`} className="field-label">
-                Category
-              </label>
-              <input
-                id={`${idPrefix}-category`}
-                type="text"
-                className="field-input"
-                value={inquiryCategory}
-                onChange={(e) => setInquiryCategory(e.target.value)}
-                placeholder="e.g. billing, access, vpn"
-                disabled={isSubmitting}
-              />
-            </div>
-          ) : (
             <div className="portal-form-grid">
-              <div className="field-group portal-fieldset-field">
-                <label htmlFor={`${idPrefix}-request-category`} className="field-label">
-                  Request Category
-                </label>
-                <input
-                  id={`${idPrefix}-request-category`}
-                  type="text"
-                  className="field-input"
-                  value={requestCategory}
-                  onChange={(e) => setRequestCategory(e.target.value)}
-                  placeholder="e.g. access, hardware, account"
-                  disabled={isSubmitting}
-                />
-              </div>
+              {visibleDetailFields.map((field) => {
+                const inputId = `${idPrefix}-detail-${field.field_key}`;
+                const rawVal = detailsDraft[field.field_key];
+                const strVal = typeof rawVal === 'string' ? rawVal : '';
+                const arrVal = Array.isArray(rawVal) ? rawVal : [];
+                const isFullWidth =
+                  field.field_kind === 'textarea' ||
+                  field.field_kind === 'multi_select' ||
+                  field.field_kind === 'datetime';
 
-              <div className="field-group portal-fieldset-field">
-                <label htmlFor={`${idPrefix}-target-system`} className="field-label">
-                  Target System
-                </label>
-                <input
-                  id={`${idPrefix}-target-system`}
-                  type="text"
-                  className="field-input"
-                  value={targetSystem}
-                  onChange={(e) => setTargetSystem(e.target.value)}
-                  placeholder="e.g. github, okta, aws"
-                  disabled={isSubmitting}
-                />
-              </div>
+                return (
+                  <div
+                    key={field.id}
+                    className={`field-group portal-fieldset-field${isFullWidth ? ' portal-field-full' : ''}`}
+                  >
+                    {field.field_kind === 'multi_select' ? (
+                      <fieldset className="ops-multiselect-fieldset" disabled={isSubmitting}>
+                        <legend className="field-label">
+                          {field.label}
+                          {field.is_required ? (
+                            <span className="ops-required-mark" aria-hidden="true">
+                              {' '}
+                              *
+                            </span>
+                          ) : null}
+                        </legend>
+                        <div className="ops-multiselect-options">
+                          {getDetailFieldOptions(field, arrVal).map((opt) => {
+                            const checked = arrVal.includes(opt.option_key);
+                            return (
+                              <label key={opt.id} className="ops-checkbox-row">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={isSubmitting}
+                                  onChange={(e) => {
+                                    const next = e.target.checked
+                                      ? Array.from(new Set([...arrVal, opt.option_key]))
+                                      : arrVal.filter((k) => k !== opt.option_key);
+                                    setDetailsDraft((prev) => ({
+                                      ...prev,
+                                      [field.field_key]: next,
+                                    }));
+                                  }}
+                                />
+                                <span>{formatDetailOptionLabel(field, opt.option_key)}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </fieldset>
+                    ) : (
+                      <>
+                        <label htmlFor={inputId} className="field-label">
+                          {field.label}
+                          {field.is_required ? (
+                            <span className="ops-required-mark" aria-hidden="true">
+                              {' '}
+                              *
+                            </span>
+                          ) : null}
+                        </label>
 
-              <div className="field-group portal-fieldset-field portal-field-full">
-                <label htmlFor={`${idPrefix}-requested-due-at`} className="field-label">
-                  Requested Due At
-                </label>
-                <input
-                  id={`${idPrefix}-requested-due-at`}
-                  type="text"
-                  className="field-input"
-                  value={requestedDueAt}
-                  onChange={(e) => {
-                    setRequestedDueAt(e.target.value);
-                    if (dueDateError) {
-                      setDueDateError(null);
-                    }
-                  }}
-                  placeholder="e.g. 2026-12-10 or 2026-12-10T17:00:00Z"
-                  aria-invalid={dueDateError ? 'true' : undefined}
-                  aria-describedby={dueDateError ? `${idPrefix}-due-error` : undefined}
-                  disabled={isSubmitting}
-                />
-                {dueDateError ? (
-                  <span id={`${idPrefix}-due-error`} className="field-error">
-                    {dueDateError}
-                  </span>
-                ) : null}
-              </div>
+                        {field.field_kind === 'select' ? (
+                          <select
+                            id={inputId}
+                            className="field-input"
+                            value={strVal}
+                            disabled={isSubmitting}
+                            onChange={(e) =>
+                              setDetailsDraft((prev) => ({
+                                ...prev,
+                                [field.field_key]: e.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">Not set</option>
+                            {getDetailFieldOptions(field, strVal ? [strVal] : []).map((opt) => (
+                              <option key={opt.id} value={opt.option_key}>
+                                {formatDetailOptionLabel(field, opt.option_key)}
+                              </option>
+                            ))}
+                          </select>
+                        ) : field.field_kind === 'boolean' ? (
+                          <select
+                            id={inputId}
+                            className="field-input"
+                            value={strVal}
+                            disabled={isSubmitting}
+                            onChange={(e) =>
+                              setDetailsDraft((prev) => ({
+                                ...prev,
+                                [field.field_key]: e.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">Not set</option>
+                            <option value="true">Yes</option>
+                            <option value="false">No</option>
+                          </select>
+                        ) : field.field_kind === 'textarea' ? (
+                          <textarea
+                            id={inputId}
+                            className="field-input portal-textarea"
+                            rows={3}
+                            value={strVal}
+                            placeholder={field.placeholder ?? undefined}
+                            disabled={isSubmitting}
+                            onChange={(e) =>
+                              setDetailsDraft((prev) => ({
+                                ...prev,
+                                [field.field_key]: e.target.value,
+                              }))
+                            }
+                          />
+                        ) : field.field_kind === 'number' ? (
+                          <input
+                            id={inputId}
+                            type="number"
+                            step="any"
+                            className="field-input"
+                            value={strVal}
+                            placeholder={field.placeholder ?? undefined}
+                            disabled={isSubmitting}
+                            onChange={(e) =>
+                              setDetailsDraft((prev) => ({
+                                ...prev,
+                                [field.field_key]: e.target.value,
+                              }))
+                            }
+                          />
+                        ) : (
+                          <input
+                            id={inputId}
+                            type="text"
+                            className="field-input"
+                            value={strVal}
+                            placeholder={field.placeholder ?? undefined}
+                            disabled={isSubmitting}
+                            onChange={(e) =>
+                              setDetailsDraft((prev) => ({
+                                ...prev,
+                                [field.field_key]: e.target.value,
+                              }))
+                            }
+                          />
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          )}
-        </fieldset>
+          </fieldset>
+        )}
 
         <div className="portal-form-actions">
-          <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={isSubmitting}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={onCancel}
+            disabled={isSubmitting}
+          >
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary portal-action-btn" disabled={isSubmitting}>
+          <button
+            type="submit"
+            className="btn btn-primary portal-action-btn"
+            disabled={isSubmitting}
+          >
             {isSubmitting ? 'Submitting...' : 'Submit Ticket'}
           </button>
         </div>

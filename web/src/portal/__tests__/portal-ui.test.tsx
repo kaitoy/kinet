@@ -3,7 +3,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../../auth/AuthContext';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
-import type { TicketCommentRecord, TicketRecord } from '../../shared/types';
+import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
+import type { TicketCommentRecord, TicketRecord, TicketSchemaBundle } from '../../shared/types';
 import PortalApp from '../PortalApp';
 import { PortalCreateTicket } from '../PortalCreateTicket';
 import { PortalTicketDetail } from '../PortalTicketDetail';
@@ -546,5 +547,190 @@ describe('Requester Portal UI', () => {
       `POST /api/v1/portal/tickets/${encodedId}/comments`,
       `POST /api/v1/portal/tickets/${encodedId}/cancel`,
     ]);
+  });
+
+  it('fetches /api/v1/portal/schema and dynamically renders custom priorities, statuses, and requester-visible fields across Portal views', async () => {
+    const customPortalSchema: TicketSchemaBundle = {
+      fields: [
+        ...DEFAULT_TICKET_SCHEMA.fields.map((field) => {
+          if (field.storage_kind === 'priority') {
+            return {
+              ...field,
+              default_value: 'vip',
+              options: [
+                {
+                  id: 'opt-vip',
+                  field_definition_id: field.id,
+                  option_key: 'vip',
+                  label: 'VIP Priority',
+                  description: null,
+                  display_order: 0,
+                  is_active: true,
+                  is_closed: false,
+                  is_initial: false,
+                  is_reopen_target: false,
+                },
+                ...field.options.map((o, i) => ({ ...o, display_order: i + 1 })),
+              ],
+            };
+          }
+          if (field.storage_kind === 'status' && field.scope === 'inquiry') {
+            return {
+              ...field,
+              options: [
+                {
+                  id: 'st-intake',
+                  field_definition_id: field.id,
+                  option_key: 'intake',
+                  label: 'Intake Queue',
+                  description: null,
+                  display_order: 0,
+                  is_active: true,
+                  is_closed: false,
+                  is_initial: true,
+                  is_reopen_target: false,
+                },
+                {
+                  id: 'st-retired-closed',
+                  field_definition_id: field.id,
+                  option_key: 'legacy_closed',
+                  label: 'Legacy Closed',
+                  description: null,
+                  display_order: 1,
+                  is_active: false,
+                  is_closed: true,
+                  is_initial: false,
+                  is_reopen_target: false,
+                },
+                ...field.options.map((o, i) => ({
+                  ...o,
+                  is_initial: false,
+                  display_order: i + 2,
+                })),
+              ],
+            };
+          }
+          return field;
+        }),
+        {
+          id: 'fld-dept',
+          field_key: 'department',
+          label: 'Department',
+          scope: 'inquiry',
+          field_kind: 'text',
+          storage_kind: 'detail',
+          is_system: false,
+          is_required: true,
+          default_value: null,
+          placeholder: 'e.g. Finance',
+          display_order: 10,
+          requester_visible: true,
+          is_active: true,
+          options: [],
+        },
+        {
+          id: 'fld-urgent-flag',
+          field_key: 'needs_callback',
+          label: 'Needs Callback',
+          scope: 'global',
+          field_kind: 'boolean',
+          storage_kind: 'detail',
+          is_system: false,
+          is_required: false,
+          default_value: null,
+          placeholder: null,
+          display_order: 1,
+          requester_visible: true,
+          is_active: true,
+          options: [],
+        },
+        {
+          id: 'fld-hidden-internal',
+          field_key: 'internal_triage',
+          label: 'Internal Triage',
+          scope: 'inquiry',
+          field_kind: 'text',
+          storage_kind: 'detail',
+          is_system: false,
+          is_required: true,
+          default_value: null,
+          placeholder: null,
+          display_order: 11,
+          requester_visible: false,
+          is_active: true,
+          options: [],
+        },
+      ],
+    };
+
+    const onCreated = vi.fn();
+    let submittedPayload: Record<string, unknown> | null = null;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/portal/tickets' && init?.method === 'POST') {
+        submittedPayload = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse(
+          makeInquiryTicket({
+            status: 'intake',
+            priority: 'vip',
+            details: { department: 'Finance' },
+          }),
+          201,
+        );
+      }
+      if (url === '/api/v1/portal/tickets/01950000-0000-7000-8000-000000000201') {
+        return jsonResponse({
+          ticket: makeInquiryTicket({
+            status: 'legacy_closed',
+            priority: 'vip',
+            details: { department: 'Finance', internal_triage: 'secret' },
+          }),
+          comments: [],
+        });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    const { unmount } = render(
+      <PortalCreateTicket schema={customPortalSchema} onCreated={onCreated} onCancel={vi.fn()} />,
+    );
+
+    // Operator-only hidden field must not render
+    expect(screen.queryByLabelText(/internal triage/i)).toBeNull();
+    expect((screen.getByLabelText(/^priority$/i) as HTMLSelectElement).value).toBe('vip');
+
+    fireEvent.change(screen.getByLabelText(/^title$/i), { target: { value: 'Dynamic inquiry' } });
+    // Missing required Department blocks submit
+    fireEvent.click(screen.getByRole('button', { name: /submit ticket/i }));
+    expect(screen.getByRole('alert').textContent).toMatch(/department/i);
+
+    fireEvent.change(screen.getByLabelText(/department/i), { target: { value: 'Finance' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit ticket/i }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(submittedPayload).toEqual({
+      ticket_type: 'inquiry',
+      title: 'Dynamic inquiry',
+      description: '',
+      priority: 'vip',
+      details: { department: 'Finance' },
+    });
+    unmount();
+
+    // PortalTicketDetail renders configured labels, hides non-requester_visible keys, and locks replies on deactivated closed status
+    render(
+      <PortalTicketDetail
+        ticketId="01950000-0000-7000-8000-000000000201"
+        schema={customPortalSchema}
+        onBack={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('Legacy Closed');
+    expect(screen.getByText('VIP Priority')).toBeTruthy();
+    expect(screen.getByText('Finance')).toBeTruthy();
+    expect(screen.queryByText('secret')).toBeNull();
+    expect(screen.queryByLabelText(/^reply$/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /cancel ticket/i })).toBeNull();
   });
 });

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { apiFetch } from '../shared/api';
-import type { TicketRecord } from '../shared/types';
+import { DEFAULT_TICKET_SCHEMA } from '../shared/ticketSchema';
+import type { TicketRecord, TicketSchemaBundle } from '../shared/types';
 import { PortalCreateTicket } from './PortalCreateTicket';
 import { PortalTicketDetail } from './PortalTicketDetail';
 import { PortalTicketList } from './PortalTicketList';
@@ -13,9 +14,11 @@ interface PortalTicketListResponse {
 }
 
 function PortalTicketDetailRoute({
+  schema,
   onBack,
   onTicketUpdated,
 }: {
+  schema: TicketSchemaBundle;
   onBack: () => void;
   onTicketUpdated: (ticket: TicketRecord) => void;
 }) {
@@ -26,6 +29,7 @@ function PortalTicketDetailRoute({
   return (
     <PortalTicketDetail
       ticketId={ticketId}
+      schema={schema}
       onBack={onBack}
       onTicketUpdated={onTicketUpdated}
     />
@@ -38,11 +42,30 @@ export default function PortalApp() {
   const listControllerRef = useRef<AbortController | null>(null);
 
   const [tickets, setTickets] = useState<TicketRecord[]>([]);
+  const [schema, setSchema] = useState<TicketSchemaBundle>(DEFAULT_TICKET_SCHEMA);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = 'Requester Portal | kinet';
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void apiFetch<TicketSchemaBundle>('/api/v1/portal/schema', {
+      signal: controller.signal,
+    })
+      .then((data) => {
+        if (!controller.signal.aborted && Array.isArray(data.fields) && data.fields.length > 0) {
+          setSchema(data);
+        }
+      })
+      .catch(() => {
+        // Gracefully keep DEFAULT_TICKET_SCHEMA fallback if schema endpoint is unavailable.
+      });
+    return () => {
+      controller.abort();
+    };
   }, []);
 
   const loadTickets = useCallback(() => {
@@ -137,6 +160,7 @@ export default function PortalApp() {
             element={
               <PortalTicketList
                 tickets={tickets}
+                schema={schema}
                 loading={loading}
                 error={listError}
                 onSelectTicket={(ticketId) => navigate(`/portal/tickets/${encodeURIComponent(ticketId)}`)}
@@ -149,6 +173,7 @@ export default function PortalApp() {
             path="new"
             element={
               <PortalCreateTicket
+                schema={schema}
                 onCreated={handleCreated}
                 onCancel={() => navigate('/portal')}
               />
@@ -158,6 +183,7 @@ export default function PortalApp() {
             path="tickets/:ticketId"
             element={
               <PortalTicketDetailRoute
+                schema={schema}
                 onBack={handleBackToList}
                 onTicketUpdated={handleTicketUpdated}
               />

@@ -1,17 +1,23 @@
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { apiFetch } from '../shared/api';
 import {
-  isClosedStatus,
+  DEFAULT_TICKET_SCHEMA,
+  formatDetailDisplayValue,
+  formatPriorityLabel,
+  formatStatusLabel,
+  getDetailFields,
+  isClosedStatusFromSchema,
+  isInitialStatusFromSchema,
+} from '../shared/ticketSchema';
+import {
   TICKET_TYPE_LABELS,
-  type InquiryDetails,
-  type RequestDetails,
   type TicketCommentRecord,
   type TicketRecord,
+  type TicketSchemaBundle,
   type TicketStatus,
 } from '../shared/types';
 import {
   formatPortalDate,
-  formatPortalLabel,
   getPortalErrorMessage,
   isAbortError,
 } from './portalFormat';
@@ -28,12 +34,15 @@ interface PortalCommentResponse {
 
 export interface PortalTicketDetailProps {
   ticketId: string;
+  /** Active portal ticket schema (defaults to {@link DEFAULT_TICKET_SCHEMA}). */
+  schema?: TicketSchemaBundle;
   onBack: () => void;
   onTicketUpdated?: (ticket: TicketRecord) => void;
 }
 
 export function PortalTicketDetail({
   ticketId,
+  schema = DEFAULT_TICKET_SCHEMA,
   onBack,
   onTicketUpdated,
 }: PortalTicketDetailProps) {
@@ -103,7 +112,7 @@ export function PortalTicketDetail({
   }, [loadTicketDetail]);
 
   const handleCancelTicket = async () => {
-    if (!ticket || ticket.status !== 'new') {
+    if (!ticket || !isInitialStatusFromSchema(schema, ticket.ticket_type, ticket.status)) {
       return;
     }
 
@@ -194,7 +203,7 @@ export function PortalTicketDetail({
           );
         } else {
           setStatusNotice(
-            `Reply posted. Status updated to ${formatPortalLabel(result.ticket_status)}.`,
+            `Reply posted. Status updated to ${formatStatusLabel(schema, ticket.ticket_type, result.ticket_status)}.`,
           );
         }
       }
@@ -248,11 +257,21 @@ export function PortalTicketDetail({
     );
   }
 
-  const closed = isClosedStatus(ticket.ticket_type, ticket.status);
-  const inquiryDetails =
-    ticket.ticket_type === 'inquiry' ? (ticket.details as InquiryDetails | undefined) : undefined;
-  const requestDetails =
-    ticket.ticket_type === 'request' ? (ticket.details as RequestDetails | undefined) : undefined;
+  const closed = isClosedStatusFromSchema(schema, ticket.ticket_type, ticket.status);
+  const canCancel = isInitialStatusFromSchema(schema, ticket.ticket_type, ticket.status);
+  const ticketDetails = (ticket.details as Record<string, unknown> | undefined) ?? {};
+  const visibleDetailRows = getDetailFields(schema, ticket.ticket_type, {
+    requesterOnly: true,
+    existingDetails: ticketDetails,
+  })
+    .map((field) => ({
+      id: field.id,
+      label: field.label,
+      displayValue: formatDetailDisplayValue(field, ticketDetails[field.field_key]),
+    }))
+    .filter((row): row is { id: string; label: string; displayValue: string } =>
+      row.displayValue !== null,
+    );
 
   return (
     <section className="shell-panel portal-panel" aria-labelledby="portal-detail-title">
@@ -260,7 +279,7 @@ export function PortalTicketDetail({
         <button type="button" className="btn btn-secondary" onClick={onBack}>
           Back to My Tickets
         </button>
-        {ticket.status === 'new' ? (
+        {canCancel ? (
           <button
             type="button"
             className="btn portal-btn-danger"
@@ -289,10 +308,10 @@ export function PortalTicketDetail({
           <span className="ops-ticket-key ops-ticket-key-lg">{ticket.ticket_key}</span>
           <span className="ops-badge">{TICKET_TYPE_LABELS[ticket.ticket_type]}</span>
           <span className={`ops-status-pill portal-status-${ticket.status}`}>
-            {formatPortalLabel(ticket.status)}
+            {formatStatusLabel(schema, ticket.ticket_type, ticket.status)}
           </span>
           <span className={`ops-badge ops-prio-${ticket.priority}`}>
-            {formatPortalLabel(ticket.priority)}
+            {formatPriorityLabel(schema, ticket.priority)}
           </span>
         </div>
 
@@ -319,36 +338,12 @@ export function PortalTicketDetail({
               <dd>{formatPortalDate(ticket.closed_at)}</dd>
             </div>
           ) : null}
-          {inquiryDetails?.category ? (
-            <div>
-              <dt>Category</dt>
-              <dd>{inquiryDetails.category}</dd>
+          {visibleDetailRows.map((row) => (
+            <div key={row.id}>
+              <dt>{row.label}</dt>
+              <dd>{row.displayValue}</dd>
             </div>
-          ) : null}
-          {inquiryDetails?.channel ? (
-            <div>
-              <dt>Channel</dt>
-              <dd>{formatPortalLabel(inquiryDetails.channel)}</dd>
-            </div>
-          ) : null}
-          {requestDetails?.request_category ? (
-            <div>
-              <dt>Request Category</dt>
-              <dd>{requestDetails.request_category}</dd>
-            </div>
-          ) : null}
-          {requestDetails?.target_system ? (
-            <div>
-              <dt>Target System</dt>
-              <dd>{requestDetails.target_system}</dd>
-            </div>
-          ) : null}
-          {requestDetails?.requested_due_at ? (
-            <div>
-              <dt>Requested Due At</dt>
-              <dd>{requestDetails.requested_due_at}</dd>
-            </div>
-          ) : null}
+          ))}
         </dl>
       </div>
 
@@ -383,8 +378,9 @@ export function PortalTicketDetail({
 
         {closed ? (
           <p className="ops-muted portal-closed-note">
-            This ticket is {formatPortalLabel(ticket.status).toLowerCase()} and no longer accepts
-            new replies.
+            This ticket is{' '}
+            {formatStatusLabel(schema, ticket.ticket_type, ticket.status).toLowerCase()} and no
+            longer accepts new replies.
           </p>
         ) : (
           <form className="ops-comment-composer" onSubmit={(e) => void handleReplySubmit(e)} noValidate>

@@ -1,8 +1,15 @@
-import { TICKET_TYPE_LABELS, type TicketRecord } from '../shared/types';
-import { formatPortalDate, formatPortalLabel } from './portalFormat';
+import {
+  DEFAULT_TICKET_SCHEMA,
+  formatPriorityLabel,
+  formatStatusLabel,
+} from '../shared/ticketSchema';
+import { TICKET_TYPE_LABELS, type TicketRecord, type TicketSchemaBundle } from '../shared/types';
+import { formatPortalDate } from './portalFormat';
 
 export interface PortalTicketListProps {
   tickets: TicketRecord[];
+  /** Active portal ticket schema (defaults to {@link DEFAULT_TICKET_SCHEMA}). */
+  schema?: TicketSchemaBundle;
   loading: boolean;
   error: string | null;
   onSelectTicket: (ticketId: string) => void;
@@ -12,6 +19,7 @@ export interface PortalTicketListProps {
 
 export function PortalTicketList({
   tickets,
+  schema = DEFAULT_TICKET_SCHEMA,
   loading,
   error,
   onSelectTicket,
@@ -72,10 +80,10 @@ export function PortalTicketList({
                   <span className="ops-ticket-key">{ticket.ticket_key}</span>
                   <span className="ops-badge">{TICKET_TYPE_LABELS[ticket.ticket_type]}</span>
                   <span className={`ops-status-pill portal-status-${ticket.status}`}>
-                    {formatPortalLabel(ticket.status)}
+                    {formatStatusLabel(schema, ticket.ticket_type, ticket.status)}
                   </span>
                   <span className={`ops-badge ops-prio-${ticket.priority}`}>
-                    {formatPortalLabel(ticket.priority)}
+                    {formatPriorityLabel(schema, ticket.priority)}
                   </span>
                 </div>
                 <span className="portal-ticket-title">{ticket.title}</span>
