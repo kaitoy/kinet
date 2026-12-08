@@ -37,7 +37,8 @@ export type TicketType = (typeof TICKET_TYPES)[number];
 
 export const PRIORITIES = ['urgent', 'high', 'medium', 'low'] as const;
 
-export type Priority = (typeof PRIORITIES)[number];
+/** Ticket priority key (runtime-customizable; seeded defaults are in {@link PRIORITIES}). */
+export type Priority = string;
 
 export const LINK_TYPES = [
   'caused_by',
@@ -98,7 +99,8 @@ export const TICKET_STATUSES = {
   request: [...OPEN_STATUSES.request, ...CLOSED_STATUSES.request],
 } as const satisfies Record<TicketType, readonly string[]>;
 
-export type TicketStatus<T extends TicketType = TicketType> = (typeof TICKET_STATUSES)[T][number];
+/** Ticket workflow status key (runtime-customizable per ticket type). */
+export type TicketStatus<_T extends TicketType = TicketType> = string;
 
 export const DEFAULT_INITIAL_STATUS = {
   incident: 'new',
@@ -127,31 +129,35 @@ export function isValidStatus(ticketType: TicketType, status: string): boolean {
 }
 
 export interface IncidentDetails {
-  severity?: 'sev1' | 'sev2' | 'sev3' | 'sev4' | null;
+  severity?: string | null;
   impact?: string | null;
   affected_service?: string | null;
   detected_at?: string | null;
   mitigated_at?: string | null;
   resolved_at?: string | null;
+  [key: string]: unknown;
 }
 
 export interface ChangeRequestDetails {
-  change_type?: 'standard' | 'normal' | 'emergency' | null;
-  risk_level?: 'low' | 'medium' | 'high' | null;
+  change_type?: string | null;
+  risk_level?: string | null;
   planned_start_at?: string | null;
   planned_end_at?: string | null;
   rollback_plan?: string | null;
+  [key: string]: unknown;
 }
 
 export interface InquiryDetails {
   category?: string | null;
-  channel?: 'portal' | 'email' | 'chat' | 'phone' | null;
+  channel?: string | null;
+  [key: string]: unknown;
 }
 
 export interface ProblemDetails {
   root_cause?: string | null;
   workaround?: string | null;
   affected_service?: string | null;
+  [key: string]: unknown;
 }
 
 export interface ReleaseDetails {
@@ -160,12 +166,14 @@ export interface ReleaseDetails {
   planned_release_at?: string | null;
   released_at?: string | null;
   release_notes?: string | null;
+  [key: string]: unknown;
 }
 
 export interface RequestDetails {
   request_category?: string | null;
   target_system?: string | null;
   requested_due_at?: string | null;
+  [key: string]: unknown;
 }
 
 export interface TicketDetailsByType {
@@ -373,4 +381,104 @@ export interface TicketSuggestionsResponse {
   detail_fields: DetailFieldSuggestion[];
   /** Up to 5 suggested linked tickets ordered by confidence descending then key ascending. */
   linked_tickets: LinkedTicketSuggestion[];
+}
+
+/** Scope determining whether a ticket field applies globally or to one ticket type. */
+export type FieldScope = 'global' | TicketType;
+
+/** Supported input and value types for customizable ticket fields. */
+export type FieldKind =
+  | 'text'
+  | 'textarea'
+  | 'select'
+  | 'multi_select'
+  | 'number'
+  | 'datetime'
+  | 'boolean';
+
+/** Supported field kinds array for forms and validation. */
+export const FIELD_KINDS = [
+  'text',
+  'textarea',
+  'select',
+  'multi_select',
+  'number',
+  'datetime',
+  'boolean',
+] as const satisfies readonly FieldKind[];
+
+/** Human-readable display labels for each {@link FieldKind}. */
+export const FIELD_KIND_LABELS: Record<FieldKind, string> = {
+  text: 'Text',
+  textarea: 'Long Text',
+  select: 'Single Select',
+  multi_select: 'Multi Select',
+  number: 'Number',
+  datetime: 'Date / Time',
+  boolean: 'Boolean (Yes / No)',
+};
+
+/** Storage backing target for a ticket field definition. */
+export type StorageKind = 'status' | 'priority' | 'detail';
+
+/** Selectable option belonging to a `select` or `multi_select` field definition. */
+export interface TicketFieldOption {
+  id: string;
+  field_definition_id: string;
+  option_key: string;
+  label: string;
+  description: string | null;
+  display_order: number;
+  is_active: boolean;
+  is_closed: boolean;
+  is_initial: boolean;
+  is_reopen_target: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** Field definition enriched with its ordered selectable options. */
+export interface TicketFieldDefinition {
+  id: string;
+  field_key: string;
+  label: string;
+  scope: FieldScope;
+  field_kind: FieldKind;
+  storage_kind: StorageKind;
+  is_system: boolean;
+  is_required: boolean;
+  default_value: unknown;
+  placeholder: string | null;
+  display_order: number;
+  requester_visible: boolean;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+  options: TicketFieldOption[];
+}
+
+/** Bundle of ticket field definitions and options returned by `/api/v1/schema` or local SQLite. */
+export interface TicketSchemaBundle {
+  fields: TicketFieldDefinition[];
+}
+
+/** Audit log entry returned by `GET /api/v1/schema/audit-logs`. */
+export interface SchemaAuditLogRecord {
+  id: string;
+  actor_id: string;
+  actor_display_name: string;
+  entity_type: 'field_definition' | 'field_option' | string;
+  entity_id: string;
+  action: string;
+  diffs: Record<string, unknown>;
+  request_id: string | null;
+  created_at: string;
+}
+
+/** Paginated response returned by `GET /api/v1/schema/audit-logs`. */
+export interface SchemaAuditLogsResponse {
+  items: SchemaAuditLogRecord[];
+  total: number;
+  limit: number;
+  offset: number;
 }
