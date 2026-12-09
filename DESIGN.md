@@ -53,7 +53,7 @@ colors:
     problem-border: 'oklch(0.780 0.085 305)'
     problem-fg: 'oklch(0.420 0.135 305)'
     internal-surface: 'oklch(0.972 0.022 85)'
-    internal-border: 'oklch(0.790 0.105 82)'
+    internal-border: 'oklch(0.585 0.115 76)'
     scrim: 'oklch(0.180 0.020 255 / 0.45)'
   dark:
     ops-canvas: 'oklch(0.155 0.014 252)'
@@ -93,7 +93,7 @@ colors:
     high-border: 'oklch(0.470 0.105 58)'
     high-fg: 'oklch(0.830 0.110 62)'
     waiting-bg: 'oklch(0.265 0.048 82)'
-    waiting-border: 'oklch(0.480 0.100 82)'
+    waiting-border: 'oklch(0.480 0.098 82)'
     waiting-fg: 'oklch(0.845 0.105 84)'
     resolved-bg: 'oklch(0.255 0.045 160)'
     resolved-border: 'oklch(0.460 0.095 160)'
@@ -105,7 +105,7 @@ colors:
     problem-border: 'oklch(0.470 0.100 305)'
     problem-fg: 'oklch(0.835 0.100 305)'
     internal-surface: 'oklch(0.230 0.032 82)'
-    internal-border: 'oklch(0.480 0.100 82)'
+    internal-border: 'oklch(0.580 0.112 82)'
     scrim: 'oklch(0.080 0.015 255 / 0.65)'
 typography:
   ops-h1:
@@ -322,6 +322,7 @@ Every foreground/background pairing in the YAML token sheet is mechanically veri
 | `resolved-fg` on `resolved-bg` | **7.09 : 1** | **9.66 : 1** | `>= 4.5 : 1` (AA) |
 | `info-fg` on `info-bg` | **7.09 : 1** | **9.30 : 1** | `>= 4.5 : 1` (AA) |
 | `problem-fg` on `problem-bg` | **7.79 : 1** | **9.21 : 1** | `>= 4.5 : 1` (AA) |
+| `internal-border` on `ops-surface` / `internal-surface` | **4.28 / 3.95 : 1** | **4.24 / 3.93 : 1** | `>= 3.0 : 1` (1.4.11 UI) |
 | `ops-ink` / `portal-ink` on `internal-surface` | **16.95 / 16.21 : 1** | **13.79 / 13.76 : 1** | `>= 7.0 : 1` (AAA) |
 
 ## Typography
@@ -464,7 +465,7 @@ Because ticket fields in `tickets.details` are runtime-customizable (`FieldKind`
 | `select` | `<select>` | Prepends `Not set` (`value=""`) when optional. Preserves any currently stored inactive option with an `(Inactive)` suffix so historical records remain readable and non-destructively editable. |
 | `multi_select` | `<fieldset>` + `<legend>` + wrapping `.ops-checkbox-row` list | Spans full grid width; `1px solid --color-border` container with `0.5rem 0.75rem` padding. Never use `<select multiple>`, which requires modifier keys and fails touch usability. |
 | `number` | `<input type="number" step="any">` | Uses `font-variant-numeric: tabular-nums`. |
-| `datetime` | `<input type="text">` (ISO-8601) | Set in `--font-mono` (`13px` `ops` / `15px` `portal`) with an explicit format placeholder or hint (`YYYY-MM-DD` or `2026-12-05T09:00:00Z`). Spans full width in narrow two-column Portal grids so full timestamps never clip. |
+| `datetime` | `<input type="text">` (ISO-8601) | Set in `--font-mono` (`13px` `ops` / `16px` `portal`, keeping `>= 16px` on Portal and `pointer: coarse` inputs to prevent iOS Safari auto-zoom) with an explicit format placeholder or hint (`YYYY-MM-DD` or `2026-12-05T09:00:00Z`). Spans full width in narrow two-column Portal grids so full timestamps never clip. |
 | `boolean` | `<select>` (`Not set` / `Yes` / `No`) | Tri-state select rather than a bare checkbox so optional unset booleans stay `null`/omitted instead of silently serializing `false`. |
 
 - **Required & invalid states**: Required fields append `<span class="ops-required-mark" aria-hidden="true"> *</span>` in `--color-critical-fg` to the visible `<label>`/`<legend>` while setting HTML `required` (or schema validation). Invalid controls switch border color to `--color-danger`, set `aria-invalid="true"`, and link via `aria-describedby` to an inline `.field-error` message below the field in `--color-critical-fg`.
@@ -476,13 +477,15 @@ Statuses, priorities, and select options are customizable by administrators at r
 
 **1. Lifecycle Status Pills (`.ops-status-pill`, `--radius-full`)**
 
-| Slot | Leading Glyph | Resolution Rule (`TicketFieldOption`) | Token Triplet |
+Evaluation order (first match wins) — mandatory because statuses like `draft` (`change_request`) and `planned` (`release`) carry **both** `is_initial === true` and `is_reopen_target === true`, and deleted historical status keys must fall back cleanly to `CLOSED_STATUSES` / `DEFAULT_INITIAL_STATUS`:
+
+| Precedence & Slot | Leading Glyph | Resolution Rule (`opt` from `TicketFieldOption` or historical fallback) | Token Triplet |
 |---|---|---|---|
-| **`initial`** | `○` (Hollow ring) | `is_initial === true` (seeded: `new`, `draft`, `planned`) | `info-bg` / `info-border` / `info-fg` |
-| **`waiting`** | `⏸` (Pause bars) | Open status with `option_key` indicating external hold (`waiting_on_requester`) | `waiting-bg` / `waiting-border` / `waiting-fg` |
-| **`resolved`** | `✓` (Checkmark) | Open completion status awaiting closure (`mitigated`, `resolved`, `completed`, `answered`, `fulfilled`, `deployed`) | `resolved-bg` / `resolved-border` / `resolved-fg` |
-| **`active`** | `◐` (Half-filled dot) | `is_reopen_target === true`, all other active open statuses (`triaged`, `in_progress`, `submitted`, `scheduled`, `investigating`, `root_cause_identified`, `known_error`, `building`, `ready`, `deploying`), and **any custom open status** (`is_closed === false`) | `accent-soft` / `accent-border` / `on-accent-soft` |
-| **`closed`** | `⊘` (Slash-circle) | `is_closed === true` (`closed`, `cancelled`, `rejected`, `rolled_back`, and **any custom closed status**) | `surface-subtle` / `border` / `ink-muted` |
+| **1 · `closed`** | `⊘` (Slash-circle) | `opt ? opt.is_closed === true : CLOSED_STATUSES[ticketType].includes(status)` (`closed`, `cancelled`, `rejected`, `rolled_back`, and **any custom closed status**) | `surface-subtle` / `border` / `ink-muted` |
+| **2 · `initial`** | `○` (Hollow ring) | `opt ? opt.is_initial === true : status === DEFAULT_INITIAL_STATUS[ticketType]` (seeded: `new`, `draft`, `planned` — evaluated *before* `is_reopen_target`) | `info-bg` / `info-border` / `info-fg` |
+| **3 · `waiting`** | `⏸︎` (Pause bars, SVG or `U+23F8 U+FE0E`) | Open status with `option_key` indicating external hold (`waiting_on_requester`) | `waiting-bg` / `waiting-border` / `waiting-fg` |
+| **4 · `resolved`** | `✓` (Checkmark) | Open completion status awaiting closure (`mitigated`, `resolved`, `completed`, `answered`, `fulfilled`, `deployed`) | `resolved-bg` / `resolved-border` / `resolved-fg` |
+| **5 · `active`** | `◐` (Half-filled dot) | All remaining open statuses (including `is_reopen_target === true` when not `is_initial`, `triaged`, `in_progress`, `submitted`, `scheduled`, `investigating`, `root_cause_identified`, `known_error`, `building`, `ready`, `deploying`, and **any custom open status**) | `accent-soft` / `accent-border` / `on-accent-soft` |
 
 **2. Priority & Incident Severity Badges (`.ops-badge-priority`, `--radius-full`)**
 
@@ -578,7 +581,7 @@ All Operator Workbench views mount inside `data-workspace="ops"` (`OpsApp` / `Op
 - **Linked Tickets**: Lists outgoing and incoming cross-ticket traceability links (`caused_by`, `resolved_by`, `included_in`, `duplicates`, `related_to`). Clicking a peer ticket's `mono-key` opens that ticket in a workspace tab. Includes an inline link-builder row (`Relationship` select + local SQLite candidate search + target select + `Add Link`).
 - **Comments & Visibility Guardrail**:
   - Public comments sit on `--color-ops-surface` with `1px solid --color-ops-border` and a `Public` (`resolved-*`) badge.
-  - **Internal operator notes (`visibility === 'internal'`)** sit on `--color-internal-surface` with `1px solid --color-internal-border`, a **`3px solid --color-internal-border` inline-start bar**, and a `🔒 Internal` (`waiting-*`) badge — readable at `> 13.7:1` AAA contrast in both Light and Dark themes.
+  - **Internal operator notes (`visibility === 'internal'`)** sit on `--color-internal-surface` with `1px solid --color-internal-border` (`>= 3.93:1` WCAG 1.4.11 contrast), a **`3px solid --color-internal-border` inline-start bar**, and a monochrome `currentColor` lock SVG + `Internal` (`waiting-*`) badge — readable at `> 13.7:1` AAA text contrast in both Light and Dark themes. Never render literal color emoji (`U+1F512`) in DOM text, because OS emoji glyphs ignore CSS `color`.
   - **Mode-reactive composer**: When the operator switches the comment composer's visibility selector from `Public` to `Internal`, the composer `<textarea>` immediately adopts `--color-internal-surface` background and `--color-internal-border` outline before submission, preventing accidental public leakage of internal diagnostics.
 - **Audit History Timeline**: Chronological cards showing actor display name, monospace timestamp, action badge (`created`, `updated`, `reopened`, `comment_added`), and bulleted monospace field diffs (`field_key: before → after`).
 
@@ -621,7 +624,7 @@ All Requester Portal routes and `/login` mount inside `data-workspace="portal"`,
 - **My Tickets Card (`.shell-panel.portal-panel`)**:
   - Toolbar pairing `My Tickets` (`h2`) + ticket count with a clear `New Request / Inquiry` primary CTA button.
   - Ticket cards (`.portal-ticket-card`): Full-width interactive `<button>` cards (`padding: 1rem 1.125rem`, `--radius-portal-control` `8px`, `1px solid --color-portal-border`, `gap: 0.5rem`). Hovering shifts background to `--color-portal-surface-subtle` and border to `--color-accent`.
-  - Card hierarchy: Top metadata row (`mono-key` `INQ-000041`, type badge `Inquiry` / `Request`, semantic status pill with glyph e.g. `⏸ Waiting on Requester`, priority badge with glyph) -> `16px / 600` ticket title (allowed to wrap cleanly rather than aggressively truncating) -> human-readable `Updated <date>` line (`--color-portal-ink-muted`).
+  - Card hierarchy: Top metadata row (`mono-key` `INQ-000041`, type badge `Inquiry` / `Request`, semantic status pill with monochrome glyph e.g. `⏸︎ Waiting on Requester`, priority badge with glyph) -> `16px / 600` ticket title (allowed to wrap cleanly rather than aggressively truncating) -> human-readable `Updated <date>` line (`--color-portal-ink-muted`).
   - Empty state: Centered reassuring message (`You have not submitted any inquiries or service requests yet.`) with a direct `Submit Your First Request / Inquiry` action button.
 
 #### New Request / Inquiry (`PortalCreateTicket`)
@@ -645,7 +648,7 @@ Every workflow in `kinet` is operable without a pointer. Single-key shortcuts in
 
 | Scope | Key / Shortcut | Action |
 |---|---|---|
-| **Every Page** | `Tab` (first stop) | Reveals fixed `.skip-link` (`Skip to main content`) jumping directly to `#ops-heading` or `#portal-heading` |
+| **Authenticated Shells (`/ops/*`, `/portal/*`)** | `Tab` (first stop) | Reveals fixed `.skip-link` (`Skip to main content`) jumping directly past `<header>` and sidebar `<nav>` landmarks to `<main>` (`#ops-main` or `#portal-main` with `tabindex="-1"`) |
 | **Workbench Global** | `Ctrl+K` / `Cmd+K` | Toggles `CommandPalette` modal from anywhere in `/ops/*` |
 | **Workbench Global** | `c` | Opens `CreateTicketModal` pre-seeded with the active sidebar queue's ticket type |
 | **Workbench Global** | `/` | Switches to `Ticket List` tab (if on a detail tab) and focuses `#ops-ticket-search` |
@@ -672,17 +675,17 @@ Red (`H ~ 22`), Burnt Orange (`H ~ 60`), Amber (`H ~ 84`), Emerald-Teal (`H ~ 16
 
 | Domain Concept | Redundant Non-Color Cues |
 |---|---|
-| **Ticket Lifecycle Status** | 5 distinct leading glyphs (`○` Initial, `◐` Active, `⏸` Waiting, `✓` Resolved, `⊘` Closed) + full status label |
+| **Ticket Lifecycle Status** | 5 distinct monochrome leading glyphs (`○` Initial, `◐` Active, `⏸︎` Waiting via `currentColor` SVG or `U+23F8 U+FE0E`, `✓` Resolved, `⊘` Closed) + full status label |
 | **Priority & Severity** | 4 directional/geometric glyphs (`◆` Urgent/Sev1 + `1.5px` border, `▲` High/Sev2, `━` Medium/Sev3, `▼` Low/Sev4, `•` Custom) + text label |
 | **ITSM Ticket Type** | Fixed 3-letter monospace key prefix (`INC-`, `CHG-`, `INQ-`, `PRB-`, `REL-`, `REQ-`) + full type name |
-| **Comment Visibility** | `🔒 Internal` lock glyph + `3px` inline-start bar + tinted card surface (and mode-reactive composer frame) vs. `Public` badge on plain surface |
+| **Comment Visibility** | Monochrome `currentColor` lock SVG + `Internal` badge + `3px` `--color-internal-border` inline-start bar + tinted card surface (and mode-reactive composer frame) vs. `Public` badge on plain surface |
 | **PowerSync Connection** | 4 distinct glyphs (`● Connected`, `↻ Syncing`, `◌ Connecting`, `◇ Offline Ready`) + explicit text label |
 | **Selected Queue / Tab / Row** | `3px` solid structural edge bar (inline-start on sidebar & list rows; block-end on tabs) + `aria-current` / `aria-selected` / `aria-pressed` |
 
 ### Landmarks, Live Regions & Assistive Technology
 
-- Every screen exposes `<header>`, `<nav>` (with distinct `aria-label`s when multiple navs exist: `Operator workspace`, `Ticket types`, `Requester portal`), and `<main>` targeted by `.skip-link`.
-- Decorative glyphs (`○`, `◐`, `⏸`, `✓`, `⊘`, `◆`, `▲`, `━`, `▼`, `•`, `×`, `*`) carry `aria-hidden="true"` so screen readers announce the clean human label (`In Progress`, `Urgent`, `Close INC-000142`) without reading raw Unicode symbol names.
+- Authenticated shells (`/ops/*` and `/portal/*`) expose `<header>`, `<nav>` (with distinct `aria-label`s when multiple navs exist: `Operator workspace`, `Ticket types`, `Requester portal`), and `<main id="ops-main" tabindex="-1">` / `<main id="portal-main" tabindex="-1">` targeted directly by `.skip-link` so keyboard users bypass header and sidebar blocks in one step. Standalone `/login` renders a single `<main class="auth-layout">` without header, nav, or skip-link chrome.
+- Decorative icons and glyphs — inline `currentColor` SVGs (such as the internal-comment lock and waiting pause bars) and monochrome text glyphs (`○`, `◐`, `⏸︎`, `✓`, `⊘`, `◆`, `▲`, `━`, `▼`, `•`, `●`, `↻`, `◌`, `◇`, `×`, `*`) — always carry `aria-hidden="true"` (and append text variation selector `U+FE0E` whenever a Unicode codepoint has an emoji presentation, never using color-only emoji like `U+1F512`) so screen readers announce clean human labels (`In Progress`, `Urgent`, `Internal`, `Connected`, `Close INC-000142`) without reading raw symbol names.
 - Dynamic feedback uses calibrated live regions: `aria-live="assertive"` on `.ops-toast-region` for `409` sync conflicts, `role="alert"` for form/API errors, and polite `role="status"` for non-blocking confirmations (`User created`, `Reply posted`).
 
 ## Motion & 0ms-Feel UX
