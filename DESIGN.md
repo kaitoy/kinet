@@ -431,3 +431,315 @@ The Portal avoids dense multi-pane application chrome in favor of a calm, docume
   - `--radius-full` (`9999px`): **Single-line fixed-height pills only** — status pills, priority/type badges, role badges, and numeric sidebar counters.
 - **Never wrap a `9999px` pill across multiple lines**: A pill radius equals half a single line's box height; if variable-length text wraps to two lines, the semicircular ends distort and clip text. Any badge or chip carrying user-authored or unbounded text (custom status/option labels, linked ticket titles) must either truncate to a single line (`max-inline-size: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap` with full text in `title`) or switch to `--radius-ops-control` (`6px`).
 - **Active selection rails**: Active navigation items in `TicketSidebar`, highlighted rows in `TicketList`, and inline Decision API `SuggestionChip` banners share one unmistakable structural marker: a **`3px` solid `--color-accent` inline-start bar** paired with `--color-accent-soft` (or `--color-surface-subtle` on suggestion cards). Active horizontal tabs (`WorkspaceTabs` and `TicketDetail` sub-tabs) rotate the same `3px` solid `--color-accent` bar onto their bottom edge (`border-block-end`).
+
+## Component Guidelines
+
+### Shared CSS Primitives
+
+Shared primitives live as pure CSS rules under `@layer components` in [web/src/styles.css](web/src/styles.css) and read contextual workspace variables (`--color-surface`, `--color-border-strong`, `--radius-control`, `--control-height`), adapting automatically between `data-workspace="ops"` and `data-workspace="portal"` with **zero cross-workspace React imports**.
+
+#### Buttons
+
+| Variant | Surface & Border | Text | Hover (`:not(:disabled)`) | Primary Use |
+|---|---|---|---|---|
+| **Primary** (`.btn-primary`) | `--color-accent`, transparent border | `--color-on-accent` | `--color-accent-hover` | Primary form submit, `New Ticket`, `New Request / Inquiry`, `Send Reply` |
+| **Secondary** (`.btn-secondary`) | `--color-surface`, `1px solid --color-border-strong` | `--color-ink` | `--color-surface-subtle` | `Commands (Ctrl+K)`, `Sign Out`, `Back`, `Accept` suggestion, `Dismiss` toast, `Retry` |
+| **Inline / Ghost** (`.btn-inline-toggle`) | `transparent`, transparent border (`28px` min height) | `--color-accent` | `--color-surface-subtle` | `Show/Hide password`, `Dismiss` suggestion, inline `Edit` comment |
+| **Danger Solid** (`.ops-btn-danger`) | `--color-danger`, `--color-danger` border | `--color-on-danger` | `--color-danger-hover` | Destructive modal confirmations (`Deactivate User`, `Delete Field`) |
+| **Danger Outline** (`.ops-btn-danger-outline`, `.portal-btn-danger`) | `--color-critical-bg` (Portal) or `--color-surface` (Ops), `1px solid --color-critical-border` | `--color-critical-fg` | `--color-critical-bg` + `--color-danger` border | `Cancel Ticket` in Portal, `Delete` unused schema option, `Remove` ticket link |
+
+- **Sizing**: Height follows `--control-height` (`36px` / `2.25rem` in `ops`, `44px` / `2.75rem` in `portal`, `52px` on `pointer: coarse`), with `font-weight: 600` and `0.5rem` internal icon-label gap. Full-width `.btn-primary` (`inline-size: 100%`) is used **only** on the `/login` submit button; inside toolbars, forms, and dialog footers buttons size to content (`inline-size: auto`).
+- **No hover lift, no layout jump**: Buttons never translate or cast glow halos on hover. Disabled buttons drop to `opacity: 0.60; cursor: not-allowed`. Async submit labels (`Sign In` -> `Signing in…`, `Submit Ticket` -> `Submitting…`) preserve minimum button width (`min-inline-size`) so adjacent `Cancel` buttons do not shift horizontally during submission.
+
+#### Form Controls & Dynamic Schema Fields
+
+All editable controls (`input`, `select`, `textarea`) share `--color-surface` fill, `1px solid var(--color-border-strong)` border, and `--radius-control` corners (`6px` in `ops`, `8px` in `portal`). Placeholder text uses `color-mix(in oklch, var(--color-ink-muted) 72%, var(--color-surface))` so empty hints remain visibly lighter than saved values.
+
+Because ticket fields in `tickets.details` are runtime-customizable (`FieldKind` in [web/src/shared/types.ts](web/src/shared/types.ts)), every dynamic field renders deterministically by kind:
+
+| `FieldKind` | Control Pattern | Design & Validation Rules |
+|---|---|---|
+| `text` | `<input type="text">` | Single-column grid cell by default. |
+| `textarea` | `<textarea>` (`resize: vertical`) | Spans full grid width (`grid-column: 1 / -1`); `min-block-size: 4.5rem` in `ops`, `6rem` in `portal`. |
+| `select` | `<select>` | Prepends `Not set` (`value=""`) when optional. Preserves any currently stored inactive option with an `(Inactive)` suffix so historical records remain readable and non-destructively editable. |
+| `multi_select` | `<fieldset>` + `<legend>` + wrapping `.ops-checkbox-row` list | Spans full grid width; `1px solid --color-border` container with `0.5rem 0.75rem` padding. Never use `<select multiple>`, which requires modifier keys and fails touch usability. |
+| `number` | `<input type="number" step="any">` | Uses `font-variant-numeric: tabular-nums`. |
+| `datetime` | `<input type="text">` (ISO-8601) | Set in `--font-mono` (`13px` `ops` / `15px` `portal`) with an explicit format placeholder or hint (`YYYY-MM-DD` or `2026-12-05T09:00:00Z`). Spans full width in narrow two-column Portal grids so full timestamps never clip. |
+| `boolean` | `<select>` (`Not set` / `Yes` / `No`) | Tri-state select rather than a bare checkbox so optional unset booleans stay `null`/omitted instead of silently serializing `false`. |
+
+- **Required & invalid states**: Required fields append `<span class="ops-required-mark" aria-hidden="true"> *</span>` in `--color-critical-fg` to the visible `<label>`/`<legend>` while setting HTML `required` (or schema validation). Invalid controls switch border color to `--color-danger`, set `aria-invalid="true"`, and link via `aria-describedby` to an inline `.field-error` message below the field in `--color-critical-fg`.
+- **Deactivated fields (`is_active = false`)**: Hidden on blank creation forms; shown on existing tickets only when the ticket already carries a non-null value for that key, clearly marked `(Inactive)` and prevented from taking new non-null values.
+
+#### Semantic Badges & Pills (Dynamic Schema Mapping)
+
+Statuses, priorities, and select options are customizable by administrators at runtime (`ticket_field_definitions` / `ticket_field_options`). Badges resolve their visual treatment through **semantic slots** rather than closed per-key stylesheets, pairing every slot with a leading non-color glyph (`aria-hidden="true"`):
+
+**1. Lifecycle Status Pills (`.ops-status-pill`, `--radius-full`)**
+
+| Slot | Leading Glyph | Resolution Rule (`TicketFieldOption`) | Token Triplet |
+|---|---|---|---|
+| **`initial`** | `○` (Hollow ring) | `is_initial === true` (seeded: `new`, `draft`, `planned`) | `info-bg` / `info-border` / `info-fg` |
+| **`waiting`** | `⏸` (Pause bars) | Open status with `option_key` indicating external hold (`waiting_on_requester`) | `waiting-bg` / `waiting-border` / `waiting-fg` |
+| **`resolved`** | `✓` (Checkmark) | Open completion status awaiting closure (`mitigated`, `resolved`, `completed`, `answered`, `fulfilled`, `deployed`) | `resolved-bg` / `resolved-border` / `resolved-fg` |
+| **`active`** | `◐` (Half-filled dot) | `is_reopen_target === true`, all other active open statuses (`triaged`, `in_progress`, `submitted`, `scheduled`, `investigating`, `root_cause_identified`, `known_error`, `building`, `ready`, `deploying`), and **any custom open status** (`is_closed === false`) | `accent-soft` / `accent-border` / `on-accent-soft` |
+| **`closed`** | `⊘` (Slash-circle) | `is_closed === true` (`closed`, `cancelled`, `rejected`, `rolled_back`, and **any custom closed status**) | `surface-subtle` / `border` / `ink-muted` |
+
+**2. Priority & Incident Severity Badges (`.ops-badge-priority`, `--radius-full`)**
+
+To prevent visual alarm fatigue in dense 50-row queues, **routine `Medium` and `Low` tickets remain quiet neutral ink**; chromatic tints are spent strictly on `Urgent`/`Sev1` and `High`/`Sev2`:
+
+| Tier | Leading Glyph | Matched Keys | Token Triplet & Border |
+|---|---|---|---|
+| **Tier 1 · Critical** | `◆` (Filled diamond) | `urgent`, `sev1`, `emergency` | `critical-bg` / `1.5px solid critical-border` / `critical-fg` |
+| **Tier 2 · High** | `▲` (Upward triangle) | `high`, `sev2` | `high-bg` / `1px solid high-border` / `high-fg` |
+| **Tier 3 · Medium** | `━` (Horizontal bar) | `medium`, `sev3`, `normal` | `surface-subtle` / `1px solid border` / `ink-secondary` |
+| **Tier 4 · Low** | `▼` (Downward triangle) | `low`, `sev4`, `standard` | `surface` / `1px solid border` / `ink-muted` |
+| **Custom Option** | `•` (Center dot) | Any unmapped admin-created priority or `select` option | `surface-subtle` / `1px solid border` / `ink-secondary` |
+
+**3. Six Fixed ITSM Ticket-Type Chips (`.ops-badge-type` & `.ops-sidebar-prefix`)**
+
+| Ticket Type | Monospace Prefix | Token Triplet |
+|---|---|---|
+| `Incident` | `INC-` | `critical-bg` / `critical-border` / `critical-fg` |
+| `Change Request` | `CHG-` | `accent-soft` / `accent-border` / `on-accent-soft` |
+| `Inquiry` | `INQ-` | `info-bg` / `info-border` / `info-fg` |
+| `Problem` | `PRB-` | `problem-bg` / `problem-border` / `problem-fg` |
+| `Release` | `REL-` | `resolved-bg` / `resolved-border` / `resolved-fg` |
+| `Request` | `REQ-` | `waiting-bg` / `waiting-border` / `waiting-fg` |
+
+#### Inline Alerts, Status Banners & Theme Toggle
+
+- **Error Alert (`.form-alert`, `role="alert"`)**: `--color-critical-bg` fill, `1px solid --color-critical-border`, `3px solid --color-danger` inline-start bar, `--color-critical-fg` text, optional right-aligned `Retry` button.
+- **Confirmation Banner (`.ops-status-banner`, `.portal-status-notice`, `role="status"`)**: `--color-resolved-bg` fill, `1px solid --color-resolved-border`, `--color-resolved-fg` text with leading `✓` glyph.
+- **Warning Banner (`.ops-dialog-warning`)**: `--color-waiting-bg` fill, `1px solid --color-waiting-border`, `--color-waiting-fg` text (used for session-revocation warnings in User Management and archive/deactivation notices).
+- **Theme Toggle**: Compact control in `.app-header-nav` (and top-end corner of `.auth-layout`) switching `data-theme` (`Light` / `Dark` / `System`) with an explicit accessible label (`aria-label="Color theme"`).
+
+---
+
+### Operator Workbench (`/ops/*`)
+
+All Operator Workbench views mount inside `data-workspace="ops"` (`OpsApp` / `OpsWorkspaceShell`).
+
+#### App Header & Sync Status Badge
+
+- Single-row compact bar (`padding: 0.625rem 1rem`, `--color-ops-surface`, `border-block-end: 1px solid --color-ops-border`).
+- **Start cluster**: Inline Kinetic K mark (`22px`), `Operator Workbench` (`ops-h1`), monospace `.role-badge` (`admin` in `problem-*`, `operator` in `accent-soft`), and `OpsSyncStatusBadge`.
+- **`OpsSyncStatusBadge`**: Never use a bare colored dot. Render a monospace pill combining a geometric state glyph and explicit status copy:
+  - `● Connected` (`resolved-*` subtle dot, neutral pill frame so it stays quiet at rest)
+  - `↻ Syncing` (`on-accent-soft` text when actively downloading/uploading past `200ms`)
+  - `◌ Connecting` (`waiting-*` amber tint)
+  - `◇ Offline Ready` (`surface-subtle` neutral pill — reassures the operator that local OPFS SQLite reads and optimistic writes continue working offline)
+- **End cluster**: `New Ticket` (`.btn-primary.ops-btn-compact`), `Commands (Ctrl+K)` (`.btn-secondary.ops-btn-compact`), current operator `display_name (email)`, theme toggle, and `Sign Out`.
+
+#### Ticket-Type Sidebar (`TicketSidebar`)
+
+- Fixed `15rem` (`240px`) left pane (`--color-ops-surface`, `1px solid --color-ops-border`, `--radius-ops-panel`, `padding: 0.75rem`).
+- Divided into up to three vertical groups separated by `1px solid --color-ops-border`:
+  1. **`QUEUES`**: `All Tickets` (`ALL`) followed by all six ITSM ticket types (`INC-`, `CHG-`, `INQ-`, `PRB-`, `REL-`, `REQ-`), each showing a `4px`-radius monospace prefix badge (`badge` scale), single-line truncated label, and right-aligned tabular count pill (`.ops-sidebar-count`, `tabular-nums`) computed live from local SQLite.
+  2. **`HISTORY`**: `Archive Search` (`ARC`) — queries full PostgreSQL `pg_trgm` history (`100k+` tickets).
+  3. **`ADMINISTRATION`** *(rendered for `admin` role only)*: `Users` (`USR`) and `Ticket Fields` (`FLD`).
+- **Active item (`aria-current="page"`)**: `--color-accent-soft` background, `1px solid --color-accent-border`, `--color-on-accent-soft` label text, and a `3px solid --color-accent` inline-start indicator rail (`inset-block: 0.375rem`).
+
+#### Tabbed Main Panel (`WorkspaceTabs`)
+
+- Full-height panel (`--color-ops-surface`, `1px solid --color-ops-border`, `--radius-ops-panel`, `overflow: clip`) headed by a scrollable horizontal tab strip (`--color-ops-surface-subtle`, `border-block-end: 1px solid --color-ops-border`).
+- **Tab anatomy**:
+  - **Pinned `Ticket List` tab (`.is-pinned`)**: Always first, never closable, holds active queue context and scroll offset when hidden.
+  - **Closable Ticket Detail tabs**: Display `<span class="ops-workspace-tab-key">INC-000142</span> · <span class="ops-workspace-tab-title">…</span>` (`min-inline-size: 8.5rem`, `max-inline-size: 16rem`, expanding up to `22rem` when `.is-selected`) plus a trailing `×` close button (`26px × 26px` desktop, `44px × 44px` on `pointer: coarse`, `title="Close <key> (Alt+W)"`).
+- **Selected tab state (`aria-selected="true"`)**: Surface lifts from `--color-ops-surface-subtle` to `--color-ops-surface` with `--color-accent` label/key text and a `3px solid --color-accent` bottom bar.
+- **Keyboard & pointer behavior**: WAI-ARIA roving `tabindex` (`0` on active tab and its close button, `-1` on inactive tabs); `ArrowLeft` / `ArrowRight` / `Home` / `End` move focus and activate tabs immediately; `Delete` / `Backspace` on a focused detail tab, `Alt+W` anywhere in the ticket workspace, or middle-click (`button === 1`) closes the tab and transfers focus deterministically to the adjacent tab (or back to `Ticket List`).
+
+#### Virtualized Ticket List (`TicketList`)
+
+- **Control header (`.ops-list-controls`)**:
+  - Queue title (`h2` at `17px/22px`) + live tabular count (`34 tickets`).
+  - Full-width `/` search input (`Search key, title, requester...`) with an inline `Clear` secondary button rendered whenever any filter or search query is active.
+  - Auto-fit filter bar (`Status`, `Priority`, `Assignee`, plus `Type` when viewing unconstrained lists) using compact `36px` `<select>` controls populated dynamically from `TicketSchemaContext`.
+  - Summary strip pairing result count with monospace keyboard hints (`j / k navigate · Enter open · / search · c new`).
+- **Virtualized viewport (`.ops-virtual-scroll`)**:
+  - Powered by `@tanstack/react-virtual` with a **fixed row height budget** (`72px–76px`, `overscan: 8`). Never allow multi-line description previews or wrapping badge stacks inside queue rows — deterministic row height is what keeps `10,000`-row scrolling lock-free at 60/120Hz.
+  - Each row is a full-width `<button class="ops-ticket-row-btn">` separated by a `1px solid --color-ops-border` bottom hairline:
+    - Narrow container (`< 46rem`): stacked lines (`mono-key` + type chip + priority badge -> bold single-line truncated title -> status pill + assignee + relative `<time>` with full ISO timestamp in `title`).
+    - Wide container (`@container ticket-list (inline-size >= 46rem)`): single-row 3-column grid (`minmax(14rem, 16.5rem) minmax(0, 1fr) auto`).
+  - **Selected / highlighted row (`.is-selected`, `aria-pressed="true"`)**: Driven by `j`/`k` keys or pointer click; marked with `box-shadow: inset 3px 0 0 var(--color-accent)` and `--color-accent-soft` background. Pressing `Enter` (or clicking the row) opens or focuses the ticket's detail tab in `0ms`.
+
+#### Ticket Detail Form (`TicketDetail`)
+
+- Scrollable pane (`padding: 1.25rem`, `gap: 1.25rem`) supporting both live local-first optimistic editing and `readOnly` historical inspection (for archived tickets in `ArchiveSearchView`).
+- **Detail header**:
+  - Badge bar: `mono-key-lg` (`INC-000142`), ticket-type chip, lifecycle status pill with glyph, priority badge with glyph, and — when `ticket.is_archived` is true — an `Archived` amber badge (`waiting-*`) plus a right-aligned `Reopen Ticket` button.
+  - Subject row: inline editable title input (`20px / 700`) with explicit `Save` / `Reset` controls when dirty (or static `h2` in `readOnly` mode).
+  - Core triage grid: `Status`, `Priority`, and `Assignee` selects committing optimistically to local OPFS SQLite on change, followed by a compact `<dl class="ops-facts-row">` (`Requester`, `Created`, `Updated`, `Closed`, `Version`).
+- **Sub-tabs (`Overview` | `Audit History`)**: Secondary horizontal `tablist` (`border-block-end: 1px solid --color-ops-border`) with `3px` bottom `--color-accent` active indicator. `Audit History` fetches `GET /api/v1/tickets/{id}/audit-logs` on demand when activated so local OPFS storage stays bounded.
+- **Decision API Suggestions (`SuggestionChip` & Suggested Links)**:
+  - Rendered **inline beneath the target field** (`Priority` or type-specific `select` detail fields like `Severity`) and as a **`Suggested Links` banner above `Linked Tickets`** whenever `POST /api/v1/tickets/{id}/suggestions` returns above-threshold recommendations; suppressed completely when `readOnly` is true or Decision API is disabled.
+  - Visual treatment: `--color-ops-surface-subtle` container, `1px solid --color-ops-border-strong`, **`3px solid --color-accent` inline-start bar**, `--radius-ops-control` (`6px`). Displays `Suggested: <strong>Value</strong>` alongside a monospace tabular confidence pill (`85%` in `--color-surface` + `--color-on-accent-soft`) and compact `Accept` (`.btn-secondary.ops-btn-compact`) + `Dismiss` (`.btn-inline-toggle`) buttons with descriptive `aria-label`s (`Accept suggested Priority Urgent`). Suggestions never auto-apply without operator action.
+- **Dynamic `TicketDetailsFields`**: Responsive auto-fit grid (`minmax(12rem, 1fr)`) rendering global and type-scoped `details` fields according to `FieldKind`, with explicit `Save Details` action and inline validation feedback.
+- **Linked Tickets**: Lists outgoing and incoming cross-ticket traceability links (`caused_by`, `resolved_by`, `included_in`, `duplicates`, `related_to`). Clicking a peer ticket's `mono-key` opens that ticket in a workspace tab. Includes an inline link-builder row (`Relationship` select + local SQLite candidate search + target select + `Add Link`).
+- **Comments & Visibility Guardrail**:
+  - Public comments sit on `--color-ops-surface` with `1px solid --color-ops-border` and a `Public` (`resolved-*`) badge.
+  - **Internal operator notes (`visibility === 'internal'`)** sit on `--color-internal-surface` with `1px solid --color-internal-border`, a **`3px solid --color-internal-border` inline-start bar**, and a `🔒 Internal` (`waiting-*`) badge — readable at `> 13.7:1` AAA contrast in both Light and Dark themes.
+  - **Mode-reactive composer**: When the operator switches the comment composer's visibility selector from `Public` to `Internal`, the composer `<textarea>` immediately adopts `--color-internal-surface` background and `--color-internal-border` outline before submission, preventing accidental public leakage of internal diagnostics.
+- **Audit History Timeline**: Chronological cards showing actor display name, monospace timestamp, action badge (`created`, `updated`, `reopened`, `comment_added`), and bulleted monospace field diffs (`field_key: before → after`).
+
+#### Command Palette (`CommandPalette`)
+
+- Native `<dialog closedby="any" class="ops-dialog ops-palette-dialog">` toggled globally via `Ctrl+K` / `Cmd+K` (or the header `Commands` button).
+- Auto-focuses a full-width search `<input type="search">` querying up to 15 matching active tickets from local OPFS SQLite (`ticket_key` or `title`) ahead of workspace actions (`Search Archive`, `New Incident (INC-)`, …, and admin-only `Open User Management` / `Open Ticket Fields & Options`).
+- `ArrowDown` / `ArrowUp` cycle `.is-active` (`--color-ops-surface-subtle` fill + `1px solid --color-accent` border) without moving focus out of the search input; `Enter` executes the highlighted item in `0ms`; `Escape` or backdrop click dismisses.
+
+#### Persistent Conflict & Sync Reject Toasts (`ConflictToast`)
+
+- Rendered in a top-layer `popover="manual"` region (`.ops-toast-region`, `role="region"`, `aria-label="Sync notifications"`, `aria-live="assertive"`) pinned to `inset-block-end: 1.25rem; inset-inline-end: 1.25rem` (`inline-size: min(92vw, 28rem)`).
+- Visual treatment: `--color-ops-surface-raised` card, `1px solid --color-critical-border`, `4px solid --color-danger` inline-start rail, and `--surfaces-shadow-toast`.
+- Content: Bold header (`Sync Conflict (409)` or `Sync Rejected (<status>)`) + `Dismiss` button, server rejection message in `--color-critical-fg`, and — for `409` field-level collisions — a structured diff list showing `<code>field</code> — Server value: <strong>…</strong> (Your edit: …)`.
+- **Persistence & modal suppression**: Conflict toasts **never auto-dismiss on a timer**; an operator must explicitly acknowledge a rejected optimistic write. While a modal `<dialog>` (`CreateTicketModal` or `CommandPalette`) is open, the toast popover hides (`suppressed`) so it never intercepts modal backdrop/focus traps, re-appearing automatically when the modal closes. Dismissing a keyboard-focused toast moves focus to the next remaining toast's `Dismiss` button, or restores focus to the previously active workspace element when the stack empties.
+
+#### Secondary Workbench Views & Modals
+
+- **Archive Search (`ArchiveSearchView`)**: Replaces instant keystroke filtering with an explicit `<form>` search toolbar (`Search` submit button + `Include archived` checkbox) because queries hit PostgreSQL `GET /api/v1/tickets/search` across `100k+` historical rows. Selecting a row opens a read-only `TicketDetail` preview pane where archived tickets can be reopened back into active PowerSync replication.
+- **User Management (`UserManagementView`, Admin-only)**: Filter toolbar (`Search name/email`, `Role`, `Status`) + sticky-header data table (`.ops-users-table`) with monospace email cells, `(You)` self-marker pill, role pills (`Admin`, `Operator`, `Requester`), account status pills (`✓ Active` / `⊘ Inactive`), pagination bar, and focused confirmation `<dialog>`s (`CreateUserDialog`, `EditUserDialog`, `ResetPasswordDialog`, `ToggleUserActiveDialog` with explicit self-session-revocation warning banner).
+- **Ticket Fields & Options (`FieldCustomizationView`, Admin-only)**: Scope selector bar (`Global` + 6 ITSM ticket types) and `Fields` / `Schema Audit Log` tabs. `Fields` renders a responsive two-column grid (`minmax(22rem, 1fr)`): left column lists ordered field definitions with system/required/requester-visible/active badges and `↑`/`↓` reorder controls; right column edits the selected field's metadata and ordered selectable options (including `Initial`, `Reopen Target`, and `Closed` workflow flags for `status` fields, enforcing safe `Deactivate` vs. unused `Delete`). `Schema Audit Log` renders paginated mutations with monospace `<pre>` JSON diffs on `--color-ops-surface-recessed`.
+- **Native Modal Dialogs (`CreateTicketModal`, User Dialogs)**: Built on native `<dialog>` (`showModal()`), `inline-size: min(92vw, 44rem)` (`32rem` for single-entity user dialogs), `max-block-size: 90dvh`, `--surfaces-shadow-dialog`, and `--color-scrim` `::backdrop` (no backdrop blur). Footer actions align to the inline end (`Cancel` secondary left of primary/destructive submit).
+
+---
+
+### Requester Portal (`/portal/*`) & Authentication (`/login`)
+
+All Requester Portal routes and `/login` mount inside `data-workspace="portal"`, delivering a calm, self-explanatory experience with **zero WASM and zero PowerSync bundle weight**.
+
+#### Authentication Card (`LoginPage`)
+
+- Centered `.auth-card` (`inline-size: min(100%, 26rem)`, `padding: 2rem 1.75rem`, `--radius-portal-panel` `12px`, `--surfaces-portal-shadow-panel`) over `--color-portal-canvas`.
+- Header: Inline Kinetic K mark + `kinet` brand label, `Sign in` (`portal-h1`, `26px`), and one calm subtitle line.
+- Fields: `Email` (`type="email"`, `autoComplete="username"`) and `Password` (`autoComplete="current-password"`) at `44px` height and `16px` font size, with an inline `Show password` / `Hide password` button (`aria-pressed`, `aria-controls`) in the password label header.
+- Validation & errors: Validates on blur (when non-empty) and on submit, moving focus directly to the first invalid field. Authentication failures (`401` invalid credentials, `403` inactive account, network failure) render in a `role="alert"` `.form-alert` above the form.
+
+#### Portal Header & My Tickets (`PortalTicketList`)
+
+- **Portal Header**: Clean top bar (`--color-portal-surface`, `1px solid --color-portal-border`) with inline Kinetic K mark + `kinet`, `requester` `.role-badge`, signed-in `display_name (email)`, theme toggle, and `Sign Out`. Above the main card sits `.portal-page-intro` (`Requester Portal` in `portal-h1` + plain-language subtitle).
+- **My Tickets Card (`.shell-panel.portal-panel`)**:
+  - Toolbar pairing `My Tickets` (`h2`) + ticket count with a clear `New Request / Inquiry` primary CTA button.
+  - Ticket cards (`.portal-ticket-card`): Full-width interactive `<button>` cards (`padding: 1rem 1.125rem`, `--radius-portal-control` `8px`, `1px solid --color-portal-border`, `gap: 0.5rem`). Hovering shifts background to `--color-portal-surface-subtle` and border to `--color-accent`.
+  - Card hierarchy: Top metadata row (`mono-key` `INQ-000041`, type badge `Inquiry` / `Request`, semantic status pill with glyph e.g. `⏸ Waiting on Requester`, priority badge with glyph) -> `16px / 600` ticket title (allowed to wrap cleanly rather than aggressively truncating) -> human-readable `Updated <date>` line (`--color-portal-ink-muted`).
+  - Empty state: Centered reassuring message (`You have not submitted any inquiries or service requests yet.`) with a direct `Submit Your First Request / Inquiry` action button.
+
+#### New Request / Inquiry (`PortalCreateTicket`)
+
+- Centered `.shell-panel` constrained to `--space-portal-form-max-width` (`44rem` inside the `60rem` shell, or comfortable 2-column top selectors + single-column prose fields) so inputs remain easy to read.
+- Top 2-column grid for `Ticket Type` (`Inquiry` vs. `Request`) and `Priority`, followed by full-width `Title` and `Description`, then a dynamic `<fieldset>` (`Inquiry Details` or `Request Details`) rendering only active schema fields marked `requester_visible = true`.
+- Right-aligned footer (`Cancel` secondary + `Submit Ticket` primary).
+
+#### Portal Ticket Detail (`PortalTicketDetail`)
+
+- Top toolbar with `Back to My Tickets` and a conditional `Cancel Ticket` (`.portal-btn-danger`) button shown **only** while the ticket remains in its schema-defined initial open status (`isInitialStatusFromSchema`).
+- Prominent status & metadata header: large `mono-key-lg`, type pill, lifecycle status pill with glyph, priority badge, `22px / 700` subject, full `pre-wrap` description, and a clean `<dl class="portal-facts-grid">` (`Created`, `Updated`, `Closed`, plus populated `requester_visible` detail values — omitting unset fields so requesters never face rows of `null` or `—`).
+- **Strict requester privacy**: Portal views display **`public` comments only** and never render internal notes, operator user directories, cross-ticket incident/problem links, Decision API suggestions, or raw audit diffs.
+- **Conversational reply & auto-resume cue**: When a ticket's status is `waiting_on_requester`, display a plain-language helper note above the reply `<textarea>` explaining that sending a reply automatically resumes the ticket to `In Progress`, and confirm the transition in a green `role="status"` `.portal-status-notice` banner once posted. Closed/cancelled/rejected tickets replace the reply form with a calm `.portal-closed-note` explaining that the ticket no longer accepts replies.
+
+## Accessibility & Legibility
+
+### Keyboard-First Navigation & Shortcut Contract
+
+Every workflow in `kinet` is operable without a pointer. Single-key shortcuts in `/ops/*` fire **only** when focus is outside editable targets (`input`, `textarea`, `select`, `[contenteditable]`) and no modal `<dialog>` is open:
+
+| Scope | Key / Shortcut | Action |
+|---|---|---|
+| **Every Page** | `Tab` (first stop) | Reveals fixed `.skip-link` (`Skip to main content`) jumping directly to `#ops-heading` or `#portal-heading` |
+| **Workbench Global** | `Ctrl+K` / `Cmd+K` | Toggles `CommandPalette` modal from anywhere in `/ops/*` |
+| **Workbench Global** | `c` | Opens `CreateTicketModal` pre-seeded with the active sidebar queue's ticket type |
+| **Workbench Global** | `/` | Switches to `Ticket List` tab (if on a detail tab) and focuses `#ops-ticket-search` |
+| **Workbench Global** | `Alt+W` | Closes the active ticket detail tab and focuses the adjacent tab |
+| **Workspace Tabs** | `ArrowLeft` / `ArrowRight` / `Home` / `End` | Moves roving focus across open tabs and activates the target tab |
+| **Workspace Tabs** | `Delete` / `Backspace` (on detail tab) | Closes the focused detail tab and focuses its neighbor |
+| **Ticket List** | `j` / `k` | Moves `.is-selected` highlight down/up through virtualized rows (`scrollToIndex`) |
+| **Ticket List** | `Enter` | Opens (or activates) the highlighted ticket's detail tab |
+| **Command Palette** | `ArrowDown` / `ArrowUp` / `Enter` / `Escape` | Cycles candidate rows, executes active command/ticket, or closes palette |
+| **Modal `<dialog>`** | `Escape` | Native modal cancel/close, returning focus to invoking trigger |
+| **Conflict Toast** | `Dismiss` (`Enter` / `Space`) | Dismisses toast and hands focus to next toast's `Dismiss` button or prior workspace focus |
+
+### Focus Indicator Rules
+
+- Every interactive element (`a:any-link`, `button`, `input`, `select`, `textarea`, `[tabindex="0"]`) uses `:focus-visible` — never suppress outlines without a high-contrast replacement, and never trigger heavy rings on mouse click (`:focus:not(:focus-visible)`).
+- **Standard focus ring**:
+  - `data-workspace="ops"`: `outline: 2px solid var(--color-focus-ring); outline-offset: 2px;`
+  - `data-workspace="portal"`: `outline: 3px solid var(--color-focus-ring); outline-offset: 2px;`
+- **Clipped container exception**: Elements flush against `overflow: clip` or `overflow: auto` edges (`.ops-workspace-tab`, `.ops-workspace-tab-close`, `.ops-ticket-row-btn`, `.ops-users-table-wrap`) set a negative `outline-offset` (`-2px` or `-3px`) so the focus ring is never sliced off by scroll viewports.
+
+### Color-Vision-Deficiency (CVD) Non-Color Matrix
+
+Red (`H ~ 22`), Burnt Orange (`H ~ 60`), Amber (`H ~ 84`), Emerald-Teal (`H ~ 160`), Cobalt (`H ~ 258`), and Plum (`H ~ 305`) are separated in hue, chroma, and lightness, **and** paired with redundant non-color encodings so the entire UI remains unambiguous under protanopia, deuteranopia, tritanopia, and full grayscale:
+
+| Domain Concept | Redundant Non-Color Cues |
+|---|---|
+| **Ticket Lifecycle Status** | 5 distinct leading glyphs (`○` Initial, `◐` Active, `⏸` Waiting, `✓` Resolved, `⊘` Closed) + full status label |
+| **Priority & Severity** | 4 directional/geometric glyphs (`◆` Urgent/Sev1 + `1.5px` border, `▲` High/Sev2, `━` Medium/Sev3, `▼` Low/Sev4, `•` Custom) + text label |
+| **ITSM Ticket Type** | Fixed 3-letter monospace key prefix (`INC-`, `CHG-`, `INQ-`, `PRB-`, `REL-`, `REQ-`) + full type name |
+| **Comment Visibility** | `🔒 Internal` lock glyph + `3px` inline-start bar + tinted card surface (and mode-reactive composer frame) vs. `Public` badge on plain surface |
+| **PowerSync Connection** | 4 distinct glyphs (`● Connected`, `↻ Syncing`, `◌ Connecting`, `◇ Offline Ready`) + explicit text label |
+| **Selected Queue / Tab / Row** | `3px` solid structural edge bar (inline-start on sidebar & list rows; block-end on tabs) + `aria-current` / `aria-selected` / `aria-pressed` |
+
+### Landmarks, Live Regions & Assistive Technology
+
+- Every screen exposes `<header>`, `<nav>` (with distinct `aria-label`s when multiple navs exist: `Operator workspace`, `Ticket types`, `Requester portal`), and `<main>` targeted by `.skip-link`.
+- Decorative glyphs (`○`, `◐`, `⏸`, `✓`, `⊘`, `◆`, `▲`, `━`, `▼`, `•`, `×`, `*`) carry `aria-hidden="true"` so screen readers announce the clean human label (`In Progress`, `Urgent`, `Close INC-000142`) without reading raw Unicode symbol names.
+- Dynamic feedback uses calibrated live regions: `aria-live="assertive"` on `.ops-toast-region` for `409` sync conflicts, `role="alert"` for form/API errors, and polite `role="status"` for non-blocking confirmations (`User created`, `Reply posted`).
+
+## Motion & 0ms-Feel UX
+
+`kinet`'s motion philosophy is **instant by default**: motion exists only to clarify spatial changes in floating chrome, never to decorate or slow down local-first work.
+
+| Token | Value | Permitted Use |
+|---|---|---|
+| `--motion-duration-instant` | `0ms` | **All local OPFS SQLite operations**: queue switching, search/select filtering, `j`/`k` row highlight, opening/switching workspace tabs, optimistic field edits, command palette filtering |
+| `--motion-duration-fast` | `120ms` | Button/row background hover states, focus ring appearance, inline visibility composer tint switch |
+| `--motion-duration-base` | `160ms` | Modal `<dialog>` entrance/exit (`opacity` + subtle `scale(0.98 -> 1)`), `ConflictToast` popover entrance, workspace tab width interpolation (`min-inline-size` under `prefers-reduced-motion: no-preference`) |
+| `--motion-pending-delay` | `200ms` | Threshold before showing loading indicators/spinners on network-bound REST requests (`ArchiveSearchView`, `Portal*`, `LoginPage`, `UserManagementView`, `FieldCustomizationView`, `Audit History`). Fast responses (`< 200ms`) swap directly to content without flashing a spinner. |
+
+### Reduced Motion Contract
+
+Wrap optional transitions in `@media (prefers-reduced-motion: no-preference)` or enforce a global collapse in `@layer base`:
+
+```css
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+```
+
+Never gate business logic or focus restoration on `transitionend` / `animationend` events that might not fire or might complete in `0ms`.
+
+## Do's and Don'ts
+
+### Architecture & Bundle Isolation
+
+| Do | Don't |
+|---|---|
+| Share visual design between `/ops/*`, `/portal/*`, and `/login` through CSS custom properties, `[data-workspace]` aliases, and `@layer components` in `web/src/styles.css`. | **Never** import React components, hooks, or utilities from `web/src/ops/`, `@powersync/*`, or `@journeyapps/wa-sqlite` into `web/src/portal/`, `web/src/auth/`, or `web/src/shared/`. |
+| Self-host `Inter` and `JetBrains Mono` variable WOFF2 files inside `kinet-web` static assets and use OS system fonts for CJK scripts. | **Never** load Google Fonts or external CDN stylesheets/fonts at runtime, and never bundle multi-megabyte CJK webfonts. |
+| Use native `<dialog>` (`showModal()`) for modals and `popover="manual"` for top-layer conflict toasts. | **Never** build z-index wars with ad-hoc `position: fixed; z-index: 9999` portal wrappers when native top-layer elements apply. |
+
+### Sub-Themes, Surfaces & Color
+
+| Do | Don't |
+|---|---|
+| Mount `data-workspace="ops"` on `/ops/*` (flat `1px` hairlines, cool slate, `6px`/`8px` radii, `36px` controls) and `data-workspace="portal"` on `/portal/*` and `/login` (warm paper canvas, soft card shadow, `8px`/`12px` radii, `44px` controls). | **Never** mix drop-shadowed `12px` Portal cards into dense Workbench panes, or expose cramped `36px` operator chrome to Requesters. |
+| Keep every panel, header, sidebar, and dialog surface opaque (`100%` alpha), using `--color-scrim` only for `<dialog>::backdrop`. | **Never** introduce frosted-glass `backdrop-filter: blur()`, background aurora gradients, neon glows, or gradient button/heading fills. |
+| Keep `Medium` and `Low` priority badges in quiet neutral ink (`━` / `▼`) so `Urgent` (`◆` crimson) and `High` (`▲` burnt orange) stand out immediately in 50-row queues. | **Never** paint every row in a ticket list with competing high-chroma rainbow fills, and never invent hardcoded light-only hex badges (`#fffbeb`, `#fef2f2`) outside theme tokens. |
+| Resolve status, priority, and custom select badges via semantic slots with a guaranteed neutral `•` fallback for admin-created options. | **Never** assume ticket `status` or `priority` is a closed enum or write CSS selectors that leave custom schema options unstyled in dark mode. |
+
+### Typography, Layout & Accessibility
+
+| Do | Don't |
+|---|---|
+| Apply `JetBrains Mono` + `font-variant-numeric: tabular-nums` to all ticket keys, counts, confidence percentages, timestamps, and pagination numbers. | **Never** render ticket keys (`INC-000108`) or live-updating queue counters in proportional sans-serif digits. |
+| Keep virtualized `TicketList` rows at a fixed height budget (`72px–76px`) with single-line truncated titles and `@container` internal grid reflow. | **Never** allow multi-line wrapping descriptions or wrapping pill stacks inside virtualized queue rows. |
+| Pair every status, priority, severity, ticket type, comment visibility, and sync indicator with its designated non-color glyph/prefix (`aria-hidden="true"`) + text label. | **Never** use color alone (such as an unlabeled green/amber/red circle) to convey state or urgency. |
+| Keep `ConflictToast` (`409` sync collisions) persistent until the operator clicks `Dismiss`, showing both `Server value` and `Your edit`. | **Never** auto-dismiss conflict or sync-rejection toasts on a timer, and never discard an operator's rejected edit silently. |
+| Render all local OPFS SQLite reads, filters, `j`/`k` navigation, and tab switches in `0ms`. | **Never** add skeleton shimmers, row-stagger animations, or network-style spinners to local SQLite queries. |
