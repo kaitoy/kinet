@@ -46,6 +46,10 @@ else
   log "SSM parameter already exists (keeping current value): ${SSM_PREFIX}/jwt/private-key-pem"
 fi
 
+if [ -n "${DECISION_API_KEY:-}" ]; then
+  upsert_ssm_secret "${SSM_PREFIX}/decision-api/key" "$DECISION_API_KEY" "Decision API key for kinet-api ticket suggestions"
+fi
+
 log "=== Phase 3/6: Resolving regional AWS parameters ==="
 RESOLVED_INSTANCE_TYPE="$(resolve_free_tier_instance_type)"
 CF_PREFIX_LIST_ID="$(resolve_cf_prefix_list_id)"
@@ -123,7 +127,7 @@ printf '%s' '${SEED_MJS_B64}' | base64 -d > /opt/kinet/seed-demo.mjs
 chmod 700 /opt/kinet/demo-reset.sh
 chmod 644 /opt/kinet/docker-compose.yml /opt/kinet/powersync.yaml /opt/kinet/sync-rules.yaml /opt/kinet/db-init.sql /opt/kinet/demo-reset.sql /opt/kinet/seed-demo.mjs
 
-# Fetch secrets directly from SSM Parameter Store on EC2 and render .env, jwt.env, and demo.json
+# Fetch secrets directly from SSM Parameter Store on EC2 and render .env, jwt.env, decision.env, and demo.json
 export AWS_DEFAULT_REGION="${AWS_REGION}"
 export SSM_PREFIX="${SSM_PREFIX}"
 export DOCKERHUB_NAMESPACE="${DOCKERHUB_NAMESPACE}"
@@ -137,6 +141,13 @@ export DEMO_OPERATOR_NAME="${DEMO_OPERATOR_NAME}"
 export DEMO_REQUESTER_EMAIL="${DEMO_REQUESTER_EMAIL}"
 export DEMO_REQUESTER_NAME="${DEMO_REQUESTER_NAME}"
 export DEMO_NOTICE="${DEMO_NOTICE}"
+export DECISION_API_PROVIDER="${DECISION_API_PROVIDER}"
+export DECISION_API_BASE_URL="${DECISION_API_BASE_URL}"
+export DECISION_API_PATH="${DECISION_API_PATH}"
+export DECISION_API_MODEL="${DECISION_API_MODEL}"
+export DECISION_API_TIMEOUT_MS="${DECISION_API_TIMEOUT_MS}"
+export DECISION_API_AUTH_HEADER="${DECISION_API_AUTH_HEADER}"
+export DECISION_API_CONTEXT_FIELD="${DECISION_API_CONTEXT_FIELD}"
 
 python3 - <<'PY'
 import json
@@ -167,6 +178,7 @@ admin_pw = get_param("admin/password")
 demo_op_pw = get_param("demo/operator-password")
 demo_req_pw = get_param("demo/requester-password")
 dockerhub_token = get_param("dockerhub/token", required=False)
+decision_api_key = get_param("decision-api/key", required=False)
 
 def env_escape(val):
     return val.replace("\\\\", "\\\\\\\\").replace('"', '\\"').replace("\n", "\\n")
@@ -190,6 +202,13 @@ env_lines = [
     f'DEMO_REQUESTER_EMAIL="{env_escape(os.environ["DEMO_REQUESTER_EMAIL"])}"',
     f'DEMO_REQUESTER_NAME="{env_escape(os.environ["DEMO_REQUESTER_NAME"])}"',
     f'DEMO_REQUESTER_PASSWORD="{env_escape(demo_req_pw)}"',
+    f'DECISION_API_PROVIDER="{env_escape(os.environ["DECISION_API_PROVIDER"])}"',
+    f'DECISION_API_BASE_URL="{env_escape(os.environ["DECISION_API_BASE_URL"])}"',
+    f'DECISION_API_PATH="{env_escape(os.environ["DECISION_API_PATH"])}"',
+    f'DECISION_API_MODEL="{env_escape(os.environ["DECISION_API_MODEL"])}"',
+    f'DECISION_API_TIMEOUT_MS="{env_escape(os.environ["DECISION_API_TIMEOUT_MS"])}"',
+    f'DECISION_API_AUTH_HEADER="{env_escape(os.environ["DECISION_API_AUTH_HEADER"])}"',
+    f'DECISION_API_CONTEXT_FIELD="{env_escape(os.environ["DECISION_API_CONTEXT_FIELD"])}"',
 ]
 with open("/opt/kinet/.env", "w", encoding="utf-8") as f:
     f.write("\n".join(env_lines) + "\n")
@@ -199,6 +218,14 @@ os.chmod("/opt/kinet/.env", 0o600)
 with open("/opt/kinet/jwt.env", "w", encoding="utf-8") as f:
     f.write(f'JWT_PRIVATE_KEY_PEM="{env_escape(jwt_pem)}"\n')
 os.chmod("/opt/kinet/jwt.env", 0o600)
+
+with open("/opt/kinet/decision.env", "w", encoding="utf-8") as f:
+    if decision_api_key:
+        clean_key = decision_api_key.replace("\r", "").replace("\n", "")
+        f.write(f"DECISION_API_KEY={clean_key}\n")
+    else:
+        f.write("DECISION_API_KEY=\n")
+os.chmod("/opt/kinet/decision.env", 0o600)
 
 demo_payload = {
     "notice": os.environ["DEMO_NOTICE"],

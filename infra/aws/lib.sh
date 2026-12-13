@@ -60,6 +60,13 @@ load_demo_env() {
   export DEMO_NOTICE="${DEMO_NOTICE:-Public demo — data resets daily at 03:00 JST.}"
   export BUDGET_EMAIL="${BUDGET_EMAIL:-}"
   export BUDGET_LIMIT_USD="${BUDGET_LIMIT_USD:-3}"
+  export DECISION_API_PROVIDER="${DECISION_API_PROVIDER:-}"
+  export DECISION_API_BASE_URL="${DECISION_API_BASE_URL:-}"
+  export DECISION_API_PATH="${DECISION_API_PATH:-}"
+  export DECISION_API_MODEL="${DECISION_API_MODEL:-}"
+  export DECISION_API_TIMEOUT_MS="${DECISION_API_TIMEOUT_MS:-}"
+  export DECISION_API_AUTH_HEADER="${DECISION_API_AUTH_HEADER:-}"
+  export DECISION_API_CONTEXT_FIELD="${DECISION_API_CONTEXT_FIELD:-}"
   export SSM_PREFIX="/${PROJECT_NAME}"
 }
 
@@ -79,6 +86,32 @@ ensure_ssm_secret() {
 
   if aws_cli ssm get-parameter --name "$name" --query 'Parameter.Name' --output text >/dev/null 2>&1; then
     log "SSM parameter already exists (keeping current value): ${name}"
+    return 0
+  fi
+
+  aws_cli ssm put-parameter \
+    --name "$name" \
+    --description "$description" \
+    --type SecureString \
+    --value "$value" \
+    --tags "Key=Project,Value=${PROJECT_NAME}" >/dev/null
+  log "Created SSM SecureString: ${name}"
+}
+
+# Create or update an SSM SecureString parameter (preserving Project tag on creation).
+upsert_ssm_secret() {
+  local name="$1"
+  local value="$2"
+  local description="$3"
+
+  if aws_cli ssm get-parameter --name "$name" --query 'Parameter.Name' --output text >/dev/null 2>&1; then
+    aws_cli ssm put-parameter \
+      --name "$name" \
+      --description "$description" \
+      --type SecureString \
+      --value "$value" \
+      --overwrite >/dev/null
+    log "Updated SSM SecureString: ${name}"
     return 0
   fi
 

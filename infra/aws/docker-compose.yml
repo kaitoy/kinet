@@ -36,6 +36,7 @@ services:
     mem_limit: 192m
     env_file:
       - ./jwt.env
+      - ./decision.env
     environment:
       DATABASE_URL: "postgres://kinet_app:${DB_APP_PASSWORD}@${DB_HOST}:${DB_PORT:-5432}/kinet?sslmode=verify-full&sslrootcert=/certs/global-bundle.pem"
       HOST: "0.0.0.0"
@@ -46,6 +47,14 @@ services:
       ARCHIVE_AFTER_DAYS: "${ARCHIVE_AFTER_DAYS:-90}"
       COOKIE_SECURE: "true"
       CORS_ALLOWED_ORIGINS: "${APP_URL}"
+      # Leave DECISION_API_PROVIDER and DECISION_API_BASE_URL empty to disable AI decision suggestions
+      DECISION_API_PROVIDER: "${DECISION_API_PROVIDER:-}"
+      DECISION_API_BASE_URL: "${DECISION_API_BASE_URL:-}"
+      DECISION_API_PATH: "${DECISION_API_PATH:-}"
+      DECISION_API_MODEL: "${DECISION_API_MODEL:-}"
+      DECISION_API_TIMEOUT_MS: "${DECISION_API_TIMEOUT_MS:-}"
+      DECISION_API_AUTH_HEADER: "${DECISION_API_AUTH_HEADER:-}"
+      DECISION_API_CONTEXT_FIELD: "${DECISION_API_CONTEXT_FIELD:-}"
       RUST_LOG: "${RUST_LOG:-kinet_api=info,tower_http=info}"
     volumes:
       - ./certs/global-bundle.pem:/certs/global-bundle.pem:ro

@@ -81,7 +81,7 @@ bash infra/aws/deploy.sh
 2. Generates strong random passwords and a persistent RSA-2048 PKCS#8 private key in SSM Parameter Store under `/<PROJECT_NAME>/` (existing parameters are preserved on redeploys).
 3. Resolves a Free-Tier-eligible x86_64 EC2 instance type, the regional CloudFront origin-facing prefix list, and the latest RDS PostgreSQL 17 minor version.
 4. Deploys `infra/aws/template.yaml` via CloudFormation.
-5. Sends the Compose files, PowerSync config, RDS bootstrap/reset SQL, and daily reset systemd timer to EC2 via SSM Run Command, renders `/opt/kinet/.env` (`0600`), `/opt/kinet/jwt.env` (`0600`), and `/opt/kinet/demo.json` (`0644`), and runs `docker compose up -d`.
+5. Sends the Compose files, PowerSync config, RDS bootstrap/reset SQL, and daily reset systemd timer to EC2 via SSM Run Command, renders `/opt/kinet/.env` (`0600`), `/opt/kinet/jwt.env` (`0600`), `/opt/kinet/decision.env` (`0600`), and `/opt/kinet/demo.json` (`0644`), and runs `docker compose up -d`.
 6. Polls `https://<distribution>.cloudfront.net/readyz` until HTTP `200`.
 
 ### 4. Seed the administrator and public demo data
@@ -136,6 +136,7 @@ aws ssm send-command --region us-east-1 --instance-ids "$INSTANCE_ID" \
 - **CloudFront `502` or `504`:** Check that `kinet-web` is healthy on port 80 (`docker compose ps`), that `Ec2SecurityGroup` allows TCP 80 from the region's `com.amazonaws.global.cloudfront.origin-facing` prefix list, and that the CloudFront origin matches the current `Ec2Instance.PublicDnsName`.
 - **Out-of-memory (OOM) on 1 GB RAM:** Confirm the 2 GB `/swapfile` is active (`swapon --show`) and container memory limits are applied (`docker stats --no-stream`). On Free Plan accounts with credits, you can set `INSTANCE_TYPE=t3.small` in `demo.env`.
 - **Docker Hub rate limits or private repos:** Create `/<PROJECT_NAME>/dockerhub/token` as an SSM SecureString containing a Docker Hub access token; `deploy.sh` will automatically run `docker login` on EC2.
+- **AI field & link suggestions (Decision API / Jev):** Set `DECISION_API_PROVIDER` (e.g. `jev`, `microsoft`, or `gemini`) and any optional `DECISION_API_*` overrides in `infra/aws/demo.env`, then store the API key in SSM Parameter Store at `/<PROJECT_NAME>/decision-api/key` (or run `DECISION_API_KEY=<key> bash infra/aws/deploy.sh` once to upsert it into SSM). `deploy.sh` reads the key directly on EC2 into `/opt/kinet/decision.env` (`0600`).
 
 ## Teardown
 
