@@ -215,7 +215,11 @@ run_ssm_script() {
     const fs = require("node:fs");
     const script = fs.readFileSync(process.argv[1], "utf8");
     const lines = script.replace(/\r\n/g, "\n").split("\n");
-    fs.writeFileSync(process.argv[2], JSON.stringify({ commands: lines }));
+    const asciiJson = JSON.stringify({ commands: lines }).replace(
+      /[\u0080-\uffff]/g,
+      (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
+    );
+    fs.writeFileSync(process.argv[2], asciiJson, "ascii");
   ' "$script_file" "$params_json"
 
   local cmd_id

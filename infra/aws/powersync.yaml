@@ -1,12 +1,12 @@
 replication:
   connections:
     - type: postgresql
-      uri: !env POWERSYNC_REPL_URI
+      uri: !env PS_REPL_URI
       sslmode: verify-full
 
 storage:
   type: postgresql
-  uri: !env POWERSYNC_STORAGE_URI
+  uri: !env PS_STORAGE_URI
   sslmode: verify-full
 
 port: 8080

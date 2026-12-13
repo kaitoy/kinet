@@ -66,8 +66,8 @@ services:
     command: ["start", "-r", "unified"]
     environment:
       POWERSYNC_CONFIG_PATH: /config/powersync.yaml
-      POWERSYNC_REPL_URI: "postgresql://powersync_repl:${DB_REPL_PASSWORD}@${DB_HOST}:${DB_PORT:-5432}/kinet"
-      POWERSYNC_STORAGE_URI: "postgresql://powersync_storage:${DB_STORAGE_PASSWORD}@${DB_HOST}:${DB_PORT:-5432}/powersync_storage"
+      PS_REPL_URI: "postgresql://powersync_repl:${DB_REPL_PASSWORD}@${DB_HOST}:${DB_PORT:-5432}/kinet"
+      PS_STORAGE_URI: "postgresql://powersync_storage:${DB_STORAGE_PASSWORD}@${DB_HOST}:${DB_PORT:-5432}/powersync_storage"
       PGSSLROOTCERT: /certs/global-bundle.pem
       NODE_EXTRA_CA_CERTS: /certs/global-bundle.pem
       NODE_OPTIONS: "--max-old-space-size=256"

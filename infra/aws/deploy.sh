@@ -255,7 +255,7 @@ systemctl daemon-reload
 systemctl enable --now kinet-demo-reset.timer
 
 # Pull prebuilt images and start the stack
-docker compose pull
+docker compose pull -q
 docker compose up -d --remove-orphans
 docker compose ps
 EOF
