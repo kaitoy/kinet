@@ -288,4 +288,102 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     expect(getAccessToken()).toBeNull();
     expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();
   });
+
+  it('renders the opt-in demo credentials panel when /demo.json is valid and fills inputs without auto-submitting', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+      }
+      if (url === '/demo.json') {
+        return jsonResponse({
+          notice: 'Public demo — data resets daily at 03:00 JST.',
+          accounts: [
+            {
+              label: 'Operator',
+              email: 'operator@demo.kinet.invalid',
+              password: 'demo-op-password',
+            },
+            {
+              label: 'Requester',
+              email: 'requester@demo.kinet.invalid',
+              password: 'demo-req-password',
+            },
+          ],
+        });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const demoPanel = await screen.findByRole('complementary', { name: /demo accounts/i });
+    expect(demoPanel.textContent).toContain('Public demo — data resets daily at 03:00 JST.');
+    expect(demoPanel.textContent).toContain('operator@demo.kinet.invalid');
+    expect(demoPanel.textContent).toContain('requester@demo.kinet.invalid');
+
+    // Trigger validation error first to confirm filling clears prior errors
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    expect(screen.getByText('Enter your email address.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /use operator/i }));
+
+    const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement;
+    const passwordInput = screen.getByLabelText(/^password$/i) as HTMLInputElement;
+    expect(emailInput.value).toBe('operator@demo.kinet.invalid');
+    expect(passwordInput.value).toBe('demo-op-password');
+    expect(screen.queryByText('Enter your email address.')).toBeNull();
+
+    // Must not auto-submit
+    const loginCalls = fetchMock.mock.calls.filter(([input]) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      return url === '/api/v1/auth/login';
+    });
+    expect(loginCalls).toHaveLength(0);
+  });
+
+  it('hides the demo panel silently when /demo.json returns HTML or malformed JSON', async () => {
+    for (const badResponse of [
+      () =>
+        new Response('<!doctype html><html></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        }),
+      () => jsonResponse({ notice: 'Missing accounts' }),
+      () => jsonResponse({ accounts: [] }),
+    ]) {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/v1/auth/refresh') {
+          return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+        }
+        if (url === '/demo.json') {
+          return badResponse();
+        }
+        return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      }) as typeof fetch;
+
+      render(
+        <MemoryRouter initialEntries={['/login']}>
+          <App />
+        </MemoryRouter>,
+      );
+
+      await screen.findByRole('heading', { name: /sign in/i });
+      // Wait a tick for the /demo.json effect to settle
+      await waitFor(() => {
+        expect(globalThis.fetch).toHaveBeenCalledWith(
+          '/demo.json',
+          expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        );
+      });
+      expect(screen.queryByRole('complementary', { name: /demo accounts/i })).toBeNull();
+      cleanup();
+    }
+  });
 });

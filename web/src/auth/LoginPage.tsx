@@ -2,6 +2,56 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { ApiClientError } from '../shared/api';
 import { useAuth } from './AuthContext';
 
+/** Public demo account credentials exposed by an opt-in `/demo.json` file. */
+interface DemoAccount {
+  label: string;
+  email: string;
+  password: string;
+}
+
+/** Validated payload returned by `/demo.json` in public demo deployments. */
+interface DemoConfig {
+  notice: string | null;
+  accounts: DemoAccount[];
+}
+
+function parseDemoConfig(raw: unknown): DemoConfig | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.accounts) || obj.accounts.length === 0) {
+    return null;
+  }
+
+  const accounts: DemoAccount[] = [];
+  for (const item of obj.accounts) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return null;
+    }
+    const entry = item as Record<string, unknown>;
+    if (
+      typeof entry.label !== 'string' ||
+      typeof entry.email !== 'string' ||
+      typeof entry.password !== 'string'
+    ) {
+      return null;
+    }
+    const label = entry.label.trim();
+    const email = entry.email.trim();
+    const password = entry.password;
+    if (!label || !email || !password) {
+      return null;
+    }
+    accounts.push({ label, email, password });
+  }
+
+  const notice =
+    typeof obj.notice === 'string' && obj.notice.trim().length > 0 ? obj.notice.trim() : null;
+  return { notice, accounts };
+}
+
+/** Sign-in page for both Operator Workbench and Requester Portal users. */
 export default function LoginPage() {
   const { login } = useAuth();
   const [email, setEmail] = useState('');
@@ -11,6 +61,7 @@ export default function LoginPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [demoConfig, setDemoConfig] = useState<DemoConfig | null>(null);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -18,6 +69,38 @@ export default function LoginPage() {
   useEffect(() => {
     document.title = 'Sign In | kinet';
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/demo.json', { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) {
+          return null;
+        }
+        const contentType = res.headers.get('content-type') ?? '';
+        if (contentType && !contentType.includes('json')) {
+          return null;
+        }
+        return parseDemoConfig(await res.json());
+      })
+      .then((parsed) => {
+        if (parsed) {
+          setDemoConfig(parsed);
+        }
+      })
+      .catch(() => {
+        // Ignore 404, abort, network, or JSON parse errors when not running in demo mode.
+      });
+    return () => controller.abort();
+  }, []);
+
+  function applyDemoAccount(account: DemoAccount) {
+    setEmail(account.email);
+    setPassword(account.password);
+    setEmailError(null);
+    setPasswordError(null);
+    setSubmitError(null);
+  }
 
   function validateEmailField(value: string): string | null {
     const trimmed = value.trim();
@@ -86,6 +169,30 @@ export default function LoginPage() {
           Sign in
         </h1>
         <p className="auth-subtitle">Use your kinet email and password to continue.</p>
+
+        {demoConfig && (
+          <aside className="auth-demo-panel" aria-label="Demo accounts">
+            {demoConfig.notice && <p className="auth-demo-notice">{demoConfig.notice}</p>}
+            <ul className="auth-demo-list">
+              {demoConfig.accounts.map((account) => (
+                <li key={account.email} className="auth-demo-item">
+                  <div className="auth-demo-meta">
+                    <span className="auth-demo-label">{account.label}</span>
+                    <span className="auth-demo-email">{account.email}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-inline-toggle"
+                    aria-label={`Use ${account.label} demo account`}
+                    onClick={() => applyDemoAccount(account)}
+                  >
+                    Use
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </aside>
+        )}
 
         {submitError && (
           <div role="alert" className="form-alert">
