@@ -1,7 +1,11 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { KineticLogoMark, ThemeToggle } from '../shared/DesignPrimitives';
 import { ApiClientError } from '../shared/api';
 import { useAuth } from './AuthContext';
 
+/**
+ * Unauthenticated sign-in view adopting the calm `portal` workspace sub-theme.
+ */
 export default function LoginPage() {
   const { login } = useAuth();
   const [email, setEmail] = useState('');
@@ -79,9 +83,15 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="auth-layout">
+    <main className="auth-layout" data-workspace="portal">
+      <div className="auth-theme-bar">
+        <ThemeToggle />
+      </div>
       <section className="auth-card" aria-labelledby="login-heading">
-        <p className="auth-brand">kinet ITSM</p>
+        <div className="auth-brand">
+          <KineticLogoMark size={28} />
+          <span className="kinet-wordmark">kinet</span>
+        </div>
         <h1 id="login-heading" className="auth-heading">
           Sign in
         </h1>

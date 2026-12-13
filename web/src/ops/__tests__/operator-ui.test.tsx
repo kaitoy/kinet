@@ -1372,4 +1372,64 @@ describe('Operator Workspace UI components', () => {
     );
     expect(probe.getAttribute('data-operators')).toBe('u-admin-active,u-op-active');
   });
+
+  it('renders DESIGN.md TicketDetail header pills, title Reset, Version fact, monochrome internal lock SVG, and mode-reactive internal composer', () => {
+    const { db } = makeMockDb();
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const ticket = makeIncidentTicket({ status: 'in_progress', priority: 'urgent', version: 7 });
+    const comments: TicketCommentRecord[] = [
+      {
+        id: '01950000-0000-7000-8000-000000000399',
+        ticket_id: ticket.id,
+        author_id: currentUser.id,
+        author_display_name: currentUser.display_name,
+        visibility: 'internal',
+        body: 'Sensitive diagnostic output',
+        is_archived: false,
+        created_at: '2026-12-05T08:10:00Z',
+        updated_at: '2026-12-05T08:10:00Z',
+      },
+    ];
+
+    const { container } = render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={comments}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={usersById}
+          activeTickets={[ticket]}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    // Header includes semantic status pill + priority badge + Version fact in <dl>
+    const header = container.querySelector('.ops-detail-header')!;
+    expect(header.querySelector('[data-status-slot="active"]')).toBeTruthy();
+    expect(header.querySelector('[data-priority-tier="critical"]')).toBeTruthy();
+    const factsRow = container.querySelector('.ops-facts-row')!;
+    expect(within(factsRow as HTMLElement).getByText('Version')).toBeTruthy();
+    expect(within(factsRow as HTMLElement).getByText('v7')).toBeTruthy();
+
+    // Dirty title shows Reset alongside Save Title, and Reset restores original title
+    const titleInput = screen.getByLabelText(/ticket title/i) as HTMLInputElement;
+    fireEvent.change(titleInput, { target: { value: 'Temporary edited title' } });
+    const resetBtn = screen.getByRole('button', { name: /^reset$/i });
+    fireEvent.click(resetBtn);
+    expect(titleInput.value).toBe(ticket.title);
+
+    // Internal comment carries monochrome SVG lock (never emoji U+1F512)
+    const internalBadge = container.querySelector('.ops-vis-internal')!;
+    expect(internalBadge.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    expect(internalBadge.textContent).not.toContain('\u{1F512}');
+
+    // Mode-reactive composer toggles .is-internal when visibility switches to internal
+    const composer = container.querySelector('.ops-comment-composer')!;
+    expect(composer.classList.contains('is-internal')).toBe(false);
+    fireEvent.change(screen.getByLabelText(/^visibility$/i), { target: { value: 'internal' } });
+    expect(composer.classList.contains('is-internal')).toBe(true);
+  });
 });

@@ -1,8 +1,11 @@
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import {
-  formatPriorityLabel,
-  formatStatusLabel,
+  PriorityBadge,
+  StatusPill,
+  TicketTypeBadge,
+} from '../../shared/DesignPrimitives';
+import {
   getAllStatusOptions,
   getPriorityOptions,
   getStatusOptions,
@@ -370,18 +373,16 @@ export function TicketList({
                   >
                     <div className="ops-row-top">
                       <span className="ops-ticket-key">{ticket.ticket_key}</span>
-                      <span className={`ops-badge ops-badge-type ops-type-${ticket.ticket_type}`}>
-                        {TICKET_TYPE_LABELS[ticket.ticket_type]}
-                      </span>
-                      <span className={`ops-badge ops-badge-priority ops-prio-${ticket.priority}`}>
-                        {formatPriorityLabel(schema, ticket.priority)}
-                      </span>
+                      <TicketTypeBadge ticketType={ticket.ticket_type} />
+                      <PriorityBadge schema={schema} priority={ticket.priority} />
                     </div>
                     <div className="ops-row-title">{ticket.title}</div>
                     <div className="ops-row-meta">
-                      <span className="ops-status-pill">
-                        {formatStatusLabel(schema, ticket.ticket_type, ticket.status)}
-                      </span>
+                      <StatusPill
+                        schema={schema}
+                        ticketType={ticket.ticket_type}
+                        status={ticket.status}
+                      />
                       <span className="ops-row-assignee">{assigneeName}</span>
                       <time
                         className="ops-row-updated"

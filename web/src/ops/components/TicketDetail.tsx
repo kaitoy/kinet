@@ -1,6 +1,13 @@
 import { usePowerSyncOrNull } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  InternalLockIcon,
+  PriorityBadge,
+  StatusPill,
+  TicketTypeBadge,
+  useDelayedPending,
+} from '../../shared/DesignPrimitives';
 import { apiFetch } from '../../shared/api';
 import {
   DEFAULT_TICKET_SCHEMA,
@@ -186,6 +193,7 @@ export function TicketDetail({
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [auditLoadedTicketId, setAuditLoadedTicketId] = useState<string | null>(null);
+  const showAuditLoading = useDelayedPending(auditLoading);
 
   const serializedTicketDetails = ticket ? JSON.stringify(ticket.details ?? {}) : '';
   const detailFieldsForTicket = useMemo(
@@ -789,13 +797,16 @@ export function TicketDetail({
       <header className="ops-detail-header">
         <div className="ops-detail-badges">
           <span className="ops-ticket-key ops-ticket-key-lg">{currentTicket.ticket_key}</span>
-          <span className={`ops-badge ops-badge-type ops-type-${currentTicket.ticket_type}`}>
-            {TICKET_TYPE_LABELS[currentTicket.ticket_type]}
-          </span>
+          <TicketTypeBadge ticketType={currentTicket.ticket_type} />
+          <StatusPill
+            schema={schema}
+            ticketType={currentTicket.ticket_type}
+            status={currentTicket.status}
+          />
+          <PriorityBadge schema={schema} priority={currentTicket.priority} />
           {currentTicket.is_archived && (
-            <span className="ops-badge ops-badge-archived">Archived (Read-Only)</span>
+            <span className="ops-badge ops-badge-archived">Archived</span>
           )}
-          <span className="ops-muted">v{currentTicket.version}</span>
           {closed && (!readOnly || Boolean(onReopen)) && (
             <button
               type="button"
@@ -823,9 +834,18 @@ export function TicketDetail({
               onChange={(event) => setTitleDraft(event.target.value)}
             />
             {titleDirty && (
-              <button type="submit" className="btn btn-primary ops-btn-compact">
-                Save Title
-              </button>
+              <div className="ops-inline-actions">
+                <button type="submit" className="btn btn-primary ops-btn-compact">
+                  Save Title
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary ops-btn-compact"
+                  onClick={() => setTitleDraft(currentTicket.title)}
+                >
+                  Reset
+                </button>
+              </div>
             )}
           </form>
         )}
@@ -968,6 +988,10 @@ export function TicketDetail({
               <dd>{formatTimestamp(currentTicket.closed_at)}</dd>
             </div>
           )}
+          <div>
+            <dt>Version</dt>
+            <dd className="ops-facts-mono">v{currentTicket.version}</dd>
+          </div>
         </dl>
       </header>
 
@@ -1103,65 +1127,6 @@ export function TicketDetail({
 
           <section className="ops-section">
             <h3 className="ops-section-title">Linked Tickets ({links.length})</h3>
-            {links.length === 0 ? (
-              <p className="ops-muted">No linked tickets.</p>
-            ) : (
-              <ul className="ops-links-list">
-                {links.map((link) => {
-                  const direction =
-                    link.direction ??
-                    (link.source_ticket_id === currentTicket.id ? 'outgoing' : 'incoming');
-                  const peerId =
-                    link.peer_ticket_id ??
-                    (direction === 'outgoing' ? link.target_ticket_id : link.source_ticket_id);
-                  const peerKey = link.peer_ticket_key ?? peerId;
-                  const peerTitle = link.peer_title ?? 'Linked ticket';
-
-                  return (
-                    <li key={link.id} className="ops-link-row">
-                      <div className="ops-link-summary">
-                        <span className="ops-badge">{direction}</span>
-                        <span className="ops-badge ops-badge-link">
-                          {formatSnakeLabel(link.link_type)}
-                        </span>
-                        {onSelectTicket && link.peer_ticket_type ? (
-                          <button
-                            type="button"
-                            className="btn-inline-toggle"
-                            onClick={() => onSelectTicket(peerId)}
-                          >
-                            {peerKey}
-                          </button>
-                        ) : (
-                          <span className="ops-ticket-key">{peerKey}</span>
-                        )}
-                        <span>{peerTitle}</span>
-                        {link.peer_status && (
-                          <span className="ops-status-pill">
-                            {formatSnakeLabel(link.peer_status)}
-                          </span>
-                        )}
-                      </div>
-                      {!readOnly && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary ops-btn-compact"
-                          aria-label={`Remove ${link.link_type} link to ${peerKey}`}
-                          onClick={() =>
-                            void requireDbAndRun((database) =>
-                              deleteLinkOptimistic(database, link.id),
-                            )
-                          }
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-
             {!readOnly && linkedTicketSuggestions.length > 0 && (
               <div className="ops-suggested-links">
                 <h4
@@ -1176,7 +1141,6 @@ export function TicketDetail({
                 >
                   {linkedTicketSuggestions.map((item) => {
                     const formattedLinkType = formatSnakeLabel(item.link_type);
-                    const formattedStatus = formatSnakeLabel(item.status);
                     const confidencePercentLabel = formatConfidencePercent(item.confidence);
                     const linkAcceptKey = `${currentTicket.id}:${item.ticket_id}:${item.link_type}`;
                     const isAcceptPending = Boolean(pendingLinkAcceptKeys[linkAcceptKey]);
@@ -1190,7 +1154,11 @@ export function TicketDetail({
                           <span className="ops-badge ops-badge-link">{formattedLinkType}</span>
                           <span className="ops-ticket-key">{item.ticket_key}</span>
                           <span>{item.title}</span>
-                          <span className="ops-status-pill">{formattedStatus}</span>
+                          <StatusPill
+                            schema={schema}
+                            ticketType={item.ticket_type}
+                            status={item.status}
+                          />
                           <span className="ops-suggestion-confidence">{confidencePercentLabel}</span>
                         </div>
                         <div className="ops-suggestion-actions">
@@ -1217,6 +1185,72 @@ export function TicketDetail({
                   })}
                 </ul>
               </div>
+            )}
+
+            {links.length === 0 ? (
+              <p className="ops-muted">No linked tickets.</p>
+            ) : (
+              <ul className="ops-links-list">
+                {links.map((link) => {
+                  const direction =
+                    link.direction ??
+                    (link.source_ticket_id === currentTicket.id ? 'outgoing' : 'incoming');
+                  const peerId =
+                    link.peer_ticket_id ??
+                    (direction === 'outgoing' ? link.target_ticket_id : link.source_ticket_id);
+                  const peerKey = link.peer_ticket_key ?? peerId;
+                  const peerTitle = link.peer_title ?? 'Linked ticket';
+
+                  return (
+                    <li key={link.id} className="ops-link-row">
+                      <div className="ops-link-summary">
+                        <span className="ops-badge">{direction}</span>
+                        <span className="ops-badge ops-badge-link">
+                          {formatSnakeLabel(link.link_type)}
+                        </span>
+                        {onSelectTicket && link.peer_ticket_type ? (
+                          <button
+                            type="button"
+                            className="btn-inline-toggle ops-ticket-key"
+                            onClick={() => onSelectTicket(peerId)}
+                          >
+                            {peerKey}
+                          </button>
+                        ) : (
+                          <span className="ops-ticket-key">{peerKey}</span>
+                        )}
+                        <span>{peerTitle}</span>
+                        {link.peer_status &&
+                          (link.peer_ticket_type ? (
+                            <StatusPill
+                              schema={schema}
+                              ticketType={link.peer_ticket_type}
+                              status={link.peer_status}
+                            />
+                          ) : (
+                            <span className="ops-status-pill">
+                              {formatSnakeLabel(link.peer_status)}
+                            </span>
+                          ))}
+                      </div>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary ops-btn-compact ops-btn-danger-outline"
+                          aria-label={`Remove ${link.link_type} link to ${peerKey}`}
+                          onClick={() =>
+                            void requireDbAndRun((database) =>
+                              deleteLinkOptimistic(database, link.id),
+                            )
+                          }
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             )}
 
             {!readOnly && (
@@ -1309,9 +1343,12 @@ export function TicketDetail({
                         <div className="ops-comment-author">
                           <strong>{authorName}</strong>
                           <span className={`ops-badge ops-vis-${comment.visibility}`}>
-                            {comment.visibility}
+                            {comment.visibility === 'internal' && <InternalLockIcon />}
+                            <span className="badge-label">
+                              {comment.visibility === 'internal' ? 'Internal' : 'Public'}
+                            </span>
                           </span>
-                          <time dateTime={comment.created_at} className="ops-muted">
+                          <time dateTime={comment.created_at} className="ops-mono-meta">
                             {formatTimestamp(comment.created_at)}
                           </time>
                           {comment.updated_at !== comment.created_at && (
@@ -1322,7 +1359,7 @@ export function TicketDetail({
                         {!readOnly && isAuthor && !isEditing && (
                           <button
                             type="button"
-                            className="btn btn-secondary ops-btn-compact"
+                            className="btn-inline-toggle"
                             onClick={() => {
                               setEditingCommentId(comment.id);
                               setEditingCommentBody(comment.body);
@@ -1377,7 +1414,12 @@ export function TicketDetail({
             )}
 
             {!readOnly && (
-              <form onSubmit={handleAddComment} className="ops-comment-composer">
+              <form
+                onSubmit={handleAddComment}
+                className={`ops-comment-composer${
+                  newCommentVisibility === 'internal' ? ' is-internal' : ''
+                }`}
+              >
                 <div className="ops-composer-controls">
                   <div className="ops-field">
                     <label htmlFor={`${idPrefix}-comment-vis`} className="ops-field-label">
@@ -1434,7 +1476,7 @@ export function TicketDetail({
           hidden={activeTab !== 'audit'}
           className="ops-tabpanel"
         >
-          {auditLoading ? (
+          {showAuditLoading ? (
             <div className="ops-empty-state">
               <progress aria-label="Loading audit history" />
               <p>Loading audit history...</p>
@@ -1450,9 +1492,9 @@ export function TicketDetail({
                 Retry
               </button>
             </div>
-          ) : auditLogs.length === 0 ? (
+          ) : !auditLoading && auditLogs.length === 0 ? (
             <p className="ops-muted">No audit entries recorded for this ticket yet.</p>
-          ) : (
+          ) : auditLogs.length > 0 ? (
             <ol className="ops-audit-list">
               {auditLogs.map((entry) => {
                 const diffEntries = Object.entries(entry.diffs ?? {});
@@ -1465,7 +1507,7 @@ export function TicketDetail({
                     <div className="ops-audit-header">
                       <span className="ops-badge">{entry.action}</span>
                       <strong>{actorName}</strong>
-                      <time dateTime={entry.created_at} className="ops-muted">
+                      <time dateTime={entry.created_at} className="ops-mono-meta">
                         {formatTimestamp(entry.created_at)}
                       </time>
                     </div>
@@ -1483,7 +1525,7 @@ export function TicketDetail({
                 );
               })}
             </ol>
-          )}
+          ) : null}
         </div>
       </div>
     </section>

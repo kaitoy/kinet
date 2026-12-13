@@ -623,4 +623,27 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     const usersSectionFromPalette = await screen.findByRole('region', { name: /user management/i });
     expect(await within(usersSectionFromPalette).findByText('Sys Admin')).toBeTruthy();
   });
+
+  it('applies DESIGN.md ops workspace sub-theme, inline logo, sync glyph pill, theme toggle, #ops-main skip link, and semantic row badges', () => {
+    const db = makeMockDb();
+    const { container } = render(
+      <PowerSyncContext.Provider value={db}>
+        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect(container.querySelector('.app-shell')?.getAttribute('data-workspace')).toBe('ops');
+    expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#ops-main');
+    expect(document.getElementById('ops-main')?.getAttribute('tabindex')).toBe('-1');
+    expect(container.querySelector('.app-header .kinet-logo-mark')).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: /color theme/i })).toBeTruthy();
+
+    const syncBadge = container.querySelector('.ops-sync-badge');
+    expect(syncBadge?.getAttribute('data-sync-state')).toBe('connected');
+    expect(syncBadge?.querySelector('.ops-sync-glyph')?.getAttribute('aria-hidden')).toBe('true');
+    expect(syncBadge?.textContent).toContain('Connected');
+
+    expect(container.querySelector('[data-status-slot="resolved"]')).toBeTruthy();
+    expect(container.querySelector('[data-priority-tier="critical"]')).toBeTruthy();
+  });
 });

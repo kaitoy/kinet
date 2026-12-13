@@ -49,6 +49,11 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     expect(emailInput.autocomplete).toBe('username');
     expect(passwordInput.type).toBe('password');
     expect(passwordInput.autocomplete).toBe('current-password');
+
+    const main = screen.getByRole('main');
+    expect(main.getAttribute('data-workspace')).toBe('portal');
+    expect(main.querySelector('.kinet-logo-mark')?.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.getByRole('combobox', { name: /color theme/i })).toBeTruthy();
   });
 
   it('redirects an operator visiting /portal to /ops and loads OpsApp lazily', async () => {

@@ -153,7 +153,10 @@ export function PortalCreateTicket({
   };
 
   return (
-    <section className="shell-panel portal-panel" aria-labelledby={headingId}>
+    <section
+      className="shell-panel portal-panel portal-create-panel"
+      aria-labelledby={headingId}
+    >
       <div className="portal-toolbar">
         <div>
           <h2 id={headingId}>New Request / Inquiry</h2>
@@ -386,7 +389,11 @@ export function PortalCreateTicket({
                           <input
                             id={inputId}
                             type="text"
-                            className="field-input"
+                            className={
+                              field.field_kind === 'datetime'
+                                ? 'field-input field-input-mono'
+                                : 'field-input'
+                            }
                             value={strVal}
                             placeholder={field.placeholder ?? undefined}
                             disabled={isSubmitting}
@@ -418,7 +425,7 @@ export function PortalCreateTicket({
           </button>
           <button
             type="submit"
-            className="btn btn-primary portal-action-btn"
+            className="btn btn-primary portal-action-btn btn-submit-stable"
             disabled={isSubmitting}
           >
             {isSubmitting ? 'Submitting...' : 'Submit Ticket'}

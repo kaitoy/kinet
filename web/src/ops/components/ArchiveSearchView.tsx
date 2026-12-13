@@ -1,8 +1,12 @@
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  PriorityBadge,
+  StatusPill,
+  TicketTypeBadge,
+  useDelayedPending,
+} from '../../shared/DesignPrimitives';
 import { apiFetch } from '../../shared/api';
 import {
-  formatPriorityLabel,
-  formatStatusLabel,
   getAllStatusOptions,
   getPriorityOptions,
   getStatusOptions,
@@ -87,6 +91,8 @@ export function ArchiveSearchView({
   const [selectedDetail, setSelectedDetail] = useState<TicketDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const showSearchLoading = useDelayedPending(searchLoading && results.length === 0);
+  const showDetailLoading = useDelayedPending(detailLoading);
 
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchSeqRef = useRef(0);
@@ -397,16 +403,16 @@ export function ArchiveSearchView({
           </div>
 
           <div className="ops-archive-results">
-            {searchLoading && results.length === 0 ? (
+            {showSearchLoading ? (
               <div className="ops-empty-state">
                 <progress aria-label="Searching archive" />
                 <p>Searching server history...</p>
               </div>
-            ) : results.length === 0 ? (
+            ) : !searchLoading && results.length === 0 ? (
               <div className="ops-empty-state">
                 <p>No tickets matched your archive query.</p>
               </div>
-            ) : (
+            ) : results.length > 0 ? (
               <ul className="ops-archive-list">
                 {results.map((item) => {
                   const isSelected = selectedDetail?.ticket.id === item.id;
@@ -420,27 +426,29 @@ export function ArchiveSearchView({
                       >
                         <div className="ops-row-top">
                           <span className="ops-ticket-key">{item.ticket_key}</span>
-                          <span className={`ops-badge ops-badge-type ops-type-${item.ticket_type}`}>
-                            {TICKET_TYPE_LABELS[item.ticket_type]}
-                          </span>
+                          <TicketTypeBadge ticketType={item.ticket_type} />
+                          <PriorityBadge schema={schema} priority={item.priority} />
                           {item.is_archived && (
                             <span className="ops-badge ops-badge-archived">Archived</span>
                           )}
                         </div>
                         <div className="ops-row-title">{item.title}</div>
                         <div className="ops-row-meta">
-                          <span className="ops-status-pill">
-                            {formatStatusLabel(schema, item.ticket_type, item.status)}
+                          <StatusPill
+                            schema={schema}
+                            ticketType={item.ticket_type}
+                            status={item.status}
+                          />
+                          <span className="ops-row-updated">
+                            {formatRelativeTime(item.updated_at)}
                           </span>
-                          <span>{formatPriorityLabel(schema, item.priority)}</span>
-                          <span>{formatRelativeTime(item.updated_at)}</span>
                         </div>
                       </button>
                     </li>
                   );
                 })}
               </ul>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -458,7 +466,7 @@ export function ArchiveSearchView({
             operators={operators}
             usersById={usersById}
             readOnly={true}
-            isLoading={detailLoading}
+            isLoading={showDetailLoading}
             onReopen={handleReopenSelected}
           />
         </div>

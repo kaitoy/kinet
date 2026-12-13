@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { RoleBadge, UserStatusBadge, useDelayedPending } from '../../shared/DesignPrimitives';
 import { apiFetch } from '../../shared/api';
 import {
   USER_ROLES,
@@ -68,6 +69,7 @@ export function UserManagementView({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const showUsersLoading = useDelayedPending(loading && users.length === 0);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<ManagedUserRecord | null>(null);
@@ -282,7 +284,12 @@ export function UserManagementView({
 
       {statusMessage && (
         <div role="status" aria-live="polite" className="ops-status-banner">
-          <span>{statusMessage}</span>
+          <span className="status-banner-message">
+            <span className="badge-glyph" aria-hidden="true">
+              ✓
+            </span>
+            <span>{statusMessage}</span>
+          </span>
           <button
             type="button"
             className="btn btn-secondary ops-btn-compact"
@@ -307,16 +314,16 @@ export function UserManagementView({
       )}
 
       <div className="ops-users-table-card">
-        {loading && users.length === 0 ? (
+        {showUsersLoading ? (
           <div className="ops-empty-state" aria-busy="true">
             <progress aria-label="Loading users" />
             <p>Loading user accounts...</p>
           </div>
-        ) : users.length === 0 ? (
+        ) : !loading && users.length === 0 ? (
           <div className="ops-empty-state">
             <p>No users match the current filters.</p>
           </div>
-        ) : (
+        ) : users.length > 0 ? (
           <div
             tabIndex={0}
             role="region"
@@ -353,20 +360,10 @@ export function UserManagementView({
                         {entry.email}
                       </td>
                       <td data-label="Role">
-                        <span className={`ops-badge ops-role-badge-${entry.role}`}>
-                          {USER_ROLE_LABELS[entry.role]}
-                        </span>
+                        <RoleBadge role={entry.role} variant="table" />
                       </td>
                       <td data-label="Status">
-                        <span
-                          className={`ops-badge ${
-                            entry.is_active
-                              ? 'ops-status-badge-active'
-                              : 'ops-status-badge-inactive'
-                          }`}
-                        >
-                          {entry.is_active ? 'Active' : 'Inactive'}
-                        </span>
+                        <UserStatusBadge isActive={entry.is_active} />
                       </td>
                       <td data-label="Created">
                         <time
@@ -422,7 +419,7 @@ export function UserManagementView({
               </tbody>
             </table>
           </div>
-        )}
+        ) : null}
 
         {(users.length > 0 || total > 0) && (
           <div className="ops-users-pagination">

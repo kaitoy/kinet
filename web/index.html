@@ -3,6 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var pref = localStorage.getItem('kinet.theme');
+        var isDark =
+          pref === 'dark' ||
+          ((pref === null || pref === 'system') &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) {
+          meta.content = pref === 'light' || pref === 'dark' ? pref : 'light dark';
+        }
+      } catch (e) {}
+    </script>
     <title>kinet — ITSM</title>
   </head>
   <body>

@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useDelayedPending } from '../../shared/DesignPrimitives';
 import { ApiClientError, apiFetch } from '../../shared/api';
 import {
   FIELD_KINDS,
@@ -152,6 +153,8 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
   const [auditOffset, setAuditOffset] = useState(0);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
+  const showSchemaLoading = useDelayedPending(loading && fields.length === 0);
+  const showAuditLoading = useDelayedPending(auditLoading && auditItems.length === 0);
 
   const loadSchema = useCallback(async () => {
     schemaAbortRef.current?.abort();
@@ -633,8 +636,13 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
       </div>
 
       {statusBanner && (
-        <div role="status" className="portal-status-notice">
-          {statusBanner}
+        <div role="status" className="ops-status-banner">
+          <span className="status-banner-message">
+            <span className="badge-glyph" aria-hidden="true">
+              ✓
+            </span>
+            <span>{statusBanner}</span>
+          </span>
         </div>
       )}
 
@@ -676,28 +684,28 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
               </button>
             </div>
           </div>
-          {auditLoading && auditItems.length === 0 ? (
+          {showAuditLoading ? (
             <p className="ops-muted">Loading schema audit history...</p>
-          ) : auditItems.length === 0 ? (
+          ) : !auditLoading && auditItems.length === 0 ? (
             <p className="ops-muted">No schema changes recorded yet.</p>
-          ) : (
+          ) : auditItems.length > 0 ? (
             <ul className="ops-schema-audit-list">
               {auditItems.map((entry) => (
                 <li key={entry.id} className="ops-audit-item">
                   <div className="ops-comment-header">
                     <strong>{entry.action}</strong>
-                    <span className="ops-muted">
+                    <span className="ops-mono-meta">
                       {entry.actor_display_name} · {formatTimestamp(entry.created_at)}
                     </span>
                   </div>
-                  <div className="ops-muted">
+                  <div className="ops-mono-meta">
                     {entry.entity_type} ({entry.entity_id})
                   </div>
                   <pre className="ops-schema-diff-pre">{JSON.stringify(entry.diffs, null, 2)}</pre>
                 </li>
               ))}
             </ul>
-          )}
+          ) : null}
         </div>
       ) : (
         <>
@@ -723,12 +731,12 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
             ))}
           </div>
 
-          {loading && fields.length === 0 ? (
+          {showSchemaLoading ? (
             <div className="ops-empty-state">
               <progress aria-label="Loading schema" />
               <p>Loading ticket fields...</p>
             </div>
-          ) : (
+          ) : !loading || fields.length > 0 ? (
             <div className="ops-schema-grid">
               <section className="ops-schema-panel" aria-label="Fields in scope">
                 <div className="ops-archive-heading-row">
@@ -933,7 +941,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-secondary ops-btn-compact"
+                                className="btn btn-secondary ops-btn-compact ops-btn-danger-outline"
                                 disabled={busy}
                                 onClick={() => void handleDeleteField(field)}
                               >
@@ -1212,7 +1220,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-secondary ops-btn-compact"
+                                className="btn btn-secondary ops-btn-compact ops-btn-danger-outline"
                                 disabled={busy}
                                 onClick={() => void handleDeleteOption(opt)}
                               >
@@ -1315,7 +1323,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                 )}
               </section>
             </div>
-          )}
+          ) : null}
         </>
       )}
     </section>

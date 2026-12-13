@@ -421,6 +421,104 @@ export function isInitialStatusFromSchema(
   return status === DEFAULT_INITIAL_STATUS[ticketType];
 }
 
+/** Semantic visual slot for a ticket lifecycle status pill. */
+export type StatusSemanticSlot = 'closed' | 'initial' | 'waiting' | 'resolved' | 'active';
+
+/** Non-color monochrome glyphs paired with each {@link StatusSemanticSlot}. */
+export const STATUS_SLOT_GLYPHS: Record<StatusSemanticSlot, string> = {
+  closed: '⊘',
+  initial: '○',
+  waiting: '⏸\uFE0E',
+  resolved: '✓',
+  active: '◐',
+};
+
+const RESOLVED_STATUS_KEYS = new Set([
+  'mitigated',
+  'resolved',
+  'completed',
+  'answered',
+  'fulfilled',
+  'deployed',
+]);
+
+const WAITING_STATUS_RE = /^(?:waiting|awaiting|on_hold|blocked)(?:_|$)/i;
+
+/**
+ * Resolve the DESIGN.md semantic slot for a ticket lifecycle status in strict
+ * precedence order: `closed` -> `initial` -> `waiting` -> `resolved` -> `active`.
+ */
+export function resolveStatusSemanticSlot(
+  schema: TicketSchemaBundle,
+  ticketType: TicketType,
+  status: string,
+): StatusSemanticSlot {
+  const field = getStatusField(schema, ticketType);
+  const opt = field?.options.find((o) => o.option_key === status);
+
+  // 1. Closed (seeded, custom closed, or deleted historical closed fallback)
+  if (opt ? opt.is_closed === true : (CLOSED_STATUSES[ticketType] as readonly string[]).includes(status)) {
+    return 'closed';
+  }
+
+  // 2. Initial (evaluated BEFORE is_reopen_target so draft/planned map to initial)
+  if (opt ? opt.is_initial === true : status === DEFAULT_INITIAL_STATUS[ticketType]) {
+    return 'initial';
+  }
+
+  // 3. Waiting (open status indicating external hold)
+  const normalized = status.trim().toLowerCase();
+  if (normalized === 'waiting_on_requester' || WAITING_STATUS_RE.test(normalized)) {
+    return 'waiting';
+  }
+
+  // 4. Resolved / completion statuses awaiting closure
+  if (RESOLVED_STATUS_KEYS.has(normalized)) {
+    return 'resolved';
+  }
+
+  // 5. Active fallback (all remaining open & custom statuses)
+  return 'active';
+}
+
+/** Semantic visual tier for priority, incident severity, and change-risk badges. */
+export type PrioritySemanticTier = 'critical' | 'high' | 'medium' | 'low' | 'custom';
+
+/** Non-color geometric glyphs paired with each {@link PrioritySemanticTier}. */
+export const PRIORITY_TIER_GLYPHS: Record<PrioritySemanticTier, string> = {
+  critical: '◆',
+  high: '▲',
+  medium: '━',
+  low: '▼',
+  custom: '•',
+};
+
+/**
+ * Resolve the DESIGN.md semantic tier for a priority, severity, or risk option key,
+ * falling back to quiet neutral `'custom'` for unmapped admin-created options.
+ */
+export function resolvePrioritySemanticTier(key: string): PrioritySemanticTier {
+  switch (key.trim().toLowerCase()) {
+    case 'urgent':
+    case 'sev1':
+    case 'emergency':
+      return 'critical';
+    case 'high':
+    case 'sev2':
+      return 'high';
+    case 'medium':
+    case 'sev3':
+    case 'normal':
+      return 'medium';
+    case 'low':
+    case 'sev4':
+    case 'standard':
+      return 'low';
+    default:
+      return 'custom';
+  }
+}
+
 /** Return ordered `detail` fields for `ticketType` (global fields first, then type-specific fields). */
 export function getDetailFields(
   schema: TicketSchemaBundle,

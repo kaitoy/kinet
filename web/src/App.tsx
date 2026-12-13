@@ -2,6 +2,7 @@ import { Suspense, lazy, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import LoginPage from './auth/LoginPage';
+import { KineticLogoMark } from './shared/DesignPrimitives';
 import { isWorkbenchRole, type UserRole } from './shared/types';
 
 const OpsApp = lazy(() => import('./ops/OpsApp'));
@@ -13,8 +14,11 @@ function homeRouteForRole(role: UserRole): string {
 
 function SessionLoading({ label }: { label: string }) {
   return (
-    <main className="loading-shell">
-      <h1>kinet</h1>
+    <main className="loading-shell" data-workspace="portal">
+      <div className="loading-shell-brand">
+        <KineticLogoMark size={28} />
+        <h1 className="kinet-wordmark">kinet</h1>
+      </div>
       <progress aria-label={label} />
       <p>{label}...</p>
     </main>

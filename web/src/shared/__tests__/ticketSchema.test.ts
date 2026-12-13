@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_TICKET_SCHEMA,
+  PRIORITY_TIER_GLYPHS,
+  STATUS_SLOT_GLYPHS,
   buildDynamicDetailsDraft,
   buildDynamicDetailsPayload,
   formatDetailDisplayValue,
@@ -15,6 +17,8 @@ import {
   getStatusOptions,
   isClosedStatusFromSchema,
   isInitialStatusFromSchema,
+  resolvePrioritySemanticTier,
+  resolveStatusSemanticSlot,
 } from '../ticketSchema';
 import type { TicketFieldDefinition, TicketSchemaBundle } from '../types';
 
@@ -362,5 +366,99 @@ describe('shared ticketSchema helpers', () => {
     expect(formatDetailDisplayValue(tagsField, ['billing', 'legacy_tag'])).toBe(
       'Billing, Legacy Tag',
     );
+  });
+
+  it('resolves lifecycle status semantic slots in strict DESIGN.md precedence order', () => {
+    const customSchema = makeCustomSchema();
+
+    // 1. Closed (seeded + custom + deleted historical closed)
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'incident', 'closed')).toBe('closed');
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'request', 'rejected')).toBe('closed');
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'change_request', 'rolled_back')).toBe(
+      'closed',
+    );
+    expect(resolveStatusSemanticSlot(customSchema, 'incident', 'old_closed')).toBe('closed');
+
+    // 2. Initial (evaluated BEFORE is_reopen_target, so draft/planned resolve to initial)
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'incident', 'new')).toBe('initial');
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'change_request', 'draft')).toBe(
+      'initial',
+    );
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'release', 'planned')).toBe('initial');
+    expect(resolveStatusSemanticSlot(customSchema, 'incident', 'intake')).toBe('initial');
+
+    // 3. Waiting
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'inquiry', 'waiting_on_requester')).toBe(
+      'waiting',
+    );
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'request', 'waiting_on_requester')).toBe(
+      'waiting',
+    );
+
+    // 4. Resolved / completion statuses
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'incident', 'mitigated')).toBe(
+      'resolved',
+    );
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'incident', 'resolved')).toBe(
+      'resolved',
+    );
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'change_request', 'completed')).toBe(
+      'resolved',
+    );
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'inquiry', 'answered')).toBe(
+      'resolved',
+    );
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'request', 'fulfilled')).toBe(
+      'resolved',
+    );
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'release', 'deployed')).toBe(
+      'resolved',
+    );
+
+    // 5. Active fallback (in-flight seeded + custom open + reopen target when not initial)
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'incident', 'in_progress')).toBe(
+      'active',
+    );
+    expect(resolveStatusSemanticSlot(DEFAULT_TICKET_SCHEMA, 'problem', 'investigating')).toBe(
+      'active',
+    );
+    expect(resolveStatusSemanticSlot(customSchema, 'incident', 'reworking')).toBe('active');
+    expect(resolveStatusSemanticSlot(customSchema, 'incident', 'brand_new_custom_state')).toBe(
+      'active',
+    );
+
+    expect(STATUS_SLOT_GLYPHS.closed).toBe('⊘');
+    expect(STATUS_SLOT_GLYPHS.initial).toBe('○');
+    expect(STATUS_SLOT_GLYPHS.waiting).toBe('⏸\uFE0E');
+    expect(STATUS_SLOT_GLYPHS.resolved).toBe('✓');
+    expect(STATUS_SLOT_GLYPHS.active).toBe('◐');
+  });
+
+  it('resolves priority and severity semantic tiers with neutral fallback for custom options', () => {
+    expect(resolvePrioritySemanticTier('urgent')).toBe('critical');
+    expect(resolvePrioritySemanticTier('sev1')).toBe('critical');
+    expect(resolvePrioritySemanticTier('emergency')).toBe('critical');
+
+    expect(resolvePrioritySemanticTier('high')).toBe('high');
+    expect(resolvePrioritySemanticTier('sev2')).toBe('high');
+
+    expect(resolvePrioritySemanticTier('medium')).toBe('medium');
+    expect(resolvePrioritySemanticTier('sev3')).toBe('medium');
+    expect(resolvePrioritySemanticTier('normal')).toBe('medium');
+
+    expect(resolvePrioritySemanticTier('low')).toBe('low');
+    expect(resolvePrioritySemanticTier('sev4')).toBe('low');
+    expect(resolvePrioritySemanticTier('standard')).toBe('low');
+
+    expect(resolvePrioritySemanticTier('p1')).toBe('custom');
+    expect(resolvePrioritySemanticTier('vip')).toBe('custom');
+
+    expect(PRIORITY_TIER_GLYPHS).toEqual({
+      critical: '◆',
+      high: '▲',
+      medium: '━',
+      low: '▼',
+      custom: '•',
+    });
   });
 });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { KineticLogoMark, RoleBadge, ThemeToggle } from '../shared/DesignPrimitives';
 import { apiFetch } from '../shared/api';
 import { DEFAULT_TICKET_SCHEMA } from '../shared/ticketSchema';
 import type { TicketRecord, TicketSchemaBundle } from '../shared/types';
@@ -122,19 +123,21 @@ export default function PortalApp() {
   }, [navigate, loadTickets]);
 
   return (
-    <div className="app-shell">
-      <a href="#portal-heading" className="skip-link visually-hidden">
+    <div className="app-shell" data-workspace="portal">
+      <a href="#portal-main" className="skip-link visually-hidden">
         Skip to main content
       </a>
       <header className="app-header">
         <div className="app-header-brand">
-          <span>kinet</span>
-          <span className="role-badge">{user?.role ?? 'requester'}</span>
+          <KineticLogoMark size={22} />
+          <span className="kinet-wordmark">kinet</span>
+          <RoleBadge role={user?.role ?? 'requester'} variant="header" />
         </div>
         <nav aria-label="Requester portal" className="app-header-nav">
           <span className="app-user-meta">
             {user?.display_name} ({user?.email})
           </span>
+          <ThemeToggle />
           <button
             type="button"
             className="btn btn-secondary"
@@ -144,7 +147,7 @@ export default function PortalApp() {
           </button>
         </nav>
       </header>
-      <main id="portal-main" className="app-main portal-main">
+      <main id="portal-main" tabIndex={-1} className="app-main portal-main">
         <div className="portal-page-intro">
           <h1 id="portal-heading" tabIndex={-1}>
             Requester Portal

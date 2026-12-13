@@ -1,11 +1,14 @@
 import {
-  DEFAULT_TICKET_SCHEMA,
-  formatPriorityLabel,
-  formatStatusLabel,
-} from '../shared/ticketSchema';
-import { TICKET_TYPE_LABELS, type TicketRecord, type TicketSchemaBundle } from '../shared/types';
+  PriorityBadge,
+  StatusPill,
+  TicketTypeBadge,
+  useDelayedPending,
+} from '../shared/DesignPrimitives';
+import { DEFAULT_TICKET_SCHEMA } from '../shared/ticketSchema';
+import type { TicketRecord, TicketSchemaBundle } from '../shared/types';
 import { formatPortalDate } from './portalFormat';
 
+/** Props for {@link PortalTicketList}. */
 export interface PortalTicketListProps {
   tickets: TicketRecord[];
   /** Active portal ticket schema (defaults to {@link DEFAULT_TICKET_SCHEMA}). */
@@ -17,6 +20,10 @@ export interface PortalTicketListProps {
   onRetry?: () => void;
 }
 
+/**
+ * Requester Portal ticket list displaying the user's Inquiries and Service Requests
+ * as tactile cards with semantic status, type, and priority pills.
+ */
 export function PortalTicketList({
   tickets,
   schema = DEFAULT_TICKET_SCHEMA,
@@ -26,6 +33,8 @@ export function PortalTicketList({
   onNewTicket,
   onRetry,
 }: PortalTicketListProps) {
+  const showLoading = useDelayedPending(loading && tickets.length === 0);
+
   return (
     <section className="shell-panel portal-panel" aria-labelledby="portal-list-heading">
       <div className="portal-toolbar">
@@ -51,7 +60,7 @@ export function PortalTicketList({
         </div>
       ) : null}
 
-      {loading && tickets.length === 0 ? (
+      {showLoading ? (
         <div className="portal-loading-state" aria-busy="true">
           <progress aria-label="Loading your tickets" />
           <p>Loading your tickets...</p>
@@ -78,13 +87,13 @@ export function PortalTicketList({
               >
                 <div className="portal-ticket-card-top">
                   <span className="ops-ticket-key">{ticket.ticket_key}</span>
-                  <span className="ops-badge">{TICKET_TYPE_LABELS[ticket.ticket_type]}</span>
-                  <span className={`ops-status-pill portal-status-${ticket.status}`}>
-                    {formatStatusLabel(schema, ticket.ticket_type, ticket.status)}
-                  </span>
-                  <span className={`ops-badge ops-prio-${ticket.priority}`}>
-                    {formatPriorityLabel(schema, ticket.priority)}
-                  </span>
+                  <TicketTypeBadge ticketType={ticket.ticket_type} />
+                  <StatusPill
+                    schema={schema}
+                    ticketType={ticket.ticket_type}
+                    status={ticket.status}
+                  />
+                  <PriorityBadge schema={schema} priority={ticket.priority} />
                 </div>
                 <span className="portal-ticket-title">{ticket.title}</span>
                 <span className="portal-ticket-updated">

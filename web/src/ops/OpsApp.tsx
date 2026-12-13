@@ -15,6 +15,12 @@ import {
   useState,
 } from 'react';
 import { useAuth } from '../auth/AuthContext';
+import {
+  KineticLogoMark,
+  RoleBadge,
+  ThemeToggle,
+  useDelayedPending,
+} from '../shared/DesignPrimitives';
 import { getStatusOptions } from '../shared/ticketSchema';
 import {
   TICKET_TYPE_LABELS,
@@ -162,16 +168,45 @@ export function useOpsConnector(): KinetPowerSyncConnector {
 
 function OpsSyncStatusBadge() {
   const status = useStatus();
-  const label = status.connected
-    ? status.downloading || status.uploading
-      ? 'Syncing'
-      : 'Connected'
+  const isActivelySyncing = Boolean(status.connected && (status.downloading || status.uploading));
+  const showSyncing = useDelayedPending(isActivelySyncing, 200);
+
+  const state = status.connected
+    ? showSyncing
+      ? 'syncing'
+      : 'connected'
     : status.connecting
-      ? 'Connecting'
-      : 'Offline Ready';
+      ? 'connecting'
+      : 'offline';
+
+  const glyph =
+    state === 'connected'
+      ? '●'
+      : state === 'syncing'
+        ? '↻'
+        : state === 'connecting'
+          ? '◌'
+          : '◇';
+
+  const label =
+    state === 'connected'
+      ? 'Connected'
+      : state === 'syncing'
+        ? 'Syncing'
+        : state === 'connecting'
+          ? 'Connecting'
+          : 'Offline Ready';
+
   return (
-    <span className="role-badge" data-sync-connected={String(status.connected)}>
-      {label}
+    <span
+      className={`ops-sync-badge ops-sync-${state}`}
+      data-sync-state={state}
+      data-sync-connected={String(status.connected)}
+    >
+      <span className="ops-sync-glyph" aria-hidden="true">
+        {glyph}
+      </span>
+      <span>{label}</span>
     </span>
   );
 }
@@ -446,17 +481,18 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
 
   return (
     <TicketSchemaProvider schema={ticketSchema}>
-      <div className="app-shell">
-      <a href="#ops-heading" className="skip-link visually-hidden">
+      <div className="app-shell" data-workspace="ops">
+      <a href="#ops-main" className="skip-link visually-hidden">
         Skip to main content
       </a>
 
       <header className="app-header">
         <div className="app-header-brand">
-          <h1 id="ops-heading" className="ops-brand-heading" tabIndex={-1}>
+          <KineticLogoMark size={22} />
+          <h1 id="ops-heading" className="ops-brand-heading">
             Operator Workbench
           </h1>
-          <span className="role-badge">{user?.role ?? 'operator'}</span>
+          <RoleBadge role={user?.role ?? 'operator'} variant="header" />
           <OpsSyncStatusBadge />
         </div>
 
@@ -484,6 +520,8 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
             {user?.display_name} ({user?.email})
           </span>
 
+          <ThemeToggle className="ops-btn-compact" />
+
           <button
             type="button"
             className="btn btn-secondary ops-btn-compact"
@@ -494,7 +532,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
         </nav>
       </header>
 
-      <main id="ops-main" className="ops-main">
+      <main id="ops-main" tabIndex={-1} className="ops-main">
         <div className="ops-workbench-layout">
           <TicketSidebar
             selectedView={selectedSidebarView}

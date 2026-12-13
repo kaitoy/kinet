@@ -1,21 +1,25 @@
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  PriorityBadge,
+  StatusPill,
+  TicketTypeBadge,
+  useDelayedPending,
+} from '../shared/DesignPrimitives';
 import { apiFetch } from '../shared/api';
 import {
   DEFAULT_TICKET_SCHEMA,
   formatDetailDisplayValue,
-  formatPriorityLabel,
   formatStatusLabel,
   getDetailFields,
   getStatusOptions,
   isClosedStatusFromSchema,
   isInitialStatusFromSchema,
 } from '../shared/ticketSchema';
-import {
-  TICKET_TYPE_LABELS,
-  type TicketCommentRecord,
-  type TicketRecord,
-  type TicketSchemaBundle,
-  type TicketStatus,
+import type {
+  TicketCommentRecord,
+  TicketRecord,
+  TicketSchemaBundle,
+  TicketStatus,
 } from '../shared/types';
 import {
   formatPortalDate,
@@ -61,6 +65,7 @@ export function PortalTicketDetail({
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  const showDetailLoading = useDelayedPending(loading && !ticket);
 
   const loadTicketDetail = useCallback(() => {
     detailControllerRef.current?.abort();
@@ -230,10 +235,12 @@ export function PortalTicketDetail({
             Back to My Tickets
           </button>
         </div>
-        <div className="portal-loading-state" aria-busy="true">
-          <progress aria-label="Loading ticket details" />
-          <p>Loading ticket details...</p>
-        </div>
+        {showDetailLoading ? (
+          <div className="portal-loading-state" aria-busy="true">
+            <progress aria-label="Loading ticket details" />
+            <p>Loading ticket details...</p>
+          </div>
+        ) : null}
       </section>
     );
   }
@@ -301,7 +308,12 @@ export function PortalTicketDetail({
 
       {statusNotice ? (
         <div role="status" className="portal-status-notice">
-          {statusNotice}
+          <span className="status-banner-message">
+            <span className="badge-glyph" aria-hidden="true">
+              ✓
+            </span>
+            <span>{statusNotice}</span>
+          </span>
         </div>
       ) : null}
 
@@ -314,13 +326,9 @@ export function PortalTicketDetail({
       <div className="portal-detail-header">
         <div className="ops-detail-badges">
           <span className="ops-ticket-key ops-ticket-key-lg">{ticket.ticket_key}</span>
-          <span className="ops-badge">{TICKET_TYPE_LABELS[ticket.ticket_type]}</span>
-          <span className={`ops-status-pill portal-status-${ticket.status}`}>
-            {formatStatusLabel(schema, ticket.ticket_type, ticket.status)}
-          </span>
-          <span className={`ops-badge ops-prio-${ticket.priority}`}>
-            {formatPriorityLabel(schema, ticket.priority)}
-          </span>
+          <TicketTypeBadge ticketType={ticket.ticket_type} />
+          <StatusPill schema={schema} ticketType={ticket.ticket_type} status={ticket.status} />
+          <PriorityBadge schema={schema} priority={ticket.priority} />
         </div>
 
         <h2 id="portal-detail-title" className="portal-detail-title">
@@ -413,7 +421,7 @@ export function PortalTicketDetail({
             <div className="portal-form-actions">
               <button
                 type="submit"
-                className="btn btn-primary portal-action-btn"
+                className="btn btn-primary portal-action-btn btn-submit-stable"
                 disabled={isSendingReply || isCancelling}
               >
                 {isSendingReply ? 'Sending...' : 'Send Reply'}

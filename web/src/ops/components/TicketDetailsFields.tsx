@@ -199,7 +199,9 @@ export function TicketDetailsFields({
                     id={inputId}
                     name={field.field_key}
                     type="text"
-                    className="ops-input"
+                    className={
+                      field.field_kind === 'datetime' ? 'ops-input ops-input-mono' : 'ops-input'
+                    }
                     value={stringValue}
                     placeholder={field.placeholder ?? undefined}
                     disabled={fieldDisabled}

@@ -829,4 +829,47 @@ describe('Requester Portal UI', () => {
       /automatically resumed from Needs Customer Input to Active Work\./i,
     );
   });
+
+  it('applies DESIGN.md portal workspace sub-theme, inline logo, theme toggle, #portal-main skip link, and semantic badge slots', async () => {
+    const waitingTicket = makeInquiryTicket({ status: 'waiting_on_requester', priority: 'urgent' });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'portal-test-token',
+          token_type: 'Bearer',
+          expires_in: 900,
+          user: {
+            id: '01950000-0000-7000-8000-000000000020',
+            display_name: 'Alice Requester',
+            email: 'alice@kinet.local',
+            role: 'requester',
+          },
+        });
+      }
+      if (url === '/api/v1/portal/tickets') {
+        return jsonResponse({ items: [waitingTicket] });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/portal']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/portal/*" element={<PortalApp />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('INQ-12')).toBeTruthy();
+    expect(container.querySelector('.app-shell')?.getAttribute('data-workspace')).toBe('portal');
+    expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#portal-main');
+    expect(document.getElementById('portal-main')?.getAttribute('tabindex')).toBe('-1');
+    expect(container.querySelector('.app-header .kinet-logo-mark')).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: /color theme/i })).toBeTruthy();
+    expect(container.querySelector('[data-status-slot="waiting"]')).toBeTruthy();
+    expect(container.querySelector('[data-priority-tier="critical"]')).toBeTruthy();
+  });
 });
