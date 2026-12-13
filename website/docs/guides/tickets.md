@@ -1,0 +1,64 @@
+---
+title: Managing tickets
+description: Create, edit, link, comment on, and audit tickets in the Operator Workbench.
+---
+
+# Managing tickets
+
+This guide covers day-to-day ticket operations in the Operator Workbench: creating tickets, updating metadata and detail fields, linking related tickets, posting public or internal comments, and inspecting audit history.
+
+## Creating a ticket
+
+Click **New Ticket** in the header (or press `c`). The modal pre-selects the ticket type of the queue you are currently viewing (or **Incident** when viewing **All Tickets**).
+
+1. Choose **Ticket Type**, **Status**, **Priority**, and optionally an **Assignee**.
+2. Enter **Title** and **Description**.
+3. Choose the **Requester**:
+   - Select an existing account from **Registered User**, or
+   - Check **Unregistered / External Requester** and provide **Requester Email** (and optional **Requester Name**) to create a shadow-requester ticket that links automatically if that person receives an account later.
+4. Fill in any type-specific fields under **`<Type> Details`** (required fields are marked with `*`).
+5. Submit to create the ticket optimistically. It receives its ticket key and syncs immediately to PostgreSQL and connected operators.
+
+## Editing a ticket
+
+Open any ticket in a **Ticket Detail** tab:
+
+- **Status, Priority, and Assignee**: Changing any of these dropdowns applies optimistically right away—no Save button needed.
+- **Title**: Edit inline and click **Save Title** (or **Reset** to discard changes).
+- **Description**: Edit in the **Overview** tab and click **Save Description**.
+- **`<Type> Details`**: Update type-specific or custom fields and click **Save Details**.
+- **Reopening a closed ticket**: When a ticket is in a closed status, click **Reopen Ticket** in the header to move it back to its type's configured **Reopen Target** status.
+
+The metadata bar beneath the controls shows the **Requester**, **Created**, **Updated**, **Closed** (when closed), and current optimistic-lock **Version** (`v1`, `v2`, …).
+
+:::tip
+If another operator edits a different field on the same ticket at the same time, kinet merges both edits automatically. If you both edit the same field concurrently, a **Sync Conflict (409)** toast explains the server value and your edit. See [Sync, conflicts & archiving](../concepts/sync-and-conflicts.md#concurrent-edits-3-way-merge--409-conflicts).
+:::
+
+## Linking tickets
+
+Under **Linked Tickets** in the **Overview** tab:
+
+1. Select a **Link Type** (`Caused By`, `Resolved By`, `Included In`, `Duplicates`, or `Related To`).
+2. Use **Filter Target** to narrow active tickets by key or title, then pick the **Target Ticket**.
+3. Click **Add Link**.
+
+Existing links show their direction badge, relationship type, clickable peer ticket key, and live status pill. Click **Remove** to delete a link.
+
+## Posting and editing comments
+
+Under **Comments** in the **Overview** tab:
+
+1. Select **Visibility**:
+   - **Public** — Visible to operators and to the requester in the Requester Portal.
+   - **Internal** — Visible to operators only; never returned to the Requester Portal.
+2. Write your message and click **Post Comment**.
+
+You can click **Edit** on your own comments to update the text (edited comments display an `(edited)` indicator). Comment visibility (`Public` vs. `Internal`) cannot be changed after posting.
+
+## Inspecting audit history
+
+Switch to the **Audit History** tab inside any Ticket Detail view to see every recorded change fetched directly from PostgreSQL:
+
+- Each entry shows the action badge, the actor who performed it, the timestamp, and field-level `before → after` diffs (including individual detail-field changes).
+- Audit entries are append-only and never modified or deleted.

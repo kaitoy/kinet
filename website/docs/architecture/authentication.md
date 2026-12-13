@@ -1,0 +1,59 @@
+---
+title: Authentication & JWKS
+description: Local Argon2id authentication, short-lived RS256 JWTs, refresh token rotation, zero-downtime key rotation, and OIDC extensibility.
+---
+
+# Authentication & JWKS
+
+kinet uses asymmetric **RS256** JWTs published through a standard RFC 7517 JWKS endpoint (`/.well-known/jwks.json`). Both `kinet-api` and PowerSync Service verify tokens using the same public keys, keeping authentication stateless and cleanly separated from domain authorization.
+
+## Token architecture
+
+| Token | Storage & Transport | Lifetime | Purpose |
+|---|---|---|---|
+| **Access token (RS256 JWT)** | Held in browser memory; sent as `Authorization: Bearer <token>` | Up to 15 minutes (`JWT_ACCESS_TTL_SECS`, default `900`) | Authenticates API requests (`aud: kinet-api`) and PowerSync sync streams (`aud: kinet-powersync`). Carries `sub`, `iss`, `aud`, `exp`, and `kinet_role`. |
+| **Refresh token (opaque)** | `kinet_refresh` `HttpOnly; SameSite=Lax; Path=/api/v1/auth` cookie (`Secure` when `COOKIE_SECURE=true`) | 30 days (`REFRESH_TTL_DAYS`, default `30`) | Rotated on every refresh; stored server-side only as a SHA-256 hash. |
+
+Passwords for local accounts are hashed with **Argon2id**.
+
+## Refresh token rotation & reuse detection
+
+Every call to refresh a session issues a new refresh token and revokes the previous one. If a previously revoked refresh token is presented again—indicating possible token theft—kinet immediately revokes **all** active refresh tokens for that user, forcing a clean sign-in.
+
+Active refresh tokens are also revoked immediately whenever an administrator:
+
+- Deactivates a user
+- Downgrades a user's role
+- Resets a user's password
+
+```mermaid
+sequenceDiagram
+  participant Browser
+  participant API as kinet-api
+  participant PS as PowerSync Service
+
+  Browser->>API: POST /api/v1/auth/login (email, password)
+  API-->>Browser: RS256 access token + Set-Cookie: kinet_refresh (HttpOnly)
+  Browser->>PS: Connect /powersync/ (Bearer access token)
+  PS->>API: GET /.well-known/jwks.json (cached public keys)
+  PS-->>Browser: Authorized sync stream (operator/admin only)
+```
+
+## Zero-downtime RS256 key rotation
+
+Each RSA keypair published in `/.well-known/jwks.json` receives a deterministic RFC 7638 thumbprint `kid`. To rotate signing keys without disconnecting users:
+
+1. Generate a new RSA >=2048-bit PKCS#8 private key.
+2. Set `JWT_SECONDARY_PUBLIC_KEY_PEM` to the **current** (outgoing) public key.
+3. Update `JWT_PRIVATE_KEY_PEM` to the **new** private key (and update `JWT_PUBLIC_KEY_PEM` if you set it explicitly).
+4. Roll out the updated `kinet-api` configuration. During this overlap window, `kinet-api` signs new tokens with the new key while publishing **both** keys in `/.well-known/jwks.json` and accepting both keys during verification.
+5. Wait at least `JWT_ACCESS_TTL_SECS` (maximum 15 minutes) plus PowerSync's JWKS cache interval so all tokens signed with the old key expire naturally.
+6. Remove `JWT_SECONDARY_PUBLIC_KEY_PEM` and roll out again.
+
+## External OIDC extensibility
+
+kinet's authentication boundary is designed so an external OpenID Connect (OIDC) identity provider—such as Keycloak, Okta, or Microsoft Entra ID—can be integrated without rewriting ticket authorization or PowerSync sync rules:
+
+- The database already includes a `user_identities (provider, subject)` mapping table linking external IdP subjects to internal user records.
+- PowerSync authenticates clients purely via standard `jwks_uri` + `audience` + `kinet_role` JWT claims, making it independent of how the token was issued.
+- Downstream ticket, portal, and admin permissions authorize against the resolved user role rather than local password state.

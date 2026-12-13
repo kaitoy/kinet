@@ -1,0 +1,59 @@
+---
+title: 認証と JWKS
+description: Argon2id ローカル認証、短命 RS256 JWT、リフレッシュトークンローテーション、無停止鍵ローテーション、OIDC 拡張性。
+---
+
+# 認証と JWKS
+
+kinet は標準的な RFC 7517 JWKS エンドポイント（`/.well-known/jwks.json`）で公開する非対称 **RS256** JWT を採用しています。`kinet-api` と PowerSync Service の双方が同じ公開鍵でトークンを検証するため、認証はステートレスに保たれ、ドメイン認可ともクリーンに分離されています。
+
+## トークン構成 {#token-architecture}
+
+| トークン | 保管・送信方式 | 有効期限 | 用途 |
+|---|---|---|---|
+| **アクセストークン (RS256 JWT)** | ブラウザメモリに保持、`Authorization: Bearer <token>` で送信 | 最大 15 分（`JWT_ACCESS_TTL_SECS`、デフォルト `900`） | API リクエスト（`aud: kinet-api`）と PowerSync 同期ストリーム（`aud: kinet-powersync`）を認証。`sub`、`iss`、`aud`、`exp`、`kinet_role` を含む。 |
+| **リフレッシュトークン (不透明)** | `kinet_refresh` `HttpOnly; SameSite=Lax; Path=/api/v1/auth` Cookie（`COOKIE_SECURE=true` 時は `Secure` 付与） | 30 日（`REFRESH_TTL_DAYS`、デフォルト `30`） | リフレッシュごとにローテーション。サーバー側では SHA-256 ハッシュのみを保存。 |
+
+ローカルアカウントのパスワードは **Argon2id** でハッシュ化されます。
+
+## リフレッシュトークンのローテーションと再利用検知 {#refresh-token-rotation--reuse-detection}
+
+セッションのリフレッシュごとに新しいリフレッシュトークンが発行され、旧トークンは失効します。既に失効済みのリフレッシュトークンが再利用された場合（トークン窃取の兆候）、kinet はそのユーザーの有効なリフレッシュトークンを **すべて** 即座に失効させ、再サインインを強制します。
+
+また、管理者が次の操作を行った場合も、対象ユーザーの有効なリフレッシュトークンは即座に失効します。
+
+- ユーザーの無効化
+- ユーザーのロール降格
+- ユーザーのパスワードリセット
+
+```mermaid
+sequenceDiagram
+  participant Browser as ブラウザ
+  participant API as kinet-api
+  participant PS as PowerSync Service
+
+  Browser->>API: POST /api/v1/auth/login (email, password)
+  API-->>Browser: RS256 アクセストークン + Set-Cookie: kinet_refresh (HttpOnly)
+  Browser->>PS: /powersync/ へ接続 (Bearer アクセストークン)
+  PS->>API: GET /.well-known/jwks.json (公開鍵をキャッシュ)
+  PS-->>Browser: 認可済み同期ストリーム (operator/admin のみ)
+```
+
+## 無停止での RS256 鍵ローテーション {#zero-downtime-rs256-key-rotation}
+
+`/.well-known/jwks.json` に公開される各 RSA 鍵ペアには、RFC 7638 サムプリントに基づく決定的な `kid` が付与されます。ユーザーを切断せずに署名鍵をローテーションする手順は次のとおりです。
+
+1. 新しい RSA（2048 bit 以上）PKCS#8 秘密鍵を生成します。
+2. `JWT_SECONDARY_PUBLIC_KEY_PEM` に **現在（旧）** の公開鍵を設定します。
+3. `JWT_PRIVATE_KEY_PEM` を **新しい** 秘密鍵へ更新します（明示指定している場合は `JWT_PUBLIC_KEY_PEM` も更新）。
+4. 更新した `kinet-api` 設定をロールアウトします。この移行期間中、`kinet-api` は新しい鍵で新規トークンに署名しつつ、`/.well-known/jwks.json` に **新旧両方** の公開鍵を公開して両方のトークンを受理します。
+5. 旧鍵で署名されたトークンが自然失効するまで、`JWT_ACCESS_TTL_SECS`（最大 15 分）と PowerSync の JWKS キャッシュ間隔以上を待機します。
+6. `JWT_SECONDARY_PUBLIC_KEY_PEM` を削除して再度ロールアウトします。
+
+## 外部 OIDC IdP への拡張性 {#external-oidc-extensibility}
+
+kinet の認証境界は、チケット認可や PowerSync 同期ルールを書き換えることなく Keycloak、Okta、Microsoft Entra ID などの外部 OpenID Connect（OIDC）IdP を統合できるよう設計されています。
+
+- データベースには外部 IdP の subject を内部ユーザーへ紐づける `user_identities (provider, subject)` テーブルが既に用意されています。
+- PowerSync は標準の `jwks_uri`、`audience`、`kinet_role` クレームのみでクライアントを認証するため、トークン発行元に依存しません。
+- 下流のチケット・ポータル・管理権限はローカルパスワード状態ではなく解決済みユーザーロールに基づいて認可されます。

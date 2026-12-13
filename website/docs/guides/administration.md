@@ -1,0 +1,71 @@
+---
+title: Administration
+description: Manage users, roles, password resets, and runtime custom ticket fields, statuses, and priorities.
+---
+
+# Administration
+
+Administrators (`admin` role) have access to two management views under **Administration** in the Operator Workbench sidebar: **Users** and **Ticket Fields**.
+
+## User management
+
+Open **Administration → Users** (`USR`) to provision and maintain accounts across all three roles.
+
+### Filtering and browsing
+
+- Search by display name or email address.
+- Filter by **Role** (`All roles`, `Admin`, `Operator`, `Requester`) and **Status** (`All statuses`, `Active`, `Inactive`).
+- Results are paginated at 25 users per page.
+
+### Creating, editing, and deactivating users
+
+- **New User**: Enter **Display Name** (1–200 characters), **Email** (unique, normalized to lowercase), **Role**, and an **Initial Password** (at least 8 characters, 8–1024 UTF-8 bytes). Any existing shadow-requester tickets matching the email address are linked automatically.
+- **Edit**: Update a user's display name, email address (automatically links matching shadow tickets), or role.
+- **Deactivate / Activate**: Disables or re-enables sign-in for an account without deleting historical ticket references.
+- **Reset Password**: Sets a new Argon2id-hashed password for the user.
+
+### Built-in safety controls
+
+- **Last-admin lockout guard**: kinet rejects deactivating or demoting the last active `admin` user so the system cannot be left without an administrator.
+- **Immediate session revocation**: Deactivating a user, downgrading a user's role, or resetting a user's password immediately revokes all active refresh tokens for that user. If you trigger a self-revoking change on your own account, the workbench signs you out immediately.
+
+## Ticket fields customization
+
+Open **Administration → Ticket Fields** (`FLD`) to customize statuses, priorities, and custom detail fields at runtime without restarting or redeploying kinet.
+
+The view has two tabs: **Fields & Options** and **Audit Log** (paginated at 50 entries per page, recording every schema change).
+
+### Scopes and field kinds
+
+Select a scope at the top: **Global** (shared across all ticket types, including **Priority**) or any of the six ticket types (**Incident**, **Change Request**, **Inquiry**, **Problem**, **Release**, **Request**).
+
+Click **Add Custom Field** to add a new field with one of seven kinds:
+
+| Field Kind | Input Control |
+|---|---|
+| **Text** | Single-line text input |
+| **Long Text** | Multi-line resizable text area |
+| **Single Select** | Dropdown list with customizable options |
+| **Multi Select** | Checkbox group for selecting multiple options |
+| **Number** | Numeric input |
+| **Date / Time** | ISO-8601 timestamp input |
+| **Boolean (Yes / No)** | Tri-state selector (`Not set`, `Yes`, `No`) |
+
+Each custom field requires a `field_key` in `snake_case` (matching `^[a-z][a-z0-9_]{0,63}$`) that does not collide with built-in ticket columns (`id`, `ticket_key`, `status`, `priority`, and so on). You can configure the field's label, whether it is **Required**, its default value, placeholder text, display order, and whether it is **Requester-visible** (exposed in the Requester Portal for Inquiry and Request tickets).
+
+### Customizing statuses, priorities, and select options
+
+For any `Single Select` or `Multi Select` field—including the system **Priority** field and each ticket type's system **Status** field—you can:
+
+- Add new options, rename labels, reorder options, or deactivate/delete unused options.
+- System fields (**Priority** and per-type **Status**) cannot be deleted or deactivated, but their options can be tailored to match your organization's workflow.
+- On **Status** options, three lifecycle flags control behavior:
+  - **Closed** (`is_closed`): Marks the status as a closed state (sets `closed_at` and qualifies the ticket for future archiving).
+  - **Initial** (`is_initial`): Exactly one active, non-closed status per ticket type is the default initial status for new tickets.
+  - **Reopen Target** (`is_reopen_target`): Exactly one active, non-closed status per ticket type is the destination when clicking **Reopen Ticket**.
+
+### Non-destructive deactivation
+
+Deactivating a field or option hides it from new ticket forms while preserving any existing ticket values (shown with an `(Inactive)` indicator) so historical tickets remain readable and editable. Unused custom fields and options can be deleted permanently.
+
+All schema changes replicate automatically to connected Operator Workbench browsers via PowerSync and are picked up by the Requester Portal on its next schema fetch.

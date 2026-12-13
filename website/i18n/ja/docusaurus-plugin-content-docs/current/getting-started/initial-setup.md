@@ -1,0 +1,58 @@
+---
+title: 初期セットアップとシード
+description: CLI による管理者・オペレーターアカウントの作成、サインイン、デモログインヒントの設定方法。
+---
+
+# 初期セットアップとシード
+
+kinet にはハードコードされたユーザー認証情報が一切含まれていません。データベースと API サーバーを起動した後、コマンドラインから少なくとも 1 名の管理者アカウントを作成し、残りのアカウントは Operator Workbench から管理します。
+
+## 管理者アカウントを作成する {#seeding-an-administrator}
+
+`kinet-api` コンテナで `seed-admin` サブコマンドを実行します。
+
+```bash
+docker compose exec kinet-api kinet-api seed-admin \
+  --email admin@kinet.local \
+  --name "Kinet Admin" \
+  --password "change-me-local-pw"
+```
+
+### `seed-admin` の動作 {#what-seed-admin-does}
+
+1. ユーザーレコードを変更する前に、未適用のデータベースマイグレーションを自動実行します。
+2. 正規化（小文字化・前後空白除去）されたメールアドレスと Argon2id ハッシュ化パスワードで有効な `admin` アカウントを作成します。
+3. 同一メールアドレスのアカウントが既に存在する場合は、表示名・ロール・有効状態・パスワードを冪等に更新します。
+4. そのメールアドレスで作成済みのシャドウリクエスターチケットがあれば自動的に紐づけます（[ロールと権限](../concepts/roles-and-permissions.md#shadow-requester-linking) を参照）。
+
+## 非管理者のオペレーターを作成する {#seeding-a-non-admin-operator}
+
+管理者権限を持たないオペレーターアカウントを CLI から直接作成する場合は `seed-operator` を使用します。
+
+```bash
+docker compose exec kinet-api kinet-api seed-operator \
+  --email operator@kinet.local \
+  --name "On-Call Operator" \
+  --password "change-me-operator-pw"
+```
+
+`seed-admin` および `seed-operator` はどちらも `--flag value` 形式と `--flag=value` 形式の両方を受け付けます。
+
+## アカウントのバリデーション要件 {#account-validation-rules}
+
+| 項目 | 要件 |
+|---|---|
+| `--email` | `@` を含む有効なメールアドレス（小文字に正規化されます）。 |
+| `--name` | 空でない表示名（1〜200 文字）。 |
+| `--password` | 8 文字以上、UTF-8 で 8〜1024 バイト。 |
+
+## 追加ユーザーのプロビジョニング {#provisioning-additional-users}
+
+最初の管理者でサインインした後は、次の方法でユーザーを追加できます。
+
+- Operator Workbench 左サイドバーの **Administration → Users** を開き、`Admin`、`Operator`、`Requester` アカウントの作成、ロール変更、無効化、パスワードリセットを行います。詳細は [管理機能](../guides/administration.md#user-management) を参照してください。
+- 自動プロビジョニングスクリプトからは、管理者権限で `/api/v1/users` REST エンドポイント（`GET`、`POST`、`PATCH /api/v1/users/{id}`、`POST /api/v1/users/{id}/reset-password`）を呼び出すこともできます。
+
+## デモログインヒント（任意） {#optional-demo-login-hints}
+
+公開サンドボックスや評価環境を構築する場合、`kinet-web` から静的な `/demo.json` ファイルを配信できます。`/demo.json` が存在すると、`/login` 画面に各デモアカウントをワンクリック入力できる **Use** ボタンが表示されます。存在しない場合（デフォルト）は `/demo.json` が `404` を返し、通常のメール・パスワード入力フォームのみが表示されます。

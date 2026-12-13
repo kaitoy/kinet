@@ -1,0 +1,71 @@
+---
+title: 管理機能
+description: ユーザー・ロール・パスワード管理、および実行時のカスタムチケット項目・ステータス・優先度のカスタマイズ。
+---
+
+# 管理機能
+
+管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users** と **Ticket Fields** の 2 つの管理画面を利用できます。
+
+## ユーザー管理 {#user-management}
+
+**Administration → Users**（`USR`）から、3 つのロールすべてのアカウントを作成・管理できます。
+
+### 絞り込みと一覧表示 {#filtering-and-browsing}
+
+- 表示名またはメールアドレスで検索します。
+- **Role**（`All roles`、`Admin`、`Operator`、`Requester`）および **Status**（`All statuses`、`Active`、`Inactive`）で絞り込みます。
+- 結果は 1 ページ 25 件でページネーション表示されます。
+
+### ユーザーの作成・編集・無効化 {#creating-editing-and-deactivating-users}
+
+- **New User**: **Display Name**（1〜200 文字）、**Email**（一意・小文字正規化）、**Role**、**Initial Password**（8 文字以上、UTF-8 で 8〜1024 バイト）を入力します。一致するメールアドレスのシャドウリクエスターチケットがあれば自動紐づけされます。
+- **Edit**: 表示名、メールアドレス（一致するシャドウチケットを自動紐づけ）、ロールを更新します。
+- **Deactivate / Activate**: 過去のチケット参照を保持したままサインインを無効化・再有効化します。
+- **Reset Password**: ユーザーのパスワードを新しい Argon2id ハッシュで置き換えます。
+
+### 組み込みの安全制御 {#built-in-safety-controls}
+
+- **最後の管理者ロックアウト防止**: 最後に残った有効な `admin` ユーザーの無効化やロール降格は拒否され、管理者がゼロになる事態を防ぎます。
+- **即時セッション失効**: ユーザーの無効化、ロール降格、パスワードリセットを実行すると、そのユーザーの有効なリフレッシュトークンがすべて即座に失効します。自分自身のセッションを失効させる操作を行った場合は、即座にサインアウトされます。
+
+## チケット項目のカスタマイズ {#ticket-fields-customization}
+
+**Administration → Ticket Fields**（`FLD`）では、kinet を再起動・再デプロイすることなく、ステータス・優先度・カスタム詳細項目を実行時にカスタマイズできます。
+
+画面には **Fields & Options** タブと **Audit Log** タブ（1 ページ 50 件、全スキーマ変更を記録）があります。
+
+### スコープと項目タイプ {#scopes-and-field-kinds}
+
+上部でスコープを選択します。**Global**（**Priority** を含む全種別共通項目）または 6 種類のチケット種別（**Incident**、**Change Request**、**Inquiry**、**Problem**、**Release**、**Request**）から選べます。
+
+**Add Custom Field** をクリックすると、次の 7 種類からカスタム項目を追加できます。
+
+| 項目タイプ | 入力コントロール |
+|---|---|
+| **Text** | 1 行テキスト入力 |
+| **Long Text** | リサイズ可能な複数行テキストエリア |
+| **Single Select** | カスタマイズ可能な選択肢ドロップダウン |
+| **Multi Select** | 複数選択用のチェックボックスグループ |
+| **Number** | 数値入力 |
+| **Date / Time** | ISO-8601 タイムスタンプ入力 |
+| **Boolean (Yes / No)** | 3 状態セレクト（`Not set`、`Yes`、`No`） |
+
+各カスタム項目には `snake_case` の `field_key`（`^[a-z][a-z0-9_]{0,63}$`、予約済みチケットカラム `id`、`ticket_key`、`status`、`priority` などと重複不可）を指定します。表示ラベル、**Required**（必須）、デフォルト値、プレースホルダー、表示順、および **Requester-visible**（Inquiry/Request で Requester Portal へ公開するか）を設定できます。
+
+### ステータス・優先度・選択肢のカスタマイズ {#customizing-statuses-priorities-and-select-options}
+
+システムの **Priority** 項目および各種別の **Status** 項目を含むすべての `Single Select` / `Multi Select` 項目では、次を操作できます。
+
+- 選択肢の追加、ラベル変更、並び替え、無効化、未使用選択肢の削除。
+- システム項目（**Priority** および種別別 **Status**）自体は削除・無効化できませんが、選択肢は組織の運用に合わせて調整できます。
+- **Status** 選択肢には動作を制御する 3 つのライフサイクルフラグがあります。
+  - **Closed** (`is_closed`): クローズ状態として扱います（`closed_at` を記録し、将来のアーカイブ対象になります）。
+  - **Initial** (`is_initial`): チケット種別ごとに有効かつ非クローズの 1 つだけが新規作成時の初期ステータスになります。
+  - **Reopen Target** (`is_reopen_target`): チケット種別ごとに有効かつ非クローズの 1 つだけが **Reopen Ticket** 押下時の遷移先になります。
+
+### 非破壊の無効化 {#non-destructive-deactivation}
+
+項目や選択肢を無効化すると新規作成フォームからは隠れますが、既存チケットに保存済みの値は `(Inactive)` 表示付きで保持されるため、過去チケットの閲覧や非破壊編集を維持できます。未使用のカスタム項目や選択肢は完全に削除できます。
+
+スキーマ変更は PowerSync を通じて接続中の全 Operator Workbench ブラウザへ自動同期され、Requester Portal にも次回のスキーマ取得時に反映されます。

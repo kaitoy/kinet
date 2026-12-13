@@ -1,0 +1,67 @@
+---
+title: Deployment
+description: Production deployment checklist, HTTPS and OPFS requirements, Docker Compose hardening, and AWS deployment overview.
+---
+
+# Deployment
+
+Moving kinet from local development to a shared or production environment requires HTTPS, persistent RS256 signing keys, hardened database credentials, and PostgreSQL 17 logical replication.
+
+## Production readiness checklist
+
+Before exposing kinet to users outside `localhost`:
+
+1. **Terminate HTTPS in front of `kinet-web`**:
+   - Modern browsers restrict the Origin Private File System (**OPFS**) used by the Operator Workbench's WA-SQLite database to **secure contexts** (`https://` or `http://localhost`). Serving over plain HTTP on a non-localhost hostname disables OPFS persistence.
+   - Set `COOKIE_SECURE=true` on `kinet-api` so the `kinet_refresh` cookie is only transmitted over HTTPS.
+2. **Configure a persistent RS256 signing key**:
+   - Generate an RSA >=2048-bit PKCS#8 private key and pass it via `JWT_PRIVATE_KEY_PEM` (stored in your secret manager).
+   - Never rely on the ephemeral dev keypair in production or multi-replica deployments—all `kinet-api` replicas must share the same `JWT_PRIVATE_KEY_PEM`.
+3. **Replace default database passwords**:
+   - Override `DATABASE_URL` and PowerSync's PostgreSQL connection strings with strong, environment-specific credentials and TLS (`sslmode=verify-full` where supported).
+4. **Configure `CORS_ALLOWED_ORIGINS` (if needed)**:
+   - When serving the SPA and API behind the single-origin Nginx proxy (`kinet-web`), browsers make same-origin requests. If you also allow cross-origin clients, list explicit origins separated by commas (wildcard `*` is rejected because credentialed requests are enabled).
+5. **Preserve streaming headers on any outer proxy/CDN**:
+   - Ensure `/powersync/*` disables response buffering and permits long-lived HTTP/1.1 streaming and WebSocket upgrades (the bundled Nginx config sets `proxy_buffering off` and `3600s` timeouts).
+6. **Seed the initial administrator**:
+   - Run `kinet-api seed-admin` once after the first deployment to create your initial `admin` account.
+
+## Generating an RS256 signing key
+
+Generate a 2048-bit PKCS#8 RSA keypair with OpenSSL:
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-private.pem
+openssl pkey -in jwt-private.pem -pubout -out jwt-public.pem
+```
+
+Pass the contents of `jwt-private.pem` into `JWT_PRIVATE_KEY_PEM` (either raw multiline PEM or with literal `\n` escapes). Optionally pass `jwt-public.pem` to `JWT_PUBLIC_KEY_PEM` for startup consistency verification.
+
+For rotating keys later without dropping active sessions, follow [Zero-downtime RS256 key rotation](../architecture/authentication.md#zero-downtime-rs256-key-rotation).
+
+## AWS deployment reference (`infra/aws/`)
+
+The repository includes a self-contained CloudFormation and Docker Compose deployment under `infra/aws/` tailored for an AWS Free Tier demo or single-node cloud deployment:
+
+- **CloudFront** provides HTTPS termination (`*.cloudfront.net`) required for OPFS and `COOKIE_SECURE=true`, forwarding `/api/*`, `/.well-known/*`, and `/powersync/*` without caching.
+- **EC2** (Amazon Linux 2023, managed via AWS Systems Manager Session Manager with no SSH port exposed) runs `kinet-web`, `kinet-api`, and `powersync` via Docker Compose.
+- **RDS PostgreSQL 17** (logical replication enabled, TLS `verify-full`) hosts the `kinet` and `powersync_storage` databases.
+
+The deployment scripts follow a repeatable lifecycle (`infra/aws/README.md` has the step-by-step commands):
+
+1. Configure `infra/aws/demo.env`.
+2. Build and push `linux/amd64` images with `build-push.sh`.
+3. Provision secrets, CloudFormation stack, and containers with `deploy.sh`.
+4. Seed accounts (and optional sample data) with `seed.sh`.
+5. Run end-to-end checks against the live HTTPS URL with `verify.sh`.
+6. Clean up all resources with `teardown.sh` when finished.
+
+## Health checks and monitoring probes
+
+Configure your load balancer or container orchestrator against `kinet-api`'s health endpoints (also proxied through `kinet-web`):
+
+| Endpoint | Purpose | Success |
+|---|---|---|
+| `GET /healthz` | Liveness probe — confirms the HTTP server process is responsive. | `200 OK` |
+| `GET /readyz` | Readiness probe — verifies active PostgreSQL connectivity. | `200 OK` |
+| `GET /.well-known/jwks.json` | Confirms public RS256 keys are published for PowerSync. | `200 OK` |

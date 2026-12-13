@@ -1,0 +1,106 @@
+{
+  "home.meta.title": {
+    "message": "ゼロレイテンシ・ローカルファーストの ITSM チケット管理",
+    "description": "The title of the home page"
+  },
+  "home.meta.description": {
+    "message": "kinet のユーザー・運用者向けマニュアル。ローカルファーストのオペレーターワークベンチ、ゼロ WASM のリクエスターポータル、PowerSync レプリケーション、運用手順を解説します。",
+    "description": "The meta description of the home page"
+  },
+  "home.hero.badge": {
+    "message": "LOCAL-FIRST ITSM · OPERATOR WORKBENCH + REQUESTER PORTAL",
+    "description": "Hero badge text"
+  },
+  "home.hero.title": {
+    "message": "IT 運用のためのゼロレイテンシ・チケット管理。",
+    "description": "Hero main heading"
+  },
+  "home.hero.subtitle": {
+    "message": "kinet は PostgreSQL 論理レプリケーションとリアルタイム同期するブラウザ内 SQLite ワークベンチをオペレーターに提供しつつ、同一オリジンから軽量なゼロ WASM ポータルをリクエスターへ配信します。",
+    "description": "Hero subtitle"
+  },
+  "home.hero.cta.manual": {
+    "message": "マニュアルを読む",
+    "description": "Primary hero button"
+  },
+  "home.hero.cta.quickstart": {
+    "message": "クイックスタート",
+    "description": "Secondary hero button"
+  },
+  "home.features.heading": {
+    "message": "2つの役割に最適化したワークスペース",
+    "description": "Features section heading"
+  },
+  "home.features.lead": {
+    "message": "オペレーター向けの高速なインシデントトリアージと、リクエスター向けの明快なセルフサービスを、単一の PostgreSQL バックエンドで統合します。",
+    "description": "Features section lead"
+  },
+  "home.feature.workbench.title": {
+    "message": "ローカルファーストのオペレーターワークベンチ",
+    "description": "Feature 1 title"
+  },
+  "home.feature.workbench.desc": {
+    "message": "ブラウザ内 OPFS SQLite キャッシュに対してアクティブなチケットをネットワーク待ちなしで検索・絞り込み・更新。キーボード操作と Ctrl+K コマンドパレットを備えます。",
+    "description": "Feature 1 description"
+  },
+  "home.feature.types.title": {
+    "message": "6種類の ITSM チケット種別とカスタム項目",
+    "description": "Feature 2 title"
+  },
+  "home.feature.types.desc": {
+    "message": "インシデント、変更要求、問い合わせ、問題、リリース、申請のワークフローとチケット間リンク、管理者によるステータス・優先度・詳細項目の実行時カスタマイズに対応します。",
+    "description": "Feature 2 description"
+  },
+  "home.feature.sync.title": {
+    "message": "リアルタイム同期と項目単位マージ",
+    "description": "Feature 3 title"
+  },
+  "home.feature.sync.desc": {
+    "message": "楽観的なローカル更新が PostgreSQL 17 論理レプリケーションと PowerSync を通じて接続中のオペレーターへ配信されます。別項目の同時編集は自動マージされ、同一項目の競合は監査ログ付きで明示されます。",
+    "description": "Feature 3 description"
+  },
+  "home.feature.archive.title": {
+    "message": "10万件超のアーカイブ検索と再オープン",
+    "description": "Feature 4 title"
+  },
+  "home.feature.archive.desc": {
+    "message": "クローズ後 90 日を超えたチケットを日次ジョブで自動アーカイブしてローカル DB を軽量に維持。PostgreSQL への全履歴検索と、アクティブ同期への即時再オープンが可能です。",
+    "description": "Feature 4 description"
+  },
+  "home.feature.portal.title": {
+    "message": "ゼロ WASM のリクエスターポータル",
+    "description": "Feature 5 title"
+  },
+  "home.feature.portal.desc": {
+    "message": "エンドユーザーは SQLite WASM も同期ストリームも読み込まない軽量な REST 専用ポータルで、自分の問い合わせ・申請と公開コメントのみを扱います。",
+    "description": "Feature 5 description"
+  },
+  "home.feature.auth.title": {
+    "message": "JWKS 認証と HA 対応アーキテクチャ",
+    "description": "Feature 6 title"
+  },
+  "home.feature.auth.desc": {
+    "message": "ステートレス API ノード、無停止鍵ローテーション対応の短命 RS256 JWT、分離された PowerSync ストレージを備え、外部 OIDC IdP の統合にも対応できる認証境界を提供します。",
+    "description": "Feature 6 description"
+  },
+  "home.arch.heading": {
+    "message": "単一オリジンの CQRS アーキテクチャ",
+    "description": "Architecture section heading"
+  },
+  "home.arch.lead": {
+    "message": "オペレーター向けのアクティブデータは PowerSync 経由でローカル OPFS SQLite へストリーミングされ、書き込み・アーカイブ検索・リクエスターポータルはステートレス API が処理します。",
+    "description": "Architecture section lead"
+  },
+  "home.arch.alt": {
+    "message": "kinet システムアーキテクチャ図",
+    "description": "Architecture diagram alt text"
+  },
+  "home.quickstart.heading": {
+    "message": "2コマンドでフルスタックを起動",
+    "description": "Quickstart section heading"
+  },
+  "home.quickstart.lead": {
+    "message": "Docker Compose で PostgreSQL 17、PowerSync、API サーバー、Web アプリを起動し、最初の管理者アカウントを作成します。",
+    "description": "Quickstart section lead"
+  }
+}

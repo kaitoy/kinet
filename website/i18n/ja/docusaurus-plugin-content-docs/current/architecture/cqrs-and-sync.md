@@ -1,0 +1,57 @@
+---
+title: CQRS と PowerSync 同期フロー
+description: Operator Workbench における読み書き経路の分離、PowerSync 同期ルールによるアクティブデータ制御、オフライン変更の整合。
+---
+
+# CQRS と PowerSync 同期フロー
+
+Operator Workbench では読み取り経路と書き込み経路を分離（CQRS）することで、PostgreSQL を権威ある情報源として維持しつつ、日常トリアージのネットワーク待ちをゼロにしています。
+
+## 読み取り経路（0ms ローカル SQLite） {#read-path-0ms-local-sqlite}
+
+1. PostgreSQL 17 が `powersync` 論理レプリケーションパブリケーションを通じて対象テーブルのコミット済み変更を公開します。
+2. PowerSync Service が WAL ストリームを読み取り、同期ルールを評価して `postgres-powersync-storage` のバケットスナップショットを更新します。
+3. 管理者またはオペレーターが `/ops` にサインインすると、ブラウザは短命の RS256 アクセストークンを提示して `/powersync/` ストリームへ接続します。
+4. PowerSync は `kinet-api` の JWKS エンドポイントでトークンを検証し、増分デルタをブラウザの OPFS SQLite データベースへストリーミングします。
+5. キュー件数、チケット一覧、ローカル検索、フィルタ、詳細表示はすべてローカル SQLite から直接読み取られます。
+
+## 書き込み経路（楽観的アップロードと検証） {#write-path-optimistic-upload--validation}
+
+1. オペレーターがチケットの編集、リンク追加、コメント投稿を行うと、ローカル SQLite に楽観適用され、PowerSync のクライアントアップロードキューに入ります。
+2. ワークベンチのコネクタがキュー内の操作を `POST /api/v1/sync/upload` へ送信します。
+3. `kinet-api` は JWT 認証、ロール権限、動的項目スキーマ、楽観ロックバージョンを検証し、別項目の同時編集があれば 3-way マージを行ったうえで PostgreSQL へ書き込み、`ticket_audit_logs` に追記します。
+4. コミットされた PostgreSQL トランザクションは論理レプリケーションと PowerSync 経由で返送され、送信元クライアントの整合と他の接続中オペレーターへの配信が完了します。
+5. 同一項目の衝突時は `kinet-api` が項目別の詳細付きで `409 Conflict` を返し、クライアントはサーバー値へロールバックして **Sync Conflict (409)** トーストを表示します。
+
+```mermaid
+flowchart LR
+  UI["Operator Workbench\n(ブラウザ OPFS SQLite)"] -->|"1. 楽観的書き込み\nPOST /api/v1/sync/upload"| API["kinet-api"]
+  API -->|"2. 検証 + 3-way マージ\n+ 監査ログ"| PG["PostgreSQL 17\n(プライマリ)"]
+  PG -->|"3. 論理レプリケーション\n(publication: powersync)"| PS["PowerSync Service"]
+  PS <-->|"バケット状態"| Storage["PostgreSQL 17\n(powersync_storage)"]
+  PS -->|"4. ライブ差分ストリーム\n(/powersync/)"| UI
+```
+
+## 同期ルールとアクティブバケットの範囲 {#sync-rules-and-active-bucket-scope}
+
+PowerSync は JWT の `kinet_role` クレーム（`operator` または `admin`）で保護された単一のオペレーターバケット（`operator_active`）を定義します。リクエスターが直接接続を試みても同期境界で拒否されます。
+
+| テーブル | オペレーター OPFS への同期 | フィルタ・備考 |
+|---|---|---|
+| `tickets` | アクティブ行のみ | `is_archived = false` |
+| `ticket_comments` | アクティブ行のみ | `is_archived = false` |
+| `ticket_links` | アクティブ行のみ | `is_archived = false` |
+| `users` | ディレクトリ項目のみ | 非機密カラム（`id`、`display_name`、`email`、`role`、`is_active`、`updated_at`）のみ。パスワードハッシュは同期されません。 |
+| `ticket_field_definitions` | 全行 | 実行時カスタム項目スキーマをオフラインでも利用可能にします。 |
+| `ticket_field_options` | 全行 | ステータス・優先度・選択肢をオフラインでも利用可能にします。 |
+| `ticket_audit_logs` | 同期しない | **Audit History** タブ表示時に REST でオンデマンド取得します。 |
+
+## オンデマンド REST 経路 {#on-demand-rest-paths}
+
+履歴データや管理状態を扱う操作はローカル SQLite を介さず、`kinet-api` へ直接問い合わせます。
+
+- **アーカイブ検索**（`GET /api/v1/tickets/search`）および **再オープン**（`POST /api/v1/tickets/{id}/reopen`）
+- **監査履歴**（`GET /api/v1/tickets/{id}/audit-logs`）
+- **AI トリアージ提案**（`POST /api/v1/tickets/{id}/suggestions`）
+- **ユーザー管理**（`/api/v1/users/*`）および **チケット項目管理**（`/api/v1/admin/ticket-fields/*`）
+- **Requester Portal**（`/api/v1/portal/*`）

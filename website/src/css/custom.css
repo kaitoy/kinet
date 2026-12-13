@@ -1,0 +1,178 @@
+/**
+ * kinet documentation site theme.
+ *
+ * Palette, typography, radii, and surface rules follow DESIGN.md:
+ * - Opaque mineral-slate surfaces separated by 1px hairlines (never glass)
+ * - Single flat cobalt interactive accent (light #0b58bb / dark #63b0fc)
+ * - Inter (body/headings) + JetBrains Mono (ticket keys, code, metadata)
+ * - Zeroed letter-spacing for CJK locales
+ */
+
+:root {
+  --kinet-canvas: oklch(0.965 0.006 250);
+  --kinet-surface: #ffffff;
+  --kinet-surface-subtle: oklch(0.945 0.008 250);
+  --kinet-surface-recessed: oklch(0.925 0.010 250);
+  --kinet-border: oklch(0.855 0.012 250);
+  --kinet-border-strong: oklch(0.550 0.020 252);
+  --kinet-ink: oklch(0.195 0.020 255);
+  --kinet-ink-secondary: oklch(0.355 0.020 255);
+  --kinet-ink-muted: oklch(0.455 0.020 255);
+
+  --kinet-accent: oklch(0.480 0.170 258);
+  --kinet-accent-hover: oklch(0.420 0.150 258);
+  --kinet-on-accent: #ffffff;
+  --kinet-accent-soft: oklch(0.945 0.022 255);
+  --kinet-accent-border: oklch(0.760 0.085 255);
+  --kinet-on-accent-soft: oklch(0.390 0.130 258);
+
+  --kinet-code-bg: oklch(0.195 0.016 252);
+
+  --kinet-font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI',
+    'Hiragino Sans', 'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP', sans-serif;
+  --kinet-font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo,
+    Consolas, monospace;
+
+  /* Infima mappings */
+  --ifm-color-primary: var(--kinet-accent);
+  --ifm-color-primary-dark: oklch(0.440 0.160 258);
+  --ifm-color-primary-darker: oklch(0.420 0.150 258);
+  --ifm-color-primary-darkest: oklch(0.370 0.140 258);
+  --ifm-color-primary-light: oklch(0.520 0.170 258);
+  --ifm-color-primary-lighter: oklch(0.550 0.165 258);
+  --ifm-color-primary-lightest: oklch(0.620 0.150 258);
+
+  --ifm-font-family-base: var(--kinet-font-sans);
+  --ifm-heading-font-family: var(--kinet-font-sans);
+  --ifm-font-family-monospace: var(--kinet-font-mono);
+
+  --ifm-font-color-base: var(--kinet-ink);
+  --ifm-font-color-secondary: var(--kinet-ink-secondary);
+  --ifm-background-color: var(--kinet-surface);
+  --ifm-background-surface-color: var(--kinet-surface);
+
+  --ifm-navbar-background-color: var(--kinet-surface);
+  --ifm-navbar-shadow: none;
+  --ifm-global-radius: 0.5rem;
+  --ifm-code-border-radius: 0.25rem;
+  --ifm-pre-border-radius: 0.5rem;
+  --ifm-code-font-size: 90%;
+  --ifm-code-background: var(--kinet-surface-subtle);
+  --ifm-toc-border-color: var(--kinet-border);
+  --ifm-hr-background-color: var(--kinet-border);
+  --ifm-table-border-color: var(--kinet-border);
+  --ifm-table-head-background: var(--kinet-surface-subtle);
+  --ifm-table-stripe-background: transparent;
+
+  --ifm-menu-color: var(--kinet-ink-secondary);
+  --ifm-menu-color-active: var(--kinet-on-accent-soft);
+  --ifm-menu-color-background-active: var(--kinet-accent-soft);
+  --ifm-menu-color-background-hover: var(--kinet-surface-subtle);
+
+  --ifm-footer-background-color: var(--kinet-canvas);
+  --ifm-footer-color: var(--kinet-ink-muted);
+  --ifm-footer-title-color: var(--kinet-ink);
+  --ifm-footer-link-color: var(--kinet-ink-secondary);
+  --ifm-footer-link-hover-color: var(--kinet-accent);
+
+  --docusaurus-highlighted-code-line-bg: oklch(0.480 0.170 258 / 0.10);
+}
+
+[data-theme='dark'] {
+  --kinet-canvas: oklch(0.155 0.014 252);
+  --kinet-surface: oklch(0.195 0.016 252);
+  --kinet-surface-subtle: oklch(0.225 0.018 252);
+  --kinet-surface-recessed: oklch(0.170 0.015 252);
+  --kinet-border: oklch(0.300 0.020 252);
+  --kinet-border-strong: oklch(0.530 0.022 252);
+  --kinet-ink: oklch(0.945 0.008 250);
+  --kinet-ink-secondary: oklch(0.810 0.014 250);
+  --kinet-ink-muted: oklch(0.700 0.016 250);
+
+  --kinet-accent: oklch(0.740 0.135 250);
+  --kinet-accent-hover: oklch(0.790 0.105 250);
+  --kinet-on-accent: oklch(0.170 0.030 255);
+  --kinet-accent-soft: oklch(0.265 0.045 254);
+  --kinet-accent-border: oklch(0.460 0.095 254);
+  --kinet-on-accent-soft: oklch(0.830 0.080 248);
+
+  --kinet-code-bg: oklch(0.145 0.014 252);
+
+  --ifm-color-primary-dark: oklch(0.690 0.140 250);
+  --ifm-color-primary-darker: oklch(0.660 0.140 250);
+  --ifm-color-primary-darkest: oklch(0.590 0.140 250);
+  --ifm-color-primary-light: oklch(0.780 0.120 250);
+  --ifm-color-primary-lighter: oklch(0.810 0.105 250);
+  --ifm-color-primary-lightest: oklch(0.860 0.085 250);
+
+  --docusaurus-highlighted-code-line-bg: oklch(0.740 0.135 250 / 0.16);
+}
+
+/* CJK typography rule from DESIGN.md: never compress or track Japanese glyphs. */
+:lang(ja) {
+  letter-spacing: 0;
+}
+
+/* Site chrome: opaque navbar & footer with crisp 1px hairlines. */
+.navbar {
+  background-color: var(--kinet-surface);
+  border-bottom: 1px solid var(--kinet-border);
+}
+
+.navbar__title {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.footer {
+  border-top: 1px solid var(--kinet-border);
+}
+
+/* Sidebar active item mirrors DESIGN.md's 3px cobalt active rail. */
+.menu__link--active:not(.menu__link--sublist) {
+  border-inline-start: 3px solid var(--kinet-accent);
+  font-weight: 600;
+}
+
+/* Typography & tables in manual pages */
+.markdown h1,
+.markdown h2 {
+  letter-spacing: -0.015em;
+}
+
+:lang(ja) .markdown h1,
+:lang(ja) .markdown h2 {
+  letter-spacing: 0;
+}
+
+.markdown table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.markdown table thead tr {
+  border-bottom: 1px solid var(--kinet-border);
+}
+
+.markdown code {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme='dark'] .theme-code-block {
+  --prism-background-color: var(--kinet-code-bg) !important;
+}
+
+[data-theme='dark'] .theme-code-block pre.prism-code {
+  background-color: var(--kinet-code-bg) !important;
+}
+
+:target {
+  scroll-margin-top: calc(var(--ifm-navbar-height) + 1rem);
+}
+
+/* Light/dark diagram pairs in plain .md files via #gh-*-mode-only fragments */
+[data-theme='light'] img[src$='#gh-dark-mode-only'],
+[data-theme='dark'] img[src$='#gh-light-mode-only'] {
+  display: none;
+}

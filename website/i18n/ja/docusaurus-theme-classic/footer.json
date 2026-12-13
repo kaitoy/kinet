@@ -1,0 +1,38 @@
+{
+  "link.title.Manual": {
+    "message": "マニュアル",
+    "description": "The title of the footer links column with title=Manual in the footer"
+  },
+  "link.title.Project": {
+    "message": "プロジェクト",
+    "description": "The title of the footer links column with title=Project in the footer"
+  },
+  "link.item.label.Introduction": {
+    "message": "はじめに",
+    "description": "The label of footer link with label=Introduction linking to /docs/intro"
+  },
+  "link.item.label.Quick start": {
+    "message": "クイックスタート",
+    "description": "The label of footer link with label=Quick start linking to /docs/getting-started/quick-start"
+  },
+  "link.item.label.Operator Workbench": {
+    "message": "オペレーターワークベンチ",
+    "description": "The label of footer link with label=Operator Workbench linking to /docs/guides/operator-workbench"
+  },
+  "link.item.label.Deployment": {
+    "message": "デプロイ",
+    "description": "The label of footer link with label=Deployment linking to /docs/operations/deployment"
+  },
+  "link.item.label.GitHub": {
+    "message": "GitHub",
+    "description": "The label of footer link with label=GitHub linking to https://github.com/kaitoy/kinet"
+  },
+  "link.item.label.Issues": {
+    "message": "Issue",
+    "description": "The label of footer link with label=Issues linking to https://github.com/kaitoy/kinet/issues"
+  },
+  "copyright": {
+    "message": "Copyright © 2026 kinet. Built with Docusaurus.",
+    "description": "The footer copyright"
+  }
+}

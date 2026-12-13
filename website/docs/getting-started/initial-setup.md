@@ -1,0 +1,58 @@
+---
+title: Initial setup & seeding
+description: Seed administrator and operator accounts with the CLI, sign in, and configure demo logins.
+---
+
+# Initial setup & seeding
+
+kinet ships with zero hardcoded user credentials. After starting the database and API server, seed at least one administrator account from the command line, then manage remaining accounts from the Operator Workbench.
+
+## Seeding an administrator
+
+Run the `seed-admin` subcommand against the `kinet-api` container:
+
+```bash
+docker compose exec kinet-api kinet-api seed-admin \
+  --email admin@kinet.local \
+  --name "Kinet Admin" \
+  --password "change-me-local-pw"
+```
+
+### What `seed-admin` does
+
+1. Runs any pending database migrations automatically before modifying user records.
+2. Creates an active `admin` account with the normalized (lowercased, trimmed) email and an Argon2id-hashed password.
+3. If an account with that email already exists, updates its display name, role, active status, and password idempotently.
+4. Automatically links any existing shadow-requester tickets created with that email address (see [Roles & permissions](../concepts/roles-and-permissions.md#shadow-requester-linking)).
+
+## Seeding a non-admin operator
+
+To bootstrap a non-admin operator account directly from the CLI, use `seed-operator`:
+
+```bash
+docker compose exec kinet-api kinet-api seed-operator \
+  --email operator@kinet.local \
+  --name "On-Call Operator" \
+  --password "change-me-operator-pw"
+```
+
+Both `seed-admin` and `seed-operator` accept `--flag value` or `--flag=value` syntax.
+
+## Account validation rules
+
+| Field | Requirement |
+|---|---|
+| `--email` | Must be a valid email address containing `@` (normalized to lowercase). |
+| `--name` | Non-empty display name (1–200 characters). |
+| `--password` | Minimum 8 characters, between 8 and 1024 UTF-8 bytes. |
+
+## Provisioning additional users
+
+Once your first administrator is signed in:
+
+- Open **Administration → Users** in the Operator Workbench sidebar to create `Admin`, `Operator`, and `Requester` accounts, edit roles, deactivate users, or reset passwords. See [Administration](../guides/administration.md#user-management) for full details.
+- For automated provisioning scripts, administrators can also call the `/api/v1/users` REST endpoints (`GET`, `POST`, `PATCH /api/v1/users/{id}`, and `POST /api/v1/users/{id}/reset-password`).
+
+## Optional demo login hints
+
+If you deploy a public sandbox or evaluation instance, you can serve a static `/demo.json` file from `kinet-web`. When `/demo.json` is present, the `/login` screen displays quick-fill **Use** buttons for each listed demo account. When absent (the default), `/demo.json` returns `404` and the login page shows a standard email and password form.

@@ -1,0 +1,35 @@
+---
+title: Introduction
+description: What kinet is, how its two workspaces work, and how to navigate this manual.
+---
+
+# Introduction
+
+**kinet** is a local-first IT Service Management (ITSM) ticket management platform built for fast daily triage and calm self-service. It pairs an instant **Operator Workbench** with a lightweight **Requester Portal** behind a single web origin and an authoritative PostgreSQL database.
+
+## Two workspaces, one system
+
+Traditional service desks force IT operators and occasional end-user requesters into the same slow, network-bound interface. kinet separates them cleanly:
+
+| Workspace | URL | Audience | How it works |
+|---|---|---|---|
+| **Operator Workbench** | `/ops` | Admins and Operators | Syncs active tickets into an in-browser SQLite database (OPFS) via PowerSync. Searching, filtering, switching queues, and updating status or priority respond immediately without waiting on the network. |
+| **Requester Portal** | `/portal` | Requesters | Lightweight REST-only interface with zero WebAssembly or sync overhead. Requesters submit **Inquiry** and **Request** tickets, read public replies, and cancel tickets still in their initial status. |
+
+Both workspaces are served from the same origin. When you sign in at `/login`, kinet routes administrators and operators to `/ops` and requesters to `/portal`.
+
+## Core capabilities
+
+- **Six ITSM ticket types**: First-class support for **Incident** (`INC-`), **Change Request** (`CHG-`), **Inquiry** (`INQ-`), **Problem** (`PRB-`), **Release** (`REL-`), and **Request** (`REQ-`), each with configurable statuses, detail fields, and cross-ticket traceability links.
+- **Real-time multi-operator sync**: Optimistic local edits upload to the API, validate in a PostgreSQL transaction, record an immutable audit entry, and stream to other connected operators. Disjoint concurrent edits merge automatically; same-field collisions surface clearly as a conflict notification.
+- **90-day active window with full-history search**: Tickets closed for more than 90 days (configurable) are automatically archived out of the local sync cache so operator browsers stay fast, while full-history search queries every archived ticket on PostgreSQL and lets operators reopen any ticket back into active sync.
+- **Runtime schema and user administration**: Administrators can manage accounts, reset passwords, revoke sessions, and customize ticket statuses, priorities, and custom fields directly from the Operator Workbench without redeploying.
+- **Optional AI triage suggestions**: When a Decision API provider is configured, kinet suggests priorities, select-field values, and related ticket links directly inside the ticket detail view.
+
+## How this manual is organized
+
+- **[Getting started](./getting-started/quick-start.md)** — Launch the full stack with Docker Compose, seed the first administrator account, and sign in.
+- **[Concepts](./concepts/ticket-types.md)** — Ticket types, status workflows, roles and permissions, shadow-requester linking, sync, conflict handling, and the archive lifecycle.
+- **[Guides](./guides/operator-workbench.md)** — Day-to-day workflows for the Operator Workbench, ticket management, archive search, Requester Portal, keyboard shortcuts, and administration.
+- **[Architecture](./architecture/overview.md)** — Single-origin routing, CQRS sync flow, authentication and JWKS/OIDC extensibility, and PostgreSQL replication.
+- **[Operations](./operations/deployment.md)** — Production deployment, complete environment variable reference, high availability and scaling, and backup and recovery.
