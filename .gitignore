@@ -15,6 +15,7 @@ web/dist/
 .env
 .env.*
 !.env.example
+infra/aws/demo.env
 *.pem
 *.key
 

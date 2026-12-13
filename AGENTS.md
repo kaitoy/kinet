@@ -37,8 +37,8 @@ Current pinned toolchains and container base images across the repository:
 | Node.js | `node:22-alpine` builder (`@types/node ^22.14.0`) | `web/Dockerfile`, `web/package.json` |
 | Frontend package manager | `npm` (`npm ci` with `web/package-lock.json`) | `web/Dockerfile`, `web/package-lock.json` |
 | Nginx | `nginx:alpine` runtime | `web/Dockerfile`, `infra/nginx/default.conf` |
-| PostgreSQL | `postgres:17` (`wal_level=logical` on primary) | `docker-compose.yml` (`postgres`, `postgres-powersync-storage`) |
-| PowerSync | `journeyapps/powersync-service:latest` (`@powersync/web ^2.7.1`, `@powersync/react ^2.3.0`, `@journeyapps/wa-sqlite ^2.0.10`) | `docker-compose.yml`, `web/package.json` |
+| PostgreSQL | `postgres:17` (`wal_level=logical` on primary) | `docker-compose.yml` (`postgres`, `postgres-powersync-storage`), `infra/aws/template.yaml`, `infra/aws/docker-compose.yml` |
+| PowerSync | `journeyapps/powersync-service:latest` (`@powersync/web ^2.7.1`, `@powersync/react ^2.3.0`, `@journeyapps/wa-sqlite ^2.0.10`) | `docker-compose.yml`, `infra/aws/docker-compose.yml`, `web/package.json` |
 
 If a root `mise.toml` is adopted to pin local development toolchains (Rust, Node.js, etc.), treat `mise.toml` as the single source of truth for local development and run `mise install` after cloning or modifying it.
 
@@ -49,8 +49,8 @@ When bumping any toolchain or runtime image version, update every file that pins
 | Rust | `crates/kinet-api/Dockerfile` (`rust:...` builder tag), `crates/kinet-api/Cargo.toml` (`edition` / `rust-version` if set), `mise.toml` (when present), and CI workflows (when present) |
 | Node.js | `web/Dockerfile` (`node:...` builder tag), `web/package.json` (`@types/node` / `engines` if set), `mise.toml` (when present), `website/package.json` (when present), and CI workflows (when present) |
 | npm / dependencies | `web/package.json` and `web/package-lock.json` (required by `npm ci` in `web/Dockerfile`), plus `website/package.json` / lockfile (when present) |
-| PostgreSQL | `docker-compose.yml` (both `postgres` and `postgres-powersync-storage` image tags) and `infra/postgres/init-replication.sql` if logical replication settings change |
-| PowerSync | `docker-compose.yml` (`powersync` image tag), `infra/powersync/powersync.yaml`, `infra/powersync/sync-rules.yaml`, and compatible `@powersync/web` / `@powersync/react` / `@journeyapps/wa-sqlite` versions in `web/package.json` and `web/package-lock.json` |
+| PostgreSQL | `docker-compose.yml` (both `postgres` and `postgres-powersync-storage` image tags), `infra/aws/template.yaml` (`DbEngineVersion` / `DbParameterGroup`), `infra/aws/docker-compose.yml` (`db-init`), `infra/aws/demo-reset.sh`, and `infra/postgres/init-replication.sql` / `infra/aws/db-init.sql` if logical replication settings change |
+| PowerSync | `docker-compose.yml` (`powersync` image tag), `infra/aws/docker-compose.yml`, `infra/powersync/powersync.yaml`, `infra/aws/powersync.yaml`, `infra/powersync/sync-rules.yaml`, and compatible `@powersync/web` / `@powersync/react` / `@journeyapps/wa-sqlite` versions in `web/package.json` and `web/package-lock.json` |
 | Nginx | `web/Dockerfile` (`nginx:...` runtime tag) and `infra/nginx/default.conf` |
 
 ## Documentation comments

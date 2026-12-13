@@ -1,0 +1,24 @@
+replication:
+  connections:
+    - type: postgresql
+      uri: !env PS_REPL_URI
+      sslmode: verify-full
+
+storage:
+  type: postgresql
+  uri: !env PS_STORAGE_URI
+  sslmode: verify-full
+
+port: 8080
+
+sync_config:
+  path: /config/sync-rules.yaml
+
+client_auth:
+  jwks_uri: http://kinet-api:8080/.well-known/jwks.json
+  audience:
+    - kinet-powersync
+
+system:
+  logging:
+    level: info

@@ -108,6 +108,7 @@ The full user, operator, and architecture manual is published at **<https://kait
 | [Guides](https://kaitoy.github.io/kinet/docs/guides/operator-workbench) | Operator Workbench, Requester Portal, archive search & reopen, and user provisioning |
 | [Architecture](https://kaitoy.github.io/kinet/docs/architecture/overview) | CQRS sync flow, PowerSync bucket design, JWKS auth boundary, and future OIDC integration |
 | [Operations](https://kaitoy.github.io/kinet/docs/operations/deployment) | Configuration reference, RS256 key rotation, PostgreSQL 17 HA failover, and scaling PowerSync |
+| [AWS Free Tier Demo](infra/aws/README.md) | Automated CloudFormation + Docker Compose deployment and teardown on AWS EC2, RDS PostgreSQL 17, and CloudFront |
 
 ## License
 
