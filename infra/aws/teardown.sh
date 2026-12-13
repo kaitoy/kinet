@@ -68,15 +68,35 @@ else
 fi
 
 log "=== Step 3/3: Checking for leftover tagged resources (Project=${PROJECT_NAME}) ==="
-LEFTOVERS="$(aws_cli resourcegroupstaggingapi get-resources \
+RAW_LEFTOVERS="$(aws_cli resourcegroupstaggingapi get-resources \
   --tag-filters "Key=Project,Values=${PROJECT_NAME}" \
   --query 'ResourceTagMappingList[].ResourceARN' \
   --output text 2>/dev/null || true)"
 
-if [ -n "$LEFTOVERS" ] && [ "$LEFTOVERS" != "None" ]; then
-  log "WARNING: Found remaining resources tagged Project=${PROJECT_NAME}:"
-  printf '%s\n' "$LEFTOVERS" | tr '\t' '\n' | sed 's/^/  - /'
+ACTIVE_LEFTOVERS=()
+if [ -n "$RAW_LEFTOVERS" ] && [ "$RAW_LEFTOVERS" != "None" ]; then
+  while IFS= read -r arn; do
+    [ -z "$arn" ] && continue
+    # AWS retains terminated EC2 instances in the Tagging API for ~1 hour; ignore them.
+    if [[ "$arn" =~ :ec2:[^:]+:[^:]+:instance/(i-[a-z0-9]+)$ ]]; then
+      inst_id="${BASH_REMATCH[1]}"
+      state="$(aws_cli ec2 describe-instances \
+        --instance-ids "$inst_id" \
+        --query 'Reservations[0].Instances[0].State.Name' \
+        --output text 2>/dev/null || echo "terminated")"
+      if [ "$state" = "terminated" ]; then
+        log "Ignoring terminated EC2 instance: ${inst_id}"
+        continue
+      fi
+    fi
+    ACTIVE_LEFTOVERS+=("$arn")
+  done < <(printf '%s\n' "$RAW_LEFTOVERS" | tr '\t' '\n')
+fi
+
+if [ "${#ACTIVE_LEFTOVERS[@]}" -gt 0 ]; then
+  log "WARNING: Found remaining active resources tagged Project=${PROJECT_NAME}:"
+  printf '  - %s\n' "${ACTIVE_LEFTOVERS[@]}"
   die "Teardown left resources behind. Inspect and remove them in the AWS Console."
 fi
 
-log "Teardown complete! Zero resources tagged Project=${PROJECT_NAME} remain."
+log "Teardown complete! Zero active resources tagged Project=${PROJECT_NAME} remain."
