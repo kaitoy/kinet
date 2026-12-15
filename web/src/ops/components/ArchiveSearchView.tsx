@@ -22,7 +22,7 @@ import {
   type UserRecord,
 } from '../../shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
-import { formatRelativeTime } from '../ticketFieldMeta';
+import { formatRelativeTime, formatTimestamp } from '../ticketFieldMeta';
 import { TicketDetail } from './TicketDetail';
 
 export interface TicketSearchResponse {
@@ -439,9 +439,13 @@ export function ArchiveSearchView({
                             ticketType={item.ticket_type}
                             status={item.status}
                           />
-                          <span className="ops-row-updated">
+                          <time
+                            className="ops-row-updated"
+                            dateTime={item.updated_at}
+                            title={formatTimestamp(item.updated_at)}
+                          >
                             {formatRelativeTime(item.updated_at)}
-                          </span>
+                          </time>
                         </div>
                       </button>
                     </li>

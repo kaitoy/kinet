@@ -100,6 +100,8 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
   const idPrefix = useId();
   const schemaAbortRef = useRef<AbortController | null>(null);
   const auditAbortRef = useRef<AbortController | null>(null);
+  const fieldsTabRef = useRef<HTMLButtonElement | null>(null);
+  const auditTabRef = useRef<HTMLButtonElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<'fields' | 'audit'>('fields');
   const [selectedScope, setSelectedScope] = useState<FieldScope>('global');
@@ -615,20 +617,48 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
 
         <div role="tablist" aria-label="Schema management sections" className="ops-tablist">
           <button
+            ref={fieldsTabRef}
+            id={`${idPrefix}-tab-fields`}
             type="button"
             role="tab"
             aria-selected={activeTab === 'fields'}
+            aria-controls={`${idPrefix}-panel-fields`}
+            tabIndex={activeTab === 'fields' ? 0 : -1}
             className="ops-tab"
             onClick={() => setActiveTab('fields')}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'End') {
+                event.preventDefault();
+                setActiveTab('audit');
+                auditTabRef.current?.focus();
+              } else if (event.key === 'Home') {
+                event.preventDefault();
+                fieldsTabRef.current?.focus();
+              }
+            }}
           >
             Fields &amp; Options
           </button>
           <button
+            ref={auditTabRef}
+            id={`${idPrefix}-tab-audit`}
             type="button"
             role="tab"
             aria-selected={activeTab === 'audit'}
+            aria-controls={`${idPrefix}-panel-audit`}
+            tabIndex={activeTab === 'audit' ? 0 : -1}
             className="ops-tab"
             onClick={() => setActiveTab('audit')}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Home') {
+                event.preventDefault();
+                setActiveTab('fields');
+                fieldsTabRef.current?.focus();
+              } else if (event.key === 'End') {
+                event.preventDefault();
+                auditTabRef.current?.focus();
+              }
+            }}
           >
             Audit Log
           </button>
@@ -653,7 +683,12 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
       )}
 
       {activeTab === 'audit' ? (
-        <div className="ops-schema-panel">
+        <div
+          id={`${idPrefix}-panel-audit`}
+          role="tabpanel"
+          aria-labelledby={`${idPrefix}-tab-audit`}
+          className="ops-schema-panel"
+        >
           {auditError && (
             <div role="alert" className="form-alert">
               {auditError}
@@ -708,7 +743,12 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
           ) : null}
         </div>
       ) : (
-        <>
+        <div
+          id={`${idPrefix}-panel-fields`}
+          role="tabpanel"
+          aria-labelledby={`${idPrefix}-tab-fields`}
+          className="ops-archive-view"
+        >
           <div className="ops-schema-scopes" role="group" aria-label="Field scopes">
             {SCOPES.map((item) => (
               <button
@@ -756,6 +796,10 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                       <div className="ops-field">
                         <label htmlFor={`${idPrefix}-new-key`} className="ops-field-label">
                           Field Key
+                          <span className="ops-required-mark" aria-hidden="true">
+                            {' '}
+                            *
+                          </span>
                         </label>
                         <input
                           id={`${idPrefix}-new-key`}
@@ -770,6 +814,10 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                       <div className="ops-field">
                         <label htmlFor={`${idPrefix}-new-label`} className="ops-field-label">
                           Label
+                          <span className="ops-required-mark" aria-hidden="true">
+                            {' '}
+                            *
+                          </span>
                         </label>
                         <input
                           id={`${idPrefix}-new-label`}
@@ -963,6 +1011,10 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                                   className="ops-field-label"
                                 >
                                   Edit Label
+                                  <span className="ops-required-mark" aria-hidden="true">
+                                    {' '}
+                                    *
+                                  </span>
                                 </label>
                                 <input
                                   id={`${idPrefix}-edit-label-${field.id}`}
@@ -1074,6 +1126,10 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                           <div className="ops-field">
                             <label htmlFor={`${idPrefix}-opt-key`} className="ops-field-label">
                               Option Key
+                              <span className="ops-required-mark" aria-hidden="true">
+                                {' '}
+                                *
+                              </span>
                             </label>
                             <input
                               id={`${idPrefix}-opt-key`}
@@ -1088,6 +1144,10 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                           <div className="ops-field">
                             <label htmlFor={`${idPrefix}-opt-label`} className="ops-field-label">
                               Option Label
+                              <span className="ops-required-mark" aria-hidden="true">
+                                {' '}
+                                *
+                              </span>
                             </label>
                             <input
                               id={`${idPrefix}-opt-label`}
@@ -1240,6 +1300,10 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                                       className="ops-field-label"
                                     >
                                       Edit Option Label
+                                      <span className="ops-required-mark" aria-hidden="true">
+                                        {' '}
+                                        *
+                                      </span>
                                     </label>
                                     <input
                                       id={`${idPrefix}-edit-opt-label-${opt.id}`}
@@ -1324,7 +1388,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
               </section>
             </div>
           ) : null}
-        </>
+        </div>
       )}
     </section>
   );

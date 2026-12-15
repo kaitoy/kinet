@@ -230,7 +230,7 @@ export function TicketTypeBadge({ ticketType }: TicketTypeBadgeProps) {
   const label = TICKET_TYPE_LABELS[ticketType];
   return (
     <span className={`ops-badge ops-badge-type ops-type-${ticketType}`} title={label}>
-      {label}
+      <span className="badge-label">{label}</span>
     </span>
   );
 }

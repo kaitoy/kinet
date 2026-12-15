@@ -226,7 +226,7 @@ export default function LoginPage() {
               autoCapitalize="none"
               enterKeyHint="next"
               required
-              aria-invalid={emailError ? 'true' : undefined}
+              aria-invalid={emailError ? 'true' : 'false'}
               aria-describedby={emailError ? 'login-email-error' : undefined}
               className="field-input"
               value={email}
@@ -274,7 +274,7 @@ export default function LoginPage() {
               autoComplete="current-password"
               enterKeyHint="done"
               required
-              aria-invalid={passwordError ? 'true' : undefined}
+              aria-invalid={passwordError ? 'true' : 'false'}
               aria-describedby={passwordError ? 'login-password-error' : undefined}
               className="field-input"
               value={password}

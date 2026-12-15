@@ -324,6 +324,10 @@ export function CreateTicketModal({
           <div className="ops-field">
             <label htmlFor={`${idPrefix}-title`} className="ops-field-label">
               Title
+              <span className="ops-required-mark" aria-hidden="true">
+                {' '}
+                *
+              </span>
             </label>
             <input
               ref={titleInputRef}
@@ -367,6 +371,10 @@ export function CreateTicketModal({
                 <div className="ops-field">
                   <label htmlFor={`${idPrefix}-req-email`} className="ops-field-label">
                     Requester Email
+                    <span className="ops-required-mark" aria-hidden="true">
+                      {' '}
+                      *
+                    </span>
                   </label>
                   <input
                     id={`${idPrefix}-req-email`}
@@ -432,7 +440,11 @@ export function CreateTicketModal({
             <button type="button" className="btn btn-secondary" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
+            <button
+              type="submit"
+              className="btn btn-primary btn-submit-stable"
+              disabled={isSubmitting}
+            >
               {isSubmitting ? 'Creating...' : 'Create Ticket'}
             </button>
           </div>

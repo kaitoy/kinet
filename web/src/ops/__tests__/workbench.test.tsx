@@ -483,7 +483,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     const typeSelect = screen.getByLabelText(/^ticket type$/i) as HTMLSelectElement;
     expect(typeSelect.value).toBe('release');
 
-    fireEvent.change(screen.getByLabelText(/^title$/i), { target: { value: 'Deploy v2.5.0' } });
+    fireEvent.change(screen.getByLabelText(/^title(\s*\*)?$/i), { target: { value: 'Deploy v2.5.0' } });
     fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
 
     // Created ticket opens in a detail tab.

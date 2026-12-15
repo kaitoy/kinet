@@ -45,6 +45,7 @@ export function PortalCreateTicket({
   const headingId = useId();
   const idPrefix = useId();
   const submitControllerRef = useRef<AbortController | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   const [ticketType, setTicketType] = useState<PortalTicketType>('inquiry');
   const [title, setTitle] = useState('');
@@ -63,6 +64,7 @@ export function PortalCreateTicket({
     }),
   );
 
+  const [titleError, setTitleError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -103,10 +105,13 @@ export function PortalCreateTicket({
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage(null);
+    setTitleError(null);
 
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
+      setTitleError('Title is required.');
       setErrorMessage('Title is required.');
+      titleInputRef.current?.focus();
       return;
     }
 
@@ -219,17 +224,35 @@ export function PortalCreateTicket({
         <div className="field-group">
           <label htmlFor={`${idPrefix}-title`} className="field-label">
             Title
+            <span className="ops-required-mark" aria-hidden="true">
+              {' '}
+              *
+            </span>
           </label>
           <input
+            ref={titleInputRef}
             id={`${idPrefix}-title`}
             type="text"
             className="field-input"
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              const nextValue = e.target.value;
+              setTitle(nextValue);
+              if (titleError && nextValue.trim()) {
+                setTitleError(null);
+              }
+            }}
             placeholder="Brief summary of your question or request"
             disabled={isSubmitting}
             required
+            aria-invalid={titleError ? 'true' : 'false'}
+            aria-describedby={titleError ? `${idPrefix}-title-error` : undefined}
           />
+          {titleError ? (
+            <span id={`${idPrefix}-title-error`} className="field-error">
+              {titleError}
+            </span>
+          ) : null}
         </div>
 
         <div className="field-group">
@@ -323,6 +346,7 @@ export function PortalCreateTicket({
                             className="field-input"
                             value={strVal}
                             disabled={isSubmitting}
+                            required={field.is_required}
                             onChange={(e) =>
                               setDetailsDraft((prev) => ({
                                 ...prev,
@@ -343,6 +367,7 @@ export function PortalCreateTicket({
                             className="field-input"
                             value={strVal}
                             disabled={isSubmitting}
+                            required={field.is_required}
                             onChange={(e) =>
                               setDetailsDraft((prev) => ({
                                 ...prev,
@@ -362,6 +387,7 @@ export function PortalCreateTicket({
                             value={strVal}
                             placeholder={field.placeholder ?? undefined}
                             disabled={isSubmitting}
+                            required={field.is_required}
                             onChange={(e) =>
                               setDetailsDraft((prev) => ({
                                 ...prev,
@@ -378,6 +404,7 @@ export function PortalCreateTicket({
                             value={strVal}
                             placeholder={field.placeholder ?? undefined}
                             disabled={isSubmitting}
+                            required={field.is_required}
                             onChange={(e) =>
                               setDetailsDraft((prev) => ({
                                 ...prev,
@@ -395,8 +422,14 @@ export function PortalCreateTicket({
                                 : 'field-input'
                             }
                             value={strVal}
-                            placeholder={field.placeholder ?? undefined}
+                            placeholder={
+                              field.placeholder ||
+                              (field.field_kind === 'datetime'
+                                ? 'YYYY-MM-DD or 2026-12-05T09:00:00Z'
+                                : undefined)
+                            }
                             disabled={isSubmitting}
+                            required={field.is_required}
                             onChange={(e) =>
                               setDetailsDraft((prev) => ({
                                 ...prev,

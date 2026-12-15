@@ -257,7 +257,7 @@ export function PortalTicketDetail({
           <span>{loadError ?? 'Ticket not found.'}</span>
           <button
             type="button"
-            className="btn btn-secondary ops-btn-compact"
+            className="btn btn-secondary"
             onClick={loadTicketDetail}
           >
             Retry
@@ -342,16 +342,22 @@ export function PortalTicketDetail({
         <dl className="portal-facts-grid">
           <div>
             <dt>Created</dt>
-            <dd>{formatPortalDate(ticket.created_at)}</dd>
+            <dd>
+              <time dateTime={ticket.created_at}>{formatPortalDate(ticket.created_at)}</time>
+            </dd>
           </div>
           <div>
             <dt>Updated</dt>
-            <dd>{formatPortalDate(ticket.updated_at)}</dd>
+            <dd>
+              <time dateTime={ticket.updated_at}>{formatPortalDate(ticket.updated_at)}</time>
+            </dd>
           </div>
           {ticket.closed_at ? (
             <div>
               <dt>Closed</dt>
-              <dd>{formatPortalDate(ticket.closed_at)}</dd>
+              <dd>
+                <time dateTime={ticket.closed_at}>{formatPortalDate(ticket.closed_at)}</time>
+              </dd>
             </div>
           ) : null}
           {visibleDetailRows.map((row) => (
@@ -382,9 +388,13 @@ export function PortalTicketDetail({
                 <div className="ops-comment-header">
                   <div className="ops-comment-author">
                     <strong>{comment.author_display_name || 'Support'}</strong>
-                    <span className="ops-badge ops-vis-public">Public</span>
+                    <span className="ops-badge ops-vis-public">
+                      <span className="badge-label">Public</span>
+                    </span>
                   </div>
-                  <span className="ops-muted">{formatPortalDate(comment.created_at)}</span>
+                  <time dateTime={comment.created_at} className="ops-mono-meta">
+                    {formatPortalDate(comment.created_at)}
+                  </time>
                 </div>
                 <p className="ops-prose">{comment.body}</p>
               </li>

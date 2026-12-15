@@ -53,7 +53,7 @@ export function PortalTicketList({
         <div role="alert" className="form-alert portal-alert-row">
           <span>{error}</span>
           {onRetry ? (
-            <button type="button" className="btn btn-secondary ops-btn-compact" onClick={onRetry}>
+            <button type="button" className="btn btn-secondary" onClick={onRetry}>
               Retry
             </button>
           ) : null}
@@ -96,9 +96,9 @@ export function PortalTicketList({
                   <PriorityBadge schema={schema} priority={ticket.priority} />
                 </div>
                 <span className="portal-ticket-title">{ticket.title}</span>
-                <span className="portal-ticket-updated">
+                <time className="portal-ticket-updated" dateTime={ticket.updated_at}>
                   Updated {formatPortalDate(ticket.updated_at)}
-                </span>
+                </time>
               </button>
             </li>
           ))}

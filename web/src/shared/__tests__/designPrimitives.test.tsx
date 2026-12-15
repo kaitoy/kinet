@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -201,5 +204,32 @@ describe('shared semantic badges, icons, and delayed pending hook', () => {
       vi.advanceTimersByTime(200);
     });
     expect(screen.getByTestId('delayed-state').textContent).toBe('hidden');
+  });
+});
+
+describe('styles.css DESIGN.md token integrity', () => {
+  const stylesPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../styles.css');
+  const stylesCss = readFileSync(stylesPath, 'utf8');
+
+  it('defines every CSS custom property referenced via var(...) with zero dangling tokens', () => {
+    const defined = new Set(
+      Array.from(stylesCss.matchAll(/(--[a-z0-9-]+)\s*:/g), (match) => match[1]),
+    );
+    const referenced = Array.from(
+      new Set(Array.from(stylesCss.matchAll(/var\((--[a-z0-9-]+)/g), (match) => match[1])),
+    );
+    const missing = referenced.filter((token) => !defined.has(token));
+    expect(missing).toEqual([]);
+  });
+
+  it('includes dark elevation shadow tokens in both html[data-theme="dark"] and prefers-color-scheme: dark fallback', () => {
+    const mediaStart = stylesCss.indexOf('@media (prefers-color-scheme: dark)');
+    expect(mediaStart).toBeGreaterThan(-1);
+    const mediaEnd = stylesCss.indexOf('\n}\n', mediaStart);
+    expect(mediaEnd).toBeGreaterThan(mediaStart);
+    const fallbackBlock = stylesCss.slice(mediaStart, mediaEnd);
+    expect(fallbackBlock).toContain('--surfaces-portal-shadow-panel:');
+    expect(fallbackBlock).toContain('--surfaces-shadow-toast:');
+    expect(fallbackBlock).toContain('--surfaces-shadow-dialog:');
   });
 });

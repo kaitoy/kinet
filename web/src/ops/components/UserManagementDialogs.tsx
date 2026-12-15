@@ -246,6 +246,10 @@ function PasswordInputWithToggle({
       <div className="field-header">
         <label htmlFor={id} className="ops-field-label">
           {label}
+          <span className="ops-required-mark" aria-hidden="true">
+            {' '}
+            *
+          </span>
         </label>
         {onToggleShowPassword && (
           <>
@@ -419,6 +423,10 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
         <div className="ops-field">
           <label htmlFor={`${idPrefix}-display-name`} className="ops-field-label">
             Display Name
+            <span className="ops-required-mark" aria-hidden="true">
+              {' '}
+              *
+            </span>
           </label>
           <input
             ref={displayNameRef}
@@ -457,6 +465,10 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
         <div className="ops-field">
           <label htmlFor={`${idPrefix}-email`} className="ops-field-label">
             Email
+            <span className="ops-required-mark" aria-hidden="true">
+              {' '}
+              *
+            </span>
           </label>
           <input
             ref={emailRef}
@@ -545,7 +557,11 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
           >
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
+          <button
+            type="submit"
+            className="btn btn-primary btn-submit-stable"
+            disabled={isSubmitting}
+          >
             {isSubmitting ? 'Creating...' : 'Create User'}
           </button>
         </div>
@@ -709,6 +725,10 @@ export function EditUserDialog({
           <div className="ops-field">
             <label htmlFor={`${idPrefix}-display-name`} className="ops-field-label">
               Display Name
+              <span className="ops-required-mark" aria-hidden="true">
+                {' '}
+                *
+              </span>
             </label>
             <input
               ref={displayNameRef}
@@ -747,6 +767,10 @@ export function EditUserDialog({
           <div className="ops-field">
             <label htmlFor={`${idPrefix}-email`} className="ops-field-label">
               Email
+              <span className="ops-required-mark" aria-hidden="true">
+                {' '}
+                *
+              </span>
             </label>
             <input
               ref={emailRef}
@@ -823,7 +847,11 @@ export function EditUserDialog({
             >
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
+            <button
+              type="submit"
+              className="btn btn-primary btn-submit-stable"
+              disabled={isSubmitting}
+            >
               {isSubmitting ? 'Saving...' : 'Save Changes'}
             </button>
           </div>
@@ -965,7 +993,7 @@ export function ToggleUserActiveDialog({
             </button>
             <button
               type="button"
-              className={`btn ${targetActive ? 'btn-primary' : 'ops-btn-danger'}`}
+              className={`btn btn-submit-stable ${targetActive ? 'btn-primary' : 'ops-btn-danger'}`}
               disabled={isSubmitting}
               onClick={() => void handleConfirm()}
             >
@@ -1178,7 +1206,11 @@ export function ResetPasswordDialog({
             >
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
+            <button
+              type="submit"
+              className="btn btn-primary btn-submit-stable"
+              disabled={isSubmitting}
+            >
               {isSubmitting ? 'Resetting...' : 'Reset Password'}
             </button>
           </div>

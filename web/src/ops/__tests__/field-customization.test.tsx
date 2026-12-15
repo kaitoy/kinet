@@ -119,7 +119,7 @@ describe('Admin FieldCustomizationView', () => {
     // Open Add Custom Field form and create `component`
     fireEvent.click(screen.getByRole('button', { name: /add custom field/i }));
     fireEvent.change(screen.getByLabelText(/field key/i), { target: { value: 'component' } });
-    fireEvent.change(screen.getByLabelText(/^label$/i), { target: { value: 'Component' } });
+    fireEvent.change(screen.getByLabelText(/^label(\s*\*)?$/i), { target: { value: 'Component' } });
     fireEvent.change(screen.getByLabelText(/field type/i), { target: { value: 'select' } });
     fireEvent.click(screen.getByRole('button', { name: /create field/i }));
 
@@ -443,5 +443,39 @@ describe('Admin FieldCustomizationView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^previous$/i }));
     await waitFor(() => expect(screen.getByText(/showing 1–50 of 60/i)).toBeTruthy());
+  });
+
+  it('supports WAI-ARIA roving tabindex and arrow-key navigation across schema management tabs', async () => {
+    const schema = cloneSchema();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/schema') {
+        return jsonResponse(schema);
+      }
+      if (url.startsWith('/api/v1/schema/audit-logs')) {
+        return jsonResponse({ items: [], total: 0, limit: 50, offset: 0 });
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(<FieldCustomizationView />);
+    await waitFor(() => expect(screen.getByText('Priority')).toBeTruthy());
+
+    const fieldsTab = screen.getByRole('tab', { name: /fields & options/i });
+    const auditTab = screen.getByRole('tab', { name: /audit log/i });
+    expect(fieldsTab.getAttribute('tabindex')).toBe('0');
+    expect(auditTab.getAttribute('tabindex')).toBe('-1');
+
+    fieldsTab.focus();
+    fireEvent.keyDown(fieldsTab, { key: 'ArrowRight' });
+
+    await waitFor(() => expect(auditTab.getAttribute('aria-selected')).toBe('true'));
+    expect(auditTab.getAttribute('tabindex')).toBe('0');
+    expect(fieldsTab.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(auditTab);
+
+    fireEvent.keyDown(auditTab, { key: 'ArrowLeft' });
+    await waitFor(() => expect(fieldsTab.getAttribute('aria-selected')).toBe('true'));
+    expect(document.activeElement).toBe(fieldsTab);
   });
 });

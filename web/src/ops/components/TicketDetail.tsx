@@ -810,7 +810,7 @@ export function TicketDetail({
           {closed && (!readOnly || Boolean(onReopen)) && (
             <button
               type="button"
-              className="btn btn-secondary ops-btn-compact ops-reopen-btn"
+              className="btn btn-secondary ops-btn-compact ops-reopen-btn btn-submit-stable"
               disabled={isReopening}
               onClick={() => void handleReopenClick()}
             >
@@ -976,16 +976,28 @@ export function TicketDetail({
           </div>
           <div>
             <dt>Created</dt>
-            <dd>{formatTimestamp(currentTicket.created_at)}</dd>
+            <dd className="ops-facts-mono">
+              <time dateTime={currentTicket.created_at}>
+                {formatTimestamp(currentTicket.created_at)}
+              </time>
+            </dd>
           </div>
           <div>
             <dt>Updated</dt>
-            <dd>{formatTimestamp(currentTicket.updated_at)}</dd>
+            <dd className="ops-facts-mono">
+              <time dateTime={currentTicket.updated_at}>
+                {formatTimestamp(currentTicket.updated_at)}
+              </time>
+            </dd>
           </div>
           {currentTicket.closed_at && (
             <div>
               <dt>Closed</dt>
-              <dd>{formatTimestamp(currentTicket.closed_at)}</dd>
+              <dd className="ops-facts-mono">
+                <time dateTime={currentTicket.closed_at}>
+                  {formatTimestamp(currentTicket.closed_at)}
+                </time>
+              </dd>
             </div>
           )}
           <div>
@@ -1219,7 +1231,9 @@ export function TicketDetail({
                         ) : (
                           <span className="ops-ticket-key">{peerKey}</span>
                         )}
-                        <span>{peerTitle}</span>
+                        <span className="ops-link-title" title={peerTitle}>
+                          {peerTitle}
+                        </span>
                         {link.peer_status &&
                           (link.peer_ticket_type ? (
                             <StatusPill
@@ -1482,8 +1496,8 @@ export function TicketDetail({
               <p>Loading audit history...</p>
             </div>
           ) : auditError ? (
-            <div role="alert" className="form-alert">
-              <p>{auditError}</p>
+            <div role="alert" className="form-alert ops-users-alert">
+              <span>{auditError}</span>
               <button
                 type="button"
                 className="btn btn-secondary ops-btn-compact"

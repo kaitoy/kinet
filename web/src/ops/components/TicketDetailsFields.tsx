@@ -203,7 +203,12 @@ export function TicketDetailsFields({
                       field.field_kind === 'datetime' ? 'ops-input ops-input-mono' : 'ops-input'
                     }
                     value={stringValue}
-                    placeholder={field.placeholder ?? undefined}
+                    placeholder={
+                      field.placeholder ||
+                      (field.field_kind === 'datetime'
+                        ? 'YYYY-MM-DD or 2026-12-05T09:00:00Z'
+                        : undefined)
+                    }
                     disabled={fieldDisabled}
                     required={field.is_required && !isInactiveField}
                     onChange={(event) => onChange(field.field_key, event.target.value)}

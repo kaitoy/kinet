@@ -699,7 +699,7 @@ describe('Requester Portal UI', () => {
     expect(screen.queryByLabelText(/internal triage/i)).toBeNull();
     expect((screen.getByLabelText(/^priority$/i) as HTMLSelectElement).value).toBe('vip');
 
-    fireEvent.change(screen.getByLabelText(/^title$/i), { target: { value: 'Dynamic inquiry' } });
+    fireEvent.change(screen.getByLabelText(/^title(\s*\*)?$/i), { target: { value: 'Dynamic inquiry' } });
     // Missing required Department blocks submit
     fireEvent.click(screen.getByRole('button', { name: /submit ticket/i }));
     expect(screen.getByRole('alert').textContent).toMatch(/department/i);
@@ -871,5 +871,63 @@ describe('Requester Portal UI', () => {
     expect(screen.getByRole('combobox', { name: /color theme/i })).toBeTruthy();
     expect(container.querySelector('[data-status-slot="waiting"]')).toBeTruthy();
     expect(container.querySelector('[data-priority-tier="critical"]')).toBeTruthy();
+    expect(container.querySelector('.portal-ticket-card time.portal-ticket-updated')).toBeTruthy();
+  });
+
+  it('keeps Portal controls at portal scale, exposes required/invalid feedback, and defaults datetime placeholders', () => {
+    const onRetry = vi.fn();
+    render(
+      <PortalTicketList
+        tickets={[]}
+        loading={false}
+        error="Temporary portal outage"
+        onSelectTicket={vi.fn()}
+        onNewTicket={vi.fn()}
+        onRetry={onRetry}
+      />,
+    );
+
+    const retryBtn = screen.getByRole('button', { name: /retry/i });
+    expect(retryBtn.className).not.toContain('ops-btn-compact');
+
+    cleanup();
+
+    const customDatetimeSchema: TicketSchemaBundle = {
+      fields: [
+        ...DEFAULT_TICKET_SCHEMA.fields,
+        {
+          id: 'fld-custom-due',
+          field_key: 'custom_due_at',
+          label: 'Preferred Date',
+          scope: 'inquiry',
+          field_kind: 'datetime',
+          storage_kind: 'detail',
+          is_system: false,
+          is_required: false,
+          default_value: null,
+          placeholder: null,
+          display_order: 10,
+          requester_visible: true,
+          is_active: true,
+          options: [],
+        },
+      ],
+    };
+
+    const { container } = render(
+      <PortalCreateTicket schema={customDatetimeSchema} onCreated={vi.fn()} onCancel={vi.fn()} />,
+    );
+
+    expect(container.querySelector('label .ops-required-mark[aria-hidden="true"]')).toBeTruthy();
+    const dueInput = screen.getByLabelText(/preferred date/i) as HTMLInputElement;
+    expect(dueInput.placeholder).toBe('YYYY-MM-DD or 2026-12-05T09:00:00Z');
+
+    const titleInput = screen.getByLabelText(/title/i) as HTMLInputElement;
+    expect(titleInput.getAttribute('aria-invalid')).toBe('false');
+
+    fireEvent.click(screen.getByRole('button', { name: /submit ticket/i }));
+    expect(titleInput.getAttribute('aria-invalid')).toBe('true');
+    expect(titleInput.getAttribute('aria-describedby')).toBeTruthy();
+    expect(document.activeElement).toBe(titleInput);
   });
 });

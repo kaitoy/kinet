@@ -640,7 +640,7 @@ describe('UserManagementView and accessible dialogs', () => {
     fireEvent.click(screen.getByRole('button', { name: /reset password for bob operator/i }));
     let dialog = screen.getByRole('dialog', { name: /reset password/i });
 
-    fireEvent.change(within(dialog).getByLabelText(/^new password$/i), {
+    fireEvent.change(within(dialog).getByLabelText(/^new password(\s*\*)?$/i), {
       target: { value: 'short' },
     });
     fireEvent.change(within(dialog).getByLabelText(/confirm password/i), {
@@ -650,7 +650,7 @@ describe('UserManagementView and accessible dialogs', () => {
     expect(within(dialog).getByText(/password must be at least 8 characters/i)).toBeTruthy();
     expect(resetCalls).toHaveLength(0);
 
-    fireEvent.change(within(dialog).getByLabelText(/^new password$/i), {
+    fireEvent.change(within(dialog).getByLabelText(/^new password(\s*\*)?$/i), {
       target: { value: 'a'.repeat(1025) },
     });
     fireEvent.change(within(dialog).getByLabelText(/confirm password/i), {
@@ -660,7 +660,7 @@ describe('UserManagementView and accessible dialogs', () => {
     expect(within(dialog).getByText(/at most 1024 bytes/i)).toBeTruthy();
     expect(resetCalls).toHaveLength(0);
 
-    fireEvent.change(within(dialog).getByLabelText(/^new password$/i), {
+    fireEvent.change(within(dialog).getByLabelText(/^new password(\s*\*)?$/i), {
       target: { value: 'ValidPassword1!' },
     });
     fireEvent.change(within(dialog).getByLabelText(/confirm password/i), {
@@ -688,7 +688,7 @@ describe('UserManagementView and accessible dialogs', () => {
     dialog = screen.getByRole('dialog', { name: /reset password/i });
     expect(dialog.textContent).toMatch(/immediately sign you out/i);
 
-    fireEvent.change(within(dialog).getByLabelText(/^new password$/i), {
+    fireEvent.change(within(dialog).getByLabelText(/^new password(\s*\*)?$/i), {
       target: { value: 'NewAdminPass99!' },
     });
     fireEvent.change(within(dialog).getByLabelText(/confirm password/i), {
@@ -977,7 +977,7 @@ describe('UserManagementView and accessible dialogs', () => {
       />,
     );
     const resetDialog = screen.getByRole('dialog', { name: /reset password/i });
-    fireEvent.change(within(resetDialog).getByLabelText(/^new password$/i), {
+    fireEvent.change(within(resetDialog).getByLabelText(/^new password(\s*\*)?$/i), {
       target: { value: 'ResetPassword1!' },
     });
     fireEvent.change(within(resetDialog).getByLabelText(/confirm password/i), {
@@ -1034,7 +1034,7 @@ describe('UserManagementView and accessible dialogs', () => {
       />,
     );
     const resetDialog = screen.getByRole('dialog', { name: /reset password/i });
-    const newPwInput = within(resetDialog).getByLabelText(/^new password$/i);
+    const newPwInput = within(resetDialog).getByLabelText(/^new password(\s*\*)?$/i);
     const confirmPwInput = within(resetDialog).getByLabelText(/confirm password/i);
 
     fireEvent.change(newPwInput, { target: { value: 'ValidPassword1!' } });

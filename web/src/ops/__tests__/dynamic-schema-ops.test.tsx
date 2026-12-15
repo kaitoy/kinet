@@ -274,7 +274,7 @@ describe('Operator Workbench dynamic schema rendering', () => {
     const prioSelect = screen.getByLabelText(/^priority$/i) as HTMLSelectElement;
     expect(prioSelect.value).toBe('p0_blocker');
 
-    fireEvent.change(screen.getByLabelText(/^title$/i), { target: { value: 'Dynamic outage' } });
+    fireEvent.change(screen.getByLabelText(/^title(\s*\*)?$/i), { target: { value: 'Dynamic outage' } });
 
     // Submit missing required Cost Center -> validation alert
     fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
