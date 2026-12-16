@@ -10,6 +10,13 @@ import { TicketDetail } from '../components/TicketDetail';
 import { TicketList } from '../components/TicketList';
 import { resetDecisionSuggestionsCacheForTests } from '../hooks/useTicketSuggestions';
 
+function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
+  const trigger = screen.getByRole('combobox', { name: label });
+  fireEvent.click(trigger);
+  const listbox = screen.getByRole('listbox');
+  fireEvent.click(within(listbox).getByRole('option', { name: option }));
+}
+
 function makeDynamicOpsSchema(): TicketSchemaBundle {
   const fields: TicketFieldDefinition[] = [
     ...DEFAULT_TICKET_SCHEMA.fields.map((field) => {
@@ -268,11 +275,11 @@ describe('Operator Workbench dynamic schema rendering', () => {
       </TicketSchemaProvider>,
     );
 
-    const statusSelect = screen.getByLabelText(/^status$/i) as HTMLSelectElement;
-    expect(statusSelect.value).toBe('awaiting_vendor');
+    const statusTrigger = screen.getByRole('combobox', { name: /^status$/i });
+    expect(statusTrigger.textContent).toContain('Awaiting Vendor');
 
-    const prioSelect = screen.getByLabelText(/^priority$/i) as HTMLSelectElement;
-    expect(prioSelect.value).toBe('p0_blocker');
+    const prioTrigger = screen.getByRole('combobox', { name: /^priority$/i });
+    expect(prioTrigger.textContent).toContain('P0 Blocker');
 
     fireEvent.change(screen.getByLabelText(/^title(\s*\*)?$/i), { target: { value: 'Dynamic outage' } });
 
@@ -280,6 +287,10 @@ describe('Operator Workbench dynamic schema rendering', () => {
     fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
     expect(screen.getByRole('alert').textContent).toMatch(/cost center/i);
     expect(executeMock).not.toHaveBeenCalled();
+
+    // Select Component then reset back to Not set (SELECT_EMPTY_VALUE sentinel round-trip)
+    selectRadixOption(/^component$/i, 'Backend API');
+    selectRadixOption(/^component$/i, 'Not set');
 
     // Fill Cost Center, select Billing tag, leave Escalated boolean unset (Not set)
     fireEvent.change(screen.getByLabelText(/cost center/i), { target: { value: 'CC-404' } });
@@ -290,6 +301,7 @@ describe('Operator Workbench dynamic schema rendering', () => {
     const params = (executeMock.mock.calls[0] as unknown[])[1] as unknown[];
     expect(params[5]).toBe('awaiting_vendor');
     expect(params[6]).toBe('p0_blocker');
+    expect(params[10]).toBeNull();
     const storedDetails = JSON.parse(String(params[11])) as Record<string, unknown>;
     expect(storedDetails).toEqual({
       sla_hours: 4,
@@ -297,6 +309,8 @@ describe('Operator Workbench dynamic schema rendering', () => {
       cost_center: 'CC-404',
     });
     expect('escalated' in storedDetails).toBe(false);
+    expect('component' in storedDetails).toBe(false);
+    expect(JSON.stringify(params)).not.toContain('__empty__');
   });
 
   it('TicketDetail preserves deactivated status/priority/multi_select options and renders dynamic suggestion labels', async () => {
@@ -350,21 +364,121 @@ describe('Operator Workbench dynamic schema rendering', () => {
       </TicketSchemaProvider>,
     );
 
-    // Deactivated options appear labeled with (Inactive)
-    expect(screen.getByRole('option', { name: 'Old Open (Inactive)' })).toBeTruthy();
-    expect(screen.getByRole('option', { name: 'Legacy P9 (Inactive)' })).toBeTruthy();
+    // Deactivated options appear labeled with (Inactive) in Radix Select triggers/listboxes and Checkbox labels
+    const detailStatusTrigger = screen.getByRole('combobox', { name: /^status$/i });
+    expect(detailStatusTrigger.textContent).toContain('Old Open (Inactive)');
+    fireEvent.click(detailStatusTrigger);
+    expect(
+      within(screen.getByRole('listbox')).getByRole('option', { name: 'Old Open (Inactive)' }),
+    ).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+
+    const detailPrioTrigger = screen.getByRole('combobox', { name: /^priority$/i });
+    expect(detailPrioTrigger.textContent).toContain('Legacy P9 (Inactive)');
+    fireEvent.click(detailPrioTrigger);
+    expect(
+      within(screen.getByRole('listbox')).getByRole('option', { name: 'Legacy P9 (Inactive)' }),
+    ).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+
     expect(screen.getByLabelText('Legacy Tag (Inactive)')).toBeTruthy();
 
     // Dynamic Decision API suggestions display configured labels
     await waitFor(() => {
-      expect(screen.getByText(/P0 Blocker/i)).toBeTruthy();
-      expect(screen.getByText(/Backend API/i)).toBeTruthy();
+      expect(
+        screen.getByRole('button', { name: 'Accept suggested Priority P0 Blocker' }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole('button', { name: 'Accept suggested Component Backend API' }),
+      ).toBeTruthy();
     });
 
     // Unchecking Billing keeps Legacy Tag and saves cleanly
     fireEvent.click(screen.getByLabelText('Billing'));
     fireEvent.click(screen.getByRole('button', { name: /save details/i }));
     await waitFor(() => expect(executeMock).toHaveBeenCalled());
+  });
+
+  it('renders deactivated field Inactive Badge and round-trips boolean Not set/Yes/No via Radix Select', async () => {
+    const baseSchema = makeDynamicOpsSchema();
+    const schemaWithInactiveField: TicketSchemaBundle = {
+      fields: [
+        ...baseSchema.fields,
+        {
+          id: 'fld-legacy-note',
+          field_key: 'legacy_note',
+          label: 'Legacy Note',
+          scope: 'incident',
+          field_kind: 'text',
+          storage_kind: 'detail',
+          is_system: false,
+          is_required: false,
+          default_value: null,
+          placeholder: null,
+          display_order: 30,
+          requester_visible: false,
+          is_active: false,
+          options: [],
+        },
+      ],
+    };
+    const executeMock = vi.fn(async () => ({ rows: { _array: [], length: 0 } }));
+    const mockDb = { execute: executeMock } as unknown as CommonPowerSyncDatabase;
+
+    const ticket: TicketRecord<'incident'> = {
+      id: '01950000-0000-7000-8000-000000000779',
+      ticket_key: 'INC-79',
+      ticket_type: 'incident',
+      title: 'Boolean and inactive field check',
+      description: '',
+      status: 'awaiting_vendor',
+      priority: 'p0_blocker',
+      requester_id: OP_USER.id,
+      requester_email: OP_USER.email,
+      requester_name: OP_USER.display_name,
+      assignee_id: OP_USER.id,
+      details: { escalated: true, legacy_note: 'Old migrated note' },
+      version: 1,
+      is_archived: false,
+      created_at: '2026-12-08T00:00:00Z',
+      updated_at: '2026-12-08T00:00:00Z',
+      closed_at: null,
+    };
+
+    render(
+      <TicketSchemaProvider schema={schemaWithInactiveField}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={[]}
+          currentUserId={OP_USER.id}
+          operators={[OP_USER]}
+          usersById={new Map([[OP_USER.id, OP_USER]])}
+          db={mockDb}
+        />
+      </TicketSchemaProvider>,
+    );
+
+    const legacyInput = screen.getByLabelText(/legacy note/i) as HTMLInputElement;
+    expect(legacyInput.disabled).toBe(true);
+    expect(legacyInput.value).toBe('Old migrated note');
+    const inactiveBadge = legacyInput.parentElement?.querySelector('[data-slot="badge"]');
+    expect(inactiveBadge?.textContent).toBe('Inactive');
+
+    // Boolean field round-trip: Yes -> No -> Not set (must serialize null, never '__empty__')
+    const escalatedTrigger = screen.getByRole('combobox', { name: /^escalated$/i });
+    expect(escalatedTrigger.textContent).toContain('Yes');
+    selectRadixOption(/^escalated$/i, 'No');
+    expect(escalatedTrigger.textContent).toContain('No');
+    selectRadixOption(/^escalated$/i, 'Not set');
+    expect(escalatedTrigger.textContent).toContain('Not set');
+
+    fireEvent.click(screen.getByRole('button', { name: /save details/i }));
+    await waitFor(() => expect(executeMock).toHaveBeenCalledTimes(1));
+    const params = (executeMock.mock.calls[0] as unknown[])[1] as unknown[];
+    const savedDetails = JSON.parse(String(params[0])) as Record<string, unknown>;
+    expect(savedDetails.escalated).toBeNull();
+    expect(JSON.stringify(params)).not.toContain('__empty__');
   });
 
   it('TicketList and ArchiveSearchView populate filters and badges from dynamic schema', async () => {

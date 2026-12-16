@@ -1,6 +1,29 @@
 import { usePowerSyncOrNull } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
+import { AlertTriangle } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { fromSelectValue, toSelectValue } from '@/lib/utils';
 import {
   DEFAULT_TICKET_SCHEMA,
   buildDynamicDetailsDraft,
@@ -11,7 +34,7 @@ import {
   getPriorityOptions,
   getStatusOptions,
   type DetailDraftValue,
-} from '../../shared/ticketSchema';
+} from '@/shared/ticketSchema';
 import {
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
@@ -19,23 +42,35 @@ import {
   type TicketStatus,
   type TicketType,
   type UserRecord,
-} from '../../shared/types';
+} from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { createTicketOptimistic } from '../sync/mutations';
-import { syncModalDialogOpen } from '../ticketFieldMeta';
 import { TicketDetailsFields } from './TicketDetailsFields';
 
+/** Props for {@link CreateTicketModal}. */
 export interface CreateTicketModalProps {
+  /** Whether the Create Ticket dialog is currently open. */
   open: boolean;
+  /** Callback invoked when the dialog should close (Cancel, Escape, or outside click). */
   onClose: () => void;
+  /** Default ITSM ticket type seeded when opening from a filtered queue. */
   initialTicketType?: TicketType;
+  /** Directory of registered users available for requester selection. */
   users: UserRecord[];
+  /** Directory of active operators and admins available for assignment. */
   operators: UserRecord[];
+  /** Currently signed-in operator user ID used as the default registered requester. */
   currentUserId: string;
+  /** Optional callback invoked with the newly created ticket ID after optimistic insertion. */
   onCreated?: (ticketId: string) => void;
+  /** Optional PowerSync database override (primarily for tests). */
   db?: CommonPowerSyncDatabase;
 }
 
+/**
+ * Operator Workbench modal dialog built on shadcn `Dialog` for creating new local-first
+ * tickets with dynamic `tickets.details` fields and registered/external requester support.
+ */
 export function CreateTicketModal({
   open,
   onClose,
@@ -49,9 +84,7 @@ export function CreateTicketModal({
   const contextDb = usePowerSyncOrNull();
   const db = dbProp ?? contextDb;
   const schema = useOpsTicketSchema();
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const headingId = useId();
   const idPrefix = useId();
 
   const [ticketType, setTicketType] = useState<TicketType>(initialTicketType);
@@ -85,7 +118,6 @@ export function CreateTicketModal({
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    syncModalDialogOpen(dialogRef.current, open);
     const justOpened = open && !wasOpenRef.current;
     wasOpenRef.current = open;
     if (justOpened) {
@@ -97,8 +129,7 @@ export function CreateTicketModal({
       setAssigneeId('');
       const hasUsers = users.length > 0;
       setIsExternalRequester(!hasUsers);
-      const defaultUser =
-        users.find((u) => u.id === currentUserId) ?? users[0] ?? null;
+      const defaultUser = users.find((u) => u.id === currentUserId) ?? users[0] ?? null;
       setRequesterId(defaultUser?.id ?? currentUserId);
       setRequesterEmail('');
       setRequesterName('');
@@ -111,24 +142,6 @@ export function CreateTicketModal({
       requestAnimationFrame(() => titleInputRef.current?.focus());
     }
   }, [open, initialTicketType, users, currentUserId, schema]);
-
-  useEffect(() => {
-    if (
-      !open ||
-      (typeof HTMLDialogElement !== 'undefined' &&
-        typeof HTMLDialogElement.prototype.showModal === 'function')
-    ) {
-      return;
-    }
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [open, onClose]);
 
   function handleTicketTypeChange(nextType: TicketType) {
     setTicketType(nextType);
@@ -215,185 +228,220 @@ export function CreateTicketModal({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={headingId}
-      className="ops-dialog ops-create-dialog"
-      onClose={() => {
-        if (open) {
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
           onClose();
         }
       }}
     >
-      {open && (
-        <form onSubmit={handleSubmit} className="ops-dialog-form" noValidate>
-          <div className="ops-dialog-header">
-            <h1 id={headingId} className="ops-dialog-title">
-              New Ticket
-            </h1>
-            <button
-              type="button"
-              className="btn btn-secondary ops-btn-compact"
-              onClick={onClose}
-            >
-              Cancel
-            </button>
-          </div>
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-[44rem]"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          titleInputRef.current?.focus();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>New Ticket</DialogTitle>
+          <DialogDescription>
+            Create an active ticket in the local workbench queue.
+          </DialogDescription>
+        </DialogHeader>
 
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           {errorMessage && (
-            <div role="alert" className="form-alert">
-              {errorMessage}
-            </div>
+            <Alert variant="destructive">
+              <AlertTriangle aria-hidden="true" focusable="false" />
+              <AlertDescription>{errorMessage}</AlertDescription>
+            </Alert>
           )}
 
-          <div className="ops-form-grid">
-            <div className="ops-field">
-              <label htmlFor={`${idPrefix}-type`} className="ops-field-label">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label
+                htmlFor={`${idPrefix}-type`}
+                className="text-[0.78125rem] font-semibold text-muted-foreground"
+              >
                 Ticket Type
-              </label>
-              <select
-                id={`${idPrefix}-type`}
-                className="ops-input"
+              </Label>
+              <Select
                 value={ticketType}
-                onChange={(event) => handleTicketTypeChange(event.target.value as TicketType)}
+                onValueChange={(next) => handleTicketTypeChange(next as TicketType)}
               >
-                {TICKET_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {TICKET_TYPE_LABELS[type]}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id={`${idPrefix}-type`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {TICKET_TYPES.map((type) => (
+                    <SelectItem key={type} value={type}>
+                      {TICKET_TYPE_LABELS[type]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
-            <div className="ops-field">
-              <label htmlFor={`${idPrefix}-status`} className="ops-field-label">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label
+                htmlFor={`${idPrefix}-status`}
+                className="text-[0.78125rem] font-semibold text-muted-foreground"
+              >
                 Status
-              </label>
-              <select
-                id={`${idPrefix}-status`}
-                className="ops-input"
-                value={status}
-                onChange={(event) => setStatus(event.target.value)}
+              </Label>
+              <Select
+                value={toSelectValue(status)}
+                onValueChange={(next) => setStatus(fromSelectValue(next))}
               >
-                {activeStatusOptions.map((item) => (
-                  <option key={item.id} value={item.option_key}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id={`${idPrefix}-status`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {activeStatusOptions.map((item) => (
+                    <SelectItem key={item.id} value={toSelectValue(item.option_key)}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
-            <div className="ops-field">
-              <label htmlFor={`${idPrefix}-priority`} className="ops-field-label">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label
+                htmlFor={`${idPrefix}-priority`}
+                className="text-[0.78125rem] font-semibold text-muted-foreground"
+              >
                 Priority
-              </label>
-              <select
-                id={`${idPrefix}-priority`}
-                className="ops-input"
-                value={priority}
-                onChange={(event) => setPriority(event.target.value as Priority)}
+              </Label>
+              <Select
+                value={toSelectValue(priority)}
+                onValueChange={(next) => setPriority(fromSelectValue(next) as Priority)}
               >
-                {activePriorityOptions.map((item) => (
-                  <option key={item.id} value={item.option_key}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id={`${idPrefix}-priority`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {activePriorityOptions.map((item) => (
+                    <SelectItem key={item.id} value={toSelectValue(item.option_key)}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
-            <div className="ops-field">
-              <label htmlFor={`${idPrefix}-assignee`} className="ops-field-label">
-                Assignee
-              </label>
-              <select
-                id={`${idPrefix}-assignee`}
-                className="ops-input"
-                value={assigneeId}
-                onChange={(event) => setAssigneeId(event.target.value)}
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label
+                htmlFor={`${idPrefix}-assignee`}
+                className="text-[0.78125rem] font-semibold text-muted-foreground"
               >
-                <option value="">Unassigned</option>
-                {operators.map((op) => (
-                  <option key={op.id} value={op.id}>
-                    {op.display_name}
-                  </option>
-                ))}
-              </select>
+                Assignee
+              </Label>
+              <Select
+                value={toSelectValue(assigneeId)}
+                onValueChange={(next) => setAssigneeId(fromSelectValue(next))}
+              >
+                <SelectTrigger id={`${idPrefix}-assignee`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={toSelectValue('')}>Unassigned</SelectItem>
+                  {operators.map((op) => (
+                    <SelectItem key={op.id} value={toSelectValue(op.id)}>
+                      {op.display_name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
 
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-title`} className="ops-field-label">
-              Title
-              <span className="ops-required-mark" aria-hidden="true">
-                {' '}
+          <div className="flex flex-col gap-1.5">
+            <Label
+              htmlFor={`${idPrefix}-title`}
+              className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+            >
+              <span>Title</span>
+              <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
                 *
               </span>
-            </label>
-            <input
+            </Label>
+            <Input
               ref={titleInputRef}
               id={`${idPrefix}-title`}
               type="text"
               required
               autoFocus
-              className="ops-input"
               placeholder="Concise summary of the ticket"
               value={title}
               onChange={(event) => setTitle(event.target.value)}
             />
           </div>
 
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-description`} className="ops-field-label">
+          <div className="flex flex-col gap-1.5">
+            <Label
+              htmlFor={`${idPrefix}-description`}
+              className="text-[0.78125rem] font-semibold text-muted-foreground"
+            >
               Description
-            </label>
-            <textarea
+            </Label>
+            <Textarea
               id={`${idPrefix}-description`}
-              className="ops-textarea"
               rows={3}
+              className="min-h-[4.5rem]"
               value={description}
               onChange={(event) => setDescription(event.target.value)}
             />
           </div>
 
-          <fieldset className="ops-fieldset">
-            <legend className="ops-fieldset-legend">Requester</legend>
-            <label className="ops-checkbox-row">
-              <input
-                type="checkbox"
+          <fieldset className="flex flex-col gap-3 rounded-[var(--radius-control)] border border-border p-3.5">
+            <legend className="px-1.5 text-sm font-semibold text-foreground">Requester</legend>
+            <div className="flex items-center gap-2.5">
+              <Switch
+                id={`${idPrefix}-external-requester`}
                 checked={isExternalRequester}
-                onChange={(event) => setIsExternalRequester(event.target.checked)}
+                onCheckedChange={setIsExternalRequester}
               />
-              <span>Unregistered / External Requester</span>
-            </label>
+              <Label
+                htmlFor={`${idPrefix}-external-requester`}
+                className="cursor-pointer text-sm font-semibold text-foreground"
+              >
+                Unregistered / External Requester
+              </Label>
+            </div>
 
             {isExternalRequester ? (
-              <div className="ops-form-grid">
-                <div className="ops-field">
-                  <label htmlFor={`${idPrefix}-req-email`} className="ops-field-label">
-                    Requester Email
-                    <span className="ops-required-mark" aria-hidden="true">
-                      {' '}
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label
+                    htmlFor={`${idPrefix}-req-email`}
+                    className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+                  >
+                    <span>Requester Email</span>
+                    <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
                       *
                     </span>
-                  </label>
-                  <input
+                  </Label>
+                  <Input
                     id={`${idPrefix}-req-email`}
                     type="email"
                     required
-                    className="ops-input"
                     placeholder="user@example.com"
                     value={requesterEmail}
                     onChange={(event) => setRequesterEmail(event.target.value)}
                   />
                 </div>
-                <div className="ops-field">
-                  <label htmlFor={`${idPrefix}-req-name`} className="ops-field-label">
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label
+                    htmlFor={`${idPrefix}-req-name`}
+                    className="text-[0.78125rem] font-semibold text-muted-foreground"
+                  >
                     Requester Name
-                  </label>
-                  <input
+                  </Label>
+                  <Input
                     id={`${idPrefix}-req-name`}
                     type="text"
-                    className="ops-input"
                     placeholder="Optional display name"
                     value={requesterName}
                     onChange={(event) => setRequesterName(event.target.value)}
@@ -401,28 +449,39 @@ export function CreateTicketModal({
                 </div>
               </div>
             ) : (
-              <div className="ops-field">
-                <label htmlFor={`${idPrefix}-req-user`} className="ops-field-label">
-                  Registered User
-                </label>
-                <select
-                  id={`${idPrefix}-req-user`}
-                  className="ops-input"
-                  value={requesterId}
-                  onChange={(event) => setRequesterId(event.target.value)}
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <Label
+                  htmlFor={`${idPrefix}-req-user`}
+                  className="text-[0.78125rem] font-semibold text-muted-foreground"
                 >
-                  {users.map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.display_name} ({user.email})
-                    </option>
-                  ))}
-                </select>
+                  Registered User
+                </Label>
+                <Select
+                  value={toSelectValue(requesterId)}
+                  disabled={users.length === 0}
+                  onValueChange={(next) => setRequesterId(fromSelectValue(next))}
+                >
+                  <SelectTrigger id={`${idPrefix}-req-user`} className="w-full">
+                    <SelectValue placeholder="No registered users" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {users.length === 0 ? (
+                      <SelectItem value={toSelectValue('')}>No registered users</SelectItem>
+                    ) : (
+                      users.map((user) => (
+                        <SelectItem key={user.id} value={toSelectValue(user.id)}>
+                          {user.display_name} ({user.email})
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
               </div>
             )}
           </fieldset>
 
-          <fieldset className="ops-fieldset">
-            <legend className="ops-fieldset-legend">
+          <fieldset className="flex flex-col gap-3 rounded-[var(--radius-control)] border border-border p-3.5">
+            <legend className="px-1.5 text-sm font-semibold text-foreground">
               {TICKET_TYPE_LABELS[ticketType]} Details
             </legend>
             <TicketDetailsFields
@@ -436,20 +495,16 @@ export function CreateTicketModal({
             />
           </fieldset>
 
-          <div className="ops-dialog-actions">
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <DialogFooter className="pt-1">
+            <Button type="button" variant="outline" onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary btn-submit-stable"
-              disabled={isSubmitting}
-            >
+            </Button>
+            <Button type="submit" className="min-w-28" disabled={isSubmitting}>
               {isSubmitting ? 'Creating...' : 'Create Ticket'}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
-      )}
-    </dialog>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -876,6 +876,13 @@ describe('useTicketSuggestions hook', () => {
   });
 });
 
+function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
+  const trigger = screen.getByRole('combobox', { name: label });
+  fireEvent.click(trigger);
+  const listbox = screen.getByRole('listbox');
+  fireEvent.click(within(listbox).getByRole('option', { name: option }));
+}
+
 function makeMockDb() {
   const execute = vi.fn(async () => ({
     rowsAffected: 1,
@@ -974,6 +981,10 @@ describe('TicketDetail inline suggestions UI', () => {
     expect(await screen.findByText('92%')).toBeTruthy();
     expect(screen.getByText('88%')).toBeTruthy();
     expect(screen.getAllByText('Suggested:').length).toBeGreaterThanOrEqual(2);
+    const acceptSeverityBtn = screen.getByRole('button', { name: 'Accept suggested Severity Sev1' });
+    const suggestionCard = acceptSeverityBtn.closest('div')!.parentElement!;
+    expect(suggestionCard.className).toContain('bg-[var(--color-accent-soft)]');
+    expect(suggestionCard.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     const suggestedLinksList = screen.getByRole('list', { name: 'Suggested Links' });
     expect(within(suggestedLinksList).getByText('81%')).toBeTruthy();
     expect(within(suggestedLinksList).getByText('CHG-12')).toBeTruthy();
@@ -996,7 +1007,7 @@ describe('TicketDetail inline suggestions UI', () => {
           impact: 'Checkout errors',
         },
       });
-      expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('sev1');
+      expect(screen.getByRole('combobox', { name: /^severity$/i }).textContent).toContain('Sev1');
     });
     expect((screen.getByLabelText(/^impact$/i) as HTMLInputElement).value).toBe('Checkout 503s');
 
@@ -1025,7 +1036,7 @@ describe('TicketDetail inline suggestions UI', () => {
     );
 
     expect((screen.getByLabelText(/^impact$/i) as HTMLInputElement).value).toBe('Checkout 503s');
-    expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('sev1');
+    expect(screen.getByRole('combobox', { name: /^severity$/i }).textContent).toContain('Sev1');
     expect(screen.queryByRole('button', { name: 'Accept suggested Severity Sev1' })).toBeNull();
 
     // Accept Priority suggestion.
@@ -1429,8 +1440,10 @@ describe('TicketDetail inline suggestions UI', () => {
         await Promise.resolve();
       });
 
-      expect((screen.getByLabelText(/^change type$/i) as HTMLSelectElement).value).toBe('emergency');
-      expect((screen.getByLabelText(/^risk level$/i) as HTMLSelectElement).value).toBe('high');
+      expect(screen.getByRole('combobox', { name: /^change type$/i }).textContent).toContain(
+        'Emergency',
+      );
+      expect(screen.getByRole('combobox', { name: /^risk level$/i }).textContent).toContain('High');
       expect((screen.getByLabelText(/^rollback plan$/i) as HTMLTextAreaElement).value).toBe(
         'Unsaved rollback draft',
       );
@@ -1458,8 +1471,10 @@ describe('TicketDetail inline suggestions UI', () => {
         </PowerSyncContext.Provider>,
       );
 
-      expect((screen.getByLabelText(/^change type$/i) as HTMLSelectElement).value).toBe('emergency');
-      expect((screen.getByLabelText(/^risk level$/i) as HTMLSelectElement).value).toBe('high');
+      expect(screen.getByRole('combobox', { name: /^change type$/i }).textContent).toContain(
+        'Emergency',
+      );
+      expect(screen.getByRole('combobox', { name: /^risk level$/i }).textContent).toContain('High');
       expect((screen.getByLabelText(/^rollback plan$/i) as HTMLTextAreaElement).value).toBe(
         'Unsaved rollback draft',
       );
@@ -1525,7 +1540,7 @@ describe('TicketDetail inline suggestions UI', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('SQLite disk full');
-    expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('');
+    expect(screen.getByRole('combobox', { name: /^severity$/i }).textContent).toContain('Not set');
     expect(
       screen.getByRole('button', { name: 'Accept suggested Severity Sev1' }),
     ).toBeTruthy();
@@ -1533,7 +1548,7 @@ describe('TicketDetail inline suggestions UI', () => {
     // Retrying succeeds cleanly without stale failed override corruption.
     fireEvent.click(screen.getByRole('button', { name: 'Accept suggested Severity Sev1' }));
     await waitFor(() => {
-      expect((screen.getByLabelText(/^severity$/i) as HTMLSelectElement).value).toBe('sev1');
+      expect(screen.getByRole('combobox', { name: /^severity$/i }).textContent).toContain('Sev1');
     });
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -1760,9 +1775,9 @@ describe('TicketDetail inline suggestions UI', () => {
       fireEvent.click(acceptBtn);
 
       // Operator manually chooses 'sev2' while accept write for 'sev1' is still awaiting.
-      const severitySelect = screen.getByLabelText(/^severity$/i) as HTMLSelectElement;
-      fireEvent.change(severitySelect, { target: { value: 'sev2' } });
-      expect(severitySelect.value).toBe('sev2');
+      selectRadixOption(/^severity$/i, 'Sev2');
+      const severityTrigger = screen.getByRole('combobox', { name: /^severity$/i });
+      expect(severityTrigger.textContent).toContain('Sev2');
 
       await act(async () => {
         resolveWrite();
@@ -1770,7 +1785,7 @@ describe('TicketDetail inline suggestions UI', () => {
       });
 
       // Manual edit must not be overwritten by the earlier pending accept resolving.
-      expect(severitySelect.value).toBe('sev2');
+      expect(severityTrigger.textContent).toContain('Sev2');
     } finally {
       if (previousImpl) {
         updateSpy.mockImplementation(previousImpl);

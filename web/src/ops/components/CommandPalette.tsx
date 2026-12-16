@@ -1,15 +1,25 @@
 import { usePowerSyncOrNull } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Archive, Plus, SlidersHorizontal, Ticket, Users } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+  CommandShortcut,
+} from '@/components/ui/command';
 import {
   TICKET_KEY_PREFIXES,
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
   type TicketRecord,
   type TicketType,
-} from '../../shared/types';
+} from '@/shared/types';
 import { querySyncedTicketCandidates } from '../sync/queries';
-import { syncModalDialogOpen } from '../ticketFieldMeta';
 
 /** Props for {@link CommandPalette}. */
 export interface CommandPaletteProps {
@@ -33,17 +43,38 @@ export interface CommandPaletteProps {
   db?: CommonPowerSyncDatabase;
 }
 
-interface PaletteItem {
+interface ActionPaletteItem {
   id: string;
   label: string;
   hint: string;
-  kind: 'action' | 'ticket';
+  icon: 'archive' | 'users' | 'fields' | 'create';
   run: () => void;
 }
 
+interface TicketPaletteItem {
+  id: string;
+  ticket: TicketRecord;
+  hint: string;
+  run: () => void;
+}
+
+function renderActionIcon(icon: ActionPaletteItem['icon']) {
+  switch (icon) {
+    case 'archive':
+      return <Archive className="size-4 shrink-0" aria-hidden="true" focusable="false" />;
+    case 'users':
+      return <Users className="size-4 shrink-0" aria-hidden="true" focusable="false" />;
+    case 'fields':
+      return <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" focusable="false" />;
+    case 'create':
+      return <Plus className="size-4 shrink-0" aria-hidden="true" focusable="false" />;
+  }
+}
+
 /**
- * Keyboard-driven command palette (`Ctrl+K` / `Cmd+K`) for jumping to tickets,
- * creating new tickets, opening Archive Search, and (for admins) User Management.
+ * Keyboard-driven command palette (`Ctrl+K` / `Cmd+K`) built on shadcn `CommandDialog`
+ * (`shouldFilter={false}` with 0ms local SQLite `querySyncedTicketCandidates` lookup) for
+ * jumping to tickets, creating new tickets, opening Archive Search, and admin tools.
  */
 export function CommandPalette({
   open,
@@ -58,27 +89,14 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const contextDb = usePowerSyncOrNull();
   const db = dbProp ?? contextDb;
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
   const [queriedTickets, setQueriedTickets] = useState<TicketRecord[] | null>(null);
-  const headingId = useId();
-  const inputId = useId();
 
   useEffect(() => {
     function handleGlobalShortcut(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         onOpenChange(!open);
-      } else if (
-        open &&
-        event.key === 'Escape' &&
-        typeof HTMLDialogElement !== 'undefined' &&
-        typeof HTMLDialogElement.prototype.showModal !== 'function'
-      ) {
-        event.preventDefault();
-        onOpenChange(false);
       }
     }
 
@@ -89,11 +107,8 @@ export function CommandPalette({
   }, [open, onOpenChange]);
 
   useEffect(() => {
-    syncModalDialogOpen(dialogRef.current, open);
     if (open) {
       setQuery('');
-      setActiveIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
 
@@ -122,49 +137,14 @@ export function CommandPalette({
     };
   }, [db, open, query]);
 
-  // Fallback light-dismiss for browsers lacking <dialog closedby="any">.
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) {
-      return;
-    }
-
-    let pressedOutside = false;
-    const isOutside = (event: PointerEvent) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
-      );
-    };
-
-    const onPointerDown = (event: PointerEvent) => {
-      pressedOutside = isOutside(event);
-    };
-    const onPointerUp = (event: PointerEvent) => {
-      if (pressedOutside && isOutside(event)) {
-        onOpenChange(false);
-      }
-    };
-
-    dialog.addEventListener('pointerdown', onPointerDown);
-    dialog.addEventListener('pointerup', onPointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', onPointerDown);
-      dialog.removeEventListener('pointerup', onPointerUp);
-    };
-  }, [onOpenChange]);
-
-  const items = useMemo<PaletteItem[]>(() => {
+  const { matchingTickets, matchingActions } = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
-    const actionItems: PaletteItem[] = [
+    const actionItems: ActionPaletteItem[] = [
       {
         id: 'action-archive',
         label: 'Search Archive (all historical tickets)',
         hint: 'Archive',
-        kind: 'action',
+        icon: 'archive',
         run: () => {
           onOpenChange(false);
           onOpenArchive();
@@ -176,7 +156,7 @@ export function CommandPalette({
               id: 'action-users',
               label: 'Open User Management',
               hint: 'Admin',
-              kind: 'action' as const,
+              icon: 'users' as const,
               run: () => {
                 onOpenChange(false);
                 onOpenUsers();
@@ -190,7 +170,7 @@ export function CommandPalette({
               id: 'action-fields',
               label: 'Open Ticket Fields & Options',
               hint: 'Admin',
-              kind: 'action' as const,
+              icon: 'fields' as const,
               run: () => {
                 onOpenChange(false);
                 onOpenFields();
@@ -202,7 +182,7 @@ export function CommandPalette({
         id: `action-create-${type}`,
         label: `New ${TICKET_TYPE_LABELS[type]} (${TICKET_KEY_PREFIXES[type]})`,
         hint: 'Create',
-        kind: 'action' as const,
+        icon: 'create' as const,
         run: () => {
           onOpenChange(false);
           onCreateTicket(type);
@@ -210,7 +190,7 @@ export function CommandPalette({
       })),
     ];
 
-    const matchingActions = trimmed
+    const filteredActions = trimmed
       ? actionItems.filter(
           (item) =>
             item.label.toLowerCase().includes(trimmed) ||
@@ -219,7 +199,7 @@ export function CommandPalette({
       : actionItems;
 
     const candidateSource = queriedTickets ?? tickets;
-    const matchingTickets: PaletteItem[] = [];
+    const ticketItems: TicketPaletteItem[] = [];
     for (const ticket of candidateSource) {
       if (
         queriedTickets !== null ||
@@ -227,23 +207,22 @@ export function CommandPalette({
         ticket.ticket_key.toLowerCase().includes(trimmed) ||
         ticket.title.toLowerCase().includes(trimmed)
       ) {
-        matchingTickets.push({
+        ticketItems.push({
           id: `ticket-${ticket.id}`,
-          label: `${ticket.ticket_key} — ${ticket.title}`,
+          ticket,
           hint: `${TICKET_TYPE_LABELS[ticket.ticket_type]} · ${ticket.status}`,
-          kind: 'ticket',
           run: () => {
             onOpenChange(false);
             onSelectTicket(ticket.id);
           },
         });
       }
-      if (matchingTickets.length >= 15) {
+      if (ticketItems.length >= 15) {
         break;
       }
     }
 
-    return [...matchingTickets, ...matchingActions];
+    return { matchingTickets: ticketItems, matchingActions: filteredActions };
   }, [
     queriedTickets,
     tickets,
@@ -251,96 +230,59 @@ export function CommandPalette({
     onOpenChange,
     onOpenArchive,
     onOpenUsers,
+    onOpenFields,
     onCreateTicket,
     onSelectTicket,
   ]);
 
-  useEffect(() => {
-    if (activeIndex >= items.length) {
-      setActiveIndex(0);
-    }
-  }, [activeIndex, items.length]);
-
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={headingId}
-      className="ops-dialog ops-palette-dialog"
-      {...({ closedby: 'any' } as Record<string, unknown>)}
-      onClose={() => {
-        if (open) {
-          onOpenChange(false);
-        }
-      }}
+    <CommandDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      shouldFilter={false}
+      title="Command Palette"
+      description="Jump to ticket key or title or run a workbench action."
+      className="sm:max-w-[36rem]"
+      commandProps={{ label: 'Filter tickets and actions' }}
     >
-      {open && (
-        <div className="ops-palette-content">
-          <div className="ops-dialog-header">
-            <h1 id={headingId} className="ops-dialog-title">
-              Command Palette
-            </h1>
-            <button
-              type="button"
-              className="btn btn-secondary ops-btn-compact"
-              onClick={() => onOpenChange(false)}
-            >
-              Close
-            </button>
-          </div>
-
-          <div className="ops-field">
-            <label htmlFor={inputId} className="visually-hidden">
-              Filter tickets and actions
-            </label>
-            <input
-              ref={inputRef}
-              id={inputId}
-              type="search"
-              className="ops-input"
-              placeholder="Jump to ticket key/title or run a command..."
-              autoFocus
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setActiveIndex(0);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowDown') {
-                  event.preventDefault();
-                  setActiveIndex((prev) => (items.length === 0 ? 0 : (prev + 1) % items.length));
-                } else if (event.key === 'ArrowUp') {
-                  event.preventDefault();
-                  setActiveIndex((prev) =>
-                    items.length === 0 ? 0 : (prev - 1 + items.length) % items.length,
-                  );
-                } else if (event.key === 'Enter' && items[activeIndex]) {
-                  event.preventDefault();
-                  items[activeIndex].run();
-                }
-              }}
-            />
-          </div>
-
-          {items.length === 0 ? (
-            <p className="ops-empty-inline">No matching tickets or commands.</p>
-          ) : (
-            <ul className="ops-palette-list">
-              {items.map((item, idx) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={`ops-palette-item${idx === activeIndex ? ' is-active' : ''}`}
-                    onClick={item.run}
-                  >
-                    <span>{item.label}</span>
-                    <span className="ops-palette-hint">{item.hint}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-    </dialog>
+      <CommandInput
+        aria-label="Filter tickets and actions"
+        placeholder="Jump to ticket key/title or run a command..."
+        value={query}
+        onValueChange={setQuery}
+      />
+      <CommandList className="max-h-[22rem]">
+        <CommandEmpty>No matching tickets or commands.</CommandEmpty>
+        {matchingTickets.length > 0 && (
+          <CommandGroup heading="Tickets">
+            {matchingTickets.map((item) => (
+              <CommandItem key={item.id} value={item.id} onSelect={item.run}>
+                <Ticket className="size-4 shrink-0" aria-hidden="true" focusable="false" />
+                <span className="font-mono text-[0.8125rem] font-semibold text-primary tabular-nums">
+                  {item.ticket.ticket_key}
+                </span>
+                <span className="text-muted-foreground">{' — '}</span>
+                <span className="min-w-0 truncate">{item.ticket.title}</span>
+                <CommandShortcut>{item.hint}</CommandShortcut>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {matchingTickets.length > 0 && matchingActions.length > 0 && (
+          <CommandSeparator alwaysRender />
+        )}
+        {matchingActions.length > 0 && (
+          <CommandGroup heading="Actions">
+            {matchingActions.map((item) => (
+              <CommandItem key={item.id} value={item.id} onSelect={item.run}>
+                {renderActionIcon(item.icon)}
+                <span className="min-w-0 truncate">{item.label}</span>
+                <CommandShortcut>{item.hint}</CommandShortcut>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+      </CommandList>
+    </CommandDialog>
   );
 }

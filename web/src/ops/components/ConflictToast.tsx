@@ -1,9 +1,16 @@
+import { AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import type { KinetPowerSyncConnector, SyncRejectEvent } from '../sync/connector';
 
+/** Props for {@link ConflictToast}. */
 export interface ConflictToastProps {
+  /** PowerSync connector emitting upload conflict / rejection events. */
   connector?: KinetPowerSyncConnector;
+  /** Optional pre-populated sync rejection events (primarily for tests). */
   initialEvents?: SyncRejectEvent[];
+  /** Hides the notification tray while a modal overlay (`Dialog`/`CommandDialog`) is active. */
   suppressed?: boolean;
 }
 
@@ -26,6 +33,10 @@ function formatConflictValue(value: unknown): string {
   }
 }
 
+/**
+ * Persistent bottom-right sync notification tray (`z-40`, strictly below `z-50` Radix overlays)
+ * surfacing `409` field conflicts and rejected optimistic writes until explicitly dismissed.
+ */
 export function ConflictToast({
   connector,
   initialEvents = [],
@@ -53,24 +64,6 @@ export function ConflictToast({
   }, [connector]);
 
   const visibleItems = suppressed ? [] : items;
-
-  useEffect(() => {
-    const el = regionRef.current;
-    if (!el || typeof el.showPopover !== 'function' || typeof el.hidePopover !== 'function') {
-      return;
-    }
-    try {
-      if (visibleItems.length > 0) {
-        if (!el.matches(':popover-open')) {
-          el.showPopover();
-        }
-      } else if (el.matches(':popover-open')) {
-        el.hidePopover();
-      }
-    } catch {
-      // Ignore popover API errors in environments with partial support.
-    }
-  }, [visibleItems.length]);
 
   const dismissItem = useCallback(
     (id: string, targetElement: HTMLElement | null) => {
@@ -103,9 +96,11 @@ export function ConflictToast({
       role="region"
       aria-label="Sync notifications"
       aria-live="assertive"
-      popover="manual"
       hidden={visibleItems.length === 0}
-      className="ops-toast-region"
+      className={cn(
+        'fixed right-4 bottom-4 z-40 w-[min(92vw,28rem)] flex-col gap-3',
+        visibleItems.length === 0 ? 'hidden' : 'flex',
+      )}
       onFocus={(event) => {
         if (
           event.relatedTarget instanceof HTMLElement &&
@@ -120,32 +115,43 @@ export function ConflictToast({
         return (
           <article
             key={id}
-            className={`ops-toast${isConflict ? ' ops-toast-conflict' : ' ops-toast-error'}`}
+            className="flex flex-col gap-2 rounded-[var(--radius-panel)] border border-[var(--color-critical-border)] border-s-4 border-s-[var(--color-critical-border)] bg-card p-3.5 text-card-foreground shadow-[var(--surfaces-shadow-toast)]"
           >
-            <div className="ops-toast-header">
-              <strong>
-                {isConflict
-                  ? 'Sync Conflict (409)'
-                  : `Sync Rejected (${event.status})`}
-              </strong>
-              <button
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle
+                  className="size-4 shrink-0 text-[var(--color-critical-fg)]"
+                  aria-hidden="true"
+                  focusable="false"
+                />
+                <strong className="text-sm font-semibold text-foreground">
+                  {isConflict ? 'Sync Conflict (409)' : `Sync Rejected (${event.status})`}
+                </strong>
+              </div>
+              <Button
                 type="button"
+                variant="outline"
+                size="compact"
                 data-toast-dismiss="true"
-                className="btn btn-secondary ops-btn-compact"
                 aria-label="Dismiss notification"
                 onClick={(e) => dismissItem(id, e.currentTarget)}
               >
                 Dismiss
-              </button>
+              </Button>
             </div>
-            <p className="ops-toast-message">{event.message}</p>
+            <p className="text-sm text-[var(--color-critical-fg)]">{event.message}</p>
             {event.conflicts && event.conflicts.length > 0 && (
-              <ul className="ops-conflict-list">
+              <ul className="flex flex-col gap-1 text-[0.8125rem]">
                 {event.conflicts.map((conflict, idx) => (
-                  <li key={`${conflict.field}-${idx}`}>
-                    <code>{conflict.field}</code> — Server value:{' '}
-                    <strong>{formatConflictValue(conflict.server_value)}</strong>{' '}
-                    <span className="ops-muted">
+                  <li key={`${conflict.field}-${idx}`} className="font-mono text-xs leading-relaxed">
+                    <code className="rounded-[var(--radius-xs)] bg-muted px-1 py-0.5 text-foreground">
+                      {conflict.field}
+                    </code>{' '}
+                    — Server value:{' '}
+                    <strong className="font-semibold text-foreground">
+                      {formatConflictValue(conflict.server_value)}
+                    </strong>{' '}
+                    <span className="text-muted-foreground">
                       (Your edit: {formatConflictValue(conflict.client_value)})
                     </span>
                   </li>

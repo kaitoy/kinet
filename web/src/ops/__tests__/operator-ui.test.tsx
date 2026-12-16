@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { PowerSyncContext } from '@powersync/react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   TicketAuditLogRecord,
@@ -294,11 +294,19 @@ describe('Operator Workspace UI components', () => {
     );
 
     // Status change must pass ticket_type so closed_at updates optimistically.
-    fireEvent.change(screen.getByLabelText(/^status$/i), { target: { value: 'closed' } });
+    selectRadixOption(/^status$/i, 'Closed');
     await waitFor(() => {
       expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(db, ticket.id, {
         status: 'closed',
         ticket_type: 'incident',
+      });
+    });
+
+    // Assignee change to Unassigned must translate SELECT_EMPTY_VALUE back to null.
+    selectRadixOption(/^assignee$/i, 'Unassigned');
+    await waitFor(() => {
+      expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(db, ticket.id, {
+        assignee_id: null,
       });
     });
 
@@ -355,7 +363,7 @@ describe('Operator Workspace UI components', () => {
       </PowerSyncContext.Provider>,
     );
 
-    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'inquiry' } });
+    selectRadixOption(/ticket type/i, 'Inquiry');
     fireEvent.click(screen.getByLabelText(/unregistered|external requester/i));
 
     fireEvent.change(screen.getByLabelText(/requester email/i), {
@@ -386,28 +394,86 @@ describe('Operator Workspace UI components', () => {
     expect(onCreated).toHaveBeenCalledTimes(1);
   });
 
-  it('displays 409 conflict details in ConflictToast and allows dismissal', () => {
-    const event: SyncRejectEvent = {
-      status: 409,
-      code: 'conflict',
-      message: 'Conflict',
-      conflicts: [
-        {
-          field: 'status',
-          server_value: 'resolved',
-          client_value: 'mitigated',
-        },
-      ],
-      transactionId: 12,
-    };
+  it('displays persistent 409 conflict details in ConflictToast at z-40 without popover, respects suppressed, and hands focus on dismiss', () => {
+    vi.useFakeTimers();
+    try {
+      const priorButton = document.createElement('button');
+      priorButton.textContent = 'Workspace Control';
+      document.body.appendChild(priorButton);
+      priorButton.focus();
 
-    render(<ConflictToast initialEvents={[event]} />);
+      const firstEvent: SyncRejectEvent = {
+        status: 409,
+        code: 'conflict',
+        message: 'Conflict on ticket INC-42',
+        conflicts: [
+          {
+            field: 'status',
+            server_value: 'resolved',
+            client_value: 'mitigated',
+          },
+        ],
+        transactionId: 12,
+      };
+      const secondEvent: SyncRejectEvent = {
+        status: 422,
+        code: 'validation_error',
+        message: 'Severity is required',
+        transactionId: 13,
+      };
 
-    expect(screen.getByText(/status/i)).toBeTruthy();
-    expect(screen.getByText(/resolved/i)).toBeTruthy();
+      const { rerender } = render(
+        <ConflictToast initialEvents={[firstEvent, secondEvent]} />,
+      );
 
-    fireEvent.click(screen.getByRole('button', { name: /dismiss/i }));
-    expect(screen.queryByText(/resolved/i)).toBeNull();
+      const region = screen.getByRole('region', { name: 'Sync notifications' });
+      expect(region.hasAttribute('popover')).toBe(false);
+      expect(region.getAttribute('aria-live')).toBe('assertive');
+      expect(region.className).toContain('fixed');
+      expect(region.className).toContain('right-4');
+      expect(region.className).toContain('bottom-4');
+      expect(region.className).toContain('z-40');
+      expect(region.hidden).toBe(false);
+
+      expect(screen.getByText('Sync Conflict (409)')).toBeTruthy();
+      expect(screen.getByText('Sync Rejected (422)')).toBeTruthy();
+      expect(screen.getByText(/status/i)).toBeTruthy();
+      expect(screen.getByText(/resolved/i)).toBeTruthy();
+
+      // Persistent: must NEVER auto-dismiss on a timer.
+      vi.advanceTimersByTime(60_000);
+      expect(screen.getByText('Sync Conflict (409)')).toBeTruthy();
+      expect(screen.getByText('Sync Rejected (422)')).toBeTruthy();
+
+      // Suppressed hides toast tray while modals are open, then restores it when cleared.
+      rerender(<ConflictToast initialEvents={[firstEvent, secondEvent]} suppressed={true} />);
+      expect(region.hidden).toBe(true);
+      rerender(<ConflictToast initialEvents={[firstEvent, secondEvent]} suppressed={false} />);
+      expect(region.hidden).toBe(false);
+
+      // Focus handoff: dismissing focused first toast focuses next dismiss button,
+      // then dismissing the last toast returns focus to prior workspace control.
+      const dismissButtons = screen.getAllByRole('button', { name: /dismiss/i });
+      expect(dismissButtons).toHaveLength(2);
+      expect(dismissButtons[0].getAttribute('data-toast-dismiss')).toBe('true');
+
+      fireEvent.focus(dismissButtons[0], { relatedTarget: priorButton });
+      fireEvent.click(dismissButtons[0]);
+      expect(screen.queryByText(/resolved/i)).toBeNull();
+
+      vi.runAllTimers();
+      const remainingDismiss = screen.getByRole('button', { name: /dismiss/i });
+      expect(document.activeElement).toBe(remainingDismiss);
+
+      fireEvent.click(remainingDismiss);
+      expect(screen.queryByText('Severity is required')).toBeNull();
+      expect(region.hidden).toBe(true);
+      expect(document.activeElement).toBe(priorButton);
+
+      priorButton.remove();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('supports virtualized list rendering and j/k keyboard navigation when not focused in an input', () => {
@@ -525,8 +591,13 @@ describe('Operator Workspace UI components', () => {
     });
   });
 
-  it('opens CommandPalette on Ctrl+K and triggers jump, create, or archive switch', () => {
+  it('opens CommandPalette on Ctrl+K, supports cmdk keyboard navigation/selection, and closes on Escape', () => {
     const ticket = makeIncidentTicket();
+    const secondTicket = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000199',
+      ticket_key: 'INC-99',
+      title: 'Edge cache invalidation lag',
+    });
     const onOpenChange = vi.fn();
     const onSelectTicket = vi.fn();
     const onCreateTicket = vi.fn();
@@ -536,7 +607,7 @@ describe('Operator Workspace UI components', () => {
       <CommandPalette
         open={false}
         onOpenChange={onOpenChange}
-        tickets={[ticket]}
+        tickets={[ticket, secondTicket]}
         onSelectTicket={onSelectTicket}
         onCreateTicket={onCreateTicket}
         onOpenArchive={onOpenArchive}
@@ -550,17 +621,39 @@ describe('Operator Workspace UI components', () => {
       <CommandPalette
         open={true}
         onOpenChange={onOpenChange}
-        tickets={[ticket]}
+        tickets={[ticket, secondTicket]}
         onSelectTicket={onSelectTicket}
         onCreateTicket={onCreateTicket}
         onOpenArchive={onOpenArchive}
       />,
     );
 
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('[data-slot="command-dialog"]')).toBeTruthy();
+
     const searchInput = screen.getByLabelText(/filter tickets and actions/i);
-    fireEvent.change(searchInput, { target: { value: 'INC-42' } });
-    fireEvent.click(screen.getByRole('button', { name: /INC-42/i }));
+    fireEvent.change(searchInput, { target: { value: 'INC-' } });
+
+    const firstOption = screen.getByRole('option', { name: /INC-42/i });
+    const secondOption = screen.getByRole('option', { name: /INC-99/i });
+    expect(firstOption.getAttribute('aria-selected')).toBe('true');
+
+    // Keyboard navigation via ArrowDown selects second ticket, Enter invokes it.
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    expect(secondOption.getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    expect(onSelectTicket).toHaveBeenCalledWith(secondTicket.id);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    // Click selection and Escape close also work cleanly.
+    onOpenChange.mockClear();
+    onSelectTicket.mockClear();
+    fireEvent.click(firstOption);
     expect(onSelectTicket).toHaveBeenCalledWith(ticket.id);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    onOpenChange.mockClear();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
@@ -727,8 +820,20 @@ describe('Operator Workspace UI components', () => {
     const filterInput = screen.getByLabelText(/filter target/i);
     fireEvent.change(filterInput, { target: { value: 'PRB-77' } });
 
-    expect(await screen.findByRole('option', { name: /PRB-77 — Database pool exhaustion/i })).toBeTruthy();
-    expect(getAll).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(getAll).toHaveBeenCalled();
+    });
+    const targetTrigger = screen.getByRole('combobox', { name: /target ticket/i });
+    await waitFor(() => {
+      expect(targetTrigger.textContent).toContain('PRB-77 — Database pool exhaustion');
+    });
+    fireEvent.click(targetTrigger);
+    const targetListbox = screen.getByRole('listbox');
+    expect(
+      within(targetListbox).getByRole('option', { name: /PRB-77 — Database pool exhaustion/i }),
+    ).toBeTruthy();
+    fireEvent.keyDown(targetListbox, { key: 'Escape' });
+
     const lastDetailQuery = getAll.mock.calls.at(-1) as unknown as [string, unknown[]];
     expect(lastDetailQuery[0]).toContain('id != ?');
     expect(lastDetailQuery[0]).toContain('LIMIT ?');
@@ -751,7 +856,7 @@ describe('Operator Workspace UI components', () => {
       </PowerSyncContext.Provider>,
     );
 
-    const problemAction = await screen.findByRole('button', {
+    const problemAction = await screen.findByRole('option', {
       name: /PRB-77 — Database pool exhaustion/i,
     });
     expect(getAll).toHaveBeenCalled();
@@ -778,7 +883,7 @@ describe('Operator Workspace UI components', () => {
     fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: 'Deploy v2' } });
 
     // 1. change_request -> planned_start_at
-    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'change_request' } });
+    selectRadixOption(/ticket type/i, 'Change Request');
     fireEvent.change(screen.getByLabelText(/planned start at/i), {
       target: { value: 'next Tuesday' },
     });
@@ -787,14 +892,14 @@ describe('Operator Workspace UI components', () => {
     expect(mutations.createTicketOptimistic).not.toHaveBeenCalled();
 
     // 2. release -> planned_release_at
-    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'release' } });
+    selectRadixOption(/ticket type/i, 'Release');
     fireEvent.change(screen.getByLabelText(/planned release at/i), { target: { value: 'soon' } });
     fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(mutations.createTicketOptimistic).not.toHaveBeenCalled();
 
     // 3. request -> requested_due_at
-    fireEvent.change(screen.getByLabelText(/ticket type/i), { target: { value: 'request' } });
+    selectRadixOption(/ticket type/i, 'Request');
     fireEvent.change(screen.getByLabelText(/requested due at/i), { target: { value: 'tomorrow' } });
     fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
     expect(await screen.findByRole('alert')).toBeTruthy();
@@ -1290,7 +1395,7 @@ describe('Operator Workspace UI components', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /open user management/i }));
+    fireEvent.click(screen.getByRole('option', { name: /open user management/i }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onOpenUsers).toHaveBeenCalledTimes(1);
 
@@ -1305,7 +1410,7 @@ describe('Operator Workspace UI components', () => {
       />,
     );
 
-    expect(screen.queryByRole('button', { name: /open user management/i })).toBeNull();
+    expect(screen.queryByRole('option', { name: /open user management/i })).toBeNull();
   });
 
   it('includes active admin users alongside active operators in useUsersDirectory().operators', () => {
@@ -1387,7 +1492,7 @@ describe('Operator Workspace UI components', () => {
     expect(probe.getAttribute('data-operators')).toBe('u-admin-active,u-op-active');
   });
 
-  it('renders DESIGN.md TicketDetail header pills, title Reset, Version fact, monochrome internal lock SVG, and mode-reactive internal composer', () => {
+  it('renders TicketDetail header pills, title Reset, Version fact, monochrome internal lock SVG, and mode-reactive internal composer', () => {
     const { db } = makeMockDb();
     const currentUser = makeOperator();
     const usersById = new Map([[currentUser.id, currentUser]]);
@@ -1421,12 +1526,12 @@ describe('Operator Workspace UI components', () => {
     );
 
     // Header includes semantic status pill + priority badge + Version fact in <dl>
-    const header = container.querySelector('.ops-detail-header')!;
+    const header = container.querySelector('header')!;
     expect(header.querySelector('[data-status-slot="active"]')).toBeTruthy();
     expect(header.querySelector('[data-priority-tier="critical"]')).toBeTruthy();
-    const factsRow = container.querySelector('.ops-facts-row')!;
-    expect(within(factsRow as HTMLElement).getByText('Version')).toBeTruthy();
-    expect(within(factsRow as HTMLElement).getByText('v7')).toBeTruthy();
+    const factsRow = container.querySelector('dl')!;
+    expect(within(factsRow).getByText('Version')).toBeTruthy();
+    expect(within(factsRow).getByText('v7')).toBeTruthy();
 
     // Dirty title shows Reset alongside Save Title, and Reset restores original title
     const titleInput = screen.getByLabelText(/ticket title/i) as HTMLInputElement;
@@ -1436,15 +1541,98 @@ describe('Operator Workspace UI components', () => {
     expect(titleInput.value).toBe(ticket.title);
 
     // Internal comment carries monochrome SVG lock (never emoji U+1F512)
-    const internalBadge = container.querySelector('.ops-vis-internal')!;
+    const internalBadge = container.querySelector('[data-comment-visibility="internal"]')!;
     expect(internalBadge.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     expect(internalBadge.textContent).not.toContain('\u{1F512}');
 
-    // Mode-reactive composer toggles .is-internal when visibility switches to internal
-    const composer = container.querySelector('.ops-comment-composer')!;
-    expect(composer.classList.contains('is-internal')).toBe(false);
-    fireEvent.change(screen.getByLabelText(/^visibility$/i), { target: { value: 'internal' } });
-    expect(composer.classList.contains('is-internal')).toBe(true);
+    // Mode-reactive composer adopts amber internal tint when visibility switches to internal
+    const composer = screen.getByLabelText(/new comment/i).closest('form')!;
+    expect(composer.getAttribute('data-visibility')).toBe('public');
+    selectRadixOption(/^visibility$/i, /internal/i);
+    expect(composer.getAttribute('data-visibility')).toBe('internal');
+    expect(composer.className).toContain('bg-[var(--color-internal-surface)]');
+    expect(composer.className).toContain('border-s-[var(--color-internal-border)]');
+  });
+
+  it('delays Audit History Skeleton placeholder by 200ms on slow network fetch and renders structured monospace diffs', async () => {
+    vi.useFakeTimers();
+    try {
+      const { db } = makeMockDb();
+      const currentUser = makeOperator();
+      const usersById = new Map([[currentUser.id, currentUser]]);
+      const ticket = makeIncidentTicket();
+
+      let resolveAudit!: (res: Response) => void;
+      setAccessToken('ops-token');
+      globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === `/api/v1/tickets/${ticket.id}/audit-logs`) {
+          return new Promise<Response>((resolve) => {
+            resolveAudit = resolve;
+          });
+        }
+        return Promise.resolve(jsonResponse({ enabled: false, priority: null, detail_fields: [], linked_tickets: [] }));
+      }) as typeof fetch;
+
+      render(
+        <PowerSyncContext.Provider value={db}>
+          <TicketDetail
+            ticket={ticket}
+            comments={[]}
+            links={[]}
+            currentUserId={currentUser.id}
+            operators={[currentUser]}
+            usersById={usersById}
+          />
+        </PowerSyncContext.Provider>,
+      );
+
+      fireEvent.click(screen.getByRole('tab', { name: /audit history/i }));
+
+      // Before 200ms pending delay: no Skeleton or <progress> shown.
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+      expect(document.querySelector('progress')).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(199);
+      });
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+
+      // At 200ms: accessible Skeleton status region appears (never <progress>).
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      const loadingRegion = screen.getByRole('status', { name: /loading audit history/i });
+      expect(loadingRegion.getAttribute('aria-busy')).toBe('true');
+      expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+      expect(document.querySelector('progress')).toBeNull();
+
+      await act(async () => {
+        resolveAudit(
+          jsonResponse({
+            items: [
+              {
+                id: '01950000-0000-7000-8000-000000000555',
+                ticket_id: ticket.id,
+                actor_id: currentUser.id,
+                actor_display_name: currentUser.display_name,
+                action: 'priority_changed',
+                diffs: { priority: { before: 'medium', after: 'urgent' } },
+                request_id: 'req-audit-1',
+                created_at: '2026-12-05T08:15:00Z',
+              },
+            ],
+          }),
+        );
+        await Promise.resolve();
+      });
+
+      expect(screen.getByText('priority_changed')).toBeTruthy();
+      expect(screen.getByText('medium')).toBeTruthy();
+      expect(screen.getByText('urgent')).toBeTruthy();
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('guards keyboard shortcuts for editable inputs and Radix overlays via isEditableKeyboardTarget and hasOpenModalOverlay', () => {

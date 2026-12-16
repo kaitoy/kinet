@@ -404,17 +404,27 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(within(tablist).getAllByRole('tab')).toHaveLength(3);
     expect(within(tablist).getByRole('tab', { name: /PRB-202/i }).getAttribute('aria-selected')).toBe('true');
 
-    // Open CHG-303 via Ctrl+K Command Palette.
+    // Open CHG-303 via Ctrl+K Command Palette and verify background shortcuts are suppressed while open.
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    const paletteTicketBtn = await screen.findByRole('button', { name: /CHG-303 — Upgrade PostgreSQL/i });
-    fireEvent.click(paletteTicketBtn);
+    const paletteInput = await screen.findByLabelText(/filter tickets and actions/i);
+    fireEvent.keyDown(paletteInput, { key: 'c' });
+    fireEvent.keyDown(document.body, { key: 'c' });
+    fireEvent.keyDown(document.body, { key: '/' });
+    expect(screen.queryByRole('dialog', { name: /new ticket/i })).toBeNull();
+
+    const paletteTicketOption = await screen.findByRole('option', {
+      name: /CHG-303 — Upgrade PostgreSQL/i,
+    });
+    fireEvent.click(paletteTicketOption);
     expect(within(tablist).getAllByRole('tab')).toHaveLength(4);
     expect(within(tablist).getByRole('tab', { name: /CHG-303/i }).getAttribute('aria-selected')).toBe('true');
 
     // Re-opening INC-101 via Command Palette focuses existing tab with no duplicates.
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    const paletteIncBtn = await screen.findByRole('button', { name: /INC-101 — Database latency/i });
-    fireEvent.click(paletteIncBtn);
+    const paletteIncOption = await screen.findByRole('option', {
+      name: /INC-101 — Database latency/i,
+    });
+    fireEvent.click(paletteIncOption);
     expect(within(tablist).getAllByRole('tab')).toHaveLength(4);
     expect(within(tablist).getByRole('tab', { name: /INC-101/i }).getAttribute('aria-selected')).toBe('true');
 
@@ -486,15 +496,21 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
 
     const sidebar = screen.getByRole('navigation', { name: /ticket types/i });
 
-    // Select Release in sidebar, then press 'c' -> modal pre-selects 'release'.
+    // Select Release in sidebar, then press 'c' -> modal pre-selects 'release' in Radix Dialog & focuses Title.
     fireEvent.click(within(sidebar).getByRole('button', { name: /REL-.*Release/i }));
     fireEvent.keyDown(document.body, { key: 'c' });
 
-    const typeSelect = screen.getByLabelText(/^ticket type$/i) as HTMLSelectElement;
-    expect(typeSelect.value).toBe('release');
+    const createDialog = screen.getByRole('dialog', { name: /new ticket/i });
+    expect(createDialog.className).toContain('z-50');
+    const typeSelectTrigger = within(createDialog).getByRole('combobox', { name: /^ticket type$/i });
+    expect(typeSelectTrigger.textContent).toContain('Release');
+    const titleInput = within(createDialog).getByLabelText(/^title(\s*\*)?$/i);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(titleInput);
+    });
 
-    fireEvent.change(screen.getByLabelText(/^title(\s*\*)?$/i), { target: { value: 'Deploy v2.5.0' } });
-    fireEvent.click(screen.getByRole('button', { name: /create ticket/i }));
+    fireEvent.change(titleInput, { target: { value: 'Deploy v2.5.0' } });
+    fireEvent.click(within(createDialog).getByRole('button', { name: /create ticket/i }));
 
     // Created ticket opens in a detail tab.
     await waitFor(() => {
@@ -562,7 +578,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     fireEvent.keyDown(assigneeListbox, { key: 'Escape' });
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    expect(screen.queryByRole('button', { name: /open user management/i })).toBeNull();
+    expect(screen.queryByRole('option', { name: /open user management/i })).toBeNull();
     unmount();
 
     // 2. Admin user sees Users sidebar button, keeps open tabs when switching to User Management,
@@ -632,7 +648,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
 
     // CommandPalette exposes Open User Management for admin.
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    fireEvent.click(await screen.findByRole('button', { name: /open user management/i }));
+    fireEvent.click(await screen.findByRole('option', { name: /open user management/i }));
     const usersSectionFromPalette = await screen.findByRole('region', { name: /user management/i });
     expect(await within(usersSectionFromPalette).findByText('Sys Admin')).toBeTruthy();
   });

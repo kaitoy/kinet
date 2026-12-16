@@ -1,10 +1,24 @@
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
 import {
   formatDetailOptionLabel,
   getDetailFieldOptions,
   getDetailFields,
   type DetailDraftValue,
-} from '../../shared/ticketSchema';
-import type { FieldSuggestion, TicketFieldDefinition, TicketType } from '../../shared/types';
+} from '@/shared/ticketSchema';
+import type { FieldSuggestion, TicketFieldDefinition, TicketType } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { SuggestionChip } from './SuggestionChip';
 
@@ -56,7 +70,7 @@ export function TicketDetailsFields({
     fieldsProp ?? getDetailFields(schema, ticketType, { existingDetails: existingDetails ?? null });
 
   return (
-    <div className="ops-details-grid">
+    <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
       {fields.map((field) => {
         const inputId = `${idPrefix}-${field.field_key}`;
         const rawValue = values[field.field_key];
@@ -71,80 +85,109 @@ export function TicketDetailsFields({
         return (
           <div
             key={field.id}
-            className={isFullWidth ? 'ops-field ops-field-full' : 'ops-field'}
+            className={cn('flex min-w-0 flex-col gap-1.5', isFullWidth && 'md:col-span-2')}
           >
             {field.field_kind === 'multi_select' ? (
-              <fieldset className="ops-multiselect-fieldset" disabled={fieldDisabled}>
-                <legend className="ops-field-label">
-                  {field.label}
+              <fieldset
+                className="rounded-[var(--radius-control)] border border-border px-3 py-2.5 disabled:opacity-75"
+                disabled={fieldDisabled}
+              >
+                <legend className="flex items-center gap-1.5 px-1 text-[0.78125rem] font-semibold text-muted-foreground">
+                  <span>{field.label}</span>
                   {field.is_required && !isInactiveField && (
-                    <span className="ops-required-mark" aria-hidden="true">
-                      {' '}
+                    <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
                       *
                     </span>
                   )}
-                  {isInactiveField && <span className="ops-badge">Inactive</span>}
+                  {isInactiveField && (
+                    <Badge
+                      variant="secondary"
+                      className="font-mono text-[0.6875rem] text-muted-foreground"
+                    >
+                      Inactive
+                    </Badge>
+                  )}
                 </legend>
-                <div className="ops-multiselect-options">
+                <div className="flex flex-wrap gap-x-4 gap-y-2 pt-1">
                   {getDetailFieldOptions(field, arrayValue).map((option) => {
                     const checked = arrayValue.includes(option.option_key);
                     const optionLabel = formatDetailOptionLabel(field, option.option_key, {
                       markInactive: true,
                     });
+                    const checkboxId = `${inputId}-${option.option_key}`;
                     return (
-                      <label key={option.id} className="ops-checkbox-row ops-multiselect-option">
-                        <input
-                          type="checkbox"
+                      <div key={option.id} className="flex items-center gap-2">
+                        <Checkbox
+                          id={checkboxId}
                           checked={checked}
                           disabled={fieldDisabled || (!option.is_active && !checked)}
-                          onChange={(event) => {
-                            const next = event.target.checked
+                          onCheckedChange={(nextChecked) => {
+                            const isChecked = nextChecked === true;
+                            const next = isChecked
                               ? Array.from(new Set([...arrayValue, option.option_key]))
                               : arrayValue.filter((k) => k !== option.option_key);
                             onChange(field.field_key, next);
                           }}
                         />
-                        <span>{optionLabel}</span>
-                      </label>
+                        <Label
+                          htmlFor={checkboxId}
+                          className="cursor-pointer text-sm font-normal text-foreground"
+                        >
+                          {optionLabel}
+                        </Label>
+                      </div>
                     );
                   })}
                 </div>
               </fieldset>
             ) : (
               <>
-                <label htmlFor={inputId} className="ops-field-label">
-                  {field.label}
+                <Label
+                  htmlFor={inputId}
+                  className="gap-1.5 text-[0.78125rem] font-semibold text-muted-foreground"
+                >
+                  <span>{field.label}</span>
                   {field.is_required && !isInactiveField && (
-                    <span className="ops-required-mark" aria-hidden="true">
-                      {' '}
+                    <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
                       *
                     </span>
                   )}
-                  {isInactiveField && <span className="ops-badge">Inactive</span>}
-                </label>
+                  {isInactiveField && (
+                    <Badge
+                      variant="secondary"
+                      className="font-mono text-[0.6875rem] text-muted-foreground"
+                    >
+                      Inactive
+                    </Badge>
+                  )}
+                </Label>
 
                 {field.field_kind === 'select' ? (
                   <>
-                    <select
-                      id={inputId}
-                      name={field.field_key}
-                      className="ops-input"
-                      value={stringValue}
+                    <Select
+                      value={toSelectValue(stringValue)}
                       disabled={fieldDisabled}
                       required={field.is_required && !isInactiveField}
-                      onChange={(event) => onChange(field.field_key, event.target.value)}
+                      onValueChange={(nextValue) =>
+                        onChange(field.field_key, fromSelectValue(nextValue))
+                      }
                     >
-                      <option value="">Not set</option>
-                      {getDetailFieldOptions(field, stringValue ? [stringValue] : []).map(
-                        (option) => (
-                          <option key={option.id} value={option.option_key}>
-                            {formatDetailOptionLabel(field, option.option_key, {
-                              markInactive: true,
-                            })}
-                          </option>
-                        ),
-                      )}
-                    </select>
+                      <SelectTrigger id={inputId} className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={toSelectValue('')}>Not set</SelectItem>
+                        {getDetailFieldOptions(field, stringValue ? [stringValue] : []).map(
+                          (option) => (
+                            <SelectItem key={option.id} value={toSelectValue(option.option_key)}>
+                              {formatDetailOptionLabel(field, option.option_key, {
+                                markInactive: true,
+                              })}
+                            </SelectItem>
+                          ),
+                        )}
+                      </SelectContent>
+                    </Select>
                     {!fieldDisabled && suggestion && (
                       <SuggestionChip
                         fieldLabel={field.label}
@@ -156,24 +199,28 @@ export function TicketDetailsFields({
                     )}
                   </>
                 ) : field.field_kind === 'boolean' ? (
-                  <select
-                    id={inputId}
-                    name={field.field_key}
-                    className="ops-input"
-                    value={stringValue}
+                  <Select
+                    value={toSelectValue(stringValue)}
                     disabled={fieldDisabled}
                     required={field.is_required && !isInactiveField}
-                    onChange={(event) => onChange(field.field_key, event.target.value)}
+                    onValueChange={(nextValue) =>
+                      onChange(field.field_key, fromSelectValue(nextValue))
+                    }
                   >
-                    <option value="">Not set</option>
-                    <option value="true">Yes</option>
-                    <option value="false">No</option>
-                  </select>
+                    <SelectTrigger id={inputId} className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={toSelectValue('')}>Not set</SelectItem>
+                      <SelectItem value="true">Yes</SelectItem>
+                      <SelectItem value="false">No</SelectItem>
+                    </SelectContent>
+                  </Select>
                 ) : field.field_kind === 'textarea' ? (
-                  <textarea
+                  <Textarea
                     id={inputId}
                     name={field.field_key}
-                    className="ops-textarea"
+                    className="min-h-[4.5rem]"
                     rows={3}
                     value={stringValue}
                     placeholder={field.placeholder ?? undefined}
@@ -182,12 +229,12 @@ export function TicketDetailsFields({
                     onChange={(event) => onChange(field.field_key, event.target.value)}
                   />
                 ) : field.field_kind === 'number' ? (
-                  <input
+                  <Input
                     id={inputId}
                     name={field.field_key}
                     type="number"
                     step="any"
-                    className="ops-input"
+                    className="tabular-nums"
                     value={stringValue}
                     placeholder={field.placeholder ?? undefined}
                     disabled={fieldDisabled}
@@ -195,13 +242,13 @@ export function TicketDetailsFields({
                     onChange={(event) => onChange(field.field_key, event.target.value)}
                   />
                 ) : (
-                  <input
+                  <Input
                     id={inputId}
                     name={field.field_key}
                     type="text"
-                    className={
-                      field.field_kind === 'datetime' ? 'ops-input ops-input-mono' : 'ops-input'
-                    }
+                    className={cn(
+                      field.field_kind === 'datetime' && 'font-mono text-[0.8125rem] tabular-nums',
+                    )}
                     value={stringValue}
                     placeholder={
                       field.placeholder ||
@@ -219,15 +266,16 @@ export function TicketDetailsFields({
 
             {isInactiveField && !disabled && (
               <div>
-                <button
+                <Button
                   type="button"
-                  className="btn btn-secondary ops-btn-compact"
+                  variant="outline"
+                  size="compact"
                   onClick={() =>
                     onChange(field.field_key, field.field_kind === 'multi_select' ? [] : '')
                   }
                 >
                   Clear Inactive Value
-                </button>
+                </Button>
               </div>
             )}
           </div>

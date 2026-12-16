@@ -1,14 +1,42 @@
 import { usePowerSyncOrNull } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
+import {
+  AlertTriangle,
+  Archive,
+  Globe,
+  History,
+  Link2,
+  Lock,
+  Pencil,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Textarea } from '@/components/ui/textarea';
+import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
 import {
   InternalLockIcon,
   PriorityBadge,
   StatusPill,
   TicketTypeBadge,
   useDelayedPending,
-} from '../../shared/DesignPrimitives';
-import { apiFetch } from '../../shared/api';
+} from '@/shared/DesignPrimitives';
+import { apiFetch } from '@/shared/api';
 import {
   DEFAULT_TICKET_SCHEMA,
   buildDynamicDetailsDraft,
@@ -21,7 +49,7 @@ import {
   getStatusOptions,
   isClosedStatusFromSchema,
   type DetailDraftValue,
-} from '../../shared/ticketSchema';
+} from '@/shared/ticketSchema';
 import {
   COMMENT_VISIBILITIES,
   LINK_TYPES,
@@ -36,7 +64,7 @@ import {
   type TicketRecord,
   type TicketType,
   type UserRecord,
-} from '../../shared/types';
+} from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { useTicketSuggestions } from '../hooks/useTicketSuggestions';
 import {
@@ -101,6 +129,12 @@ function isSameDraftValue(a: DetailDraftValue | undefined, b: DetailDraftValue |
   }
   return (a ?? '') === (b ?? '');
 }
+
+const SUB_TAB_CLASS =
+  "relative flex-none cursor-pointer border-0 bg-transparent px-3.5 py-2 text-sm font-semibold text-muted-foreground hover:text-foreground aria-selected:text-primary aria-selected:after:content-[''] aria-selected:after:absolute aria-selected:after:inset-x-0 aria-selected:after:bottom-0 aria-selected:after:border-b-[3px] aria-selected:after:border-b-primary focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring";
+
+const PANE_SHELL_CLASS =
+  'flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto rounded-[var(--radius-panel)] border border-border bg-card p-5 [[role=tabpanel]>&]:rounded-none [[role=tabpanel]>&]:border-0';
 
 /**
  * Operator Workbench ticket detail view supporting local-first editing, inline Decision API
@@ -477,17 +511,42 @@ export function TicketDetail({
 
   if (isLoading && !ticket) {
     return (
-      <section className="ops-detail-pane ops-empty-state" aria-label="Ticket detail">
-        <progress aria-label="Loading ticket detail" />
-        <p>Loading ticket...</p>
+      <section className={cn(PANE_SHELL_CLASS, 'justify-center')} aria-label="Ticket detail">
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label="Loading ticket detail"
+          className="space-y-4"
+        >
+          <span className="sr-only">Loading ticket...</span>
+          <div aria-hidden="true" className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Skeleton className="h-5 w-20" />
+              <Skeleton className="h-5 w-24 rounded-full" />
+              <Skeleton className="h-5 w-24 rounded-full" />
+            </div>
+            <Skeleton className="h-7 w-2/3" />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+            <Skeleton className="h-24 w-full" />
+          </div>
+        </div>
       </section>
     );
   }
 
   if (!ticket) {
     return (
-      <section className="ops-detail-pane ops-empty-state" aria-label="Ticket detail">
-        <p>Select a ticket from the list or press Ctrl+K to jump or create a ticket.</p>
+      <section
+        className={cn(PANE_SHELL_CLASS, 'grid place-content-center justify-items-center p-8 text-center')}
+        aria-label="Ticket detail"
+      >
+        <p className="text-sm text-muted-foreground">
+          Select a ticket from the list or press Ctrl+K to jump or create a ticket.
+        </p>
       </section>
     );
   }
@@ -511,6 +570,11 @@ export function TicketDetail({
     currentTicket.requester_email ??
     requesterUser?.email ??
     'Unknown requester';
+  const assignedFallbackUser =
+    currentTicket.assignee_id &&
+    !operators.some((op) => op.id === currentTicket.assignee_id)
+      ? (usersById.get(currentTicket.assignee_id)?.display_name ?? currentTicket.assignee_id)
+      : null;
 
   async function requireDbAndRun(
     fn: (database: CommonPowerSyncDatabase) => Promise<void>,
@@ -792,11 +856,18 @@ export function TicketDetail({
     });
   }
 
+  const overviewTabId = `${idPrefix}-tab-overview`;
+  const auditTabId = `${idPrefix}-tab-audit`;
+  const overviewPanelId = `${idPrefix}-panel-overview`;
+  const auditPanelId = `${idPrefix}-panel-audit`;
+
   return (
-    <section className="ops-detail-pane" aria-label={`Ticket ${currentTicket.ticket_key}`}>
-      <header className="ops-detail-header">
-        <div className="ops-detail-badges">
-          <span className="ops-ticket-key ops-ticket-key-lg">{currentTicket.ticket_key}</span>
+    <section className={PANE_SHELL_CLASS} aria-label={`Ticket ${currentTicket.ticket_key}`}>
+      <header className="flex flex-col gap-3.5 border-b border-border pb-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-base leading-tight font-bold tracking-tight text-primary tabular-nums">
+            {currentTicket.ticket_key}
+          </span>
           <TicketTypeBadge ticketType={currentTicket.ticket_type} />
           <StatusPill
             schema={schema}
@@ -805,63 +876,88 @@ export function TicketDetail({
           />
           <PriorityBadge schema={schema} priority={currentTicket.priority} />
           {currentTicket.is_archived && (
-            <span className="ops-badge ops-badge-archived">Archived</span>
+            <Badge
+              variant="outline"
+              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] font-mono text-[0.71875rem] text-[var(--color-waiting-fg)]"
+            >
+              <Archive className="size-3 shrink-0" aria-hidden="true" focusable="false" />
+              <span>Archived</span>
+            </Badge>
           )}
           {closed && (!readOnly || Boolean(onReopen)) && (
-            <button
+            <Button
               type="button"
-              className="btn btn-secondary ops-btn-compact ops-reopen-btn btn-submit-stable"
+              variant="default"
+              size="compact"
+              className="ms-auto min-w-28"
               disabled={isReopening}
               onClick={() => void handleReopenClick()}
             >
-              {isReopening ? 'Reopening...' : 'Reopen Ticket'}
-            </button>
+              <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              <span>{isReopening ? 'Reopening...' : 'Reopen Ticket'}</span>
+            </Button>
           )}
         </div>
 
+        {readOnly && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-info-border)] bg-[var(--color-info-bg)] px-3 py-2 text-xs font-medium text-[var(--color-info-fg)]"
+          >
+            <Lock className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+            <span>
+              Read-only archive snapshot. Reopen this ticket to resume local-first editing.
+            </span>
+          </div>
+        )}
+
         {readOnly ? (
-          <h2 className="ops-detail-title">{currentTicket.title}</h2>
+          <h2 className="text-xl leading-[1.3] font-bold tracking-[-0.01em] text-foreground">
+            {currentTicket.title}
+          </h2>
         ) : (
-          <form onSubmit={handleTitleSubmit} className="ops-inline-title-form">
-            <label htmlFor={`${idPrefix}-title`} className="visually-hidden">
+          <form onSubmit={handleTitleSubmit} className="flex flex-wrap items-center gap-2">
+            <Label htmlFor={`${idPrefix}-title`} className="sr-only">
               Ticket title
-            </label>
-            <input
+            </Label>
+            <Input
               id={`${idPrefix}-title`}
               type="text"
-              className="ops-input ops-title-input"
+              className="min-w-72 flex-1 text-lg font-bold tracking-[-0.01em]"
               value={effectiveTitleDraft}
               onChange={(event) => setTitleDraft(event.target.value)}
             />
             {titleDirty && (
-              <div className="ops-inline-actions">
-                <button type="submit" className="btn btn-primary ops-btn-compact">
+              <div className="inline-flex items-center gap-1.5">
+                <Button type="submit" size="compact">
                   Save Title
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="btn btn-secondary ops-btn-compact"
+                  variant="outline"
+                  size="compact"
                   onClick={() => setTitleDraft(currentTicket.title)}
                 >
                   Reset
-                </button>
+                </Button>
               </div>
             )}
           </form>
         )}
 
-        <div className="ops-meta-controls">
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-status`} className="ops-field-label">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label
+              htmlFor={`${idPrefix}-status`}
+              className="text-[0.78125rem] font-semibold text-muted-foreground"
+            >
               Status
-            </label>
-            <select
-              id={`${idPrefix}-status`}
-              className="ops-input ops-input-compact"
-              value={currentTicket.status}
+            </Label>
+            <Select
+              value={toSelectValue(currentTicket.status)}
               disabled={readOnly}
-              onChange={(event) => {
-                const nextStatus = event.target.value;
+              onValueChange={(nextValue) => {
+                const nextStatus = fromSelectValue(nextValue);
                 void requireDbAndRun((database) => {
                   const patch = {
                     status: nextStatus,
@@ -873,27 +969,33 @@ export function TicketDetail({
                 });
               }}
             >
-              {statusOptions.map((item) => (
-                <option key={item.id} value={item.option_key}>
-                  {formatStatusLabel(schema, currentTicket.ticket_type, item.option_key, {
-                    markInactive: true,
-                  })}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id={`${idPrefix}-status`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {statusOptions.map((item) => (
+                  <SelectItem key={item.id} value={toSelectValue(item.option_key)}>
+                    {formatStatusLabel(schema, currentTicket.ticket_type, item.option_key, {
+                      markInactive: true,
+                    })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-priority`} className="ops-field-label">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label
+              htmlFor={`${idPrefix}-priority`}
+              className="text-[0.78125rem] font-semibold text-muted-foreground"
+            >
               Priority
-            </label>
-            <select
-              id={`${idPrefix}-priority`}
-              className="ops-input ops-input-compact"
-              value={currentTicket.priority}
+            </Label>
+            <Select
+              value={toSelectValue(currentTicket.priority)}
               disabled={readOnly}
-              onChange={(event) => {
-                const nextPriority = event.target.value as Priority;
+              onValueChange={(nextValue) => {
+                const nextPriority = fromSelectValue(nextValue) as Priority;
                 void requireDbAndRun((database) =>
                   schema === DEFAULT_TICKET_SCHEMA
                     ? updateTicketOptimistic(database, currentTicket.id, { priority: nextPriority })
@@ -906,12 +1008,17 @@ export function TicketDetail({
                 );
               }}
             >
-              {priorityOptions.map((item) => (
-                <option key={item.id} value={item.option_key}>
-                  {formatPriorityLabel(schema, item.option_key, { markInactive: true })}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id={`${idPrefix}-priority`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {priorityOptions.map((item) => (
+                  <SelectItem key={item.id} value={toSelectValue(item.option_key)}>
+                    {formatPriorityLabel(schema, item.option_key, { markInactive: true })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             {!readOnly && prioritySuggestion && (
               <SuggestionChip
                 fieldLabel="Priority"
@@ -937,17 +1044,18 @@ export function TicketDetail({
             )}
           </div>
 
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-assignee`} className="ops-field-label">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label
+              htmlFor={`${idPrefix}-assignee`}
+              className="text-[0.78125rem] font-semibold text-muted-foreground"
+            >
               Assignee
-            </label>
-            <select
-              id={`${idPrefix}-assignee`}
-              className="ops-input ops-input-compact"
-              value={currentTicket.assignee_id ?? ''}
+            </Label>
+            <Select
+              value={toSelectValue(currentTicket.assignee_id ?? '')}
               disabled={readOnly}
-              onChange={(event) => {
-                const nextAssignee = event.target.value || null;
+              onValueChange={(nextValue) => {
+                const nextAssignee = fromSelectValue(nextValue) || null;
                 void requireDbAndRun((database) =>
                   updateTicketOptimistic(database, currentTicket.id, {
                     assignee_id: nextAssignee,
@@ -955,36 +1063,46 @@ export function TicketDetail({
                 );
               }}
             >
-              <option value="">Unassigned</option>
-              {operators.map((op) => (
-                <option key={op.id} value={op.id}>
-                  {op.display_name}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id={`${idPrefix}-assignee`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={toSelectValue('')}>Unassigned</SelectItem>
+                {assignedFallbackUser && currentTicket.assignee_id && (
+                  <SelectItem value={toSelectValue(currentTicket.assignee_id)}>
+                    {assignedFallbackUser}
+                  </SelectItem>
+                )}
+                {operators.map((op) => (
+                  <SelectItem key={op.id} value={toSelectValue(op.id)}>
+                    {op.display_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
-        <dl className="ops-facts-row">
+        <dl className="m-0 flex flex-wrap gap-x-5 gap-y-2 text-[0.8125rem]">
           <div>
-            <dt>Requester</dt>
-            <dd>
+            <dt className="text-[0.78125rem] font-semibold text-muted-foreground">Requester</dt>
+            <dd className="m-0 text-[var(--color-ink-secondary)] tabular-nums">
               {requesterLabel}
               {currentTicket.requester_email ? ` (${currentTicket.requester_email})` : ''}
               {!currentTicket.requester_id ? ' [External]' : ''}
             </dd>
           </div>
           <div>
-            <dt>Created</dt>
-            <dd className="ops-facts-mono">
+            <dt className="text-[0.78125rem] font-semibold text-muted-foreground">Created</dt>
+            <dd className="m-0 font-mono text-xs font-medium text-[var(--color-ink-secondary)] tabular-nums">
               <time dateTime={currentTicket.created_at}>
                 {formatTimestamp(currentTicket.created_at)}
               </time>
             </dd>
           </div>
           <div>
-            <dt>Updated</dt>
-            <dd className="ops-facts-mono">
+            <dt className="text-[0.78125rem] font-semibold text-muted-foreground">Updated</dt>
+            <dd className="m-0 font-mono text-xs font-medium text-[var(--color-ink-secondary)] tabular-nums">
               <time dateTime={currentTicket.updated_at}>
                 {formatTimestamp(currentTicket.updated_at)}
               </time>
@@ -992,8 +1110,8 @@ export function TicketDetail({
           </div>
           {currentTicket.closed_at && (
             <div>
-              <dt>Closed</dt>
-              <dd className="ops-facts-mono">
+              <dt className="text-[0.78125rem] font-semibold text-muted-foreground">Closed</dt>
+              <dd className="m-0 font-mono text-xs font-medium text-[var(--color-ink-secondary)] tabular-nums">
                 <time dateTime={currentTicket.closed_at}>
                   {formatTimestamp(currentTicket.closed_at)}
                 </time>
@@ -1001,28 +1119,36 @@ export function TicketDetail({
             </div>
           )}
           <div>
-            <dt>Version</dt>
-            <dd className="ops-facts-mono">v{currentTicket.version}</dd>
+            <dt className="text-[0.78125rem] font-semibold text-muted-foreground">Version</dt>
+            <dd className="m-0 font-mono text-xs font-medium text-[var(--color-ink-secondary)] tabular-nums">
+              v{currentTicket.version}
+            </dd>
           </div>
         </dl>
       </header>
 
       {actionError && (
-        <div role="alert" className="form-alert">
-          {actionError}
-        </div>
+        <Alert variant="destructive">
+          <AlertTriangle aria-hidden="true" focusable="false" />
+          <AlertDescription>{actionError}</AlertDescription>
+        </Alert>
       )}
 
-      <div className="ops-tabs">
-        <div role="tablist" aria-label="Ticket detail sections" className="ops-tablist">
+      <div>
+        <div
+          role="tablist"
+          aria-label="Ticket detail sections"
+          className="flex gap-1 overflow-x-auto border-b border-border"
+        >
           <button
             ref={overviewTabRef}
-            id={`${idPrefix}-tab-overview`}
+            id={overviewTabId}
             type="button"
             role="tab"
             aria-selected={activeTab === 'overview'}
+            aria-controls={overviewPanelId}
             tabIndex={activeTab === 'overview' ? 0 : -1}
-            className="ops-tab"
+            className={SUB_TAB_CLASS}
             onClick={() => setActiveTab('overview')}
             onKeyDown={(event) => {
               if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
@@ -1036,12 +1162,13 @@ export function TicketDetail({
           </button>
           <button
             ref={auditTabRef}
-            id={`${idPrefix}-tab-audit`}
+            id={auditTabId}
             type="button"
             role="tab"
             aria-selected={activeTab === 'audit'}
+            aria-controls={auditPanelId}
             tabIndex={activeTab === 'audit' ? 0 : -1}
-            className="ops-tab"
+            className={SUB_TAB_CLASS}
             onClick={() => setActiveTab('audit')}
             onKeyDown={(event) => {
               if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
@@ -1056,460 +1183,595 @@ export function TicketDetail({
         </div>
 
         <div
+          id={overviewPanelId}
           role="tabpanel"
-          aria-labelledby={`${idPrefix}-tab-overview`}
+          aria-labelledby={overviewTabId}
           hidden={activeTab !== 'overview'}
-          className="ops-tabpanel"
+          className={cn('flex-col gap-5 pt-4', activeTab === 'overview' ? 'flex' : 'hidden')}
         >
-          <section className="ops-section">
-            <h3 className="ops-section-title">Description</h3>
-            {readOnly ? (
-              <p className="ops-prose">{currentTicket.description || 'No description provided.'}</p>
-            ) : (
-              <form onSubmit={handleDescriptionSubmit} className="ops-stack-sm">
-                <label htmlFor={`${idPrefix}-description`} className="visually-hidden">
-                  Description
-                </label>
-                <textarea
-                  id={`${idPrefix}-description`}
-                  className="ops-textarea"
-                  rows={4}
-                  value={effectiveDescriptionDraft}
-                  onChange={(event) => setDescriptionDraft(event.target.value)}
+          <Card className="gap-3 py-4">
+            <CardHeader className="px-4 py-0">
+              <CardTitle>
+                <h3 className="text-[0.9375rem] font-semibold text-foreground">Description</h3>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="px-4">
+              {readOnly ? (
+                <p className="m-0 break-words whitespace-pre-wrap text-sm text-foreground">
+                  {currentTicket.description || 'No description provided.'}
+                </p>
+              ) : (
+                <form onSubmit={handleDescriptionSubmit} className="flex flex-col gap-2">
+                  <Label htmlFor={`${idPrefix}-description`} className="sr-only">
+                    Description
+                  </Label>
+                  <Textarea
+                    id={`${idPrefix}-description`}
+                    rows={4}
+                    value={effectiveDescriptionDraft}
+                    onChange={(event) => setDescriptionDraft(event.target.value)}
+                  />
+                  {descriptionDirty && (
+                    <div>
+                      <Button type="submit" size="compact">
+                        Save Description
+                      </Button>
+                    </div>
+                  )}
+                </form>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="gap-3 py-4">
+            <CardHeader className="px-4 py-0">
+              <CardTitle>
+                <h3 className="text-[0.9375rem] font-semibold text-foreground">
+                  {TICKET_TYPE_LABELS[currentTicket.ticket_type]} Details
+                </h3>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 px-4">
+              {detailsError && (
+                <Alert variant="destructive">
+                  <AlertTriangle aria-hidden="true" focusable="false" />
+                  <AlertDescription>{detailsError}</AlertDescription>
+                </Alert>
+              )}
+              <form onSubmit={handleDetailsSubmit} className="flex flex-col gap-3" noValidate>
+                <TicketDetailsFields
+                  idPrefix={`${idPrefix}-details`}
+                  ticketType={currentTicket.ticket_type}
+                  fields={detailFieldsForTicket}
+                  existingDetails={(currentTicket.details as Record<string, unknown> | null) ?? null}
+                  values={effectiveDetailsDraft}
+                  disabled={readOnly}
+                  suggestions={readOnly ? undefined : detailSuggestions}
+                  onAcceptSuggestion={(field, value) => void handleAcceptDetailSuggestion(field, value)}
+                  onDismissSuggestion={dismissDetailField}
+                  onChange={(key, value) => {
+                    const pending = pendingAcceptedDetailsRef.current;
+                    if (
+                      pending &&
+                      pending.ticketId === currentTicket.id &&
+                      pending.ticketType === currentTicket.ticket_type
+                    ) {
+                      delete pending.overrides[key];
+                      delete pending.tokens[key];
+                      if (Object.keys(pending.overrides).length === 0) {
+                        pendingAcceptedDetailsRef.current = null;
+                      }
+                    }
+                    setDetailsDraft((prev) => ({
+                      ...(isDraftSynced ? prev : effectiveDetailsDraft),
+                      [key]: value,
+                    }));
+                  }}
                 />
-                {descriptionDirty && (
+                {!readOnly && (
                   <div>
-                    <button type="submit" className="btn btn-primary ops-btn-compact">
-                      Save Description
-                    </button>
+                    <Button type="submit" variant="secondary" size="compact">
+                      Save Details
+                    </Button>
                   </div>
                 )}
               </form>
-            )}
-          </section>
+            </CardContent>
+          </Card>
 
-          <section className="ops-section">
-            <h3 className="ops-section-title">
-              {TICKET_TYPE_LABELS[currentTicket.ticket_type]} Details
-            </h3>
-            {detailsError && (
-              <div role="alert" className="form-alert">
-                {detailsError}
-              </div>
-            )}
-            <form onSubmit={handleDetailsSubmit} className="ops-stack-sm" noValidate>
-              <TicketDetailsFields
-                idPrefix={`${idPrefix}-details`}
-                ticketType={currentTicket.ticket_type}
-                fields={detailFieldsForTicket}
-                existingDetails={(currentTicket.details as Record<string, unknown> | null) ?? null}
-                values={effectiveDetailsDraft}
-                disabled={readOnly}
-                suggestions={readOnly ? undefined : detailSuggestions}
-                onAcceptSuggestion={(field, value) => void handleAcceptDetailSuggestion(field, value)}
-                onDismissSuggestion={dismissDetailField}
-                onChange={(key, value) => {
-                  const pending = pendingAcceptedDetailsRef.current;
-                  if (
-                    pending &&
-                    pending.ticketId === currentTicket.id &&
-                    pending.ticketType === currentTicket.ticket_type
-                  ) {
-                    delete pending.overrides[key];
-                    delete pending.tokens[key];
-                    if (Object.keys(pending.overrides).length === 0) {
-                      pendingAcceptedDetailsRef.current = null;
-                    }
-                  }
-                  setDetailsDraft((prev) => ({
-                    ...(isDraftSynced ? prev : effectiveDetailsDraft),
-                    [key]: value,
-                  }));
-                }}
-              />
-              {!readOnly && (
-                <div>
-                  <button type="submit" className="btn btn-secondary ops-btn-compact">
-                    Save Details
-                  </button>
+          <Card className="gap-3 py-4">
+            <CardHeader className="px-4 py-0">
+              <CardTitle>
+                <h3 className="text-[0.9375rem] font-semibold text-foreground">
+                  Linked Tickets ({links.length})
+                </h3>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 px-4">
+              {!readOnly && linkedTicketSuggestions.length > 0 && (
+                <div className="flex flex-col gap-2 rounded-[var(--radius-control)] border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] p-3">
+                  <h4
+                    id={`${idPrefix}-suggested-links-heading`}
+                    className="m-0 flex items-center gap-1.5 text-[0.8125rem] font-bold text-[var(--color-on-accent-soft)]"
+                  >
+                    <Sparkles className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                    <span>Suggested Links</span>
+                  </h4>
+                  <ul
+                    className="flex flex-col gap-2"
+                    aria-labelledby={`${idPrefix}-suggested-links-heading`}
+                  >
+                    {linkedTicketSuggestions.map((item) => {
+                      const formattedLinkType = formatSnakeLabel(item.link_type);
+                      const confidencePercentLabel = formatConfidencePercent(item.confidence);
+                      const linkAcceptKey = `${currentTicket.id}:${item.ticket_id}:${item.link_type}`;
+                      const isAcceptPending = Boolean(pendingLinkAcceptKeys[linkAcceptKey]);
+
+                      return (
+                        <li
+                          key={`${item.ticket_id}:${item.link_type}`}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-border bg-card px-2.5 py-2"
+                        >
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <Badge variant="secondary" className="font-mono text-[0.71875rem]">
+                              {formattedLinkType}
+                            </Badge>
+                            <span className="font-mono text-[0.8125rem] font-semibold text-primary tabular-nums">
+                              {item.ticket_key}
+                            </span>
+                            <span className="text-sm text-foreground">{item.title}</span>
+                            <StatusPill
+                              schema={schema}
+                              ticketType={item.ticket_type}
+                              status={item.status}
+                            />
+                            <span className="rounded-full border border-[var(--color-accent-border)] bg-card px-1.5 py-0.5 font-mono text-[0.71875rem] leading-tight font-semibold text-[var(--color-on-accent-soft)] tabular-nums">
+                              {confidencePercentLabel}
+                            </span>
+                          </div>
+                          <div className="inline-flex flex-wrap items-center gap-1.5">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="compact"
+                              disabled={isAcceptPending}
+                              aria-label={`Accept suggested ${formattedLinkType} link to ${item.ticket_key}`}
+                              onClick={() => void handleAcceptLinkedTicketSuggestion(item)}
+                            >
+                              Accept
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="compact"
+                              aria-label={`Dismiss suggested ${formattedLinkType} link to ${item.ticket_key}`}
+                              onClick={() => dismissLinkedTicket(item.ticket_id, item.link_type)}
+                            >
+                              Dismiss
+                            </Button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
               )}
-            </form>
-          </section>
 
-          <section className="ops-section">
-            <h3 className="ops-section-title">Linked Tickets ({links.length})</h3>
-            {!readOnly && linkedTicketSuggestions.length > 0 && (
-              <div className="ops-suggested-links">
-                <h4
-                  id={`${idPrefix}-suggested-links-heading`}
-                  className="ops-suggested-links-heading"
-                >
-                  Suggested Links
-                </h4>
-                <ul
-                  className="ops-links-list"
-                  aria-labelledby={`${idPrefix}-suggested-links-heading`}
-                >
-                  {linkedTicketSuggestions.map((item) => {
-                    const formattedLinkType = formatSnakeLabel(item.link_type);
-                    const confidencePercentLabel = formatConfidencePercent(item.confidence);
-                    const linkAcceptKey = `${currentTicket.id}:${item.ticket_id}:${item.link_type}`;
-                    const isAcceptPending = Boolean(pendingLinkAcceptKeys[linkAcceptKey]);
+              {links.length === 0 ? (
+                <p className="text-[0.8125rem] text-muted-foreground">No linked tickets.</p>
+              ) : (
+                <ul className="flex flex-col gap-2">
+                  {links.map((link) => {
+                    const direction =
+                      link.direction ??
+                      (link.source_ticket_id === currentTicket.id ? 'outgoing' : 'incoming');
+                    const peerId =
+                      link.peer_ticket_id ??
+                      (direction === 'outgoing' ? link.target_ticket_id : link.source_ticket_id);
+                    const peerKey = link.peer_ticket_key ?? peerId;
+                    const peerTitle = link.peer_title ?? 'Linked ticket';
 
                     return (
                       <li
-                        key={`${item.ticket_id}:${item.link_type}`}
-                        className="ops-suggested-link-row"
+                        key={link.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-border bg-card p-2.5"
                       >
-                        <div className="ops-link-summary">
-                          <span className="ops-badge ops-badge-link">{formattedLinkType}</span>
-                          <span className="ops-ticket-key">{item.ticket_key}</span>
-                          <span>{item.title}</span>
-                          <StatusPill
-                            schema={schema}
-                            ticketType={item.ticket_type}
-                            status={item.status}
-                          />
-                          <span className="ops-suggestion-confidence">{confidencePercentLabel}</span>
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <Badge variant="outline" className="font-mono text-[0.71875rem]">
+                            {direction}
+                          </Badge>
+                          <Badge variant="secondary" className="font-mono text-[0.71875rem]">
+                            <Link2 className="size-3 shrink-0" aria-hidden="true" focusable="false" />
+                            <span>{formatSnakeLabel(link.link_type)}</span>
+                          </Badge>
+                          {onSelectTicket && link.peer_ticket_type ? (
+                            <Button
+                              type="button"
+                              variant="link"
+                              size="compact"
+                              className="h-auto px-1 py-0 font-mono text-[0.8125rem] font-semibold tabular-nums"
+                              onClick={() => onSelectTicket(peerId)}
+                            >
+                              {peerKey}
+                            </Button>
+                          ) : (
+                            <span className="font-mono text-[0.8125rem] font-semibold text-primary tabular-nums">
+                              {peerKey}
+                            </span>
+                          )}
+                          <span className="max-w-96 truncate text-sm text-foreground" title={peerTitle}>
+                            {peerTitle}
+                          </span>
+                          {link.peer_status &&
+                            (link.peer_ticket_type ? (
+                              <StatusPill
+                                schema={schema}
+                                ticketType={link.peer_ticket_type}
+                                status={link.peer_status}
+                              />
+                            ) : (
+                              <Badge variant="outline" className="font-mono text-[0.71875rem]">
+                                {formatSnakeLabel(link.peer_status)}
+                              </Badge>
+                            ))}
                         </div>
-                        <div className="ops-suggestion-actions">
-                          <button
+                        {!readOnly && (
+                          <Button
                             type="button"
-                            className="btn btn-secondary ops-btn-compact"
-                            disabled={isAcceptPending}
-                            aria-label={`Accept suggested ${formattedLinkType} link to ${item.ticket_key}`}
-                            onClick={() => void handleAcceptLinkedTicketSuggestion(item)}
+                            variant="outline"
+                            size="compact"
+                            className="border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]"
+                            aria-label={`Remove ${link.link_type} link to ${peerKey}`}
+                            onClick={() =>
+                              void requireDbAndRun((database) =>
+                                deleteLinkOptimistic(database, link.id),
+                              )
+                            }
                           >
-                            Accept
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-inline-toggle"
-                            aria-label={`Dismiss suggested ${formattedLinkType} link to ${item.ticket_key}`}
-                            onClick={() => dismissLinkedTicket(item.ticket_id, item.link_type)}
-                          >
-                            Dismiss
-                          </button>
-                        </div>
+                            <Trash2 className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                            <span>Remove</span>
+                          </Button>
+                        )}
                       </li>
                     );
                   })}
                 </ul>
-              </div>
-            )}
+              )}
 
-            {links.length === 0 ? (
-              <p className="ops-muted">No linked tickets.</p>
-            ) : (
-              <ul className="ops-links-list">
-                {links.map((link) => {
-                  const direction =
-                    link.direction ??
-                    (link.source_ticket_id === currentTicket.id ? 'outgoing' : 'incoming');
-                  const peerId =
-                    link.peer_ticket_id ??
-                    (direction === 'outgoing' ? link.target_ticket_id : link.source_ticket_id);
-                  const peerKey = link.peer_ticket_key ?? peerId;
-                  const peerTitle = link.peer_title ?? 'Linked ticket';
-
-                  return (
-                    <li key={link.id} className="ops-link-row">
-                      <div className="ops-link-summary">
-                        <span className="ops-badge">{direction}</span>
-                        <span className="ops-badge ops-badge-link">
-                          {formatSnakeLabel(link.link_type)}
-                        </span>
-                        {onSelectTicket && link.peer_ticket_type ? (
-                          <button
-                            type="button"
-                            className="btn-inline-toggle ops-ticket-key"
-                            onClick={() => onSelectTicket(peerId)}
-                          >
-                            {peerKey}
-                          </button>
-                        ) : (
-                          <span className="ops-ticket-key">{peerKey}</span>
-                        )}
-                        <span className="ops-link-title" title={peerTitle}>
-                          {peerTitle}
-                        </span>
-                        {link.peer_status &&
-                          (link.peer_ticket_type ? (
-                            <StatusPill
-                              schema={schema}
-                              ticketType={link.peer_ticket_type}
-                              status={link.peer_status}
-                            />
-                          ) : (
-                            <span className="ops-status-pill">
-                              {formatSnakeLabel(link.peer_status)}
-                            </span>
-                          ))}
-                      </div>
-                      {!readOnly && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary ops-btn-compact ops-btn-danger-outline"
-                          aria-label={`Remove ${link.link_type} link to ${peerKey}`}
-                          onClick={() =>
-                            void requireDbAndRun((database) =>
-                              deleteLinkOptimistic(database, link.id),
-                            )
-                          }
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-
-            {!readOnly && (
-              <form onSubmit={handleAddLink} className="ops-add-link-form">
-                <div className="ops-field">
-                  <label htmlFor={`${idPrefix}-link-type`} className="ops-field-label">
-                    Link Type
-                  </label>
-                  <select
-                    id={`${idPrefix}-link-type`}
-                    className="ops-input ops-input-compact"
-                    value={newLinkType}
-                    onChange={(event) => setNewLinkType(event.target.value as LinkType)}
-                  >
-                    {LINK_TYPES.map((lt) => (
-                      <option key={lt} value={lt}>
-                        {formatSnakeLabel(lt)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="ops-field">
-                  <label htmlFor={`${idPrefix}-link-filter`} className="ops-field-label">
-                    Filter Target
-                  </label>
-                  <input
-                    id={`${idPrefix}-link-filter`}
-                    type="search"
-                    className="ops-input ops-input-compact"
-                    placeholder="Key or title..."
-                    value={linkSearch}
-                    onChange={(event) => setLinkSearch(event.target.value)}
-                  />
-                </div>
-
-                <div className="ops-field">
-                  <label htmlFor={`${idPrefix}-link-target`} className="ops-field-label">
-                    Target Ticket
-                  </label>
-                  <select
-                    id={`${idPrefix}-link-target`}
-                    className="ops-input ops-input-compact"
-                    value={newLinkTargetId}
-                    onChange={(event) => setNewLinkTargetId(event.target.value)}
-                  >
-                    {linkTargetCandidates.length === 0 ? (
-                      <option value="">No matching active tickets</option>
-                    ) : (
-                      linkTargetCandidates.map((candidate) => (
-                        <option key={candidate.id} value={candidate.id}>
-                          {candidate.ticket_key} — {candidate.title}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                <button
-                  type="submit"
-                  className="btn btn-secondary ops-btn-compact"
-                  disabled={!newLinkTargetId}
+              {!readOnly && (
+                <form
+                  onSubmit={handleAddLink}
+                  className="grid grid-cols-1 items-end gap-2 border-t border-border pt-3 sm:grid-cols-[minmax(9rem,12rem)_minmax(9rem,1fr)_minmax(12rem,1.5fr)_auto]"
                 >
-                  Add Link
-                </button>
-              </form>
-            )}
-          </section>
-
-          <section className="ops-section">
-            <h3 className="ops-section-title">Comments ({comments.length})</h3>
-            {comments.length === 0 ? (
-              <p className="ops-muted">No comments yet.</p>
-            ) : (
-              <ul className="ops-comments-list">
-                {comments.map((comment) => {
-                  const authorName =
-                    comment.author_display_name ??
-                    usersById.get(comment.author_id)?.display_name ??
-                    'Operator';
-                  const isAuthor = comment.author_id === currentUserId;
-                  const isEditing = editingCommentId === comment.id;
-
-                  return (
-                    <li
-                      key={comment.id}
-                      className={`ops-comment-card ops-comment-${comment.visibility}`}
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <Label
+                      htmlFor={`${idPrefix}-link-type`}
+                      className="text-[0.78125rem] font-semibold text-muted-foreground"
                     >
-                      <div className="ops-comment-header">
-                        <div className="ops-comment-author">
-                          <strong>{authorName}</strong>
-                          <span className={`ops-badge ops-vis-${comment.visibility}`}>
-                            {comment.visibility === 'internal' && <InternalLockIcon />}
-                            <span className="badge-label">
-                              {comment.visibility === 'internal' ? 'Internal' : 'Public'}
-                            </span>
-                          </span>
-                          <time dateTime={comment.created_at} className="ops-mono-meta">
-                            {formatTimestamp(comment.created_at)}
-                          </time>
-                          {comment.updated_at !== comment.created_at && (
-                            <span className="ops-muted">(edited)</span>
+                      Link Type
+                    </Label>
+                    <Select
+                      value={newLinkType}
+                      onValueChange={(nextValue) => setNewLinkType(nextValue as LinkType)}
+                    >
+                      <SelectTrigger id={`${idPrefix}-link-type`} className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {LINK_TYPES.map((lt) => (
+                          <SelectItem key={lt} value={lt}>
+                            {formatSnakeLabel(lt)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <Label
+                      htmlFor={`${idPrefix}-link-filter`}
+                      className="text-[0.78125rem] font-semibold text-muted-foreground"
+                    >
+                      Filter Target
+                    </Label>
+                    <Input
+                      id={`${idPrefix}-link-filter`}
+                      type="search"
+                      placeholder="Key or title..."
+                      value={linkSearch}
+                      onChange={(event) => setLinkSearch(event.target.value)}
+                    />
+                  </div>
+
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <Label
+                      htmlFor={`${idPrefix}-link-target`}
+                      className="text-[0.78125rem] font-semibold text-muted-foreground"
+                    >
+                      Target Ticket
+                    </Label>
+                    <Select
+                      value={toSelectValue(newLinkTargetId)}
+                      disabled={linkTargetCandidates.length === 0}
+                      onValueChange={(nextValue) => setNewLinkTargetId(fromSelectValue(nextValue))}
+                    >
+                      <SelectTrigger id={`${idPrefix}-link-target`} className="w-full">
+                        <SelectValue placeholder="No matching active tickets" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {linkTargetCandidates.length === 0 ? (
+                          <SelectItem value={toSelectValue('')}>
+                            No matching active tickets
+                          </SelectItem>
+                        ) : (
+                          linkTargetCandidates.map((candidate) => (
+                            <SelectItem key={candidate.id} value={toSelectValue(candidate.id)}>
+                              {candidate.ticket_key} — {candidate.title}
+                            </SelectItem>
+                          ))
+                        )}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <Button type="submit" variant="secondary" size="compact" disabled={!newLinkTargetId}>
+                    Add Link
+                  </Button>
+                </form>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="gap-3 py-4">
+            <CardHeader className="px-4 py-0">
+              <CardTitle>
+                <h3 className="text-[0.9375rem] font-semibold text-foreground">
+                  Comments ({comments.length})
+                </h3>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 px-4">
+              {comments.length === 0 ? (
+                <p className="text-[0.8125rem] text-muted-foreground">No comments yet.</p>
+              ) : (
+                <ul className="flex flex-col gap-2.5">
+                  {comments.map((comment) => {
+                    const authorName =
+                      comment.author_display_name ??
+                      usersById.get(comment.author_id)?.display_name ??
+                      'Operator';
+                    const isAuthor = comment.author_id === currentUserId;
+                    const isEditing = editingCommentId === comment.id;
+                    const isInternal = comment.visibility === 'internal';
+
+                    return (
+                      <li
+                        key={comment.id}
+                        data-visibility={comment.visibility}
+                        className={cn(
+                          'flex flex-col gap-2 rounded-[var(--radius-control)] border p-3',
+                          isInternal
+                            ? 'border-[var(--color-internal-border)] border-s-[3px] border-s-[var(--color-internal-border)] bg-[var(--color-internal-surface)]'
+                            : 'border-border bg-card',
+                        )}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <strong className="text-sm font-semibold text-foreground">
+                              {authorName}
+                            </strong>
+                            <Badge
+                              variant="outline"
+                              data-comment-visibility={comment.visibility}
+                              className={cn(
+                                'font-mono text-[0.71875rem]',
+                                isInternal
+                                  ? 'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]'
+                                  : 'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+                              )}
+                            >
+                              {isInternal ? (
+                                <InternalLockIcon />
+                              ) : (
+                                <Globe className="size-3 shrink-0" aria-hidden="true" focusable="false" />
+                              )}
+                              <span>{isInternal ? 'Internal' : 'Public'}</span>
+                            </Badge>
+                            <time
+                              dateTime={comment.created_at}
+                              className="font-mono text-xs font-medium text-muted-foreground tabular-nums"
+                            >
+                              {formatTimestamp(comment.created_at)}
+                            </time>
+                            {comment.updated_at !== comment.created_at && (
+                              <span className="text-xs text-muted-foreground">(edited)</span>
+                            )}
+                          </div>
+
+                          {!readOnly && isAuthor && !isEditing && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="compact"
+                              onClick={() => {
+                                setEditingCommentId(comment.id);
+                                setEditingCommentBody(comment.body);
+                              }}
+                            >
+                              <Pencil className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                              <span>Edit</span>
+                            </Button>
                           )}
                         </div>
 
-                        {!readOnly && isAuthor && !isEditing && (
-                          <button
-                            type="button"
-                            className="btn-inline-toggle"
-                            onClick={() => {
-                              setEditingCommentId(comment.id);
-                              setEditingCommentBody(comment.body);
-                            }}
+                        {isEditing ? (
+                          <form
+                            onSubmit={(event) => void handleSaveEditedComment(event, comment.id)}
+                            className="flex flex-col gap-2"
                           >
-                            Edit
-                          </button>
-                        )}
-                      </div>
-
-                      {isEditing ? (
-                        <form
-                          onSubmit={(event) => void handleSaveEditedComment(event, comment.id)}
-                          className="ops-stack-sm"
-                        >
-                          <label
-                            htmlFor={`${idPrefix}-edit-comment-${comment.id}`}
-                            className="visually-hidden"
-                          >
-                            Edit comment body
-                          </label>
-                          <textarea
-                            id={`${idPrefix}-edit-comment-${comment.id}`}
-                            className="ops-textarea"
-                            rows={3}
-                            value={editingCommentBody}
-                            onChange={(event) => setEditingCommentBody(event.target.value)}
-                          />
-                          <div className="ops-inline-actions">
-                            <button type="submit" className="btn btn-primary ops-btn-compact">
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary ops-btn-compact"
-                              onClick={() => {
-                                setEditingCommentId(null);
-                                setEditingCommentBody('');
-                              }}
+                            <Label
+                              htmlFor={`${idPrefix}-edit-comment-${comment.id}`}
+                              className="sr-only"
                             >
-                              Cancel
-                            </button>
-                          </div>
-                        </form>
-                      ) : (
-                        <p className="ops-prose">{comment.body}</p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+                              Edit comment body
+                            </Label>
+                            <Textarea
+                              id={`${idPrefix}-edit-comment-${comment.id}`}
+                              rows={3}
+                              value={editingCommentBody}
+                              onChange={(event) => setEditingCommentBody(event.target.value)}
+                            />
+                            <div className="inline-flex items-center gap-1.5">
+                              <Button type="submit" size="compact">
+                                Save
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="compact"
+                                onClick={() => {
+                                  setEditingCommentId(null);
+                                  setEditingCommentBody('');
+                                }}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </form>
+                        ) : (
+                          <p className="m-0 break-words whitespace-pre-wrap text-sm text-foreground">
+                            {comment.body}
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
 
-            {!readOnly && (
-              <form
-                onSubmit={handleAddComment}
-                className={`ops-comment-composer${
-                  newCommentVisibility === 'internal' ? ' is-internal' : ''
-                }`}
-              >
-                <div className="ops-composer-controls">
-                  <div className="ops-field">
-                    <label htmlFor={`${idPrefix}-comment-vis`} className="ops-field-label">
+              {!readOnly && (
+                <form
+                  onSubmit={handleAddComment}
+                  data-visibility={newCommentVisibility}
+                  className={cn(
+                    'flex flex-col gap-2.5 border-t border-border pt-3 transition-colors duration-[var(--motion-duration-fast)]',
+                    newCommentVisibility === 'internal' &&
+                      'rounded-[var(--radius-control)] border border-[var(--color-internal-border)] border-s-[3px] border-s-[var(--color-internal-border)] bg-[var(--color-internal-surface)] p-3',
+                  )}
+                >
+                  <div className="max-w-48 space-y-1">
+                    <Label
+                      htmlFor={`${idPrefix}-comment-vis`}
+                      className="text-[0.78125rem] font-semibold text-muted-foreground"
+                    >
                       Visibility
-                    </label>
-                    <select
-                      id={`${idPrefix}-comment-vis`}
-                      className="ops-input ops-input-compact"
+                    </Label>
+                    <Select
                       value={newCommentVisibility}
-                      onChange={(event) =>
-                        setNewCommentVisibility(event.target.value as CommentVisibility)
+                      onValueChange={(nextValue) =>
+                        setNewCommentVisibility(nextValue as CommentVisibility)
                       }
                     >
-                      {COMMENT_VISIBILITIES.map((vis) => (
-                        <option key={vis} value={vis}>
-                          {formatSnakeLabel(vis)}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger id={`${idPrefix}-comment-vis`} className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {COMMENT_VISIBILITIES.map((vis) => (
+                          <SelectItem key={vis} value={vis}>
+                            {vis === 'internal' ? (
+                              <>
+                                <InternalLockIcon />
+                                <span>Internal</span>
+                              </>
+                            ) : (
+                              <>
+                                <Globe className="size-3 shrink-0" aria-hidden="true" focusable="false" />
+                                <span>Public</span>
+                              </>
+                            )}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
-                </div>
 
-                <div className="ops-field">
-                  <label htmlFor={`${idPrefix}-new-comment`} className="ops-field-label">
-                    New Comment
-                  </label>
-                  <textarea
-                    id={`${idPrefix}-new-comment`}
-                    className="ops-textarea"
-                    rows={3}
-                    placeholder={
-                      newCommentVisibility === 'internal'
-                        ? 'Internal operator note (hidden from requesters)...'
-                        : 'Public reply visible to requester...'
-                    }
-                    value={newCommentBody}
-                    onChange={(event) => setNewCommentBody(event.target.value)}
-                  />
-                </div>
+                  <div className="flex flex-col gap-1">
+                    <Label
+                      htmlFor={`${idPrefix}-new-comment`}
+                      className="text-[0.78125rem] font-semibold text-muted-foreground"
+                    >
+                      New Comment
+                    </Label>
+                    <Textarea
+                      id={`${idPrefix}-new-comment`}
+                      rows={3}
+                      className={cn(
+                        'transition-colors duration-[var(--motion-duration-fast)]',
+                        newCommentVisibility === 'internal' &&
+                          'border-[var(--color-internal-border)] bg-[var(--color-internal-surface)]',
+                      )}
+                      placeholder={
+                        newCommentVisibility === 'internal'
+                          ? 'Internal operator note (hidden from requesters)...'
+                          : 'Public reply visible to requester...'
+                      }
+                      value={newCommentBody}
+                      onChange={(event) => setNewCommentBody(event.target.value)}
+                    />
+                  </div>
 
-                <div>
-                  <button type="submit" className="btn btn-primary ops-btn-compact">
-                    Post Comment
-                  </button>
-                </div>
-              </form>
-            )}
-          </section>
+                  <div>
+                    <Button type="submit" size="compact">
+                      Post Comment
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </CardContent>
+          </Card>
         </div>
 
         <div
+          id={auditPanelId}
           role="tabpanel"
-          aria-labelledby={`${idPrefix}-tab-audit`}
+          aria-labelledby={auditTabId}
           hidden={activeTab !== 'audit'}
-          className="ops-tabpanel"
+          className={cn('flex-col gap-3 pt-4', activeTab === 'audit' ? 'flex' : 'hidden')}
         >
           {showAuditLoading ? (
-            <div className="ops-empty-state">
-              <progress aria-label="Loading audit history" />
-              <p>Loading audit history...</p>
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label="Loading audit history"
+              className="flex flex-col gap-3 py-2"
+            >
+              <span className="sr-only">Loading audit history...</span>
+              <div aria-hidden="true" className="space-y-2.5">
+                <Skeleton className="h-20 w-full" />
+                <Skeleton className="h-20 w-full" />
+              </div>
             </div>
           ) : auditError ? (
-            <div role="alert" className="form-alert ops-users-alert">
-              <span>{auditError}</span>
-              <button
-                type="button"
-                className="btn btn-secondary ops-btn-compact"
-                onClick={() => void loadAuditLogs(currentTicket.id)}
-              >
-                Retry
-              </button>
-            </div>
+            <Alert variant="destructive" className="items-center">
+              <AlertTriangle aria-hidden="true" focusable="false" />
+              <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
+                <span>{auditError}</span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="compact"
+                  onClick={() => void loadAuditLogs(currentTicket.id)}
+                >
+                  Retry
+                </Button>
+              </AlertDescription>
+            </Alert>
           ) : !auditLoading && auditLogs.length === 0 ? (
-            <p className="ops-muted">No audit entries recorded for this ticket yet.</p>
+            <p className="text-[0.8125rem] text-muted-foreground">
+              No audit entries recorded for this ticket yet.
+            </p>
           ) : auditLogs.length > 0 ? (
-            <ol className="ops-audit-list">
+            <ol className="flex flex-col gap-2.5">
               {auditLogs.map((entry) => {
                 const diffEntries = Object.entries(entry.diffs ?? {});
                 const actorName =
@@ -1517,20 +1779,38 @@ export function TicketDetail({
                   usersById.get(entry.actor_id)?.display_name ??
                   entry.actor_id;
                 return (
-                  <li key={entry.id} className="ops-audit-item">
-                    <div className="ops-audit-header">
-                      <span className="ops-badge">{entry.action}</span>
-                      <strong>{actorName}</strong>
-                      <time dateTime={entry.created_at} className="ops-mono-meta">
+                  <li
+                    key={entry.id}
+                    className="flex flex-col gap-2 rounded-[var(--radius-control)] border border-border bg-[var(--color-surface-recessed)] p-3"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline" className="gap-1 font-mono text-[0.71875rem]">
+                        <History className="size-3 shrink-0" aria-hidden="true" focusable="false" />
+                        <span>{entry.action}</span>
+                      </Badge>
+                      <strong className="text-sm font-semibold text-foreground">{actorName}</strong>
+                      <time
+                        dateTime={entry.created_at}
+                        className="font-mono text-xs font-medium text-muted-foreground tabular-nums"
+                      >
                         {formatTimestamp(entry.created_at)}
                       </time>
                     </div>
                     {diffEntries.length > 0 && (
-                      <ul className="ops-audit-diffs">
+                      <ul className="space-y-1 rounded-[var(--radius-xs)] border border-border bg-card px-3 py-2 font-mono text-xs leading-relaxed">
                         {diffEntries.map(([field, change]) => (
                           <li key={field}>
-                            <code>{field}</code>: {formatDiffValue(change?.before)} →{' '}
-                            <strong>{formatDiffValue(change?.after)}</strong>
+                            <code className="rounded-[var(--radius-xs)] bg-muted px-1 py-0.5 text-foreground">
+                              {field}
+                            </code>
+                            {': '}
+                            <span className="text-muted-foreground">
+                              {formatDiffValue(change?.before)}
+                            </span>
+                            {' → '}
+                            <strong className="font-semibold text-foreground">
+                              {formatDiffValue(change?.after)}
+                            </strong>
                           </li>
                         ))}
                       </ul>

@@ -1,3 +1,6 @@
+import { Sparkles } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+
 /**
  * Props for {@link SuggestionChip}.
  */
@@ -41,31 +44,36 @@ export function SuggestionChip({
   const confidencePercentLabel = formatConfidencePercent(confidence);
 
   return (
-    <div className="ops-suggestion-chip">
-      <span className="ops-suggestion-meta">
-        <span className="ops-suggestion-label">Suggested:</span>{' '}
-        <strong className="ops-suggestion-value">{valueLabel}</strong>{' '}
-        <span className="ops-suggestion-confidence">{confidencePercentLabel}</span>
+    <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-md border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] px-2.5 py-1.5 text-[0.8125rem] text-[var(--color-on-accent-soft)]">
+      <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
+        <Sparkles className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+        <span className="font-semibold">Suggested:</span>{' '}
+        <strong className="font-bold">{valueLabel}</strong>{' '}
+        <span className="rounded-full border border-[var(--color-accent-border)] bg-card px-1.5 py-0.5 font-mono text-[0.71875rem] leading-tight font-semibold text-[var(--color-on-accent-soft)] tabular-nums">
+          {confidencePercentLabel}
+        </span>
       </span>
-      <div className="ops-suggestion-actions">
-        <button
+      <div className="inline-flex flex-wrap items-center gap-1.5">
+        <Button
           type="button"
-          className="btn btn-secondary ops-btn-compact"
+          variant="secondary"
+          size="compact"
           disabled={disabled}
           aria-label={`Accept suggested ${fieldLabel} ${valueLabel}`}
           onClick={onAccept}
         >
           Accept
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="btn-inline-toggle"
+          variant="ghost"
+          size="compact"
           disabled={disabled}
           aria-label={`Dismiss suggested ${fieldLabel} ${valueLabel}`}
           onClick={onDismiss}
         >
           Dismiss
-        </button>
+        </Button>
       </div>
     </div>
   );
