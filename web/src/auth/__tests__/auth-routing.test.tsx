@@ -16,11 +16,13 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
 
   beforeEach(() => {
     clearAuthSession();
+    delete document.documentElement.dataset.workspace;
   });
 
   afterEach(() => {
     cleanup();
     clearAuthSession();
+    delete document.documentElement.dataset.workspace;
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
@@ -52,8 +54,109 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
 
     const main = screen.getByRole('main');
     expect(main.getAttribute('data-workspace')).toBe('portal');
+    expect(document.documentElement.dataset.workspace).toBe('portal');
     expect(main.querySelector('.kinet-logo-mark')?.getAttribute('aria-hidden')).toBe('true');
     expect(screen.getByRole('button', { name: /color theme/i })).toBeTruthy();
+  });
+
+  it('renders SessionLoading with role="status" and syncs portal workspace theme across route transitions', async () => {
+    let resolveRefresh!: (res: Response) => void;
+    const refreshDeferred = new Promise<Response>((resolve) => {
+      resolveRefresh = resolve;
+    });
+
+    document.documentElement.dataset.workspace = 'ops';
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return refreshDeferred;
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/ops']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const status = screen.getByRole('status', { name: /checking session/i });
+    expect(status).toBeTruthy();
+    expect(screen.getByRole('main').getAttribute('data-workspace')).toBe('portal');
+    expect(document.documentElement.dataset.workspace).toBe('portal');
+
+    resolveRefresh(jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401));
+
+    await screen.findByRole('heading', { name: /sign in/i });
+    expect(document.documentElement.dataset.workspace).toBe('portal');
+    expect(screen.getByRole('main').getAttribute('data-workspace')).toBe('portal');
+  });
+
+  it('toggles password visibility, validates inputs with focus movement, and shows role="alert" for 403', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+      }
+      if (url === '/api/v1/auth/login') {
+        return jsonResponse({ error: 'forbidden', message: 'Inactive' }, 403);
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const emailInput = (await screen.findByLabelText(/email/i)) as HTMLInputElement;
+    const passwordInput = screen.getByLabelText(/^password$/i) as HTMLInputElement;
+
+    // Password visibility toggle
+    const showBtn = screen.getByRole('button', { name: /show password/i });
+    expect(showBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(showBtn.getAttribute('aria-controls')).toBe('login-password');
+    expect(passwordInput.type).toBe('password');
+
+    fireEvent.click(showBtn);
+    const hideBtn = screen.getByRole('button', { name: /hide password/i });
+    expect(hideBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(passwordInput.type).toBe('text');
+
+    fireEvent.click(hideBtn);
+    expect(screen.getByRole('button', { name: /show password/i }).getAttribute('aria-pressed')).toBe(
+      'false',
+    );
+    expect(passwordInput.type).toBe('password');
+
+    // Empty submit moves focus to email and sets aria-invalid + aria-describedby
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    expect(document.activeElement).toBe(emailInput);
+    expect(emailInput.getAttribute('aria-invalid')).toBe('true');
+    expect(emailInput.getAttribute('aria-describedby')).toBe('login-email-error');
+    expect(screen.getByText('Enter your email address.')).toBeTruthy();
+
+    // Blur validation for malformed email
+    fireEvent.change(emailInput, { target: { value: 'invalid-email' } });
+    fireEvent.blur(emailInput);
+    expect(screen.getByText('Enter a valid email address.')).toBeTruthy();
+
+    // Valid email + empty password moves focus to password
+    fireEvent.change(emailInput, { target: { value: 'bob@kinet.local' } });
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    expect(document.activeElement).toBe(passwordInput);
+    expect(passwordInput.getAttribute('aria-invalid')).toBe('true');
+    expect(passwordInput.getAttribute('aria-describedby')).toBe('login-password-error');
+    expect(screen.getByText('Enter your password.')).toBeTruthy();
+
+    // Valid inputs + 403 response shows role="alert"
+    fireEvent.change(passwordInput, { target: { value: 'some-password' } });
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/your account is inactive/i);
   });
 
   it('redirects an operator visiting /portal to /ops and loads OpsApp lazily', async () => {
@@ -191,12 +294,15 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     await screen.findByRole('heading', { name: /requester portal/i });
     expect(getAccessToken()).toBe('login-req-token');
 
+    // Simulate leaving an ops workspace before logging out to /login
+    document.documentElement.dataset.workspace = 'ops';
     fireEvent.click(screen.getByRole('button', { name: /sign out/i }));
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();
     });
     expect(getAccessToken()).toBeNull();
+    expect(document.documentElement.dataset.workspace).toBe('portal');
   });
 
   it('shows an error alert when login fails with 401', async () => {

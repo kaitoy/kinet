@@ -1,9 +1,11 @@
+import { Loader2 } from 'lucide-react';
 import { Suspense, lazy, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { KineticLogoMark } from '@/shared/DesignPrimitives';
+import { useWorkspaceTheme } from '@/shared/theme';
+import { isWorkbenchRole, type UserRole } from '@/shared/types';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import LoginPage from './auth/LoginPage';
-import { KineticLogoMark } from './shared/DesignPrimitives';
-import { isWorkbenchRole, type UserRole } from './shared/types';
 
 const OpsApp = lazy(() => import('./ops/OpsApp'));
 const PortalApp = lazy(() => import('./portal/PortalApp'));
@@ -13,14 +15,25 @@ function homeRouteForRole(role: UserRole): string {
 }
 
 function SessionLoading({ label }: { label: string }) {
+  useWorkspaceTheme('portal');
+
   return (
-    <main className="loading-shell" data-workspace="portal">
-      <div className="loading-shell-brand">
+    <main
+      className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-background p-6 text-center text-foreground"
+      data-workspace="portal"
+    >
+      <div className="inline-flex items-center gap-2">
         <KineticLogoMark size={28} />
-        <h1 className="kinet-wordmark">kinet</h1>
+        <h1 className="font-sans text-xl font-bold tracking-tight text-foreground">kinet</h1>
       </div>
-      <progress aria-label={label} />
-      <p>{label}...</p>
+      <div
+        role="status"
+        aria-label={label}
+        className="inline-flex items-center gap-2 text-sm text-muted-foreground"
+      >
+        <Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" focusable="false" />
+        <span>{label}...</span>
+      </div>
     </main>
   );
 }
