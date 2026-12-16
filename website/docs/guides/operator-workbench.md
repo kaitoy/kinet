@@ -19,12 +19,14 @@ The **Operator Workbench** (`/ops`) is the primary workspace for `Admin` and `Op
 
 ### Sync status badge
 
-| Indicator | State | What it means |
-|---|---|---|
-| `● Connected` | Connected | Synced with PowerSync and idle. |
-| `↻ Syncing` | Syncing | Actively uploading local changes or downloading updates (appears when a sync takes more than 200ms). |
-| `◌ Connecting` | Connecting | Establishing the PowerSync stream after sign-in or reconnect. |
-| `◇ Offline Ready` | Offline | Network unavailable; local reads and queued writes continue working seamlessly. |
+Each badge pairs a monochrome status icon with an explicit text label so connection state never relies on color alone:
+
+| Badge | Icon | State | What it means |
+|---|---|---|---|
+| **Connected** | Check-circle icon | Connected | Synced with PowerSync and idle. |
+| **Syncing** | Animated sync-arrows icon | Syncing | Actively uploading local changes or downloading updates (appears when a sync takes more than 200ms). |
+| **Connecting** | Animated spinner icon | Connecting | Establishing the PowerSync stream after sign-in or reconnect. |
+| **Offline Ready** | Cloud-off icon | Offline | Network unavailable; local reads and queued writes continue working seamlessly. |
 
 ### Left sidebar
 

@@ -33,7 +33,7 @@ sequenceDiagram
 
 ## Working offline
 
-If your network drops, the header sync indicator transitions to **Offline Ready** (`◇`). You can continue reading active tickets, switching tabs, filtering queues, and making edits. Local mutations remain queued in OPFS and upload automatically once connectivity returns.
+If your network drops, the header sync indicator transitions to **Offline Ready** (cloud-off icon). You can continue reading active tickets, switching tabs, filtering queues, and making edits. Local mutations remain queued in OPFS and upload automatically once connectivity returns.
 
 :::note
 Actions that require live server queries—such as **Archive Search**, **Audit History**, **User Management**, **Ticket Fields**, and **AI triage suggestions**—require an active connection to the API server.

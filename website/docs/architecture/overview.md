@@ -14,7 +14,7 @@ kinet combines a local-first **Command Query Responsibility Segregation (CQRS)**
 
 | Component | Technology | Responsibility |
 |---|---|---|
-| **Web proxy & SPA (`kinet-web`)** | Nginx + React SPA | Serves static assets with route-level code splitting (`/ops/*` vs. `/portal/*`) and reverse-proxies API and PowerSync traffic under one origin. |
+| **Web proxy & SPA (`kinet-web`)** | Nginx + React / TypeScript SPA (Tailwind CSS & shadcn/ui) | Serves static assets with route-level code splitting (`/ops/*` vs. `/portal/*`) and reverse-proxies API and PowerSync traffic under one origin. |
 | **API server (`kinet-api`)** | Stateless Rust (Axum + SQLx) | Handles authentication, JWKS publication, optimistic sync uploads, 3-way conflict merging, archive search, portal REST endpoints, administration, optional Decision API suggestions, and the daily archive scheduler. |
 | **Sync engine (`powersync`)** | PowerSync Service | Consumes PostgreSQL 17 logical replication WAL, maintains bucket state in isolated storage, verifies operator JWTs against JWKS, and streams active changes to Operator Workbench clients. |
 | **Primary database (`postgres`)** | PostgreSQL 17 (`wal_level=logical`) | Single source of truth for users, tickets, comments, links, custom field schemas, audit logs, and full-history `pg_trgm` search. |

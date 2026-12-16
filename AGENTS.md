@@ -8,12 +8,15 @@ A fast, local-first ITSM ticket management application built with a Rust (`Axum`
 kinet/
 ├── crates/
 │   └── kinet-api/     # Rust API server (Axum, SQLx, RS256 JWT/JWKS, sync upload, portal, archive search)
-├── web/               # Single-origin React 19 + TypeScript + Vite SPA (npm)
+├── web/               # Single-origin React 19 + TypeScript + Tailwind CSS v4 + Vite SPA (npm)
 │   └── src/
 │       ├── auth/      # Login UI and AuthContext session provider
+│       ├── components/
+│       │   └── ui/    # Shared shadcn/ui primitives (Radix UI + cmdk, zero PowerSync/WASM imports)
+│       ├── lib/       # Shared UI helpers (cn, Radix Select empty-value sentinels)
 │       ├── ops/       # /ops/* Operator Workbench (PowerSync + WA-SQLite WASM/OPFS)
 │       ├── portal/    # /portal/* Requester Portal (lightweight REST-only, zero WASM)
-│       └── shared/    # Shared API client, domain types, UUIDv7 helper
+│       └── shared/    # Shared API client, domain types, schema helpers, DesignPrimitives, theme hooks
 ├── infra/             # Container and service configuration (nginx/, postgres/, powersync/)
 ├── scripts/           # Verification and automation scripts (e2e-verify.mjs)
 ├── docs/              # Developer-facing design specs and implementation plans
@@ -36,6 +39,8 @@ Current pinned toolchains and container base images across the repository:
 | Rust | `rust:1-bookworm` builder (`debian:bookworm-slim` runtime), `edition = "2021"` | `crates/kinet-api/Dockerfile`, `crates/kinet-api/Cargo.toml` |
 | Node.js | `node:22-alpine` builder (`@types/node ^22.14.0`) | `web/Dockerfile`, `web/package.json` |
 | Frontend package manager | `npm` (`npm ci` with `web/package-lock.json`) | `web/Dockerfile`, `web/package-lock.json` |
+| Frontend styling | Tailwind CSS v4 (`tailwindcss ^4.3.5`, `@tailwindcss/vite ^4.3.5`, `tw-animate-css ^1.5.0`) | `web/package.json`, `web/vite.config.ts`, `web/src/styles.css` |
+| Frontend UI & icons | shadcn/ui (`new-york` style), Radix UI primitives (`@radix-ui/react-*`), `cmdk ^1.1.1`, `class-variance-authority ^0.7.1`, `clsx ^2.1.1`, `tailwind-merge ^3.7.3`, `lucide-react ^1.92.0` | `web/package.json`, `web/package-lock.json`, `web/components.json` |
 | Nginx | `nginx:alpine` runtime | `web/Dockerfile`, `infra/nginx/default.conf` |
 | PostgreSQL | `postgres:17` (`wal_level=logical` on primary) | `docker-compose.yml` (`postgres`, `postgres-powersync-storage`), `infra/aws/template.yaml`, `infra/aws/docker-compose.yml` |
 | PowerSync | `journeyapps/powersync-service:latest` (`@powersync/web ^2.7.1`, `@powersync/react ^2.3.0`, `@journeyapps/wa-sqlite ^2.0.10`) | `docker-compose.yml`, `infra/aws/docker-compose.yml`, `web/package.json` |
@@ -48,7 +53,7 @@ When bumping any toolchain or runtime image version, update every file that pins
 |---|---|
 | Rust | `crates/kinet-api/Dockerfile` (`rust:...` builder tag), `crates/kinet-api/Cargo.toml` (`edition` / `rust-version` if set), `mise.toml` (when present), and CI workflows (when present) |
 | Node.js | `web/Dockerfile` (`node:...` builder tag), `web/package.json` (`@types/node` / `engines` if set), `mise.toml` (when present), `website/package.json` (when present), and CI workflows (when present) |
-| npm / dependencies | `web/package.json` and `web/package-lock.json` (required by `npm ci` in `web/Dockerfile`), plus `website/package.json` / lockfile (when present) |
+| npm / dependencies | `web/package.json`, `web/package-lock.json` (required by `npm ci` in `web/Dockerfile`), `web/components.json` (when UI library settings change), plus `website/package.json` / lockfile (when present) |
 | PostgreSQL | `docker-compose.yml` (both `postgres` and `postgres-powersync-storage` image tags), `infra/aws/template.yaml` (`DbEngineVersion` / `DbParameterGroup`), `infra/aws/docker-compose.yml` (`db-init`), `infra/aws/demo-reset.sh`, and `infra/postgres/init-replication.sql` / `infra/aws/db-init.sql` if logical replication settings change |
 | PowerSync | `docker-compose.yml` (`powersync` image tag), `infra/aws/docker-compose.yml`, `infra/powersync/powersync.yaml`, `infra/aws/powersync.yaml`, `infra/powersync/sync-rules.yaml`, and compatible `@powersync/web` / `@powersync/react` / `@journeyapps/wa-sqlite` versions in `web/package.json` and `web/package-lock.json` |
 | Nginx | `web/Dockerfile` (`nginx:...` runtime tag) and `infra/nginx/default.conf` |
@@ -89,23 +94,25 @@ Notes:
 
 ## Design system & UI consistency
 
-Colors, typography, spacing, surfaces, and component styles are defined in [DESIGN.md](DESIGN.md) and implemented through CSS custom properties and `@layer reset, base, components` in `web/src/styles.css`. Consult [DESIGN.md](DESIGN.md) whenever adding or modifying UI.
+Colors, typography, spacing, surfaces, and component styles are defined in [DESIGN.md](DESIGN.md) and implemented using Tailwind CSS v4 (`@tailwindcss/vite`, `@theme inline`, `@custom-variant dark`) with OKLCH workspace tokens in `web/src/styles.css`, shadcn/ui primitives in `web/src/components/ui/`, utility helpers in `web/src/lib/utils.ts`, and domain primitives in `web/src/shared/DesignPrimitives.tsx`. Consult [DESIGN.md](DESIGN.md) whenever adding or modifying UI.
 
 ### Shared components and tokens
 
-- Pages and views sharing structural elements (headers, forms, badges, modals, detail panes, list layouts) must reuse shared components and CSS tokens — never duplicate markup with hand-written classes or one-off inline styles.
-- If no suitable shared component or token exists yet, extract or extend one rather than copying markup.
+- Pages and views sharing structural elements (alerts, buttons, cards, badges, dialogs, alert-dialogs, dropdown menus, selects, tabs, tables, switches, checkboxes, skeletons, tooltips) must reuse `web/src/components/ui/`, `web/src/shared/DesignPrimitives.tsx`, and Tailwind v4 semantic tokens (`--color-*`, `--radius-*`, `bg-card`, `text-foreground`, `border-border`) — never duplicate markup, reintroduce legacy monolithic CSS rules, or fall back to native `<dialog>` / `<progress>` elements or raw Unicode status glyphs.
+- Every workspace and auth root (`OpsWorkspaceShell`, `PortalApp`, `LoginPage`, `SessionLoading`) must call `useWorkspaceTheme('ops' | 'portal')` (`web/src/shared/theme.ts`) so portaled Radix UI overlays mounted under `document.body` inherit the active workspace's tokens.
+- Keep `ConflictToast` (`fixed z-40`) strictly below `z-50` Radix overlays and suppressed when modal dialogs (`CreateTicketModal`, `CommandPalette`) are open.
+- If no suitable shared primitive or token exists yet, extend `web/src/components/ui/` or `web/src/shared/DesignPrimitives.tsx` rather than copying markup.
 
 ### Architectural UI boundaries (CRITICAL)
 
 `kinet-web` serves two strictly separated workspaces from a single origin via route-level `React.lazy` code splitting in `web/src/App.tsx`:
 
 - **Operator Workbench (`/ops/*`, `web/src/ops/`)**: 0ms local-first experience backed by PowerSync Web SDK + WA-SQLite (WASM + OPFS) and optimistic local mutations. Routine list, filter, sort, detail, and status transitions must read/write locally without network-blocking spinners.
-- **Requester Portal (`/portal/*`, `web/src/portal/`)**: Lightweight, REST-only UI with **zero WASM and zero PowerSync overhead**. Never import anything from `web/src/ops/`, `@powersync/*`, or `@journeyapps/wa-sqlite` into `web/src/portal/`, `web/src/auth/`, or `web/src/shared/`. This boundary is automatically enforced by `web/src/ops/__tests__/bundle-isolation.test.ts`.
+- **Requester Portal (`/portal/*`, `web/src/portal/`)**: Lightweight, REST-only UI with **zero WASM and zero PowerSync overhead**. Never import anything from `web/src/ops/`, `@powersync/*`, or `@journeyapps/wa-sqlite` into `web/src/components/ui/`, `web/src/lib/`, `web/src/portal/`, `web/src/auth/`, or `web/src/shared/`. This boundary is automatically enforced by `web/src/ops/__tests__/bundle-isolation.test.ts`.
 
 ## Keeping tests in sync
 
-Whenever modifying API routes, request/response schemas, sync rules, CSS class names, DOM structure, or bundle boundaries, update every affected unit, component, and integration test **in the same change**.
+Whenever modifying API routes, request/response schemas, sync rules, Tailwind tokens, shared UI primitives, DOM structure, or bundle boundaries, update every affected unit, component, and integration test **in the same change**.
 
 Run the test suites before marking any change done:
 
