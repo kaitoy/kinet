@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
 import type { ManagedUserRecord, UserListResponse } from '../../shared/types';
@@ -9,6 +9,19 @@ import {
   ToggleUserActiveDialog,
 } from '../components/UserManagementDialogs';
 import { UserManagementView } from '../components/UserManagementView';
+
+function selectRadixOption(
+  container: HTMLElement | null,
+  label: RegExp | string,
+  option: RegExp | string,
+): void {
+  const trigger = container
+    ? within(container).getByRole('combobox', { name: label })
+    : screen.getByRole('combobox', { name: label });
+  fireEvent.click(trigger);
+  const listbox = screen.getByRole('listbox');
+  fireEvent.click(within(listbox).getByRole('option', { name: option }));
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -210,12 +223,8 @@ describe('UserManagementView and accessible dialogs', () => {
     fireEvent.change(within(searchForm).getByLabelText(/search/i), {
       target: { value: '  alice  ' },
     });
-    fireEvent.change(within(searchForm).getByLabelText(/^role$/i), {
-      target: { value: 'operator' },
-    });
-    fireEvent.change(within(searchForm).getByLabelText(/^status$/i), {
-      target: { value: 'false' },
-    });
+    selectRadixOption(searchForm, /^role$/i, 'Operator');
+    selectRadixOption(searchForm, /^status$/i, 'Inactive');
     fireEvent.click(within(searchForm).getByRole('button', { name: /^search$/i }));
 
     await waitFor(() => {
@@ -245,14 +254,29 @@ describe('UserManagementView and accessible dialogs', () => {
       );
     });
 
+    // Manually round-trip Role and Status back to empty sentinel without leaking __empty__.
+    selectRadixOption(searchForm, /^role$/i, 'All roles');
+    selectRadixOption(searchForm, /^status$/i, 'All statuses');
+    fireEvent.click(within(searchForm).getByRole('button', { name: /^search$/i }));
+    await waitFor(() => {
+      expect(seenRequests.at(-1)?.url).toBe('/api/v1/users?q=alice&limit=25&offset=0');
+    });
+
     // Reset filters clears inputs and fetches base query.
     fireEvent.click(within(searchForm).getByRole('button', { name: /reset filters/i }));
     await waitFor(() => {
       expect(seenRequests.at(-1)?.url).toBe('/api/v1/users?limit=25&offset=0');
     });
     expect((within(searchForm).getByLabelText(/search/i) as HTMLInputElement).value).toBe('');
-    expect((within(searchForm).getByLabelText(/^role$/i) as HTMLSelectElement).value).toBe('');
-    expect((within(searchForm).getByLabelText(/^status$/i) as HTMLSelectElement).value).toBe('');
+    expect(within(searchForm).getByRole('combobox', { name: /^role$/i }).textContent).toContain(
+      'All roles',
+    );
+    expect(within(searchForm).getByRole('combobox', { name: /^status$/i }).textContent).toContain(
+      'All statuses',
+    );
+    for (const req of seenRequests) {
+      expect(req.url).not.toContain('__empty__');
+    }
 
     // Out-of-order responses: start slow request then submit fast request before slow resolves.
     fireEvent.change(within(searchForm).getByLabelText(/search/i), {
@@ -387,7 +411,7 @@ describe('UserManagementView and accessible dialogs', () => {
 
     // Valid password > 7 chars -> first submit hits 409 conflict inline inside dialog.
     fireEvent.change(passwordInput, { target: { value: 'CorrectHorse1!' } });
-    fireEvent.change(within(dialog).getByLabelText(/^role$/i), { target: { value: 'admin' } });
+    selectRadixOption(dialog, /^role$/i, 'Admin');
     fireEvent.click(within(dialog).getByRole('button', { name: /create user/i }));
 
     const conflictAlert = await within(dialog).findByRole('alert');
@@ -473,9 +497,7 @@ describe('UserManagementView and accessible dialogs', () => {
     let dialog = screen.getByRole('dialog', { name: /edit user/i });
     expect(within(dialog).queryByText(/revoke.*session/i)).toBeNull();
 
-    fireEvent.change(within(dialog).getByLabelText(/^role$/i), {
-      target: { value: 'operator' },
-    });
+    selectRadixOption(dialog, /^role$/i, 'Operator');
     expect(within(dialog).getByText(/immediately revoke your active sessions/i)).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
@@ -491,9 +513,7 @@ describe('UserManagementView and accessible dialogs', () => {
     fireEvent.change(within(dialog).getByLabelText(/display name/i), {
       target: { value: 'Bob Requester' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/^role$/i), {
-      target: { value: 'requester' },
-    });
+    selectRadixOption(dialog, /^role$/i, 'Requester');
     expect(within(dialog).getByText(/immediately revoke their active sessions/i)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
 
@@ -509,9 +529,7 @@ describe('UserManagementView and accessible dialogs', () => {
     // 3. Self-demotion succeeding -> invokes onSelfSessionRevoked immediately.
     fireEvent.click(screen.getByRole('button', { name: /edit ada lovelace/i }));
     dialog = screen.getByRole('dialog', { name: /edit user/i });
-    fireEvent.change(within(dialog).getByLabelText(/^role$/i), {
-      target: { value: 'operator' },
-    });
+    selectRadixOption(dialog, /^role$/i, 'Operator');
     fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
 
     await waitFor(() => {
@@ -567,7 +585,7 @@ describe('UserManagementView and accessible dialogs', () => {
 
     // 1. Deactivate Bob -> sends { is_active: false }, refreshes list, shows status banner.
     fireEvent.click(screen.getByRole('button', { name: /deactivate bob operator/i }));
-    let dialog = screen.getByRole('dialog', { name: /deactivate user/i });
+    let dialog = screen.getByRole('alertdialog', { name: /deactivate user/i });
     expect(dialog.textContent).toContain('Bob Operator');
     expect(dialog.textContent).toContain('bob@kinet.local');
     expect(dialog.textContent).toMatch(/blocks sign-in.*revokes all active sessions/i);
@@ -582,7 +600,7 @@ describe('UserManagementView and accessible dialogs', () => {
 
     // 2. Activate Carol -> sends { is_active: true }, refreshes list, shows status banner.
     fireEvent.click(screen.getByRole('button', { name: /activate carol requester/i }));
-    dialog = screen.getByRole('dialog', { name: /activate user/i });
+    dialog = screen.getByRole('alertdialog', { name: /activate user/i });
     fireEvent.click(within(dialog).getByRole('button', { name: /^activate user$/i }));
     banner = await screen.findByRole('status');
     expect(banner.textContent).toMatch(/activated.*carol requester/i);
@@ -591,12 +609,13 @@ describe('UserManagementView and accessible dialogs', () => {
       body: { is_active: true },
     });
 
-    // 3. Deactivate self -> 409 conflict inline first, then success triggers onSelfSessionRevoked.
+    // 3. Deactivate self -> 409 conflict inline first (keeping alertdialog open), then success triggers onSelfSessionRevoked.
     fireEvent.click(screen.getByRole('button', { name: /deactivate ada lovelace/i }));
-    dialog = screen.getByRole('dialog', { name: /deactivate user/i });
+    dialog = screen.getByRole('alertdialog', { name: /deactivate user/i });
     fireEvent.click(within(dialog).getByRole('button', { name: /^deactivate user$/i }));
     const alert = await within(dialog).findByRole('alert');
     expect(alert.textContent).toContain('Cannot deactivate or demote the last active admin user');
+    expect(screen.getByRole('alertdialog', { name: /deactivate user/i })).toBeTruthy();
     expect(onSelfSessionRevoked).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole('button', { name: /^deactivate user$/i }));
@@ -773,7 +792,7 @@ describe('UserManagementView and accessible dialogs', () => {
 
     // 2. Mutation while on offset=25 shrinks total to 25 -> empty tail page auto-clamps to offset=0.
     fireEvent.click(screen.getByRole('button', { name: /activate carol requester/i }));
-    const toggleDialog = screen.getByRole('dialog', { name: /activate user/i });
+    const toggleDialog = screen.getByRole('alertdialog', { name: /activate user/i });
     fireEvent.click(within(toggleDialog).getByRole('button', { name: /^activate user$/i }));
 
     await screen.findByText('Ada Lovelace');
@@ -865,11 +884,10 @@ describe('UserManagementView and accessible dialogs', () => {
         .disabled,
     ).toBe(true);
 
+    fireEvent.keyDown(createDialog, { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'Escape' });
-    const cancelEvent = new Event('cancel', { cancelable: true });
-    createDialog.dispatchEvent(cancelEvent);
-    expect(cancelEvent.defaultPrevented).toBe(true);
     expect(onCreateClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: /new user/i })).toBeTruthy();
 
     // Parent closes dialog mid-flight, then stale POST resolves -> callbacks must NOT fire.
     createView.rerender(
@@ -924,7 +942,7 @@ describe('UserManagementView and accessible dialogs', () => {
     expect(within(screen.getByRole('dialog', { name: /edit user/i })).queryByRole('alert')).toBeNull();
     editView.unmount();
 
-    // 3. ToggleUserActiveDialog: Cancel/Close disabled while submitting, stale resolution ignored after close.
+    // 3. ToggleUserActiveDialog: Cancel/Action disabled while submitting, does not auto-close, blocks Escape, stale resolution ignored after close.
     const onToggleClose = vi.fn();
     const onToggleUpdated = vi.fn();
     const toggleView = render(
@@ -936,17 +954,20 @@ describe('UserManagementView and accessible dialogs', () => {
         onUpdated={onToggleUpdated}
       />,
     );
-    const toggleDialog = screen.getByRole('dialog', { name: /deactivate user/i });
+    const toggleDialog = screen.getByRole('alertdialog', { name: /deactivate user/i });
     fireEvent.click(within(toggleDialog).getByRole('button', { name: /^deactivate user$/i }));
 
-    expect(
-      (within(toggleDialog).getByRole('button', { name: /^close$/i }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
     expect(
       (within(toggleDialog).getByRole('button', { name: /^cancel$/i }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
+    expect(
+      (within(toggleDialog).getByRole('button', { name: /deactivating/i }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.keyDown(toggleDialog, { key: 'Escape' });
+    expect(onToggleClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('alertdialog', { name: /deactivate user/i })).toBeTruthy();
 
     toggleView.rerender(
       <ToggleUserActiveDialog
@@ -1007,6 +1028,37 @@ describe('UserManagementView and accessible dialogs', () => {
     await Promise.resolve();
     expect(onResetComplete).not.toHaveBeenCalled();
     expect(onResetClose).not.toHaveBeenCalled();
+    resetView.unmount();
+
+    // 5. ToggleUserActiveDialog: async failure keeps alertdialog open with inline role="alert", and idle Escape calls onClose once.
+    let rejectToggle!: (err: unknown) => void;
+    globalThis.fetch = vi.fn(
+      () =>
+        new Promise<Response>((_, reject) => {
+          rejectToggle = reject;
+        }),
+    ) as typeof fetch;
+    const onIdleToggleClose = vi.fn();
+    const idleToggleView = render(
+      <ToggleUserActiveDialog
+        open={true}
+        user={operatorBob}
+        currentUserId={adminSelf.id}
+        onClose={onIdleToggleClose}
+        onUpdated={vi.fn()}
+      />,
+    );
+    const activeToggleDialog = screen.getByRole('alertdialog', { name: /deactivate user/i });
+    fireEvent.click(within(activeToggleDialog).getByRole('button', { name: /^deactivate user$/i }));
+    rejectToggle(new Error('Request failed unexpectedly'));
+    const toggleErrAlert = await within(activeToggleDialog).findByRole('alert');
+    expect(toggleErrAlert.textContent).toContain('Request failed unexpectedly');
+    expect(screen.getByRole('alertdialog', { name: /deactivate user/i })).toBeTruthy();
+    expect(onIdleToggleClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(activeToggleDialog, { key: 'Escape' });
+    expect(onIdleToggleClose).toHaveBeenCalledTimes(1);
+    idleToggleView.unmount();
   });
 
   it('re-validates on blur when clearing an invalid input back to empty', () => {
@@ -1046,5 +1098,51 @@ describe('UserManagementView and accessible dialogs', () => {
     fireEvent.blur(confirmPwInput);
     expect(within(resetDialog).getByText(/please confirm the new password/i)).toBeTruthy();
     resetView.unmount();
+  });
+
+  it('delays UserManagementView Skeleton loading by 200ms without rendering progress element', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveFetch!: (res: Response) => void;
+      globalThis.fetch = vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          }),
+      ) as typeof fetch;
+
+      render(
+        <UserManagementView
+          currentUserId={adminSelf.id}
+          onBackToActive={vi.fn()}
+          onSelfSessionRevoked={vi.fn()}
+        />,
+      );
+
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+      expect(document.querySelector('progress')).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(199);
+      });
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      const loadingRegion = screen.getByRole('status', { name: /loading users/i });
+      expect(loadingRegion.getAttribute('aria-busy')).toBe('true');
+      expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+      expect(document.querySelector('progress')).toBeNull();
+
+      await act(async () => {
+        resolveFetch(jsonResponse({ items: [adminSelf], total: 1, limit: 25, offset: 0 }));
+        await Promise.resolve();
+      });
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+      expect(screen.getByText('Ada Lovelace')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

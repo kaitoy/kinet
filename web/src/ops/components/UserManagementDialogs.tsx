@@ -1,12 +1,42 @@
+import { AlertCircle, AlertTriangle, Eye, EyeOff, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
-import { ApiClientError, apiFetch } from '../../shared/api';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button, buttonVariants } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { cn } from '@/lib/utils';
+import { ApiClientError, apiFetch } from '@/shared/api';
 import {
   USER_ROLES,
   USER_ROLE_LABELS,
   type ManagedUserRecord,
   type UserRole,
-} from '../../shared/types';
-import { syncModalDialogOpen } from '../ticketFieldMeta';
+} from '@/shared/types';
 
 const MIN_PASSWORD_CHARS = 8;
 const MAX_PASSWORD_BYTES = 1024;
@@ -96,6 +126,8 @@ interface UserDialogFrameProps {
   open: boolean;
   busy?: boolean;
   title: string;
+  description: ReactNode;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   children: ReactNode;
 }
@@ -104,74 +136,63 @@ function UserDialogFrame({
   open,
   busy = false,
   title,
+  description,
+  initialFocusRef,
   onClose,
   children,
 }: UserDialogFrameProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const headingId = useId();
-
-  useEffect(() => {
-    syncModalDialogOpen(dialogRef.current, open);
-  }, [open]);
-
-  useEffect(() => {
-    if (
-      !open ||
-      (typeof HTMLDialogElement !== 'undefined' &&
-        typeof HTMLDialogElement.prototype.showModal === 'function')
-    ) {
-      return;
-    }
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        if (!busy) {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [open, busy, onClose]);
-
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={headingId}
-      className="ops-dialog ops-user-dialog"
-      onCancel={(event) => {
-        if (busy) {
-          event.preventDefault();
-        }
-      }}
-      onClose={() => {
-        if (dialogRef.current) {
-          dialogRef.current.returnValue = '';
-        }
-        if (open && !busy) {
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !busy) {
           onClose();
         }
       }}
     >
-      {open && (
-        <div className="ops-dialog-form">
-          <div className="ops-dialog-header">
-            <h1 id={headingId} className="ops-dialog-title">
-              {title}
-            </h1>
-            <button
-              type="button"
-              className="btn btn-secondary ops-btn-compact"
-              disabled={busy}
-              onClick={onClose}
-            >
-              Close
-            </button>
-          </div>
-          {children}
-        </div>
-      )}
-    </dialog>
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-[32rem]"
+        onOpenAutoFocus={(event) => {
+          if (initialFocusRef?.current) {
+            event.preventDefault();
+            initialFocusRef.current.focus();
+          }
+        }}
+        onEscapeKeyDown={(event) => {
+          if (busy) {
+            event.preventDefault();
+          }
+        }}
+        onPointerDownOutside={(event) => {
+          if (busy) {
+            event.preventDefault();
+          }
+        }}
+        onInteractOutside={(event) => {
+          if (busy) {
+            event.preventDefault();
+          }
+        }}
+      >
+        <DialogHeader className="pe-8 text-start">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Close"
+          disabled={busy}
+          onClick={onClose}
+          className="absolute top-4 end-4 size-7 rounded-[var(--radius-xs)] text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-4" aria-hidden="true" focusable="false" />
+        </Button>
+        {children}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -217,7 +238,6 @@ interface PasswordInputWithToggleProps {
   controlsIds?: string;
   hint?: string;
   error: string | null;
-  autoFocus?: boolean;
   inputRef?: RefObject<HTMLInputElement | null>;
   onChange: (value: string) => void;
   onBlur: () => void;
@@ -232,7 +252,6 @@ function PasswordInputWithToggle({
   controlsIds,
   hint,
   error,
-  autoFocus = false,
   inputRef,
   onChange,
   onBlur,
@@ -242,58 +261,66 @@ function PasswordInputWithToggle({
   const toggleWarningId = `${id}-toggle-warning`;
 
   return (
-    <div className="ops-field">
-      <div className="field-header">
-        <label htmlFor={id} className="ops-field-label">
-          {label}
-          <span className="ops-required-mark" aria-hidden="true">
-            {' '}
-            *
-          </span>
-        </label>
+    <div className="flex flex-col gap-1.5">
+      <Label
+        htmlFor={id}
+        className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+      >
+        <span>{label}</span>
+        <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
+          *
+        </span>
+      </Label>
+      {hint && (
+        <p id={hintId} className="text-xs text-muted-foreground">
+          {hint}
+        </p>
+      )}
+      <div className="relative">
+        <Input
+          ref={inputRef}
+          id={id}
+          name={id}
+          type={showPassword ? 'text' : 'password'}
+          autoComplete="new-password"
+          minLength={MIN_PASSWORD_CHARS}
+          required
+          aria-invalid={error ? 'true' : 'false'}
+          aria-describedby={joinDescribedBy(hint ? hintId : null, error ? errorId : null)}
+          className={onToggleShowPassword ? 'pe-10' : undefined}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onBlur={onBlur}
+        />
         {onToggleShowPassword && (
           <>
-            <button
+            <Button
               type="button"
-              className="btn-inline-toggle"
+              variant="ghost"
+              size="icon"
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
               aria-pressed={showPassword}
               aria-controls={controlsIds ?? id}
               aria-describedby={toggleWarningId}
               onClick={onToggleShowPassword}
+              className="absolute inset-y-0 end-0 h-[var(--control-height)] w-[var(--control-height)] text-muted-foreground hover:bg-transparent hover:text-foreground"
             >
-              {showPassword ? 'Hide password' : 'Show password'}
-            </button>
-            <span id={toggleWarningId} className="visually-hidden">
+              {showPassword ? (
+                <EyeOff className="size-4" aria-hidden="true" focusable="false" />
+              ) : (
+                <Eye className="size-4" aria-hidden="true" focusable="false" />
+              )}
+            </Button>
+            <span id={toggleWarningId} className="sr-only">
               Warning: this will display your password on the screen.
             </span>
           </>
         )}
       </div>
-      {hint && (
-        <span id={hintId} className="ops-field-hint">
-          {hint}
-        </span>
-      )}
-      <input
-        ref={inputRef}
-        id={id}
-        name={id}
-        type={showPassword ? 'text' : 'password'}
-        autoComplete="new-password"
-        minLength={MIN_PASSWORD_CHARS}
-        required
-        autoFocus={autoFocus}
-        aria-invalid={error ? 'true' : 'false'}
-        aria-describedby={joinDescribedBy(hint ? hintId : null, error ? errorId : null)}
-        className="ops-input"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onBlur={onBlur}
-      />
       {error && (
-        <span id={errorId} className="field-error">
+        <p id={errorId} className="text-xs font-medium text-[var(--color-critical-fg)]">
           {error}
-        </span>
+        </p>
       )}
     </div>
   );
@@ -350,7 +377,6 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
       setPasswordError(null);
       setSubmitError(null);
       setIsSubmitting(false);
-      requestAnimationFrame(() => displayNameRef.current?.focus());
     }
   }, [open]);
 
@@ -412,23 +438,33 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
   }
 
   return (
-    <UserDialogFrame open={open} busy={isSubmitting} title="New User" onClose={onClose}>
-      <form onSubmit={(event) => void handleSubmit(event)} className="ops-dialog-form" noValidate>
+    <UserDialogFrame
+      open={open}
+      busy={isSubmitting}
+      title="New User"
+      description="Create a local user account with an assigned workspace role and initial password."
+      initialFocusRef={displayNameRef}
+      onClose={onClose}
+    >
+      <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4" noValidate>
         {submitError && (
-          <div role="alert" className="form-alert">
-            {submitError}
-          </div>
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" focusable="false" />
+            <AlertDescription>{submitError}</AlertDescription>
+          </Alert>
         )}
 
-        <div className="ops-field">
-          <label htmlFor={`${idPrefix}-display-name`} className="ops-field-label">
-            Display Name
-            <span className="ops-required-mark" aria-hidden="true">
-              {' '}
+        <div className="flex flex-col gap-1.5">
+          <Label
+            htmlFor={`${idPrefix}-display-name`}
+            className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+          >
+            <span>Display Name</span>
+            <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
               *
             </span>
-          </label>
-          <input
+          </Label>
+          <Input
             ref={displayNameRef}
             id={`${idPrefix}-display-name`}
             name="display_name"
@@ -436,10 +472,8 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
             required
             maxLength={MAX_DISPLAY_NAME_CHARS}
             autoComplete="off"
-            autoFocus
             aria-invalid={displayNameError ? 'true' : 'false'}
             aria-describedby={displayNameError ? `${idPrefix}-display-name-error` : undefined}
-            className="ops-input"
             value={displayName}
             onChange={(event) => {
               const nextValue = event.target.value;
@@ -456,21 +490,26 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
             }}
           />
           {displayNameError && (
-            <span id={`${idPrefix}-display-name-error`} className="field-error">
+            <p
+              id={`${idPrefix}-display-name-error`}
+              className="text-xs font-medium text-[var(--color-critical-fg)]"
+            >
               {displayNameError}
-            </span>
+            </p>
           )}
         </div>
 
-        <div className="ops-field">
-          <label htmlFor={`${idPrefix}-email`} className="ops-field-label">
-            Email
-            <span className="ops-required-mark" aria-hidden="true">
-              {' '}
+        <div className="flex flex-col gap-1.5">
+          <Label
+            htmlFor={`${idPrefix}-email`}
+            className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+          >
+            <span>Email</span>
+            <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
               *
             </span>
-          </label>
-          <input
+          </Label>
+          <Input
             ref={emailRef}
             id={`${idPrefix}-email`}
             name="email"
@@ -483,7 +522,6 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
             required
             aria-invalid={emailError ? 'true' : 'false'}
             aria-describedby={emailError ? `${idPrefix}-email-error` : undefined}
-            className="ops-input"
             value={email}
             onChange={(event) => {
               const nextValue = event.target.value;
@@ -500,29 +538,34 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
             }}
           />
           {emailError && (
-            <span id={`${idPrefix}-email-error`} className="field-error">
+            <p
+              id={`${idPrefix}-email-error`}
+              className="text-xs font-medium text-[var(--color-critical-fg)]"
+            >
               {emailError}
-            </span>
+            </p>
           )}
         </div>
 
-        <div className="ops-field">
-          <label htmlFor={`${idPrefix}-role`} className="ops-field-label">
-            Role
-          </label>
-          <select
-            id={`${idPrefix}-role`}
-            name="role"
-            className="ops-input"
-            value={role}
-            onChange={(event) => setRole(event.target.value as UserRole)}
+        <div className="flex flex-col gap-1.5">
+          <Label
+            htmlFor={`${idPrefix}-role`}
+            className="text-[0.78125rem] font-semibold text-muted-foreground"
           >
-            {USER_ROLES.map((item) => (
-              <option key={item} value={item}>
-                {USER_ROLE_LABELS[item]}
-              </option>
-            ))}
-          </select>
+            Role
+          </Label>
+          <Select value={role} onValueChange={(nextValue) => setRole(nextValue as UserRole)}>
+            <SelectTrigger id={`${idPrefix}-role`} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {USER_ROLES.map((item) => (
+                <SelectItem key={item} value={item}>
+                  {USER_ROLE_LABELS[item]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         <PasswordInputWithToggle
@@ -548,23 +591,14 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
           }}
         />
 
-        <div className="ops-dialog-actions">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={isSubmitting}
-            onClick={onClose}
-          >
+        <DialogFooter className="pt-1">
+          <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>
             Cancel
-          </button>
-          <button
-            type="submit"
-            className="btn btn-primary btn-submit-stable"
-            disabled={isSubmitting}
-          >
+          </Button>
+          <Button type="submit" className="min-w-28" disabled={isSubmitting}>
             {isSubmitting ? 'Creating...' : 'Create User'}
-          </button>
-        </div>
+          </Button>
+        </DialogFooter>
       </form>
     </UserDialogFrame>
   );
@@ -625,7 +659,6 @@ export function EditUserDialog({
       setEmailError(null);
       setSubmitError(null);
       setIsSubmitting(false);
-      requestAnimationFrame(() => displayNameRef.current?.focus());
     }
     prevOpenUserKeyRef.current = activeUserKey;
   }, [activeUserKey, user]);
@@ -712,25 +745,30 @@ export function EditUserDialog({
       open={open && user !== null}
       busy={isSubmitting}
       title="Edit User"
+      description="Update the user's display name, email address, or role."
+      initialFocusRef={displayNameRef}
       onClose={onClose}
     >
       {user && (
-        <form onSubmit={(event) => void handleSubmit(event)} className="ops-dialog-form" noValidate>
+        <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4" noValidate>
           {submitError && (
-            <div role="alert" className="form-alert">
-              {submitError}
-            </div>
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden="true" focusable="false" />
+              <AlertDescription>{submitError}</AlertDescription>
+            </Alert>
           )}
 
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-display-name`} className="ops-field-label">
-              Display Name
-              <span className="ops-required-mark" aria-hidden="true">
-                {' '}
+          <div className="flex flex-col gap-1.5">
+            <Label
+              htmlFor={`${idPrefix}-display-name`}
+              className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+            >
+              <span>Display Name</span>
+              <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
                 *
               </span>
-            </label>
-            <input
+            </Label>
+            <Input
               ref={displayNameRef}
               id={`${idPrefix}-display-name`}
               name="display_name"
@@ -738,10 +776,8 @@ export function EditUserDialog({
               required
               maxLength={MAX_DISPLAY_NAME_CHARS}
               autoComplete="off"
-              autoFocus
               aria-invalid={displayNameError ? 'true' : 'false'}
               aria-describedby={displayNameError ? `${idPrefix}-display-name-error` : undefined}
-              className="ops-input"
               value={displayName}
               onChange={(event) => {
                 const nextValue = event.target.value;
@@ -758,21 +794,26 @@ export function EditUserDialog({
               }}
             />
             {displayNameError && (
-              <span id={`${idPrefix}-display-name-error`} className="field-error">
+              <p
+                id={`${idPrefix}-display-name-error`}
+                className="text-xs font-medium text-[var(--color-critical-fg)]"
+              >
                 {displayNameError}
-              </span>
+              </p>
             )}
           </div>
 
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-email`} className="ops-field-label">
-              Email
-              <span className="ops-required-mark" aria-hidden="true">
-                {' '}
+          <div className="flex flex-col gap-1.5">
+            <Label
+              htmlFor={`${idPrefix}-email`}
+              className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+            >
+              <span>Email</span>
+              <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
                 *
               </span>
-            </label>
-            <input
+            </Label>
+            <Input
               ref={emailRef}
               id={`${idPrefix}-email`}
               name="email"
@@ -785,7 +826,6 @@ export function EditUserDialog({
               required
               aria-invalid={emailError ? 'true' : 'false'}
               aria-describedby={emailError ? `${idPrefix}-email-error` : undefined}
-              className="ops-input"
               value={email}
               onChange={(event) => {
                 const nextValue = event.target.value;
@@ -802,59 +842,64 @@ export function EditUserDialog({
               }}
             />
             {emailError && (
-              <span id={`${idPrefix}-email-error`} className="field-error">
+              <p
+                id={`${idPrefix}-email-error`}
+                className="text-xs font-medium text-[var(--color-critical-fg)]"
+              >
                 {emailError}
-              </span>
+              </p>
             )}
           </div>
 
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-role`} className="ops-field-label">
+          <div className="flex flex-col gap-1.5">
+            <Label
+              htmlFor={`${idPrefix}-role`}
+              className="text-[0.78125rem] font-semibold text-muted-foreground"
+            >
               Role
-            </label>
-            <select
-              id={`${idPrefix}-role`}
-              name="role"
-              className="ops-input"
+            </Label>
+            <Select
               value={role}
-              onChange={(event) => {
-                setRole(event.target.value as UserRole);
+              onValueChange={(nextValue) => {
+                setRole(nextValue as UserRole);
                 setSubmitError(null);
               }}
             >
-              {USER_ROLES.map((item) => (
-                <option key={item} value={item}>
-                  {USER_ROLE_LABELS[item]}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id={`${idPrefix}-role`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {USER_ROLES.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {USER_ROLE_LABELS[item]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
           {isRoleDowngrade && (
-            <p className="ops-dialog-warning">
-              {isSelf
-                ? 'Downgrading your own role will immediately revoke your active sessions and sign you out.'
-                : "Downgrading this user's role will immediately revoke their active sessions."}
-            </p>
+            <Alert
+              role={undefined}
+              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+            >
+              <AlertTriangle aria-hidden="true" focusable="false" />
+              <AlertDescription>
+                {isSelf
+                  ? 'Downgrading your own role will immediately revoke your active sessions and sign you out.'
+                  : "Downgrading this user's role will immediately revoke their active sessions."}
+              </AlertDescription>
+            </Alert>
           )}
 
-          <div className="ops-dialog-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={isSubmitting}
-              onClick={onClose}
-            >
+          <DialogFooter className="pt-1">
+            <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary btn-submit-stable"
-              disabled={isSubmitting}
-            >
+            </Button>
+            <Button type="submit" className="min-w-28" disabled={isSubmitting}>
               {isSubmitting ? 'Saving...' : 'Save Changes'}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
       )}
     </UserDialogFrame>
@@ -879,8 +924,9 @@ export interface ToggleUserActiveDialogProps {
 }
 
 /**
- * Accessible confirmation dialog for activating or deactivating a user account
- * via `PATCH /api/v1/users/{id}` (`{ is_active }`).
+ * Accessible confirmation `AlertDialog` for activating or deactivating a user account
+ * via `PATCH /api/v1/users/{id}` (`{ is_active }`), retaining errors inline and preventing
+ * dismissal while a request is in flight.
  */
 export function ToggleUserActiveDialog({
   open,
@@ -903,7 +949,6 @@ export function ToggleUserActiveDialog({
     } else if (prevOpenUserKeyRef.current !== activeUserKey) {
       setSubmitError(null);
       setIsSubmitting(false);
-      requestAnimationFrame(() => cancelBtnRef.current?.focus());
     }
     prevOpenUserKeyRef.current = activeUserKey;
   }, [activeUserKey]);
@@ -951,64 +996,98 @@ export function ToggleUserActiveDialog({
   }
 
   return (
-    <UserDialogFrame open={open && user !== null} busy={isSubmitting} title={title} onClose={onClose}>
-      {user && (
-        <div className="ops-dialog-form">
-          {submitError && (
-            <div role="alert" className="form-alert">
-              {submitError}
-            </div>
-          )}
+    <AlertDialog
+      open={open && user !== null}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !isSubmitting) {
+          onClose();
+        }
+      }}
+    >
+      <AlertDialogContent
+        className="sm:max-w-[32rem]"
+        onOpenAutoFocus={(event) => {
+          if (cancelBtnRef.current) {
+            event.preventDefault();
+            cancelBtnRef.current.focus();
+          }
+        }}
+        onEscapeKeyDown={(event) => {
+          if (isSubmitting) {
+            event.preventDefault();
+          }
+        }}
+      >
+        {user && (
+          <>
+            <AlertDialogHeader className="text-start">
+              <AlertDialogTitle>{title}</AlertDialogTitle>
+              <AlertDialogDescription className="text-foreground">
+                {targetActive ? (
+                  <>
+                    Are you sure you want to activate <strong>{user.display_name}</strong> (
+                    {user.email})? Activating this account restores sign-in access with the{' '}
+                    {USER_ROLE_LABELS[user.role]} role.
+                  </>
+                ) : (
+                  <>
+                    Are you sure you want to deactivate <strong>{user.display_name}</strong> (
+                    {user.email})?
+                  </>
+                )}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
 
-          {targetActive ? (
-            <p>
-              Are you sure you want to activate <strong>{user.display_name}</strong> ({user.email})?
-              Activating this account restores sign-in access with the{' '}
-              {USER_ROLE_LABELS[user.role]} role.
-            </p>
-          ) : (
-            <>
-              <p>
-                Are you sure you want to deactivate <strong>{user.display_name}</strong> (
-                {user.email})?
-              </p>
-              <p className="ops-dialog-warning">
-                Deactivating this account blocks sign-in and immediately revokes all active
-                sessions.
-                {isSelf ? ' You will be signed out immediately.' : ''}
-              </p>
-            </>
-          )}
+            {submitError && (
+              <Alert variant="destructive">
+                <AlertCircle aria-hidden="true" focusable="false" />
+                <AlertDescription>{submitError}</AlertDescription>
+              </Alert>
+            )}
 
-          <div className="ops-dialog-actions">
-            <button
-              ref={cancelBtnRef}
-              type="button"
-              className="btn btn-secondary"
-              autoFocus
-              disabled={isSubmitting}
-              onClick={onClose}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className={`btn btn-submit-stable ${targetActive ? 'btn-primary' : 'ops-btn-danger'}`}
-              disabled={isSubmitting}
-              onClick={() => void handleConfirm()}
-            >
-              {targetActive
-                ? isSubmitting
-                  ? 'Activating...'
-                  : 'Activate User'
-                : isSubmitting
-                  ? 'Deactivating...'
-                  : 'Deactivate User'}
-            </button>
-          </div>
-        </div>
-      )}
-    </UserDialogFrame>
+            {!targetActive && (
+              <Alert
+                role={undefined}
+                className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+              >
+                <AlertTriangle aria-hidden="true" focusable="false" />
+                <AlertDescription>
+                  Deactivating this account blocks sign-in and immediately revokes all active
+                  sessions.
+                  {isSelf ? ' You will be signed out immediately.' : ''}
+                </AlertDescription>
+              </Alert>
+            )}
+
+            <AlertDialogFooter className="pt-1">
+              <AlertDialogCancel ref={cancelBtnRef} type="button" disabled={isSubmitting}>
+                Cancel
+              </AlertDialogCancel>
+              <AlertDialogAction
+                type="button"
+                disabled={isSubmitting}
+                className={cn(
+                  'min-w-32',
+                  !targetActive && buttonVariants({ variant: 'destructive' }),
+                )}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void handleConfirm();
+                }}
+              >
+                {targetActive
+                  ? isSubmitting
+                    ? 'Activating...'
+                    : 'Activate User'
+                  : isSubmitting
+                    ? 'Deactivating...'
+                    : 'Deactivate User'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </>
+        )}
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -1067,7 +1146,6 @@ export function ResetPasswordDialog({
       setConfirmPasswordError(null);
       setSubmitError(null);
       setIsSubmitting(false);
-      requestAnimationFrame(() => newPasswordRef.current?.focus());
     }
     prevOpenUserKeyRef.current = activeUserKey;
   }, [activeUserKey]);
@@ -1127,25 +1205,33 @@ export function ResetPasswordDialog({
       open={open && user !== null}
       busy={isSubmitting}
       title="Reset Password"
+      description={
+        user
+          ? `Set a new password for ${user.display_name} (${user.email}). Active sessions for this user will be revoked immediately.`
+          : 'Set a new password for this user.'
+      }
+      initialFocusRef={newPasswordRef}
       onClose={onClose}
     >
       {user && (
-        <form onSubmit={(event) => void handleSubmit(event)} className="ops-dialog-form" noValidate>
+        <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4" noValidate>
           {submitError && (
-            <div role="alert" className="form-alert">
-              {submitError}
-            </div>
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden="true" focusable="false" />
+              <AlertDescription>{submitError}</AlertDescription>
+            </Alert>
           )}
 
-          <p className="ops-muted">
-            Set a new password for <strong>{user.display_name}</strong> ({user.email}). Active
-            sessions for this user will be revoked immediately.
-          </p>
-
           {isSelf && (
-            <p className="ops-dialog-warning">
-              Resetting your own password will immediately sign you out.
-            </p>
+            <Alert
+              role={undefined}
+              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+            >
+              <AlertTriangle aria-hidden="true" focusable="false" />
+              <AlertDescription>
+                Resetting your own password will immediately sign you out.
+              </AlertDescription>
+            </Alert>
           )}
 
           <PasswordInputWithToggle
@@ -1157,7 +1243,6 @@ export function ResetPasswordDialog({
             controlsIds={`${newPasswordInputId} ${confirmPasswordInputId}`}
             hint={`Minimum ${MIN_PASSWORD_CHARS} characters (maximum ${MAX_PASSWORD_BYTES} bytes).`}
             error={newPasswordError}
-            autoFocus
             inputRef={newPasswordRef}
             onChange={(nextValue) => {
               setNewPassword(nextValue);
@@ -1197,23 +1282,14 @@ export function ResetPasswordDialog({
             }}
           />
 
-          <div className="ops-dialog-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={isSubmitting}
-              onClick={onClose}
-            >
+          <DialogFooter className="pt-1">
+            <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary btn-submit-stable"
-              disabled={isSubmitting}
-            >
+            </Button>
+            <Button type="submit" className="min-w-28" disabled={isSubmitting}>
               {isSubmitting ? 'Resetting...' : 'Reset Password'}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
       )}
     </UserDialogFrame>

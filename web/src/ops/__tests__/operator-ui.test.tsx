@@ -1022,7 +1022,7 @@ describe('Operator Workspace UI components', () => {
     await screen.findByRole('button', { name: /INC-100/i });
 
     // 1. Edit draft filter WITHOUT submitting Search Archive, then click Next -> pagination must use submittedFilters (no ticket_type=release).
-    fireEvent.change(screen.getByLabelText(/^type$/i), { target: { value: 'release' } });
+    selectRadixOption(/^type$/i, 'Release');
     fireEvent.click(screen.getByRole('button', { name: /^next$/i }));
 
     await waitFor(() => {
@@ -1032,7 +1032,7 @@ describe('Operator Workspace UI components', () => {
     expect(paginatedUrl).not.toContain('ticket_type=release');
 
     // Reset draft type back to all and test out-of-order search abort/staleness.
-    fireEvent.change(screen.getByLabelText(/^type$/i), { target: { value: '' } });
+    selectRadixOption(/^type$/i, 'All types');
     fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'first' } });
     fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
 
@@ -1126,6 +1126,114 @@ describe('Operator Workspace UI components', () => {
     expect(seenRequests).toContain(`GET /api/v1/tickets/${encodedId}`);
     expect(seenRequests).toContain(`GET /api/v1/tickets/${encodedId}/audit-logs`);
     expect(seenRequests).toContain(`POST /api/v1/tickets/${encodedId}/reopen`);
+  });
+
+  it('round-trips ArchiveSearchView Radix Select filters, Include archived Checkbox, Reset button, and delayed Skeleton without leaking __empty__', async () => {
+    vi.useFakeTimers();
+    try {
+      const currentUser = makeOperator();
+      const usersById = new Map([[currentUser.id, currentUser]]);
+      const requestedUrls: string[] = [];
+      let resolveDelayedSearch: ((res: Response) => void) | null = null;
+
+      setAccessToken('ops-token');
+      globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        requestedUrls.push(url);
+        if (url.includes('q=slow')) {
+          return new Promise<Response>((resolve) => {
+            resolveDelayedSearch = resolve;
+          });
+        }
+        return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 25, offset: 0 }));
+      }) as typeof fetch;
+
+      render(
+        <ArchiveSearchView
+          operators={[currentUser]}
+          usersById={usersById}
+          onTicketReopened={vi.fn()}
+        />,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(requestedUrls[0]).toBe('/api/v1/tickets/search?include_archived=true&limit=25&offset=0');
+
+      // Select all filter controls + uncheck Include archived, submit Search Archive
+      fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'gateway' } });
+      selectRadixOption(/^type$/i, 'Incident');
+      selectRadixOption(/^status$/i, 'In Progress');
+      selectRadixOption(/^priority$/i, 'Urgent');
+      selectRadixOption(/^assignee$/i, 'Ops Alice');
+      const archivedCheckbox = screen.getByRole('checkbox', { name: /include archived/i });
+      expect(archivedCheckbox.getAttribute('aria-checked')).toBe('true');
+      fireEvent.click(archivedCheckbox);
+      expect(archivedCheckbox.getAttribute('aria-checked')).toBe('false');
+
+      fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(requestedUrls.at(-1)).toBe(
+        `/api/v1/tickets/search?q=gateway&ticket_type=incident&status=in_progress&priority=urgent&assignee_id=${encodeURIComponent(currentUser.id)}&include_archived=false&limit=25&offset=0`,
+      );
+
+      // Reset each Radix Select back to empty sentinel and re-submit -> zero __empty__ leaked
+      selectRadixOption(/^type$/i, 'All types');
+      selectRadixOption(/^status$/i, 'All statuses');
+      selectRadixOption(/^priority$/i, 'All priorities');
+      selectRadixOption(/^assignee$/i, 'Anyone');
+      fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(requestedUrls.at(-1)).toBe(
+        '/api/v1/tickets/search?q=gateway&include_archived=false&limit=25&offset=0',
+      );
+
+      // Reset button restores INITIAL_FILTERS and fetches default query
+      fireEvent.click(screen.getByRole('button', { name: /^reset$/i }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(requestedUrls.at(-1)).toBe('/api/v1/tickets/search?include_archived=true&limit=25&offset=0');
+      expect(archivedCheckbox.getAttribute('aria-checked')).toBe('true');
+
+      for (const url of requestedUrls) {
+        expect(url).not.toContain('__empty__');
+      }
+
+      // Delayed Skeleton appears only after 200ms and never renders <progress>
+      fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'slow' } });
+      fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+      expect(document.querySelector('progress')).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(199);
+      });
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      const loadingStatus = screen.getByRole('status', { name: /searching archive/i });
+      expect(loadingStatus.getAttribute('aria-busy')).toBe('true');
+      expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+      expect(document.querySelector('progress')).toBeNull();
+
+      await act(async () => {
+        resolveDelayedSearch?.(jsonResponse({ items: [], total: 0, limit: 25, offset: 0 }));
+        await Promise.resolve();
+      });
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('renders TicketSidebar with All Tickets, all six ITSM ticket types, live counts, and Archive Search', () => {

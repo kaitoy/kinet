@@ -1,10 +1,22 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
 import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
 import type { TicketFieldDefinition, TicketSchemaBundle } from '../../shared/types';
 import { FieldCustomizationView } from '../components/FieldCustomizationView';
 import { TicketSidebar } from '../components/TicketSidebar';
+
+function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
+  const trigger = screen.getByRole('combobox', { name: label });
+  fireEvent.click(trigger);
+  const listbox = screen.getByRole('listbox');
+  fireEvent.click(within(listbox).getByRole('option', { name: option }));
+}
+
+function activateRadixTab(tab: HTMLElement): void {
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   if (status === 204) {
@@ -120,7 +132,7 @@ describe('Admin FieldCustomizationView', () => {
     fireEvent.click(screen.getByRole('button', { name: /add custom field/i }));
     fireEvent.change(screen.getByLabelText(/field key/i), { target: { value: 'component' } });
     fireEvent.change(screen.getByLabelText(/^label(\s*\*)?$/i), { target: { value: 'Component' } });
-    fireEvent.change(screen.getByLabelText(/field type/i), { target: { value: 'select' } });
+    selectRadixOption(/field type/i, 'Single Select');
     fireEvent.click(screen.getByRole('button', { name: /create field/i }));
 
     await waitFor(() => expect(screen.getByText('Component')).toBeTruthy());
@@ -226,7 +238,7 @@ describe('Admin FieldCustomizationView', () => {
     await waitFor(() => expect(screen.queryByText('P0 Blocker')).toBeNull());
 
     // Switch to Audit Log tab
-    fireEvent.click(screen.getByRole('tab', { name: /audit log/i }));
+    activateRadixTab(screen.getByRole('tab', { name: /schema audit log/i }));
     await waitFor(() => expect(screen.getByText('option_created')).toBeTruthy());
     expect(screen.getByText(/Admin User/)).toBeTruthy();
   });
@@ -357,16 +369,16 @@ describe('Admin FieldCustomizationView', () => {
     const mitigatedRow = screen.getByText('Mitigated').closest('li')!;
     fireEvent.click(within(mitigatedRow).getByRole('button', { name: /^edit$/i }));
 
-    const initialCheckbox = within(mitigatedRow).getByLabelText(/set as initial/i) as HTMLInputElement;
-    const closedCheckbox = within(mitigatedRow).getByLabelText(/closed status/i) as HTMLInputElement;
+    const initialCheckbox = within(mitigatedRow).getByLabelText(/set as initial/i);
+    const closedCheckbox = within(mitigatedRow).getByLabelText(/closed status/i);
 
     fireEvent.click(initialCheckbox);
-    expect(initialCheckbox.checked).toBe(true);
+    expect(initialCheckbox.getAttribute('aria-checked')).toBe('true');
 
     // Checking Closed Status must clear Set as Initial so contradictory payload is never submitted
     fireEvent.click(closedCheckbox);
-    expect(closedCheckbox.checked).toBe(true);
-    expect(initialCheckbox.checked).toBe(false);
+    expect(closedCheckbox.getAttribute('aria-checked')).toBe('true');
+    expect(initialCheckbox.getAttribute('aria-checked')).toBe('false');
 
     fireEvent.click(within(mitigatedRow).getByRole('button', { name: /update option/i }));
     await waitFor(() => expect(patchBodies.length).toBe(1));
@@ -425,7 +437,7 @@ describe('Admin FieldCustomizationView', () => {
     render(<FieldCustomizationView />);
     await waitFor(() => expect(screen.getByText('Priority')).toBeTruthy());
 
-    fireEvent.click(screen.getByRole('tab', { name: /audit log/i }));
+    activateRadixTab(screen.getByRole('tab', { name: /schema audit log/i }));
     await waitFor(() => expect(screen.getByText(/showing 1–50 of 60/i)).toBeTruthy());
 
     const prevBtn = screen.getByRole('button', { name: /^previous$/i }) as HTMLButtonElement;
@@ -461,12 +473,15 @@ describe('Admin FieldCustomizationView', () => {
     render(<FieldCustomizationView />);
     await waitFor(() => expect(screen.getByText('Priority')).toBeTruthy());
 
-    const fieldsTab = screen.getByRole('tab', { name: /fields & options/i });
-    const auditTab = screen.getByRole('tab', { name: /audit log/i });
-    expect(fieldsTab.getAttribute('tabindex')).toBe('0');
-    expect(auditTab.getAttribute('tabindex')).toBe('-1');
+    const fieldsTab = screen.getByRole('tab', { name: /fields/i });
+    const auditTab = screen.getByRole('tab', { name: /schema audit log/i });
+    expect(fieldsTab.getAttribute('aria-selected')).toBe('true');
+    expect(auditTab.getAttribute('aria-selected')).toBe('false');
 
     fieldsTab.focus();
+    await waitFor(() => expect(fieldsTab.getAttribute('tabindex')).toBe('0'));
+    expect(auditTab.getAttribute('tabindex')).toBe('-1');
+
     fireEvent.keyDown(fieldsTab, { key: 'ArrowRight' });
 
     await waitFor(() => expect(auditTab.getAttribute('aria-selected')).toBe('true'));
@@ -476,6 +491,48 @@ describe('Admin FieldCustomizationView', () => {
 
     fireEvent.keyDown(auditTab, { key: 'ArrowLeft' });
     await waitFor(() => expect(fieldsTab.getAttribute('aria-selected')).toBe('true'));
+    expect(fieldsTab.getAttribute('tabindex')).toBe('0');
+    expect(auditTab.getAttribute('tabindex')).toBe('-1');
     expect(document.activeElement).toBe(fieldsTab);
+  });
+
+  it('delays schema Skeleton loading by 200ms without rendering progress element', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveSchema!: (res: Response) => void;
+      globalThis.fetch = vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveSchema = resolve;
+          }),
+      ) as typeof fetch;
+
+      render(<FieldCustomizationView />);
+
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+      expect(document.querySelector('progress')).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(199);
+      });
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      const loadingRegion = screen.getByRole('status', { name: /loading ticket fields/i });
+      expect(loadingRegion.getAttribute('aria-busy')).toBe('true');
+      expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+      expect(document.querySelector('progress')).toBeNull();
+
+      await act(async () => {
+        resolveSchema(jsonResponse(cloneSchema()));
+        await Promise.resolve();
+      });
+      expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+      expect(screen.getByText('Priority')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

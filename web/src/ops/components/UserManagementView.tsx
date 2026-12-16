@@ -1,13 +1,50 @@
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  KeyRound,
+  Pencil,
+  Power,
+  RotateCcw,
+  Search,
+  UserPlus,
+} from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { RoleBadge, UserStatusBadge, useDelayedPending } from '../../shared/DesignPrimitives';
-import { apiFetch } from '../../shared/api';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
+import { RoleBadge, UserStatusBadge, useDelayedPending } from '@/shared/DesignPrimitives';
+import { apiFetch } from '@/shared/api';
 import {
   USER_ROLES,
   USER_ROLE_LABELS,
   type ManagedUserRecord,
   type UserListResponse,
   type UserRole,
-} from '../../shared/types';
+} from '@/shared/types';
 import { formatTimestamp } from '../ticketFieldMeta';
 import {
   CreateUserDialog,
@@ -93,14 +130,17 @@ export function UserManagementView({
     try {
       const params = new URLSearchParams();
       const trimmedQuery = filters.q.trim();
+      const role = fromSelectValue(filters.role);
+      const isActive = fromSelectValue(filters.isActive);
+
       if (trimmedQuery) {
         params.set('q', trimmedQuery);
       }
-      if (filters.role) {
-        params.set('role', filters.role);
+      if (role) {
+        params.set('role', role);
       }
-      if (filters.isActive !== '') {
-        params.set('is_active', filters.isActive);
+      if (isActive !== '') {
+        params.set('is_active', isActive);
       }
       params.set('limit', String(PAGE_SIZE));
       params.set('offset', String(targetOffset));
@@ -163,292 +203,387 @@ export function UserManagementView({
   const hasNext = offset + PAGE_SIZE < total;
 
   return (
-    <section className="ops-users-view" aria-label="User Management">
-      <div className="ops-users-toolbar">
-        <div className="ops-users-heading-row">
-          <div className="ops-inline-actions">
-            <h2>User Management</h2>
-            <span className="ops-list-count-meta">
+    <section className="flex min-w-0 flex-col gap-3.5" aria-label="User Management">
+      <Card className="gap-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap items-baseline gap-2.5">
+            <h2 className="text-xl leading-[1.3] font-bold tracking-[-0.01em] text-foreground">
+              User Management
+            </h2>
+            <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
               {total} {total === 1 ? 'user' : 'users'}
             </span>
           </div>
 
-          <div className="ops-inline-actions">
+          <div className="inline-flex flex-wrap items-center gap-2">
             {onBackToActive && (
-              <button
-                type="button"
-                className="btn btn-secondary ops-btn-compact"
-                onClick={onBackToActive}
-              >
-                Back to Tickets
-              </button>
+              <Button type="button" variant="outline" size="compact" onClick={onBackToActive}>
+                <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>Back to Tickets</span>
+              </Button>
             )}
-            <button
-              type="button"
-              className="btn btn-primary ops-btn-compact"
-              onClick={() => setCreateOpen(true)}
-            >
-              New User
-            </button>
+            <Button type="button" size="compact" onClick={() => setCreateOpen(true)}>
+              <UserPlus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              <span>New User</span>
+            </Button>
           </div>
         </div>
 
         <form
           role="search"
           aria-label="Filter users"
-          className="ops-users-filters"
+          className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,1.5fr)_minmax(10rem,1fr)_minmax(10rem,1fr)_auto]"
           onSubmit={handleSearchSubmit}
         >
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-q`} className="ops-field-label">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label
+              htmlFor={`${idPrefix}-q`}
+              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
+            >
               Search
-            </label>
-            <input
-              id={`${idPrefix}-q`}
-              name="q"
-              type="search"
-              className="ops-input ops-input-compact"
-              placeholder="Search by name or email..."
-              spellCheck={false}
-              autoCorrect="off"
-              autoCapitalize="none"
-              value={draftFilters.q}
-              onChange={(event) =>
-                setDraftFilters((prev) => ({ ...prev, q: event.target.value }))
-              }
-            />
+            </Label>
+            <div className="relative min-w-0">
+              <Search
+                className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+                focusable="false"
+              />
+              <Input
+                id={`${idPrefix}-q`}
+                name="q"
+                type="search"
+                placeholder="Search by name or email..."
+                spellCheck={false}
+                autoCorrect="off"
+                autoCapitalize="none"
+                value={draftFilters.q}
+                onChange={(event) =>
+                  setDraftFilters((prev) => ({ ...prev, q: event.target.value }))
+                }
+                className="ps-8"
+              />
+            </div>
           </div>
 
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-role`} className="ops-field-label">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label
+              htmlFor={`${idPrefix}-role`}
+              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
+            >
               Role
-            </label>
-            <select
-              id={`${idPrefix}-role`}
-              name="role"
-              className="ops-input ops-input-compact"
-              value={draftFilters.role}
-              onChange={(event) =>
+            </Label>
+            <Select
+              value={toSelectValue(draftFilters.role)}
+              onValueChange={(nextValue) =>
                 setDraftFilters((prev) => ({
                   ...prev,
-                  role: event.target.value as UserRole | '',
+                  role: fromSelectValue(nextValue) as UserRole | '',
                 }))
               }
             >
-              <option value="">All roles</option>
-              {USER_ROLES.map((role) => (
-                <option key={role} value={role}>
-                  {USER_ROLE_LABELS[role]}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id={`${idPrefix}-role`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={toSelectValue('')}>All roles</SelectItem>
+                {USER_ROLES.map((role) => (
+                  <SelectItem key={role} value={role}>
+                    {USER_ROLE_LABELS[role]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <div className="ops-field">
-            <label htmlFor={`${idPrefix}-status`} className="ops-field-label">
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label
+              htmlFor={`${idPrefix}-status`}
+              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
+            >
               Status
-            </label>
-            <select
-              id={`${idPrefix}-status`}
-              name="is_active"
-              className="ops-input ops-input-compact"
-              value={draftFilters.isActive}
-              onChange={(event) =>
+            </Label>
+            <Select
+              value={toSelectValue(draftFilters.isActive)}
+              onValueChange={(nextValue) =>
                 setDraftFilters((prev) => ({
                   ...prev,
-                  isActive: event.target.value as '' | 'true' | 'false',
+                  isActive: fromSelectValue(nextValue) as '' | 'true' | 'false',
                 }))
               }
             >
-              <option value="">All statuses</option>
-              <option value="true">Active</option>
-              <option value="false">Inactive</option>
-            </select>
+              <SelectTrigger id={`${idPrefix}-status`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={toSelectValue('')}>All statuses</SelectItem>
+                <SelectItem value="true">Active</SelectItem>
+                <SelectItem value="false">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
-          <div className="ops-users-filter-actions">
-            <button type="submit" className="btn btn-primary ops-btn-compact" aria-busy={loading}>
-              Search
-            </button>
-            <button
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" size="compact" aria-busy={loading}>
+              <Search className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              <span>Search</span>
+            </Button>
+            <Button
               type="button"
-              className="btn btn-secondary ops-btn-compact"
+              variant="outline"
+              size="compact"
               disabled={!canReset || loading}
               onClick={handleResetFilters}
             >
-              Reset filters
-            </button>
+              <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              <span>Reset filters</span>
+            </Button>
           </div>
         </form>
-      </div>
+      </Card>
 
       {statusMessage && (
-        <div role="status" aria-live="polite" className="ops-status-banner">
-          <span className="status-banner-message">
-            <span className="badge-glyph" aria-hidden="true">
-              ✓
-            </span>
+        <Alert
+          role="status"
+          aria-live="polite"
+          className="items-center border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+        >
+          <CheckCircle2 aria-hidden="true" focusable="false" />
+          <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
             <span>{statusMessage}</span>
-          </span>
-          <button
-            type="button"
-            className="btn btn-secondary ops-btn-compact"
-            onClick={() => setStatusMessage(null)}
-          >
-            Dismiss
-          </button>
-        </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              onClick={() => setStatusMessage(null)}
+            >
+              Dismiss
+            </Button>
+          </AlertDescription>
+        </Alert>
       )}
 
       {loadError && (
-        <div role="alert" className="form-alert ops-users-alert">
-          <span>{loadError}</span>
-          <button
-            type="button"
-            className="btn btn-secondary ops-btn-compact"
-            onClick={() => void fetchUsers(submittedFilters, lastRequestedOffsetRef.current)}
-          >
-            Retry
-          </button>
-        </div>
+        <Alert variant="destructive" className="items-center">
+          <AlertCircle aria-hidden="true" focusable="false" />
+          <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
+            <span>{loadError}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              onClick={() => void fetchUsers(submittedFilters, lastRequestedOffsetRef.current)}
+            >
+              <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              <span>Retry</span>
+            </Button>
+          </AlertDescription>
+        </Alert>
       )}
 
-      <div className="ops-users-table-card">
+      <Card className="flex flex-col gap-0 overflow-hidden py-0">
         {showUsersLoading ? (
-          <div className="ops-empty-state" aria-busy="true">
-            <progress aria-label="Loading users" />
-            <p>Loading user accounts...</p>
+          <div
+            role="status"
+            aria-busy="true"
+            aria-label="Loading users"
+            className="space-y-2.5 p-4"
+          >
+            <span className="sr-only">Loading user accounts...</span>
+            {[0, 1, 2, 3, 4].map((index) => (
+              <div
+                key={index}
+                aria-hidden="true"
+                className="grid grid-cols-[1.2fr_1.5fr_auto_auto_1fr_auto] items-center gap-3 rounded-[var(--radius-control)] border border-border px-3 py-2.5"
+              >
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-4 w-44" />
+                <Skeleton className="h-5 w-20 rounded-full" />
+                <Skeleton className="h-5 w-16 rounded-full" />
+                <Skeleton className="h-4 w-28" />
+                <Skeleton className="h-7 w-40" />
+              </div>
+            ))}
           </div>
         ) : !loading && users.length === 0 ? (
-          <div className="ops-empty-state">
-            <p>No users match the current filters.</p>
+          <div className="grid place-content-center justify-items-center gap-2 p-8 text-center text-muted-foreground">
+            <p className="text-sm">No users match the current filters.</p>
           </div>
         ) : users.length > 0 ? (
           <div
             tabIndex={0}
             role="region"
             aria-labelledby={tableCaptionId}
-            className="ops-users-table-wrap"
+            className="max-h-[min(65dvh,42rem)] max-w-full overflow-auto overscroll-contain focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring [&>[data-slot=table-container]]:overflow-visible"
           >
-            <table className="ops-users-table">
-              <caption id={tableCaptionId} className="visually-hidden">
+            <Table className="border-separate border-spacing-0 text-[0.8125rem] leading-[1.3846]">
+              <TableCaption id={tableCaptionId} className="sr-only">
                 User accounts
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Display Name</th>
-                  <th scope="col">Email</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Created</th>
-                  <th scope="col">Updated</th>
-                  <th scope="col">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
+              </TableCaption>
+              <TableHeader className="sticky top-0 z-10 bg-muted">
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
+                    Display Name
+                  </TableHead>
+                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
+                    Email
+                  </TableHead>
+                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
+                    Role
+                  </TableHead>
+                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
+                    Status
+                  </TableHead>
+                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
+                    Created
+                  </TableHead>
+                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
+                    Updated
+                  </TableHead>
+                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
+                    Actions
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {users.map((entry) => {
                   const isSelf = entry.id === currentUserId;
                   return (
-                    <tr key={entry.id}>
-                      <th scope="row" data-label="Display Name">
-                        <span className="ops-users-name-cell">
+                    <TableRow key={entry.id}>
+                      <TableHead
+                        scope="row"
+                        className="px-3.5 py-2.5 font-semibold whitespace-normal text-foreground"
+                      >
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
                           <span>{entry.display_name}</span>
-                          {isSelf && <span className="ops-badge ops-self-badge">(You)</span>}
+                          {isSelf && (
+                            <Badge
+                              variant="outline"
+                              className="border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.71875rem] text-[var(--color-on-accent-soft)]"
+                            >
+                              (You)
+                            </Badge>
+                          )}
                         </span>
-                      </th>
-                      <td data-label="Email" className="ops-users-email">
+                      </TableHead>
+                      <TableCell className="px-3.5 py-2.5 font-mono text-[0.8125rem] break-words whitespace-normal">
                         {entry.email}
-                      </td>
-                      <td data-label="Role">
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5">
                         <RoleBadge role={entry.role} variant="table" />
-                      </td>
-                      <td data-label="Status">
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5">
                         <UserStatusBadge isActive={entry.is_active} />
-                      </td>
-                      <td data-label="Created">
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5">
                         <time
                           dateTime={entry.created_at}
                           title={formatTimestamp(entry.created_at)}
+                          className="font-mono text-xs text-[var(--color-ink-secondary)] tabular-nums"
                         >
                           {formatTimestamp(entry.created_at)}
                         </time>
-                      </td>
-                      <td data-label="Updated">
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5">
                         <time
                           dateTime={entry.updated_at}
                           title={formatTimestamp(entry.updated_at)}
+                          className="font-mono text-xs text-[var(--color-ink-secondary)] tabular-nums"
                         >
                           {formatTimestamp(entry.updated_at)}
                         </time>
-                      </td>
-                      <td data-label="Actions">
-                        <div className="ops-users-actions">
-                          <button
+                      </TableCell>
+                      <TableCell className="px-3.5 py-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
                             type="button"
-                            className="btn btn-secondary ops-btn-compact"
+                            variant="outline"
+                            size="compact"
                             aria-label={`Edit ${entry.display_name}`}
                             onClick={() => setEditingUser(entry)}
                           >
-                            Edit
-                          </button>
-                          <button
+                            <Pencil
+                              className="size-3.5 shrink-0"
+                              aria-hidden="true"
+                              focusable="false"
+                            />
+                            <span>Edit</span>
+                          </Button>
+                          <Button
                             type="button"
-                            className="btn btn-secondary ops-btn-compact"
+                            variant="outline"
+                            size="compact"
                             aria-label={`Reset Password for ${entry.display_name}`}
                             onClick={() => setResettingUser(entry)}
                           >
-                            Reset Password
-                          </button>
-                          <button
+                            <KeyRound
+                              className="size-3.5 shrink-0"
+                              aria-hidden="true"
+                              focusable="false"
+                            />
+                            <span>Reset Password</span>
+                          </Button>
+                          <Button
                             type="button"
-                            className={`btn btn-secondary ops-btn-compact${
-                              entry.is_active ? ' ops-btn-danger-outline' : ''
-                            }`}
+                            variant="outline"
+                            size="compact"
+                            className={cn(
+                              entry.is_active &&
+                                'border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]',
+                            )}
                             aria-label={`${
                               entry.is_active ? 'Deactivate' : 'Activate'
                             } ${entry.display_name}`}
                             onClick={() => setTogglingUser(entry)}
                           >
-                            {entry.is_active ? 'Deactivate' : 'Activate'}
-                          </button>
+                            <Power
+                              className="size-3.5 shrink-0"
+                              aria-hidden="true"
+                              focusable="false"
+                            />
+                            <span>{entry.is_active ? 'Deactivate' : 'Activate'}</span>
+                          </Button>
                         </div>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         ) : null}
 
         {(users.length > 0 || total > 0) && (
-          <div className="ops-users-pagination">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3.5 py-2.5 font-mono text-xs text-muted-foreground tabular-nums">
             <span>
               Showing {startNum}–{endNum} of {total}
             </span>
-            <div className="ops-inline-actions">
-              <button
+            <div className="inline-flex items-center gap-1.5">
+              <Button
                 type="button"
-                className="btn btn-secondary ops-btn-compact"
+                variant="outline"
+                size="compact"
                 disabled={!hasPrev || loading}
                 onClick={() =>
                   void fetchUsers(submittedFilters, Math.max(0, offset - PAGE_SIZE))
                 }
               >
-                Previous
-              </button>
-              <button
+                <ChevronLeft className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>Previous</span>
+              </Button>
+              <Button
                 type="button"
-                className="btn btn-secondary ops-btn-compact"
+                variant="outline"
+                size="compact"
                 disabled={!hasNext || loading}
                 onClick={() => void fetchUsers(submittedFilters, offset + PAGE_SIZE)}
               >
-                Next
-              </button>
+                <span>Next</span>
+                <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              </Button>
             </div>
           </div>
         )}
-      </div>
+      </Card>
 
       <CreateUserDialog
         open={createOpen}

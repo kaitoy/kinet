@@ -546,7 +546,14 @@ describe('Operator Workbench dynamic schema rendering', () => {
     );
 
     // ArchiveSearchView includes inactive options too so historical records remain searchable
-    expect(screen.getByRole('option', { name: 'Legacy P9 (Inactive)' })).toBeTruthy();
-    expect(screen.getByRole('option', { name: 'Old Open (Inactive)' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('combobox', { name: /^priority$/i }));
+    const archivePrioListbox = screen.getByRole('listbox');
+    expect(within(archivePrioListbox).getByRole('option', { name: 'Legacy P9 (Inactive)' })).toBeTruthy();
+    fireEvent.keyDown(archivePrioListbox, { key: 'Escape' });
+
+    fireEvent.click(screen.getByRole('combobox', { name: /^status$/i }));
+    const archiveStatusListbox = screen.getByRole('listbox');
+    expect(within(archiveStatusListbox).getByRole('option', { name: 'Old Open (Inactive)' })).toBeTruthy();
+    fireEvent.keyDown(archiveStatusListbox, { key: 'Escape' });
   });
 });

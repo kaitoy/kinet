@@ -1,6 +1,46 @@
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
+  Plus,
+  Power,
+  Trash2,
+} from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useDelayedPending } from '../../shared/DesignPrimitives';
-import { ApiClientError, apiFetch } from '../../shared/api';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';
+import { useDelayedPending } from '@/shared/DesignPrimitives';
+import { ApiClientError, apiFetch } from '@/shared/api';
 import {
   FIELD_KINDS,
   FIELD_KIND_LABELS,
@@ -13,7 +53,7 @@ import {
   type TicketFieldDefinition,
   type TicketFieldOption,
   type TicketSchemaBundle,
-} from '../../shared/types';
+} from '@/shared/types';
 import { formatTimestamp } from '../ticketFieldMeta';
 
 /** Props for {@link FieldCustomizationView}. */
@@ -98,10 +138,9 @@ function formatDefaultValueInput(value: unknown): string {
  */
 export function FieldCustomizationView({ onBackToActive }: FieldCustomizationViewProps) {
   const idPrefix = useId();
+  const auditCaptionId = useId();
   const schemaAbortRef = useRef<AbortController | null>(null);
   const auditAbortRef = useRef<AbortController | null>(null);
-  const fieldsTabRef = useRef<HTMLButtonElement | null>(null);
-  const auditTabRef = useRef<HTMLButtonElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<'fields' | 'audit'>('fields');
   const [selectedScope, setSelectedScope] = useState<FieldScope>('global');
@@ -600,796 +639,1053 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
     (selectedField.field_kind === 'select' || selectedField.field_kind === 'multi_select');
 
   return (
-    <section className="ops-archive-view ops-schema-view" aria-label="Ticket fields and options">
-      <div className="ops-archive-toolbar">
-        <div className="ops-archive-heading-row">
-          <h2>Ticket Fields &amp; Options</h2>
-          {onBackToActive && (
-            <button
-              type="button"
-              className="btn btn-secondary ops-btn-compact"
-              onClick={onBackToActive}
-            >
-              Back to Active Queue
-            </button>
-          )}
-        </div>
-
-        <div role="tablist" aria-label="Schema management sections" className="ops-tablist">
-          <button
-            ref={fieldsTabRef}
-            id={`${idPrefix}-tab-fields`}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'fields'}
-            aria-controls={`${idPrefix}-panel-fields`}
-            tabIndex={activeTab === 'fields' ? 0 : -1}
-            className="ops-tab"
-            onClick={() => setActiveTab('fields')}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'End') {
-                event.preventDefault();
-                setActiveTab('audit');
-                auditTabRef.current?.focus();
-              } else if (event.key === 'Home') {
-                event.preventDefault();
-                fieldsTabRef.current?.focus();
-              }
-            }}
-          >
-            Fields &amp; Options
-          </button>
-          <button
-            ref={auditTabRef}
-            id={`${idPrefix}-tab-audit`}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'audit'}
-            aria-controls={`${idPrefix}-panel-audit`}
-            tabIndex={activeTab === 'audit' ? 0 : -1}
-            className="ops-tab"
-            onClick={() => setActiveTab('audit')}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Home') {
-                event.preventDefault();
-                setActiveTab('fields');
-                fieldsTabRef.current?.focus();
-              } else if (event.key === 'End') {
-                event.preventDefault();
-                auditTabRef.current?.focus();
-              }
-            }}
-          >
-            Audit Log
-          </button>
-        </div>
-      </div>
-
-      {statusBanner && (
-        <div role="status" className="ops-status-banner">
-          <span className="status-banner-message">
-            <span className="badge-glyph" aria-hidden="true">
-              ✓
-            </span>
-            <span>{statusBanner}</span>
-          </span>
-        </div>
-      )}
-
-      {errorMessage && (
-        <div role="alert" className="form-alert">
-          {errorMessage}
-        </div>
-      )}
-
-      {activeTab === 'audit' ? (
-        <div
-          id={`${idPrefix}-panel-audit`}
-          role="tabpanel"
-          aria-labelledby={`${idPrefix}-tab-audit`}
-          className="ops-schema-panel"
-        >
-          {auditError && (
-            <div role="alert" className="form-alert">
-              {auditError}
-            </div>
-          )}
-          <div className="ops-list-summary">
-            <span>
-              {auditTotal === 0 || auditItems.length === 0
-                ? 'Showing 0 of 0'
-                : `Showing ${auditOffset + 1}–${auditOffset + auditItems.length} of ${auditTotal}`}
-            </span>
-            <div className="ops-inline-actions">
-              <button
-                type="button"
-                className="btn btn-secondary ops-btn-compact"
-                disabled={auditOffset === 0 || auditLoading}
-                onClick={() => void loadAuditLogs(Math.max(0, auditOffset - AUDIT_PAGE_SIZE))}
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary ops-btn-compact"
-                disabled={auditOffset + auditItems.length >= auditTotal || auditLoading}
-                onClick={() => void loadAuditLogs(auditOffset + AUDIT_PAGE_SIZE)}
-              >
-                Next
-              </button>
-            </div>
+    <section className="flex min-w-0 flex-col gap-3.5" aria-label="Ticket fields and options">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as 'fields' | 'audit')}
+        className="gap-3.5"
+      >
+        <Card className="gap-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-xl leading-[1.3] font-bold tracking-[-0.01em] text-foreground">
+              Ticket Fields &amp; Options
+            </h2>
+            {onBackToActive && (
+              <Button type="button" variant="outline" size="compact" onClick={onBackToActive}>
+                <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>Back to Active Queue</span>
+              </Button>
+            )}
           </div>
-          {showAuditLoading ? (
-            <p className="ops-muted">Loading schema audit history...</p>
-          ) : !auditLoading && auditItems.length === 0 ? (
-            <p className="ops-muted">No schema changes recorded yet.</p>
-          ) : auditItems.length > 0 ? (
-            <ul className="ops-schema-audit-list">
-              {auditItems.map((entry) => (
-                <li key={entry.id} className="ops-audit-item">
-                  <div className="ops-comment-header">
-                    <strong>{entry.action}</strong>
-                    <span className="ops-mono-meta">
-                      {entry.actor_display_name} · {formatTimestamp(entry.created_at)}
-                    </span>
-                  </div>
-                  <div className="ops-mono-meta">
-                    {entry.entity_type} ({entry.entity_id})
-                  </div>
-                  <pre className="ops-schema-diff-pre">{JSON.stringify(entry.diffs, null, 2)}</pre>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : (
-        <div
-          id={`${idPrefix}-panel-fields`}
-          role="tabpanel"
-          aria-labelledby={`${idPrefix}-tab-fields`}
-          className="ops-archive-view"
-        >
-          <div className="ops-schema-scopes" role="group" aria-label="Field scopes">
-            {SCOPES.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                className={`btn ops-btn-compact ${
-                  selectedScope === item.value ? 'btn-primary' : 'btn-secondary'
-                }`}
-                aria-pressed={selectedScope === item.value}
-                onClick={() => {
-                  setSelectedScope(item.value);
-                  setSelectedFieldId(null);
-                  setEditingFieldId(null);
-                  setEditingOptionId(null);
-                  setCreateOptionOpen(false);
-                }}
-              >
-                {item.label}
-              </button>
-            ))}
+
+          <TabsList aria-label="Schema management sections">
+            <TabsTrigger value="fields">Fields &amp; Options</TabsTrigger>
+            <TabsTrigger value="audit">Schema Audit Log</TabsTrigger>
+          </TabsList>
+        </Card>
+
+        {statusBanner && (
+          <Alert
+            role="status"
+            aria-live="polite"
+            className="items-center border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+          >
+            <CheckCircle2 aria-hidden="true" focusable="false" />
+            <AlertDescription>{statusBanner}</AlertDescription>
+          </Alert>
+        )}
+
+        {errorMessage && (
+          <Alert variant="destructive">
+            <AlertTriangle aria-hidden="true" focusable="false" />
+            <AlertDescription>{errorMessage}</AlertDescription>
+          </Alert>
+        )}
+
+        <TabsContent value="fields" className="flex flex-col gap-3.5">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Field scopes">
+            {SCOPES.map((item) => {
+              const selected = selectedScope === item.value;
+              return (
+                <Button
+                  key={item.value}
+                  type="button"
+                  variant={selected ? 'default' : 'outline'}
+                  size="sm"
+                  aria-pressed={selected}
+                  onClick={() => {
+                    setSelectedScope(item.value);
+                    setSelectedFieldId(null);
+                    setEditingFieldId(null);
+                    setEditingOptionId(null);
+                    setCreateOptionOpen(false);
+                  }}
+                >
+                  {item.label}
+                </Button>
+              );
+            })}
           </div>
 
           {showSchemaLoading ? (
-            <div className="ops-empty-state">
-              <progress aria-label="Loading schema" />
-              <p>Loading ticket fields...</p>
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label="Loading ticket fields"
+              className="space-y-3 py-2"
+            >
+              <span className="sr-only">Loading ticket fields...</span>
+              <div
+                aria-hidden="true"
+                className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(22rem,1fr)_minmax(22rem,1fr)]"
+              >
+                <Skeleton className="h-64 w-full" />
+                <Skeleton className="h-64 w-full" />
+              </div>
             </div>
           ) : !loading || fields.length > 0 ? (
-            <div className="ops-schema-grid">
-              <section className="ops-schema-panel" aria-label="Fields in scope">
-                <div className="ops-archive-heading-row">
-                  <h3>Fields ({scopeFields.length})</h3>
-                  <button
+            <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(22rem,1fr)_minmax(22rem,1fr)]">
+              <Card className="gap-3 py-4" aria-label="Fields in scope">
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 py-0">
+                  <CardTitle>
+                    <h3 className="text-[0.9375rem] font-semibold text-foreground">
+                      Fields ({scopeFields.length})
+                    </h3>
+                  </CardTitle>
+                  <Button
                     type="button"
-                    className="btn btn-primary ops-btn-compact"
+                    size="compact"
                     onClick={() => setCreateFieldOpen((prev) => !prev)}
                   >
-                    {createFieldOpen ? 'Cancel' : 'Add Custom Field'}
-                  </button>
-                </div>
-
-                {createFieldOpen && (
-                  <form onSubmit={handleCreateField} className="ops-schema-form">
-                    <div className="ops-form-grid">
-                      <div className="ops-field">
-                        <label htmlFor={`${idPrefix}-new-key`} className="ops-field-label">
-                          Field Key
-                          <span className="ops-required-mark" aria-hidden="true">
-                            {' '}
-                            *
-                          </span>
-                        </label>
-                        <input
-                          id={`${idPrefix}-new-key`}
-                          type="text"
-                          className="ops-input ops-input-compact"
-                          placeholder="e.g. customer_tier"
-                          value={newFieldKey}
-                          onChange={(e) => setNewFieldKey(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <div className="ops-field">
-                        <label htmlFor={`${idPrefix}-new-label`} className="ops-field-label">
-                          Label
-                          <span className="ops-required-mark" aria-hidden="true">
-                            {' '}
-                            *
-                          </span>
-                        </label>
-                        <input
-                          id={`${idPrefix}-new-label`}
-                          type="text"
-                          className="ops-input ops-input-compact"
-                          placeholder="e.g. Customer Tier"
-                          value={newFieldLabel}
-                          onChange={(e) => setNewFieldLabel(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <div className="ops-field">
-                        <label htmlFor={`${idPrefix}-new-kind`} className="ops-field-label">
-                          Field Type
-                        </label>
-                        <select
-                          id={`${idPrefix}-new-kind`}
-                          className="ops-input ops-input-compact"
-                          value={newFieldKind}
-                          onChange={(e) => setNewFieldKind(e.target.value as FieldKind)}
-                        >
-                          {FIELD_KINDS.map((kind) => (
-                            <option key={kind} value={kind}>
-                              {FIELD_KIND_LABELS[kind]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="ops-field">
-                        <label htmlFor={`${idPrefix}-new-default`} className="ops-field-label">
-                          Default Value
-                        </label>
-                        <input
-                          id={`${idPrefix}-new-default`}
-                          type="text"
-                          className="ops-input ops-input-compact"
-                          placeholder="Optional"
-                          value={newFieldDefault}
-                          onChange={(e) => setNewFieldDefault(e.target.value)}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="ops-field">
-                      <label htmlFor={`${idPrefix}-new-placeholder`} className="ops-field-label">
-                        Placeholder
-                      </label>
-                      <input
-                        id={`${idPrefix}-new-placeholder`}
-                        type="text"
-                        className="ops-input ops-input-compact"
-                        value={newFieldPlaceholder}
-                        onChange={(e) => setNewFieldPlaceholder(e.target.value)}
-                      />
-                    </div>
-
-                    {(newFieldKind === 'select' || newFieldKind === 'multi_select') && (
-                      <div className="ops-field">
-                        <label htmlFor={`${idPrefix}-new-opts`} className="ops-field-label">
-                          Initial Options (one per line: key: Label)
-                        </label>
-                        <textarea
-                          id={`${idPrefix}-new-opts`}
-                          className="ops-textarea"
-                          rows={3}
-                          placeholder={'gold: Gold\nsilver: Silver'}
-                          value={newFieldOptionsText}
-                          onChange={(e) => setNewFieldOptionsText(e.target.value)}
-                        />
-                      </div>
+                    {createFieldOpen ? (
+                      'Cancel'
+                    ) : (
+                      <>
+                        <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                        <span>Add Custom Field</span>
+                      </>
                     )}
+                  </Button>
+                </CardHeader>
 
-                    <div className="ops-inline-actions">
-                      <label className="ops-checkbox-row">
-                        <input
-                          type="checkbox"
-                          checked={newFieldRequired}
-                          onChange={(e) => setNewFieldRequired(e.target.checked)}
-                        />
-                        <span>Required</span>
-                      </label>
-                      <label className="ops-checkbox-row">
-                        <input
-                          type="checkbox"
-                          checked={newFieldRequesterVisible}
-                          onChange={(e) => setNewFieldRequesterVisible(e.target.checked)}
-                        />
-                        <span>Visible in Requester Portal</span>
-                      </label>
-                    </div>
-
-                    <div>
-                      <button
-                        type="submit"
-                        className="btn btn-primary ops-btn-compact"
-                        disabled={busy}
-                      >
-                        Create Field
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                <ul className="ops-schema-list">
-                  {scopeFields.map((field, index) => {
-                    const isSelected = selectedField?.id === field.id;
-                    const isEditing = editingFieldId === field.id;
-                    return (
-                      <li
-                        key={field.id}
-                        className={`ops-schema-item${isSelected ? ' is-selected' : ''}`}
-                      >
-                        <div className="ops-schema-item-header">
-                          <button
-                            type="button"
-                            className="btn-inline-toggle ops-schema-select-btn"
-                            onClick={() => setSelectedFieldId(field.id)}
+                <CardContent className="flex flex-col gap-3 px-4">
+                  {createFieldOpen && (
+                    <form
+                      onSubmit={handleCreateField}
+                      className="flex flex-col gap-3 rounded-[var(--radius-control)] border border-border bg-muted/40 p-3.5"
+                    >
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <Label
+                            htmlFor={`${idPrefix}-new-key`}
+                            className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
                           >
-                            <strong>{field.label}</strong>
-                          </button>
-                          <div className="ops-schema-badges">
-                            <code className="ops-muted">{field.field_key}</code>
-                            <span className="ops-badge">{FIELD_KIND_LABELS[field.field_kind]}</span>
-                            {field.is_system && <span className="ops-badge">System</span>}
-                            {field.is_required && <span className="ops-badge">Required</span>}
-                            {field.requester_visible && <span className="ops-badge">Portal</span>}
-                            {!field.is_active && (
-                              <span className="ops-badge ops-badge-archived">Inactive</span>
+                            <span>Field Key</span>
+                            <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
+                              *
+                            </span>
+                          </Label>
+                          <Input
+                            id={`${idPrefix}-new-key`}
+                            type="text"
+                            placeholder="e.g. customer_tier"
+                            value={newFieldKey}
+                            onChange={(e) => setNewFieldKey(e.target.value)}
+                            required
+                          />
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <Label
+                            htmlFor={`${idPrefix}-new-label`}
+                            className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+                          >
+                            <span>Label</span>
+                            <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
+                              *
+                            </span>
+                          </Label>
+                          <Input
+                            id={`${idPrefix}-new-label`}
+                            type="text"
+                            placeholder="e.g. Customer Tier"
+                            value={newFieldLabel}
+                            onChange={(e) => setNewFieldLabel(e.target.value)}
+                            required
+                          />
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <Label
+                            htmlFor={`${idPrefix}-new-kind`}
+                            className="text-[0.78125rem] font-semibold text-muted-foreground"
+                          >
+                            Field Type
+                          </Label>
+                          <Select
+                            value={newFieldKind}
+                            onValueChange={(value) => setNewFieldKind(value as FieldKind)}
+                          >
+                            <SelectTrigger id={`${idPrefix}-new-kind`} className="w-full">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {FIELD_KINDS.map((kind) => (
+                                <SelectItem key={kind} value={kind}>
+                                  {FIELD_KIND_LABELS[kind]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <Label
+                            htmlFor={`${idPrefix}-new-default`}
+                            className="text-[0.78125rem] font-semibold text-muted-foreground"
+                          >
+                            Default Value
+                          </Label>
+                          <Input
+                            id={`${idPrefix}-new-default`}
+                            type="text"
+                            placeholder="Optional"
+                            value={newFieldDefault}
+                            onChange={(e) => setNewFieldDefault(e.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <Label
+                          htmlFor={`${idPrefix}-new-placeholder`}
+                          className="text-[0.78125rem] font-semibold text-muted-foreground"
+                        >
+                          Placeholder
+                        </Label>
+                        <Input
+                          id={`${idPrefix}-new-placeholder`}
+                          type="text"
+                          value={newFieldPlaceholder}
+                          onChange={(e) => setNewFieldPlaceholder(e.target.value)}
+                        />
+                      </div>
+
+                      {(newFieldKind === 'select' || newFieldKind === 'multi_select') && (
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <Label
+                            htmlFor={`${idPrefix}-new-opts`}
+                            className="text-[0.78125rem] font-semibold text-muted-foreground"
+                          >
+                            Initial Options (one per line: key: Label)
+                          </Label>
+                          <Textarea
+                            id={`${idPrefix}-new-opts`}
+                            className="min-h-[4.5rem]"
+                            rows={3}
+                            placeholder={'gold: Gold\nsilver: Silver'}
+                            value={newFieldOptionsText}
+                            onChange={(e) => setNewFieldOptionsText(e.target.value)}
+                          />
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-4">
+                        <div className="flex items-center gap-2">
+                          <Checkbox
+                            id={`${idPrefix}-new-required`}
+                            checked={newFieldRequired}
+                            onCheckedChange={(checked) => setNewFieldRequired(checked === true)}
+                          />
+                          <Label
+                            htmlFor={`${idPrefix}-new-required`}
+                            className="cursor-pointer text-sm font-normal text-foreground"
+                          >
+                            Required
+                          </Label>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Checkbox
+                            id={`${idPrefix}-new-portal-visible`}
+                            checked={newFieldRequesterVisible}
+                            onCheckedChange={(checked) =>
+                              setNewFieldRequesterVisible(checked === true)
+                            }
+                          />
+                          <Label
+                            htmlFor={`${idPrefix}-new-portal-visible`}
+                            className="cursor-pointer text-sm font-normal text-foreground"
+                          >
+                            Visible in Requester Portal
+                          </Label>
+                        </div>
+                      </div>
+
+                      <div>
+                        <Button type="submit" size="compact" disabled={busy}>
+                          Create Field
+                        </Button>
+                      </div>
+                    </form>
+                  )}
+
+                  <ul className="flex flex-col gap-2.5">
+                    {scopeFields.map((field, index) => {
+                      const isSelected = selectedField?.id === field.id;
+                      const isEditing = editingFieldId === field.id;
+                      return (
+                        <li
+                          key={field.id}
+                          className={cn(
+                            'flex flex-col gap-2.5 rounded-[var(--radius-control)] border p-3',
+                            isSelected
+                              ? 'border-[var(--color-accent-border)] border-s-[3px] border-s-primary bg-accent/40'
+                              : 'border-border bg-card',
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              className="cursor-pointer border-0 bg-transparent p-0 text-start text-sm font-semibold text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-ring"
+                              onClick={() => setSelectedFieldId(field.id)}
+                            >
+                              <strong>{field.label}</strong>
+                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <code className="rounded-[var(--radius-xs)] bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                                {field.field_key}
+                              </code>
+                              <Badge variant="secondary" className="font-mono text-[0.6875rem]">
+                                {FIELD_KIND_LABELS[field.field_kind]}
+                              </Badge>
+                              {field.is_system && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-[var(--color-info-border)] bg-[var(--color-info-bg)] font-mono text-[0.6875rem] text-[var(--color-info-fg)]"
+                                >
+                                  System
+                                </Badge>
+                              )}
+                              {field.is_required && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-[var(--color-high-border)] bg-[var(--color-high-bg)] font-mono text-[0.6875rem] text-[var(--color-high-fg)]"
+                                >
+                                  Required
+                                </Badge>
+                              )}
+                              {field.requester_visible && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.6875rem] text-[var(--color-on-accent-soft)]"
+                                >
+                                  Portal
+                                </Badge>
+                              )}
+                              {!field.is_active && (
+                                <Badge
+                                  variant="outline"
+                                  className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] font-mono text-[0.6875rem] text-[var(--color-waiting-fg)]"
+                                >
+                                  Inactive
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="compact"
+                              disabled={busy || index === 0}
+                              onClick={() => void handleReorderField(index, -1)}
+                            >
+                              <ArrowUp
+                                className="size-3.5 shrink-0"
+                                aria-hidden="true"
+                                focusable="false"
+                              />
+                              <span>Move Up</span>
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="compact"
+                              disabled={busy || index === scopeFields.length - 1}
+                              onClick={() => void handleReorderField(index, 1)}
+                            >
+                              <ArrowDown
+                                className="size-3.5 shrink-0"
+                                aria-hidden="true"
+                                focusable="false"
+                              />
+                              <span>Move Down</span>
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="compact"
+                              disabled={busy}
+                              onClick={() =>
+                                isEditing ? setEditingFieldId(null) : startEditField(field)
+                              }
+                            >
+                              <Pencil
+                                className="size-3.5 shrink-0"
+                                aria-hidden="true"
+                                focusable="false"
+                              />
+                              <span>{isEditing ? 'Cancel Edit' : 'Edit'}</span>
+                            </Button>
+                            {!field.is_system && (
+                              <>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="compact"
+                                  disabled={busy}
+                                  onClick={() => void handleToggleFieldActive(field)}
+                                >
+                                  <Power
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                    focusable="false"
+                                  />
+                                  <span>{field.is_active ? 'Deactivate' : 'Reactivate'}</span>
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="compact"
+                                  className="border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]"
+                                  disabled={busy}
+                                  onClick={() => void handleDeleteField(field)}
+                                >
+                                  <Trash2
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                    focusable="false"
+                                  />
+                                  <span>Delete</span>
+                                </Button>
+                              </>
                             )}
                           </div>
-                        </div>
 
-                        <div className="ops-inline-actions">
-                          <button
-                            type="button"
-                            className="btn btn-secondary ops-btn-compact"
-                            disabled={busy || index === 0}
-                            onClick={() => void handleReorderField(index, -1)}
-                          >
-                            Move Up
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary ops-btn-compact"
-                            disabled={busy || index === scopeFields.length - 1}
-                            onClick={() => void handleReorderField(index, 1)}
-                          >
-                            Move Down
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary ops-btn-compact"
-                            disabled={busy}
-                            onClick={() =>
-                              isEditing ? setEditingFieldId(null) : startEditField(field)
-                            }
-                          >
-                            {isEditing ? 'Cancel Edit' : 'Edit'}
-                          </button>
-                          {!field.is_system && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-secondary ops-btn-compact"
-                                disabled={busy}
-                                onClick={() => void handleToggleFieldActive(field)}
-                              >
-                                {field.is_active ? 'Deactivate' : 'Reactivate'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary ops-btn-compact ops-btn-danger-outline"
-                                disabled={busy}
-                                onClick={() => void handleDeleteField(field)}
-                              >
-                                Delete
-                              </button>
-                            </>
-                          )}
-                        </div>
-
-                        {isEditing && (
-                          <form
-                            onSubmit={(e) => void handleSaveFieldEdit(e, field)}
-                            className="ops-schema-form"
-                          >
-                            <div className="ops-form-grid">
-                              <div className="ops-field">
-                                <label
-                                  htmlFor={`${idPrefix}-edit-label-${field.id}`}
-                                  className="ops-field-label"
-                                >
-                                  Edit Label
-                                  <span className="ops-required-mark" aria-hidden="true">
-                                    {' '}
-                                    *
-                                  </span>
-                                </label>
-                                <input
-                                  id={`${idPrefix}-edit-label-${field.id}`}
-                                  type="text"
-                                  className="ops-input ops-input-compact"
-                                  value={editFieldLabel}
-                                  onChange={(e) => setEditFieldLabel(e.target.value)}
-                                  required
-                                />
-                              </div>
-                              {field.storage_kind !== 'status' && (
-                                <div className="ops-field">
-                                  <label
-                                    htmlFor={`${idPrefix}-edit-default-${field.id}`}
-                                    className="ops-field-label"
+                          {isEditing && (
+                            <form
+                              onSubmit={(e) => void handleSaveFieldEdit(e, field)}
+                              className="flex flex-col gap-3 border-t border-border pt-3"
+                            >
+                              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                <div className="flex min-w-0 flex-col gap-1">
+                                  <Label
+                                    htmlFor={`${idPrefix}-edit-label-${field.id}`}
+                                    className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
                                   >
-                                    Default Value
-                                  </label>
-                                  <input
-                                    id={`${idPrefix}-edit-default-${field.id}`}
+                                    <span>Edit Label</span>
+                                    <span
+                                      className="text-[var(--color-critical-fg)]"
+                                      aria-hidden="true"
+                                    >
+                                      *
+                                    </span>
+                                  </Label>
+                                  <Input
+                                    id={`${idPrefix}-edit-label-${field.id}`}
                                     type="text"
-                                    className="ops-input ops-input-compact"
-                                    value={editFieldDefault}
-                                    onChange={(e) => setEditFieldDefault(e.target.value)}
+                                    value={editFieldLabel}
+                                    onChange={(e) => setEditFieldLabel(e.target.value)}
+                                    required
+                                  />
+                                </div>
+                                {field.storage_kind !== 'status' && (
+                                  <div className="flex min-w-0 flex-col gap-1">
+                                    <Label
+                                      htmlFor={`${idPrefix}-edit-default-${field.id}`}
+                                      className="text-[0.78125rem] font-semibold text-muted-foreground"
+                                    >
+                                      Default Value
+                                    </Label>
+                                    <Input
+                                      id={`${idPrefix}-edit-default-${field.id}`}
+                                      type="text"
+                                      value={editFieldDefault}
+                                      onChange={(e) => setEditFieldDefault(e.target.value)}
+                                    />
+                                  </div>
+                                )}
+                              </div>
+
+                              {supportsPlaceholder(field) && (
+                                <div className="flex min-w-0 flex-col gap-1">
+                                  <Label
+                                    htmlFor={`${idPrefix}-edit-ph-${field.id}`}
+                                    className="text-[0.78125rem] font-semibold text-muted-foreground"
+                                  >
+                                    Placeholder
+                                  </Label>
+                                  <Input
+                                    id={`${idPrefix}-edit-ph-${field.id}`}
+                                    type="text"
+                                    value={editFieldPlaceholder}
+                                    onChange={(e) => setEditFieldPlaceholder(e.target.value)}
                                   />
                                 </div>
                               )}
-                            </div>
-                            {supportsPlaceholder(field) && (
-                              <div className="ops-field">
-                                <label
-                                  htmlFor={`${idPrefix}-edit-ph-${field.id}`}
-                                  className="ops-field-label"
-                                >
-                                  Placeholder
-                                </label>
-                                <input
-                                  id={`${idPrefix}-edit-ph-${field.id}`}
-                                  type="text"
-                                  className="ops-input ops-input-compact"
-                                  value={editFieldPlaceholder}
-                                  onChange={(e) => setEditFieldPlaceholder(e.target.value)}
-                                />
-                              </div>
-                            )}
-                            {!field.is_system && (
-                              <div className="ops-inline-actions">
-                                <label className="ops-checkbox-row">
-                                  <input
-                                    type="checkbox"
-                                    checked={editFieldRequired}
-                                    onChange={(e) => setEditFieldRequired(e.target.checked)}
-                                  />
-                                  <span>Required</span>
-                                </label>
-                                <label className="ops-checkbox-row">
-                                  <input
-                                    type="checkbox"
-                                    checked={editFieldRequesterVisible}
-                                    onChange={(e) => setEditFieldRequesterVisible(e.target.checked)}
-                                  />
-                                  <span>Visible in Requester Portal</span>
-                                </label>
-                              </div>
-                            )}
-                            <button
-                              type="submit"
-                              className="btn btn-primary ops-btn-compact"
-                              disabled={busy}
-                            >
-                              Save Field
-                            </button>
-                          </form>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
 
-              <section className="ops-schema-panel" aria-label="Selectable options">
-                <div className="ops-archive-heading-row">
-                  <h3>
-                    {selectedField
-                      ? `Options for ${selectedField.label}`
-                      : 'Selectable Options'}
-                  </h3>
-                  {canManageOptions && (
-                    <button
-                      type="button"
-                      className="btn btn-primary ops-btn-compact"
-                      onClick={() => setCreateOptionOpen((prev) => !prev)}
-                    >
-                      {createOptionOpen ? 'Cancel' : 'Add Option'}
-                    </button>
-                  )}
-                </div>
-
-                {!canManageOptions ? (
-                  <p className="ops-muted">
-                    Select a Single Select, Multi Select, Status, or Priority field to manage its
-                    selectable options.
-                  </p>
-                ) : (
-                  <>
-                    {createOptionOpen && (
-                      <form onSubmit={handleCreateOption} className="ops-schema-form">
-                        <div className="ops-form-grid">
-                          <div className="ops-field">
-                            <label htmlFor={`${idPrefix}-opt-key`} className="ops-field-label">
-                              Option Key
-                              <span className="ops-required-mark" aria-hidden="true">
-                                {' '}
-                                *
-                              </span>
-                            </label>
-                            <input
-                              id={`${idPrefix}-opt-key`}
-                              type="text"
-                              className="ops-input ops-input-compact"
-                              placeholder="e.g. p0_blocker"
-                              value={newOptKey}
-                              onChange={(e) => setNewOptKey(e.target.value)}
-                              required
-                            />
-                          </div>
-                          <div className="ops-field">
-                            <label htmlFor={`${idPrefix}-opt-label`} className="ops-field-label">
-                              Option Label
-                              <span className="ops-required-mark" aria-hidden="true">
-                                {' '}
-                                *
-                              </span>
-                            </label>
-                            <input
-                              id={`${idPrefix}-opt-label`}
-                              type="text"
-                              className="ops-input ops-input-compact"
-                              placeholder="e.g. P0 Blocker"
-                              value={newOptLabel}
-                              onChange={(e) => setNewOptLabel(e.target.value)}
-                              required
-                            />
-                          </div>
-                        </div>
-                        <div className="ops-field">
-                          <label htmlFor={`${idPrefix}-opt-desc`} className="ops-field-label">
-                            Classification Description (Optional)
-                          </label>
-                          <input
-                            id={`${idPrefix}-opt-desc`}
-                            type="text"
-                            className="ops-input ops-input-compact"
-                            placeholder="Criteria used by AI triage suggestions"
-                            value={newOptDescription}
-                            onChange={(e) => setNewOptDescription(e.target.value)}
-                          />
-                        </div>
-                        {selectedField.storage_kind === 'status' && (
-                          <div className="ops-inline-actions">
-                            <label className="ops-checkbox-row">
-                              <input
-                                type="checkbox"
-                                checked={newOptClosed}
-                                onChange={(e) => {
-                                  setNewOptClosed(e.target.checked);
-                                  if (e.target.checked) {
-                                    setNewOptInitial(false);
-                                    setNewOptReopen(false);
-                                  }
-                                }}
-                              />
-                              <span>Closed Status</span>
-                            </label>
-                            <label className="ops-checkbox-row">
-                              <input
-                                type="checkbox"
-                                checked={newOptInitial}
-                                disabled={newOptClosed}
-                                onChange={(e) => setNewOptInitial(e.target.checked)}
-                              />
-                              <span>Initial Status</span>
-                            </label>
-                            <label className="ops-checkbox-row">
-                              <input
-                                type="checkbox"
-                                checked={newOptReopen}
-                                disabled={newOptClosed}
-                                onChange={(e) => setNewOptReopen(e.target.checked)}
-                              />
-                              <span>Reopen Target</span>
-                            </label>
-                          </div>
-                        )}
-                        <div>
-                          <button
-                            type="submit"
-                            className="btn btn-primary ops-btn-compact"
-                            disabled={busy}
-                          >
-                            Save Option
-                          </button>
-                        </div>
-                      </form>
-                    )}
-
-                    <ul className="ops-schema-list">
-                      {selectedFieldOptions.map((opt, index) => {
-                        const isEditing = editingOptionId === opt.id;
-                        return (
-                          <li key={opt.id} className="ops-schema-item">
-                            <div className="ops-schema-item-header">
-                              <strong>{opt.label}</strong>
-                              <div className="ops-schema-badges">
-                                <code className="ops-muted">{opt.option_key}</code>
-                                {opt.is_initial && <span className="ops-badge">Initial</span>}
-                                {opt.is_reopen_target && (
-                                  <span className="ops-badge">Reopen Target</span>
-                                )}
-                                {opt.is_closed && <span className="ops-badge">Closed</span>}
-                                {!opt.is_active && (
-                                  <span className="ops-badge ops-badge-archived">Inactive</span>
-                                )}
-                              </div>
-                            </div>
-                            {opt.description && (
-                              <p className="ops-muted">{opt.description}</p>
-                            )}
-                            <div className="ops-inline-actions">
-                              <button
-                                type="button"
-                                className="btn btn-secondary ops-btn-compact"
-                                disabled={busy || index === 0}
-                                onClick={() => void handleReorderOption(index, -1)}
-                              >
-                                Move Up
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary ops-btn-compact"
-                                disabled={busy || index === selectedFieldOptions.length - 1}
-                                onClick={() => void handleReorderOption(index, 1)}
-                              >
-                                Move Down
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary ops-btn-compact"
-                                disabled={busy}
-                                onClick={() =>
-                                  isEditing ? setEditingOptionId(null) : startEditOption(opt)
-                                }
-                              >
-                                {isEditing ? 'Cancel Edit' : 'Edit'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary ops-btn-compact"
-                                disabled={busy}
-                                onClick={() => void handleToggleOptionActive(opt)}
-                              >
-                                {opt.is_active ? 'Deactivate' : 'Reactivate'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary ops-btn-compact ops-btn-danger-outline"
-                                disabled={busy}
-                                onClick={() => void handleDeleteOption(opt)}
-                              >
-                                Delete
-                              </button>
-                            </div>
-
-                            {isEditing && (
-                              <form
-                                onSubmit={(e) => void handleSaveOptionEdit(e, opt)}
-                                className="ops-schema-form"
-                              >
-                                <div className="ops-form-grid">
-                                  <div className="ops-field">
-                                    <label
-                                      htmlFor={`${idPrefix}-edit-opt-label-${opt.id}`}
-                                      className="ops-field-label"
-                                    >
-                                      Edit Option Label
-                                      <span className="ops-required-mark" aria-hidden="true">
-                                        {' '}
-                                        *
-                                      </span>
-                                    </label>
-                                    <input
-                                      id={`${idPrefix}-edit-opt-label-${opt.id}`}
-                                      type="text"
-                                      className="ops-input ops-input-compact"
-                                      value={editOptLabel}
-                                      onChange={(e) => setEditOptLabel(e.target.value)}
-                                      required
+                              {!field.is_system && (
+                                <div className="flex flex-wrap items-center gap-4">
+                                  <div className="flex items-center gap-2">
+                                    <Checkbox
+                                      id={`${idPrefix}-edit-required-${field.id}`}
+                                      checked={editFieldRequired}
+                                      onCheckedChange={(checked) =>
+                                        setEditFieldRequired(checked === true)
+                                      }
                                     />
+                                    <Label
+                                      htmlFor={`${idPrefix}-edit-required-${field.id}`}
+                                      className="cursor-pointer text-sm font-normal text-foreground"
+                                    >
+                                      Required
+                                    </Label>
                                   </div>
-                                  <div className="ops-field">
-                                    <label
-                                      htmlFor={`${idPrefix}-edit-opt-desc-${opt.id}`}
-                                      className="ops-field-label"
-                                    >
-                                      Description
-                                    </label>
-                                    <input
-                                      id={`${idPrefix}-edit-opt-desc-${opt.id}`}
-                                      type="text"
-                                      className="ops-input ops-input-compact"
-                                      value={editOptDescription}
-                                      onChange={(e) => setEditOptDescription(e.target.value)}
+                                  <div className="flex items-center gap-2">
+                                    <Checkbox
+                                      id={`${idPrefix}-edit-portal-${field.id}`}
+                                      checked={editFieldRequesterVisible}
+                                      onCheckedChange={(checked) =>
+                                        setEditFieldRequesterVisible(checked === true)
+                                      }
                                     />
+                                    <Label
+                                      htmlFor={`${idPrefix}-edit-portal-${field.id}`}
+                                      className="cursor-pointer text-sm font-normal text-foreground"
+                                    >
+                                      Visible in Requester Portal
+                                    </Label>
                                   </div>
                                 </div>
-                                {selectedField.storage_kind === 'status' && (
-                                  <div className="ops-inline-actions">
-                                    <label className="ops-checkbox-row">
-                                      <input
-                                        type="checkbox"
-                                        checked={editOptClosed}
-                                        disabled={opt.is_initial || opt.is_reopen_target}
-                                        onChange={(e) => {
-                                          const checked = e.target.checked;
-                                          setEditOptClosed(checked);
-                                          if (checked) {
-                                            setEditOptInitial(false);
-                                            setEditOptReopen(false);
-                                          }
-                                        }}
-                                      />
-                                      <span>Closed Status</span>
-                                    </label>
-                                    <label className="ops-checkbox-row">
-                                      <input
-                                        type="checkbox"
-                                        checked={editOptInitial}
-                                        disabled={editOptClosed || !opt.is_active || opt.is_initial}
-                                        onChange={(e) => setEditOptInitial(e.target.checked)}
-                                      />
-                                      <span>Set as Initial</span>
-                                    </label>
-                                    <label className="ops-checkbox-row">
-                                      <input
-                                        type="checkbox"
-                                        checked={editOptReopen}
-                                        disabled={
-                                          editOptClosed || !opt.is_active || opt.is_reopen_target
-                                        }
-                                        onChange={(e) => setEditOptReopen(e.target.checked)}
-                                      />
-                                      <span>Set as Reopen Target</span>
-                                    </label>
-                                  </div>
-                                )}
-                                <button
-                                  type="submit"
-                                  className="btn btn-primary ops-btn-compact"
-                                  disabled={busy}
+                              )}
+
+                              <div>
+                                <Button type="submit" size="compact" disabled={busy}>
+                                  Save Field
+                                </Button>
+                              </div>
+                            </form>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </CardContent>
+              </Card>
+
+              <Card className="gap-3 py-4" aria-label="Selectable options">
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 py-0">
+                  <CardTitle>
+                    <h3 className="text-[0.9375rem] font-semibold text-foreground">
+                      {selectedField ? `Options for ${selectedField.label}` : 'Selectable Options'}
+                    </h3>
+                  </CardTitle>
+                  {canManageOptions && (
+                    <Button
+                      type="button"
+                      size="compact"
+                      onClick={() => setCreateOptionOpen((prev) => !prev)}
+                    >
+                      {createOptionOpen ? (
+                        'Cancel'
+                      ) : (
+                        <>
+                          <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                          <span>Add Option</span>
+                        </>
+                      )}
+                    </Button>
+                  )}
+                </CardHeader>
+
+                <CardContent className="flex flex-col gap-3 px-4">
+                  {!canManageOptions ? (
+                    <p className="text-[0.8125rem] text-muted-foreground">
+                      Select a Single Select, Multi Select, Status, or Priority field to manage its
+                      selectable options.
+                    </p>
+                  ) : (
+                    <>
+                      {createOptionOpen && (
+                        <form
+                          onSubmit={handleCreateOption}
+                          className="flex flex-col gap-3 rounded-[var(--radius-control)] border border-border bg-muted/40 p-3.5"
+                        >
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div className="flex min-w-0 flex-col gap-1">
+                              <Label
+                                htmlFor={`${idPrefix}-opt-key`}
+                                className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+                              >
+                                <span>Option Key</span>
+                                <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
+                                  *
+                                </span>
+                              </Label>
+                              <Input
+                                id={`${idPrefix}-opt-key`}
+                                type="text"
+                                placeholder="e.g. p0_blocker"
+                                value={newOptKey}
+                                onChange={(e) => setNewOptKey(e.target.value)}
+                                required
+                              />
+                            </div>
+                            <div className="flex min-w-0 flex-col gap-1">
+                              <Label
+                                htmlFor={`${idPrefix}-opt-label`}
+                                className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+                              >
+                                <span>Option Label</span>
+                                <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
+                                  *
+                                </span>
+                              </Label>
+                              <Input
+                                id={`${idPrefix}-opt-label`}
+                                type="text"
+                                placeholder="e.g. P0 Blocker"
+                                value={newOptLabel}
+                                onChange={(e) => setNewOptLabel(e.target.value)}
+                                required
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex min-w-0 flex-col gap-1">
+                            <Label
+                              htmlFor={`${idPrefix}-opt-desc`}
+                              className="text-[0.78125rem] font-semibold text-muted-foreground"
+                            >
+                              Classification Description (Optional)
+                            </Label>
+                            <Input
+                              id={`${idPrefix}-opt-desc`}
+                              type="text"
+                              placeholder="Criteria used by AI triage suggestions"
+                              value={newOptDescription}
+                              onChange={(e) => setNewOptDescription(e.target.value)}
+                            />
+                          </div>
+
+                          {selectedField.storage_kind === 'status' && (
+                            <div className="flex flex-wrap items-center gap-4">
+                              <div className="flex items-center gap-2">
+                                <Checkbox
+                                  id={`${idPrefix}-opt-closed`}
+                                  checked={newOptClosed}
+                                  onCheckedChange={(checked) => {
+                                    const isChecked = checked === true;
+                                    setNewOptClosed(isChecked);
+                                    if (isChecked) {
+                                      setNewOptInitial(false);
+                                      setNewOptReopen(false);
+                                    }
+                                  }}
+                                />
+                                <Label
+                                  htmlFor={`${idPrefix}-opt-closed`}
+                                  className="cursor-pointer text-sm font-normal text-foreground"
                                 >
-                                  Update Option
-                                </button>
-                              </form>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </>
-                )}
-              </section>
+                                  Closed Status
+                                </Label>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <Checkbox
+                                  id={`${idPrefix}-opt-initial`}
+                                  checked={newOptInitial}
+                                  disabled={newOptClosed}
+                                  onCheckedChange={(checked) => setNewOptInitial(checked === true)}
+                                />
+                                <Label
+                                  htmlFor={`${idPrefix}-opt-initial`}
+                                  className="cursor-pointer text-sm font-normal text-foreground"
+                                >
+                                  Initial Status
+                                </Label>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <Checkbox
+                                  id={`${idPrefix}-opt-reopen`}
+                                  checked={newOptReopen}
+                                  disabled={newOptClosed}
+                                  onCheckedChange={(checked) => setNewOptReopen(checked === true)}
+                                />
+                                <Label
+                                  htmlFor={`${idPrefix}-opt-reopen`}
+                                  className="cursor-pointer text-sm font-normal text-foreground"
+                                >
+                                  Reopen Target
+                                </Label>
+                              </div>
+                            </div>
+                          )}
+
+                          <div>
+                            <Button type="submit" size="compact" disabled={busy}>
+                              Save Option
+                            </Button>
+                          </div>
+                        </form>
+                      )}
+
+                      <ul className="flex flex-col gap-2.5">
+                        {selectedFieldOptions.map((opt, index) => {
+                          const isEditing = editingOptionId === opt.id;
+                          return (
+                            <li
+                              key={opt.id}
+                              className="flex flex-col gap-2.5 rounded-[var(--radius-control)] border border-border bg-card p-3"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <strong className="text-sm font-semibold text-foreground">
+                                  {opt.label}
+                                </strong>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <code className="rounded-[var(--radius-xs)] bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                                    {opt.option_key}
+                                  </code>
+                                  {opt.is_initial && (
+                                    <Badge
+                                      variant="outline"
+                                      className="border-[var(--color-info-border)] bg-[var(--color-info-bg)] font-mono text-[0.6875rem] text-[var(--color-info-fg)]"
+                                    >
+                                      Initial
+                                    </Badge>
+                                  )}
+                                  {opt.is_reopen_target && (
+                                    <Badge
+                                      variant="outline"
+                                      className="border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.6875rem] text-[var(--color-on-accent-soft)]"
+                                    >
+                                      Reopen Target
+                                    </Badge>
+                                  )}
+                                  {opt.is_closed && (
+                                    <Badge variant="secondary" className="font-mono text-[0.6875rem]">
+                                      Closed
+                                    </Badge>
+                                  )}
+                                  {!opt.is_active && (
+                                    <Badge
+                                      variant="outline"
+                                      className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] font-mono text-[0.6875rem] text-[var(--color-waiting-fg)]"
+                                    >
+                                      Inactive
+                                    </Badge>
+                                  )}
+                                </div>
+                              </div>
+
+                              {opt.description && (
+                                <p className="text-[0.8125rem] text-muted-foreground">
+                                  {opt.description}
+                                </p>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="compact"
+                                  disabled={busy || index === 0}
+                                  onClick={() => void handleReorderOption(index, -1)}
+                                >
+                                  <ArrowUp
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                    focusable="false"
+                                  />
+                                  <span>Move Up</span>
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="compact"
+                                  disabled={busy || index === selectedFieldOptions.length - 1}
+                                  onClick={() => void handleReorderOption(index, 1)}
+                                >
+                                  <ArrowDown
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                    focusable="false"
+                                  />
+                                  <span>Move Down</span>
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="compact"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    isEditing ? setEditingOptionId(null) : startEditOption(opt)
+                                  }
+                                >
+                                  <Pencil
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                    focusable="false"
+                                  />
+                                  <span>{isEditing ? 'Cancel Edit' : 'Edit'}</span>
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="compact"
+                                  disabled={busy}
+                                  onClick={() => void handleToggleOptionActive(opt)}
+                                >
+                                  <Power
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                    focusable="false"
+                                  />
+                                  <span>{opt.is_active ? 'Deactivate' : 'Reactivate'}</span>
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="compact"
+                                  className="border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]"
+                                  disabled={busy}
+                                  onClick={() => void handleDeleteOption(opt)}
+                                >
+                                  <Trash2
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                    focusable="false"
+                                  />
+                                  <span>Delete</span>
+                                </Button>
+                              </div>
+
+                              {isEditing && (
+                                <form
+                                  onSubmit={(e) => void handleSaveOptionEdit(e, opt)}
+                                  className="flex flex-col gap-3 border-t border-border pt-3"
+                                >
+                                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                    <div className="flex min-w-0 flex-col gap-1">
+                                      <Label
+                                        htmlFor={`${idPrefix}-edit-opt-label-${opt.id}`}
+                                        className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
+                                      >
+                                        <span>Edit Option Label</span>
+                                        <span
+                                          className="text-[var(--color-critical-fg)]"
+                                          aria-hidden="true"
+                                        >
+                                          *
+                                        </span>
+                                      </Label>
+                                      <Input
+                                        id={`${idPrefix}-edit-opt-label-${opt.id}`}
+                                        type="text"
+                                        value={editOptLabel}
+                                        onChange={(e) => setEditOptLabel(e.target.value)}
+                                        required
+                                      />
+                                    </div>
+                                    <div className="flex min-w-0 flex-col gap-1">
+                                      <Label
+                                        htmlFor={`${idPrefix}-edit-opt-desc-${opt.id}`}
+                                        className="text-[0.78125rem] font-semibold text-muted-foreground"
+                                      >
+                                        Description
+                                      </Label>
+                                      <Input
+                                        id={`${idPrefix}-edit-opt-desc-${opt.id}`}
+                                        type="text"
+                                        value={editOptDescription}
+                                        onChange={(e) => setEditOptDescription(e.target.value)}
+                                      />
+                                    </div>
+                                  </div>
+
+                                  {selectedField.storage_kind === 'status' && (
+                                    <div className="flex flex-wrap items-center gap-4">
+                                      <div className="flex items-center gap-2">
+                                        <Checkbox
+                                          id={`${idPrefix}-edit-opt-closed-${opt.id}`}
+                                          checked={editOptClosed}
+                                          disabled={opt.is_initial || opt.is_reopen_target}
+                                          onCheckedChange={(checked) => {
+                                            const isChecked = checked === true;
+                                            setEditOptClosed(isChecked);
+                                            if (isChecked) {
+                                              setEditOptInitial(false);
+                                              setEditOptReopen(false);
+                                            }
+                                          }}
+                                        />
+                                        <Label
+                                          htmlFor={`${idPrefix}-edit-opt-closed-${opt.id}`}
+                                          className="cursor-pointer text-sm font-normal text-foreground"
+                                        >
+                                          Closed Status
+                                        </Label>
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <Checkbox
+                                          id={`${idPrefix}-edit-opt-initial-${opt.id}`}
+                                          checked={editOptInitial}
+                                          disabled={editOptClosed || !opt.is_active || opt.is_initial}
+                                          onCheckedChange={(checked) =>
+                                            setEditOptInitial(checked === true)
+                                          }
+                                        />
+                                        <Label
+                                          htmlFor={`${idPrefix}-edit-opt-initial-${opt.id}`}
+                                          className="cursor-pointer text-sm font-normal text-foreground"
+                                        >
+                                          Set as Initial
+                                        </Label>
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <Checkbox
+                                          id={`${idPrefix}-edit-opt-reopen-${opt.id}`}
+                                          checked={editOptReopen}
+                                          disabled={
+                                            editOptClosed || !opt.is_active || opt.is_reopen_target
+                                          }
+                                          onCheckedChange={(checked) =>
+                                            setEditOptReopen(checked === true)
+                                          }
+                                        />
+                                        <Label
+                                          htmlFor={`${idPrefix}-edit-opt-reopen-${opt.id}`}
+                                          className="cursor-pointer text-sm font-normal text-foreground"
+                                        >
+                                          Set as Reopen Target
+                                        </Label>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  <div>
+                                    <Button type="submit" size="compact" disabled={busy}>
+                                      Update Option
+                                    </Button>
+                                  </div>
+                                </form>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
             </div>
           ) : null}
-        </div>
-      )}
+        </TabsContent>
+
+        <TabsContent value="audit">
+          <Card className="gap-0 overflow-hidden py-0">
+            {auditError && (
+              <div className="p-4 pb-0">
+                <Alert variant="destructive">
+                  <AlertTriangle aria-hidden="true" focusable="false" />
+                  <AlertDescription>{auditError}</AlertDescription>
+                </Alert>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2.5">
+              <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
+                {auditTotal === 0 || auditItems.length === 0
+                  ? 'Showing 0 of 0'
+                  : `Showing ${auditOffset + 1}–${auditOffset + auditItems.length} of ${auditTotal}`}
+              </span>
+              <div className="inline-flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  disabled={auditOffset === 0 || auditLoading}
+                  onClick={() => void loadAuditLogs(Math.max(0, auditOffset - AUDIT_PAGE_SIZE))}
+                >
+                  <ChevronLeft className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                  <span>Previous</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  disabled={auditOffset + auditItems.length >= auditTotal || auditLoading}
+                  onClick={() => void loadAuditLogs(auditOffset + AUDIT_PAGE_SIZE)}
+                >
+                  <span>Next</span>
+                  <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                </Button>
+              </div>
+            </div>
+
+            {showAuditLoading ? (
+              <div
+                role="status"
+                aria-busy="true"
+                aria-label="Loading schema audit history"
+                className="space-y-2.5 p-4"
+              >
+                <span className="sr-only">Loading schema audit history...</span>
+                {[0, 1, 2].map((index) => (
+                  <Skeleton key={index} className="h-20 w-full" />
+                ))}
+              </div>
+            ) : !auditLoading && auditItems.length === 0 ? (
+              <div className="grid place-content-center justify-items-center p-8 text-center text-muted-foreground">
+                <p className="text-sm">No schema changes recorded yet.</p>
+              </div>
+            ) : auditItems.length > 0 ? (
+              <Table className="border-separate border-spacing-0 text-[0.8125rem]">
+                <TableCaption id={auditCaptionId} className="sr-only">
+                  Schema audit log entries
+                </TableCaption>
+                <TableHeader className="bg-muted/60">
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="h-9 border-b border-border px-4 text-[0.78125rem]">
+                      Action
+                    </TableHead>
+                    <TableHead className="h-9 border-b border-border px-4 text-[0.78125rem]">
+                      Entity
+                    </TableHead>
+                    <TableHead className="h-9 border-b border-border px-4 text-[0.78125rem]">
+                      Actor &amp; Time
+                    </TableHead>
+                    <TableHead className="h-9 border-b border-border px-4 text-[0.78125rem]">
+                      Diffs
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {auditItems.map((entry) => (
+                    <TableRow key={entry.id}>
+                      <TableCell className="px-4 py-3 align-top">
+                        <Badge variant="outline" className="font-mono text-[0.71875rem]">
+                          {entry.action}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="px-4 py-3 align-top font-mono text-xs whitespace-normal text-muted-foreground">
+                        <div className="font-semibold text-foreground">{entry.entity_type}</div>
+                        <div className="break-all">{entry.entity_id}</div>
+                      </TableCell>
+                      <TableCell className="px-4 py-3 align-top whitespace-normal">
+                        <div className="text-sm font-medium text-foreground">
+                          {entry.actor_display_name}
+                        </div>
+                        <time
+                          dateTime={entry.created_at}
+                          className="font-mono text-xs text-muted-foreground tabular-nums"
+                        >
+                          {formatTimestamp(entry.created_at)}
+                        </time>
+                      </TableCell>
+                      <TableCell className="px-4 py-3 align-top whitespace-normal">
+                        <pre className="m-0 max-w-xl overflow-x-auto rounded-[var(--radius-xs)] border border-border bg-[var(--color-ops-surface-recessed)] p-2 font-mono text-xs leading-relaxed text-foreground">
+                          {JSON.stringify(entry.diffs, null, 2)}
+                        </pre>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : null}
+          </Card>
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }

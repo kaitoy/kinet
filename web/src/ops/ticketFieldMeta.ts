@@ -352,32 +352,3 @@ export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   }
   return Boolean(target.closest(EDITABLE_OR_OVERLAY_SELECTOR));
 }
-
-/**
- * Synchronizes the `open` / modal state of a legacy native `<dialog>` element.
- * Retained until remaining `<dialog>` consumers migrate to shadcn `Dialog`.
- */
-export function syncModalDialogOpen(dialog: HTMLDialogElement | null, open: boolean): void {
-  if (!dialog) {
-    return;
-  }
-  if (open) {
-    if (typeof dialog.showModal === 'function') {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else {
-      dialog.setAttribute('open', '');
-    }
-    return;
-  }
-
-  if (typeof dialog.close === 'function') {
-    if (dialog.open) {
-      dialog.close();
-      dialog.returnValue = '';
-    }
-  } else {
-    dialog.removeAttribute('open');
-  }
-}
