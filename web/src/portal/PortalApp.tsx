@@ -1,10 +1,13 @@
+import { LogOut } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
-import { useAuth } from '../auth/AuthContext';
-import { KineticLogoMark, RoleBadge, ThemeToggle } from '../shared/DesignPrimitives';
-import { apiFetch } from '../shared/api';
-import { DEFAULT_TICKET_SCHEMA } from '../shared/ticketSchema';
-import type { TicketRecord, TicketSchemaBundle } from '../shared/types';
+import { useAuth } from '@/auth/AuthContext';
+import { Button } from '@/components/ui/button';
+import { KineticLogoMark, RoleBadge, ThemeToggle } from '@/shared/DesignPrimitives';
+import { apiFetch } from '@/shared/api';
+import { useWorkspaceTheme } from '@/shared/theme';
+import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
+import type { TicketRecord, TicketSchemaBundle } from '@/shared/types';
 import { PortalCreateTicket } from './PortalCreateTicket';
 import { PortalTicketDetail } from './PortalTicketDetail';
 import { PortalTicketList } from './PortalTicketList';
@@ -37,7 +40,13 @@ function PortalTicketDetailRoute({
   );
 }
 
+/**
+ * Root Requester Portal shell providing single-origin REST-only ticket submission
+ * and tracking inside the warm `portal` workspace sub-theme with zero WASM/PowerSync weight.
+ */
 export default function PortalApp() {
+  useWorkspaceTheme('portal');
+
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const listControllerRef = useRef<AbortController | null>(null);
@@ -123,36 +132,58 @@ export default function PortalApp() {
   }, [navigate, loadTickets]);
 
   return (
-    <div className="app-shell" data-workspace="portal">
-      <a href="#portal-main" className="skip-link visually-hidden">
+    <div
+      className="flex min-h-dvh flex-col bg-background text-foreground"
+      data-workspace="portal"
+    >
+      <a
+        href="#portal-main"
+        className="skip-link sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-[100] focus:rounded-[var(--radius-control)] focus:bg-primary focus:px-4 focus:py-2.5 focus:font-semibold focus:text-primary-foreground focus:no-underline"
+      >
         Skip to main content
       </a>
-      <header className="app-header">
-        <div className="app-header-brand">
-          <KineticLogoMark size={22} />
-          <span className="kinet-wordmark">kinet</span>
-          <RoleBadge role={user?.role ?? 'requester'} variant="header" />
+
+      <header className="sticky top-0 z-30 border-b border-border bg-card">
+        <div className="mx-auto flex w-full max-w-[60rem] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 py-3">
+          <div className="flex items-center gap-2.5">
+            <KineticLogoMark size={22} />
+            <span className="font-sans text-base font-bold tracking-tight text-foreground">
+              kinet
+            </span>
+            <RoleBadge role={user?.role ?? 'requester'} variant="header" />
+          </div>
+
+          <nav aria-label="Requester portal" className="flex flex-wrap items-center gap-2.5">
+            <span className="text-sm text-muted-foreground">
+              {user?.display_name} ({user?.email})
+            </span>
+            <ThemeToggle />
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void logout().catch(() => undefined)}
+            >
+              <LogOut className="size-4" aria-hidden="true" focusable="false" />
+              <span>Sign Out</span>
+            </Button>
+          </nav>
         </div>
-        <nav aria-label="Requester portal" className="app-header-nav">
-          <span className="app-user-meta">
-            {user?.display_name} ({user?.email})
-          </span>
-          <ThemeToggle />
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void logout().catch(() => undefined)}
-          >
-            Sign Out
-          </button>
-        </nav>
       </header>
-      <main id="portal-main" tabIndex={-1} className="app-main portal-main">
-        <div className="portal-page-intro">
-          <h1 id="portal-heading" tabIndex={-1}>
+
+      <main
+        id="portal-main"
+        tabIndex={-1}
+        className="mx-auto flex w-full max-w-[60rem] flex-1 flex-col gap-5 px-6 py-8 focus:outline-none"
+      >
+        <div className="space-y-1">
+          <h1
+            id="portal-heading"
+            tabIndex={-1}
+            className="text-[1.625rem] leading-[1.3077] font-bold tracking-tight text-foreground"
+          >
             Requester Portal
           </h1>
-          <p>
+          <p className="text-[0.9375rem] leading-relaxed text-muted-foreground">
             Submit and track your inquiries and service requests.
           </p>
         </div>
@@ -166,7 +197,9 @@ export default function PortalApp() {
                 schema={schema}
                 loading={loading}
                 error={listError}
-                onSelectTicket={(ticketId) => navigate(`/portal/tickets/${encodeURIComponent(ticketId)}`)}
+                onSelectTicket={(ticketId) =>
+                  navigate(`/portal/tickets/${encodeURIComponent(ticketId)}`)
+                }
                 onNewTicket={() => navigate('/portal/new')}
                 onRetry={loadTickets}
               />

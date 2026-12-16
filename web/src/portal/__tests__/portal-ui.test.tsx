@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SELECT_EMPTY_VALUE } from '@/lib/utils';
 import { AuthProvider } from '../../auth/AuthContext';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
 import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
@@ -9,6 +10,13 @@ import PortalApp from '../PortalApp';
 import { PortalCreateTicket } from '../PortalCreateTicket';
 import { PortalTicketDetail } from '../PortalTicketDetail';
 import { PortalTicketList } from '../PortalTicketList';
+
+function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
+  const trigger = screen.getByRole('combobox', { name: label });
+  fireEvent.click(trigger);
+  const listbox = screen.getByRole('listbox');
+  fireEvent.click(within(listbox).getByRole('option', { name: option }));
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -91,12 +99,15 @@ describe('Requester Portal UI', () => {
   beforeEach(() => {
     clearAuthSession();
     setAccessToken('portal-test-token');
+    delete document.documentElement.dataset.workspace;
   });
 
   afterEach(() => {
     cleanup();
     clearAuthSession();
+    delete document.documentElement.dataset.workspace;
     globalThis.fetch = originalFetch;
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -138,19 +149,20 @@ describe('Requester Portal UI', () => {
 
     render(<PortalCreateTicket onCreated={onCreated} onCancel={onCancel} />);
 
-    const typeSelect = screen.getByLabelText(/ticket type/i) as HTMLSelectElement;
-    const optionValues = Array.from(typeSelect.options).map((opt) => opt.value);
-    expect(optionValues).toEqual(['inquiry', 'request']);
-    expect(optionValues).not.toContain('incident');
-    expect(optionValues).not.toContain('change_request');
-    expect(optionValues).not.toContain('problem');
-    expect(optionValues).not.toContain('release');
+    const typeTrigger = screen.getByRole('combobox', { name: /ticket type/i });
+    fireEvent.click(typeTrigger);
+    const typeListbox = screen.getByRole('listbox');
+    const optionLabels = within(typeListbox)
+      .getAllByRole('option')
+      .map((opt) => opt.textContent?.trim());
+    expect(optionLabels).toEqual(['Inquiry', 'Request']);
+    expect(optionLabels).not.toContain('Incident');
+    expect(optionLabels).not.toContain('Change Request');
+    expect(optionLabels).not.toContain('Problem');
+    expect(optionLabels).not.toContain('Release');
 
-    // Inquiry mode shows category field.
-    expect(screen.getByLabelText(/^category$/i)).toBeTruthy();
-
-    // Switch to Request mode and verify request-specific fields + ISO-8601 validation.
-    fireEvent.change(typeSelect, { target: { value: 'request' } });
+    // Inquiry mode shows category field; select Request from the open listbox.
+    fireEvent.click(within(typeListbox).getByRole('option', { name: 'Request' }));
     expect(screen.getByLabelText(/request category/i)).toBeTruthy();
     expect(screen.getByLabelText(/target system/i)).toBeTruthy();
     const dueInput = screen.getByLabelText(/requested due at/i);
@@ -161,7 +173,7 @@ describe('Requester Portal UI', () => {
     fireEvent.change(screen.getByLabelText(/description/i), {
       target: { value: 'Need SSO enabled for internal analytics.' },
     });
-    fireEvent.change(screen.getByLabelText(/priority/i), { target: { value: 'high' } });
+    selectRadixOption(/priority/i, 'High');
     fireEvent.change(screen.getByLabelText(/request category/i), {
       target: { value: 'access' },
     });
@@ -402,11 +414,11 @@ describe('Requester Portal UI', () => {
     );
 
     expect(await screen.findByText('INQ-12')).toBeTruthy();
+    expect(document.documentElement.dataset.workspace).toBe('portal');
 
     fireEvent.click(screen.getByRole('button', { name: /new request \/ inquiry/i }));
-    fireEvent.change(await screen.findByLabelText(/ticket type/i), {
-      target: { value: 'request' },
-    });
+    await screen.findByRole('combobox', { name: /ticket type/i });
+    selectRadixOption(/ticket type/i, 'Request');
     fireEvent.change(screen.getByLabelText(/title/i), { target: { value: 'Laptop replacement' } });
     fireEvent.click(screen.getByRole('button', { name: /submit ticket/i }));
 
@@ -697,7 +709,9 @@ describe('Requester Portal UI', () => {
 
     // Operator-only hidden field must not render
     expect(screen.queryByLabelText(/internal triage/i)).toBeNull();
-    expect((screen.getByLabelText(/^priority$/i) as HTMLSelectElement).value).toBe('vip');
+    expect(screen.getByRole('combobox', { name: /^priority$/i }).textContent).toContain(
+      'VIP Priority',
+    );
 
     fireEvent.change(screen.getByLabelText(/^title(\s*\*)?$/i), { target: { value: 'Dynamic inquiry' } });
     // Missing required Department blocks submit
@@ -864,14 +878,23 @@ describe('Requester Portal UI', () => {
     );
 
     expect(await screen.findByText('INQ-12')).toBeTruthy();
-    expect(container.querySelector('.app-shell')?.getAttribute('data-workspace')).toBe('portal');
+    expect(document.documentElement.dataset.workspace).toBe('portal');
+    expect(container.querySelector('[data-workspace="portal"]')).toBeTruthy();
     expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#portal-main');
     expect(document.getElementById('portal-main')?.getAttribute('tabindex')).toBe('-1');
-    expect(container.querySelector('.app-header .kinet-logo-mark')).toBeTruthy();
+    expect(container.querySelector('header .kinet-logo-mark')).toBeTruthy();
     expect(screen.getByRole('button', { name: /color theme/i })).toBeTruthy();
     expect(container.querySelector('[data-status-slot="waiting"]')).toBeTruthy();
     expect(container.querySelector('[data-priority-tier="critical"]')).toBeTruthy();
-    expect(container.querySelector('.portal-ticket-card time.portal-ticket-updated')).toBeTruthy();
+    expect(container.querySelector('button time[datetime]')).toBeTruthy();
+    const allClassTokens = Array.from(container.querySelectorAll('[class]')).flatMap((el) =>
+      Array.from(el.classList),
+    );
+    expect(
+      allClassTokens.some((cls) =>
+        /^(?:portal-|shell-|btn$|btn-|form-alert|app-shell|app-header|ops-)/.test(cls),
+      ),
+    ).toBe(false);
   });
 
   it('keeps Portal controls at portal scale, exposes required/invalid feedback, and defaults datetime placeholders', () => {
@@ -889,6 +912,7 @@ describe('Requester Portal UI', () => {
 
     const retryBtn = screen.getByRole('button', { name: /retry/i });
     expect(retryBtn.className).not.toContain('ops-btn-compact');
+    expect(retryBtn.className).toContain('h-[var(--control-height)]');
 
     cleanup();
 
@@ -918,7 +942,9 @@ describe('Requester Portal UI', () => {
       <PortalCreateTicket schema={customDatetimeSchema} onCreated={vi.fn()} onCancel={vi.fn()} />,
     );
 
-    expect(container.querySelector('label .ops-required-mark[aria-hidden="true"]')).toBeTruthy();
+    expect(container.querySelector('label span[aria-hidden="true"]')?.textContent?.trim()).toBe(
+      '*',
+    );
     const dueInput = screen.getByLabelText(/preferred date/i) as HTMLInputElement;
     expect(dueInput.placeholder).toBe('YYYY-MM-DD or 2026-12-05T09:00:00Z');
 
@@ -929,5 +955,205 @@ describe('Requester Portal UI', () => {
     expect(titleInput.getAttribute('aria-invalid')).toBe('true');
     expect(titleInput.getAttribute('aria-describedby')).toBeTruthy();
     expect(document.activeElement).toBe(titleInput);
+  });
+
+  it('round-trips Radix Select empty sentinel back to empty without leaking __empty__ and toggles multi_select checkboxes', async () => {
+    const schemaWithOptionalSelectAndCheckboxes: TicketSchemaBundle = {
+      fields: [
+        ...DEFAULT_TICKET_SCHEMA.fields,
+        {
+          id: 'fld-needs-callback',
+          field_key: 'needs_callback',
+          label: 'Needs Callback',
+          scope: 'inquiry',
+          field_kind: 'boolean',
+          storage_kind: 'detail',
+          is_system: false,
+          is_required: false,
+          default_value: null,
+          placeholder: null,
+          display_order: 10,
+          requester_visible: true,
+          is_active: true,
+          options: [],
+        },
+        {
+          id: 'fld-affected-systems',
+          field_key: 'affected_systems',
+          label: 'Affected Systems',
+          scope: 'inquiry',
+          field_kind: 'multi_select',
+          storage_kind: 'detail',
+          is_system: false,
+          is_required: false,
+          default_value: null,
+          placeholder: null,
+          display_order: 11,
+          requester_visible: true,
+          is_active: true,
+          options: [
+            {
+              id: 'opt-sys-vpn',
+              field_definition_id: 'fld-affected-systems',
+              option_key: 'vpn',
+              label: 'VPN',
+              description: null,
+              display_order: 0,
+              is_active: true,
+              is_closed: false,
+              is_initial: false,
+              is_reopen_target: false,
+            },
+            {
+              id: 'opt-sys-sso',
+              field_definition_id: 'fld-affected-systems',
+              option_key: 'sso',
+              label: 'SSO',
+              description: null,
+              display_order: 1,
+              is_active: true,
+              is_closed: false,
+              is_initial: false,
+              is_reopen_target: false,
+            },
+          ],
+        },
+      ],
+    };
+
+    let submittedBody: Record<string, unknown> | null = null;
+    const onCreated = vi.fn();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/portal/tickets' && init?.method === 'POST') {
+        submittedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse(
+          makeInquiryTicket({
+            details: submittedBody.details as Record<string, unknown>,
+          }),
+          201,
+        );
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <PortalCreateTicket
+        schema={schemaWithOptionalSelectAndCheckboxes}
+        onCreated={onCreated}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    // Choose non-empty options first, then reset back to empty sentinel ('Not set').
+    selectRadixOption(/^channel$/i, 'Email');
+    expect(screen.getByRole('combobox', { name: /^channel$/i }).textContent).toContain('Email');
+    selectRadixOption(/^channel$/i, 'Not set');
+    expect(screen.getByRole('combobox', { name: /^channel$/i }).textContent).toContain('Not set');
+
+    selectRadixOption(/needs callback/i, 'Yes');
+    expect(screen.getByRole('combobox', { name: /needs callback/i }).textContent).toContain('Yes');
+    selectRadixOption(/needs callback/i, 'Not set');
+    expect(screen.getByRole('combobox', { name: /needs callback/i }).textContent).toContain(
+      'Not set',
+    );
+
+    // Toggle shadcn Checkbox in multi_select field.
+    const vpnCheckbox = screen.getByRole('checkbox', { name: 'VPN' });
+    expect(vpnCheckbox.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(vpnCheckbox);
+    expect(vpnCheckbox.getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.change(screen.getByLabelText(/^title/i), {
+      target: { value: 'Sentinel round-trip check' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /submit ticket/i }));
+
+    await waitFor(() => {
+      expect(onCreated).toHaveBeenCalledTimes(1);
+    });
+    expect(submittedBody).toEqual({
+      ticket_type: 'inquiry',
+      title: 'Sentinel round-trip check',
+      description: '',
+      priority: 'medium',
+      details: {
+        affected_systems: ['vpn'],
+      },
+    });
+    expect(JSON.stringify(submittedBody)).not.toContain(SELECT_EMPTY_VALUE);
+  });
+
+  it('delays Skeleton loading placeholders by 200ms in PortalTicketList and PortalTicketDetail', () => {
+    vi.useFakeTimers();
+
+    const { unmount } = render(
+      <PortalTicketList
+        tickets={[]}
+        loading={true}
+        error={null}
+        onSelectTicket={vi.fn()}
+        onNewTicket={vi.fn()}
+      />,
+    );
+
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+    expect(document.querySelector('progress')).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(199);
+    });
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    const listLoadingRegion = screen.getByRole('status', { name: /loading your tickets/i });
+    expect(listLoadingRegion.getAttribute('aria-busy')).toBe('true');
+    expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+    expect(document.querySelector('progress')).toBeNull();
+    unmount();
+
+    globalThis.fetch = vi.fn(() => new Promise<Response>(() => {})) as typeof fetch;
+    render(<PortalTicketDetail ticketId="01950000-0000-7000-8000-000000000201" onBack={vi.fn()} />);
+
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    const detailLoadingRegion = screen.getByRole('status', { name: /loading ticket details/i });
+    expect(detailLoadingRegion.getAttribute('aria-busy')).toBe('true');
+    expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+    expect(document.querySelector('progress')).toBeNull();
+  });
+
+  it('filters out internal comments, omits empty metadata fields, and shows non-alert closed notice', async () => {
+    const closedTicket = makeInquiryTicket({
+      status: 'closed',
+      closed_at: '2026-12-05T11:00:00Z',
+      details: {
+        category: 'vpn',
+      },
+    });
+    const publicComment = makeComment({ visibility: 'public', body: 'Public reply visible.' });
+    const internalComment = makeComment({
+      id: '01950000-0000-7000-8000-000000000399',
+      visibility: 'internal',
+      body: 'Secret internal operator note.',
+    });
+
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ ticket: closedTicket, comments: [publicComment, internalComment] }),
+    ) as typeof fetch;
+
+    render(<PortalTicketDetail ticketId={closedTicket.id} onBack={vi.fn()} />);
+
+    await screen.findByRole('heading', { name: closedTicket.title });
+    expect(screen.getByText('Public reply visible.')).toBeTruthy();
+    expect(screen.queryByText('Secret internal operator note.')).toBeNull();
+    expect(screen.queryByText('Channel')).toBeNull();
+    expect(screen.getByText(/no longer accepts new replies/i)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByLabelText(/^reply$/i)).toBeNull();
   });
 });

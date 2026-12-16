@@ -1,22 +1,33 @@
+import { AlertCircle, Inbox, Plus, RotateCcw } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   PriorityBadge,
   StatusPill,
   TicketTypeBadge,
   useDelayedPending,
-} from '../shared/DesignPrimitives';
-import { DEFAULT_TICKET_SCHEMA } from '../shared/ticketSchema';
-import type { TicketRecord, TicketSchemaBundle } from '../shared/types';
+} from '@/shared/DesignPrimitives';
+import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
+import type { TicketRecord, TicketSchemaBundle } from '@/shared/types';
 import { formatPortalDate } from './portalFormat';
 
 /** Props for {@link PortalTicketList}. */
 export interface PortalTicketListProps {
+  /** Requester tickets returned by `/api/v1/portal/tickets`. */
   tickets: TicketRecord[];
   /** Active portal ticket schema (defaults to {@link DEFAULT_TICKET_SCHEMA}). */
   schema?: TicketSchemaBundle;
+  /** Whether the initial or retry ticket list request is in flight. */
   loading: boolean;
+  /** Error message to show when loading fails, or `null`. */
   error: string | null;
+  /** Callback invoked when the requester opens a ticket card. */
   onSelectTicket: (ticketId: string) => void;
+  /** Callback invoked when the requester starts a new ticket. */
   onNewTicket: () => void;
+  /** Optional retry handler rendered inside the error alert. */
   onRetry?: () => void;
 }
 
@@ -36,74 +47,121 @@ export function PortalTicketList({
   const showLoading = useDelayedPending(loading && tickets.length === 0);
 
   return (
-    <section className="shell-panel portal-panel" aria-labelledby="portal-list-heading">
-      <div className="portal-toolbar">
-        <div className="portal-toolbar-heading">
-          <h2 id="portal-list-heading">My Tickets</h2>
-          <span className="portal-count-meta">
+    <Card aria-labelledby="portal-list-heading">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-5">
+        <div className="flex flex-wrap items-baseline gap-3">
+          <CardTitle>
+            <h2
+              id="portal-list-heading"
+              className="text-xl leading-[1.3] font-bold tracking-tight text-foreground"
+            >
+              My Tickets
+            </h2>
+          </CardTitle>
+          <span className="font-mono text-[0.8125rem] font-medium tabular-nums text-muted-foreground">
             {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
           </span>
         </div>
-        <button type="button" className="btn btn-primary portal-action-btn" onClick={onNewTicket}>
-          New Request / Inquiry
-        </button>
-      </div>
+        <Button type="button" onClick={onNewTicket}>
+          <Plus className="size-4" aria-hidden="true" focusable="false" />
+          <span>New Request / Inquiry</span>
+        </Button>
+      </CardHeader>
 
-      {error ? (
-        <div role="alert" className="form-alert portal-alert-row">
-          <span>{error}</span>
-          {onRetry ? (
-            <button type="button" className="btn btn-secondary" onClick={onRetry}>
-              Retry
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <CardContent className="space-y-4">
+        {error ? (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" focusable="false" />
+            <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
+              <span>{error}</span>
+              {onRetry ? (
+                <Button type="button" variant="outline" onClick={onRetry}>
+                  <RotateCcw className="size-4" aria-hidden="true" focusable="false" />
+                  <span>Retry</span>
+                </Button>
+              ) : null}
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
-      {showLoading ? (
-        <div className="portal-loading-state" aria-busy="true">
-          <progress aria-label="Loading your tickets" />
-          <p>Loading your tickets...</p>
-        </div>
-      ) : null}
-
-      {!loading && !error && tickets.length === 0 ? (
-        <div className="portal-empty-state">
-          <p>You have not submitted any inquiries or service requests yet.</p>
-          <button type="button" className="btn btn-secondary" onClick={onNewTicket}>
-            Submit Your First Request / Inquiry
-          </button>
-        </div>
-      ) : null}
-
-      {tickets.length > 0 ? (
-        <ul className="portal-ticket-list">
-          {tickets.map((ticket) => (
-            <li key={ticket.id} className="portal-ticket-item">
-              <button
-                type="button"
-                className="portal-ticket-card"
-                onClick={() => onSelectTicket(ticket.id)}
+        {showLoading ? (
+          <div
+            role="status"
+            aria-busy="true"
+            aria-label="Loading your tickets"
+            className="space-y-3 py-2"
+          >
+            <span className="sr-only">Loading your tickets...</span>
+            {[0, 1, 2].map((index) => (
+              <div
+                key={index}
+                aria-hidden="true"
+                className="space-y-2.5 rounded-md border border-border bg-card px-4.5 py-4"
               >
-                <div className="portal-ticket-card-top">
-                  <span className="ops-ticket-key">{ticket.ticket_key}</span>
-                  <TicketTypeBadge ticketType={ticket.ticket_type} />
-                  <StatusPill
-                    schema={schema}
-                    ticketType={ticket.ticket_type}
-                    status={ticket.status}
-                  />
-                  <PriorityBadge schema={schema} priority={ticket.priority} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Skeleton className="h-5 w-16" />
+                  <Skeleton className="h-5 w-20 rounded-full" />
+                  <Skeleton className="h-5 w-24 rounded-full" />
+                  <Skeleton className="h-5 w-16 rounded-full" />
                 </div>
-                <span className="portal-ticket-title">{ticket.title}</span>
-                <time className="portal-ticket-updated" dateTime={ticket.updated_at}>
-                  Updated {formatPortalDate(ticket.updated_at)}
-                </time>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </section>
+                <Skeleton className="h-5 w-3/5" />
+                <Skeleton className="h-4 w-40" />
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {!loading && !error && tickets.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-3 px-4 py-10 text-center text-muted-foreground">
+            <div className="flex size-11 items-center justify-center rounded-full border border-border bg-muted text-muted-foreground">
+              <Inbox className="size-5" aria-hidden="true" focusable="false" />
+            </div>
+            <p className="max-w-md text-[0.9375rem] leading-relaxed">
+              You have not submitted any inquiries or service requests yet.
+            </p>
+            <Button type="button" variant="outline" onClick={onNewTicket}>
+              <Plus className="size-4" aria-hidden="true" focusable="false" />
+              <span>Submit Your First Request / Inquiry</span>
+            </Button>
+          </div>
+        ) : null}
+
+        {tickets.length > 0 ? (
+          <ul className="flex flex-col gap-3">
+            {tickets.map((ticket) => (
+              <li key={ticket.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectTicket(ticket.id)}
+                  className="flex min-h-[var(--control-height)] w-full cursor-pointer flex-col gap-2 rounded-md border border-border bg-card px-4.5 py-4 text-left transition-colors duration-[var(--motion-duration-fast)] hover:border-primary hover:bg-muted/50 focus-visible:outline-[length:var(--focus-ring-width)] focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[0.8125rem] font-semibold tracking-tight text-foreground tabular-nums">
+                      {ticket.ticket_key}
+                    </span>
+                    <TicketTypeBadge ticketType={ticket.ticket_type} />
+                    <StatusPill
+                      schema={schema}
+                      ticketType={ticket.ticket_type}
+                      status={ticket.status}
+                    />
+                    <PriorityBadge schema={schema} priority={ticket.priority} />
+                  </div>
+                  <span className="text-base leading-snug font-semibold text-foreground">
+                    {ticket.title}
+                  </span>
+                  <time
+                    dateTime={ticket.updated_at}
+                    className="font-mono text-xs font-medium text-muted-foreground tabular-nums"
+                  >
+                    Updated {formatPortalDate(ticket.updated_at)}
+                  </time>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </CardContent>
+    </Card>
   );
 }

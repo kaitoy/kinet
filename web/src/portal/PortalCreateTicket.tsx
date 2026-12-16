@@ -1,5 +1,27 @@
+import { AlertCircle, ArrowLeft } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { apiFetch } from '../shared/api';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
+import { apiFetch } from '@/shared/api';
 import {
   DEFAULT_TICKET_SCHEMA,
   buildDynamicDetailsDraft,
@@ -10,13 +32,13 @@ import {
   getDetailFields,
   getPriorityOptions,
   type DetailDraftValue,
-} from '../shared/ticketSchema';
+} from '@/shared/ticketSchema';
 import {
   TICKET_TYPE_LABELS,
   type Priority,
   type TicketRecord,
   type TicketSchemaBundle,
-} from '../shared/types';
+} from '@/shared/types';
 import {
   PORTAL_TICKET_TYPES,
   type PortalTicketType,
@@ -158,313 +180,335 @@ export function PortalCreateTicket({
   };
 
   return (
-    <section
-      className="shell-panel portal-panel portal-create-panel"
-      aria-labelledby={headingId}
-    >
-      <div className="portal-toolbar">
-        <div>
-          <h2 id={headingId}>New Request / Inquiry</h2>
-          <p className="portal-subtitle">
+    <Card className="mx-auto w-full max-w-[44rem]" aria-labelledby={headingId}>
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
+        <div className="space-y-1">
+          <CardTitle>
+            <h2
+              id={headingId}
+              className="text-xl leading-[1.3] font-bold tracking-tight text-foreground"
+            >
+              New Request / Inquiry
+            </h2>
+          </CardTitle>
+          <CardDescription className="text-[0.9375rem] leading-relaxed">
             Submit an inquiry for guidance or a service request for provisioning and access.
-          </p>
+          </CardDescription>
         </div>
-        <button type="button" className="btn btn-secondary" onClick={onCancel}>
-          Back to My Tickets
-        </button>
-      </div>
+        <Button type="button" variant="outline" onClick={onCancel}>
+          <ArrowLeft className="size-4" aria-hidden="true" focusable="false" />
+          <span>Back to My Tickets</span>
+        </Button>
+      </CardHeader>
 
-      {errorMessage ? (
-        <div role="alert" className="form-alert">
-          {errorMessage}
-        </div>
-      ) : null}
+      <CardContent className="space-y-5">
+        {errorMessage ? (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" focusable="false" />
+            <AlertDescription>{errorMessage}</AlertDescription>
+          </Alert>
+        ) : null}
 
-      <form className="portal-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
-        <div className="portal-form-grid">
-          <div className="field-group">
-            <label htmlFor={`${idPrefix}-type`} className="field-label">
-              Ticket Type
-            </label>
-            <select
-              id={`${idPrefix}-type`}
-              className="field-input"
-              value={ticketType}
-              onChange={(e) => handleTypeChange(e.target.value as PortalTicketType)}
-              disabled={isSubmitting}
-            >
-              {PORTAL_TICKET_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {TICKET_TYPE_LABELS[type]}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field-group">
-            <label htmlFor={`${idPrefix}-priority`} className="field-label">
-              Priority
-            </label>
-            <select
-              id={`${idPrefix}-priority`}
-              className="field-input"
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as Priority)}
-              disabled={isSubmitting}
-            >
-              {priorityOptions.map((item) => (
-                <option key={item.id} value={item.option_key}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="field-group">
-          <label htmlFor={`${idPrefix}-title`} className="field-label">
-            Title
-            <span className="ops-required-mark" aria-hidden="true">
-              {' '}
-              *
-            </span>
-          </label>
-          <input
-            ref={titleInputRef}
-            id={`${idPrefix}-title`}
-            type="text"
-            className="field-input"
-            value={title}
-            onChange={(e) => {
-              const nextValue = e.target.value;
-              setTitle(nextValue);
-              if (titleError && nextValue.trim()) {
-                setTitleError(null);
-              }
-            }}
-            placeholder="Brief summary of your question or request"
-            disabled={isSubmitting}
-            required
-            aria-invalid={titleError ? 'true' : 'false'}
-            aria-describedby={titleError ? `${idPrefix}-title-error` : undefined}
-          />
-          {titleError ? (
-            <span id={`${idPrefix}-title-error`} className="field-error">
-              {titleError}
-            </span>
-          ) : null}
-        </div>
-
-        <div className="field-group">
-          <label htmlFor={`${idPrefix}-description`} className="field-label">
-            Description
-          </label>
-          <textarea
-            id={`${idPrefix}-description`}
-            className="field-input portal-textarea"
-            rows={4}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Provide context, error messages, or business justification"
-            disabled={isSubmitting}
-          />
-        </div>
-
-        {visibleDetailFields.length > 0 && (
-          <fieldset className="ops-fieldset">
-            <legend className="ops-fieldset-legend">
-              {ticketType === 'inquiry' ? 'Inquiry Details' : 'Request Details'}
-            </legend>
-
-            <div className="portal-form-grid">
-              {visibleDetailFields.map((field) => {
-                const inputId = `${idPrefix}-detail-${field.field_key}`;
-                const rawVal = detailsDraft[field.field_key];
-                const strVal = typeof rawVal === 'string' ? rawVal : '';
-                const arrVal = Array.isArray(rawVal) ? rawVal : [];
-                const isFullWidth =
-                  field.field_kind === 'textarea' ||
-                  field.field_kind === 'multi_select' ||
-                  field.field_kind === 'datetime';
-
-                return (
-                  <div
-                    key={field.id}
-                    className={`field-group portal-fieldset-field${isFullWidth ? ' portal-field-full' : ''}`}
-                  >
-                    {field.field_kind === 'multi_select' ? (
-                      <fieldset className="ops-multiselect-fieldset" disabled={isSubmitting}>
-                        <legend className="field-label">
-                          {field.label}
-                          {field.is_required ? (
-                            <span className="ops-required-mark" aria-hidden="true">
-                              {' '}
-                              *
-                            </span>
-                          ) : null}
-                        </legend>
-                        <div className="ops-multiselect-options">
-                          {getDetailFieldOptions(field, arrVal).map((opt) => {
-                            const checked = arrVal.includes(opt.option_key);
-                            return (
-                              <label key={opt.id} className="ops-checkbox-row">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={isSubmitting}
-                                  onChange={(e) => {
-                                    const next = e.target.checked
-                                      ? Array.from(new Set([...arrVal, opt.option_key]))
-                                      : arrVal.filter((k) => k !== opt.option_key);
-                                    setDetailsDraft((prev) => ({
-                                      ...prev,
-                                      [field.field_key]: next,
-                                    }));
-                                  }}
-                                />
-                                <span>{formatDetailOptionLabel(field, opt.option_key)}</span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </fieldset>
-                    ) : (
-                      <>
-                        <label htmlFor={inputId} className="field-label">
-                          {field.label}
-                          {field.is_required ? (
-                            <span className="ops-required-mark" aria-hidden="true">
-                              {' '}
-                              *
-                            </span>
-                          ) : null}
-                        </label>
-
-                        {field.field_kind === 'select' ? (
-                          <select
-                            id={inputId}
-                            className="field-input"
-                            value={strVal}
-                            disabled={isSubmitting}
-                            required={field.is_required}
-                            onChange={(e) =>
-                              setDetailsDraft((prev) => ({
-                                ...prev,
-                                [field.field_key]: e.target.value,
-                              }))
-                            }
-                          >
-                            <option value="">Not set</option>
-                            {getDetailFieldOptions(field, strVal ? [strVal] : []).map((opt) => (
-                              <option key={opt.id} value={opt.option_key}>
-                                {formatDetailOptionLabel(field, opt.option_key)}
-                              </option>
-                            ))}
-                          </select>
-                        ) : field.field_kind === 'boolean' ? (
-                          <select
-                            id={inputId}
-                            className="field-input"
-                            value={strVal}
-                            disabled={isSubmitting}
-                            required={field.is_required}
-                            onChange={(e) =>
-                              setDetailsDraft((prev) => ({
-                                ...prev,
-                                [field.field_key]: e.target.value,
-                              }))
-                            }
-                          >
-                            <option value="">Not set</option>
-                            <option value="true">Yes</option>
-                            <option value="false">No</option>
-                          </select>
-                        ) : field.field_kind === 'textarea' ? (
-                          <textarea
-                            id={inputId}
-                            className="field-input portal-textarea"
-                            rows={3}
-                            value={strVal}
-                            placeholder={field.placeholder ?? undefined}
-                            disabled={isSubmitting}
-                            required={field.is_required}
-                            onChange={(e) =>
-                              setDetailsDraft((prev) => ({
-                                ...prev,
-                                [field.field_key]: e.target.value,
-                              }))
-                            }
-                          />
-                        ) : field.field_kind === 'number' ? (
-                          <input
-                            id={inputId}
-                            type="number"
-                            step="any"
-                            className="field-input"
-                            value={strVal}
-                            placeholder={field.placeholder ?? undefined}
-                            disabled={isSubmitting}
-                            required={field.is_required}
-                            onChange={(e) =>
-                              setDetailsDraft((prev) => ({
-                                ...prev,
-                                [field.field_key]: e.target.value,
-                              }))
-                            }
-                          />
-                        ) : (
-                          <input
-                            id={inputId}
-                            type="text"
-                            className={
-                              field.field_kind === 'datetime'
-                                ? 'field-input field-input-mono'
-                                : 'field-input'
-                            }
-                            value={strVal}
-                            placeholder={
-                              field.placeholder ||
-                              (field.field_kind === 'datetime'
-                                ? 'YYYY-MM-DD or 2026-12-05T09:00:00Z'
-                                : undefined)
-                            }
-                            disabled={isSubmitting}
-                            required={field.is_required}
-                            onChange={(e) =>
-                              setDetailsDraft((prev) => ({
-                                ...prev,
-                                [field.field_key]: e.target.value,
-                              }))
-                            }
-                          />
-                        )}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
+        <form className="space-y-5" onSubmit={(e) => void handleSubmit(e)} noValidate>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-type`}>Ticket Type</Label>
+              <Select
+                value={ticketType}
+                onValueChange={(value) => handleTypeChange(value as PortalTicketType)}
+                disabled={isSubmitting}
+              >
+                <SelectTrigger id={`${idPrefix}-type`} className="w-full text-base">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PORTAL_TICKET_TYPES.map((type) => (
+                    <SelectItem key={type} value={type}>
+                      {TICKET_TYPE_LABELS[type]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-          </fieldset>
-        )}
 
-        <div className="portal-form-actions">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={onCancel}
-            disabled={isSubmitting}
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="btn btn-primary portal-action-btn btn-submit-stable"
-            disabled={isSubmitting}
-          >
-            {isSubmitting ? 'Submitting...' : 'Submit Ticket'}
-          </button>
-        </div>
-      </form>
-    </section>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${idPrefix}-priority`}>Priority</Label>
+              <Select
+                value={priority}
+                onValueChange={(value) => setPriority(value as Priority)}
+                disabled={isSubmitting}
+              >
+                <SelectTrigger id={`${idPrefix}-priority`} className="w-full text-base">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {priorityOptions.map((item) => (
+                    <SelectItem key={item.id} value={item.option_key}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor={`${idPrefix}-title`} className="gap-1">
+              Title
+              <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
+                *
+              </span>
+            </Label>
+            <Input
+              ref={titleInputRef}
+              id={`${idPrefix}-title`}
+              type="text"
+              className="text-base"
+              value={title}
+              onChange={(e) => {
+                const nextValue = e.target.value;
+                setTitle(nextValue);
+                if (titleError && nextValue.trim()) {
+                  setTitleError(null);
+                }
+              }}
+              placeholder="Brief summary of your question or request"
+              disabled={isSubmitting}
+              required
+              aria-invalid={titleError ? 'true' : 'false'}
+              aria-describedby={titleError ? `${idPrefix}-title-error` : undefined}
+            />
+            {titleError ? (
+              <p
+                id={`${idPrefix}-title-error`}
+                className="text-xs font-medium text-[var(--color-critical-fg)]"
+              >
+                {titleError}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor={`${idPrefix}-description`}>Description</Label>
+            <Textarea
+              id={`${idPrefix}-description`}
+              className="min-h-24 text-base"
+              rows={4}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Provide context, error messages, or business justification"
+              disabled={isSubmitting}
+            />
+          </div>
+
+          {visibleDetailFields.length > 0 && (
+            <fieldset className="space-y-4 rounded-[var(--radius-control)] border border-border p-4">
+              <legend className="px-1.5 text-[0.9375rem] font-semibold text-foreground">
+                {ticketType === 'inquiry' ? 'Inquiry Details' : 'Request Details'}
+              </legend>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {visibleDetailFields.map((field) => {
+                  const inputId = `${idPrefix}-detail-${field.field_key}`;
+                  const rawVal = detailsDraft[field.field_key];
+                  const strVal = typeof rawVal === 'string' ? rawVal : '';
+                  const arrVal = Array.isArray(rawVal) ? rawVal : [];
+                  const isFullWidth =
+                    field.field_kind === 'textarea' ||
+                    field.field_kind === 'multi_select' ||
+                    field.field_kind === 'datetime';
+
+                  return (
+                    <div
+                      key={field.id}
+                      className={cn('space-y-1.5', isFullWidth && 'sm:col-span-2')}
+                    >
+                      {field.field_kind === 'multi_select' ? (
+                        <fieldset
+                          className="rounded-[var(--radius-control)] border border-border px-3 py-2.5"
+                          disabled={isSubmitting}
+                        >
+                          <legend className="px-1 text-sm font-medium text-foreground">
+                            {field.label}
+                            {field.is_required ? (
+                              <span
+                                className="ms-1 text-[var(--color-critical-fg)]"
+                                aria-hidden="true"
+                              >
+                                *
+                              </span>
+                            ) : null}
+                          </legend>
+                          <div className="flex flex-wrap gap-4 pt-1">
+                            {getDetailFieldOptions(field, arrVal).map((opt) => {
+                              const checked = arrVal.includes(opt.option_key);
+                              const checkboxId = `${inputId}-${opt.option_key}`;
+                              return (
+                                <div key={opt.id} className="flex items-center gap-2">
+                                  <Checkbox
+                                    id={checkboxId}
+                                    checked={checked}
+                                    disabled={isSubmitting}
+                                    onCheckedChange={(nextChecked) => {
+                                      const isChecked = nextChecked === true;
+                                      const next = isChecked
+                                        ? Array.from(new Set([...arrVal, opt.option_key]))
+                                        : arrVal.filter((k) => k !== opt.option_key);
+                                      setDetailsDraft((prev) => ({
+                                        ...prev,
+                                        [field.field_key]: next,
+                                      }));
+                                    }}
+                                  />
+                                  <Label
+                                    htmlFor={checkboxId}
+                                    className="cursor-pointer font-normal"
+                                  >
+                                    {formatDetailOptionLabel(field, opt.option_key)}
+                                  </Label>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </fieldset>
+                      ) : (
+                        <>
+                          <Label htmlFor={inputId} className="gap-1">
+                            {field.label}
+                            {field.is_required ? (
+                              <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
+                                *
+                              </span>
+                            ) : null}
+                          </Label>
+
+                          {field.field_kind === 'select' ? (
+                            <Select
+                              value={toSelectValue(strVal)}
+                              disabled={isSubmitting}
+                              required={field.is_required}
+                              onValueChange={(next) =>
+                                setDetailsDraft((prev) => ({
+                                  ...prev,
+                                  [field.field_key]: fromSelectValue(next),
+                                }))
+                              }
+                            >
+                              <SelectTrigger id={inputId} className="w-full text-base">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value={toSelectValue('')}>Not set</SelectItem>
+                                {getDetailFieldOptions(field, strVal ? [strVal] : []).map((opt) => (
+                                  <SelectItem key={opt.id} value={opt.option_key}>
+                                    {formatDetailOptionLabel(field, opt.option_key)}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : field.field_kind === 'boolean' ? (
+                            <Select
+                              value={toSelectValue(strVal)}
+                              disabled={isSubmitting}
+                              required={field.is_required}
+                              onValueChange={(next) =>
+                                setDetailsDraft((prev) => ({
+                                  ...prev,
+                                  [field.field_key]: fromSelectValue(next),
+                                }))
+                              }
+                            >
+                              <SelectTrigger id={inputId} className="w-full text-base">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value={toSelectValue('')}>Not set</SelectItem>
+                                <SelectItem value="true">Yes</SelectItem>
+                                <SelectItem value="false">No</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          ) : field.field_kind === 'textarea' ? (
+                            <Textarea
+                              id={inputId}
+                              className="min-h-24 text-base"
+                              rows={3}
+                              value={strVal}
+                              placeholder={field.placeholder ?? undefined}
+                              disabled={isSubmitting}
+                              required={field.is_required}
+                              onChange={(e) =>
+                                setDetailsDraft((prev) => ({
+                                  ...prev,
+                                  [field.field_key]: e.target.value,
+                                }))
+                              }
+                            />
+                          ) : field.field_kind === 'number' ? (
+                            <Input
+                              id={inputId}
+                              type="number"
+                              step="any"
+                              className="text-base tabular-nums"
+                              value={strVal}
+                              placeholder={field.placeholder ?? undefined}
+                              disabled={isSubmitting}
+                              required={field.is_required}
+                              onChange={(e) =>
+                                setDetailsDraft((prev) => ({
+                                  ...prev,
+                                  [field.field_key]: e.target.value,
+                                }))
+                              }
+                            />
+                          ) : (
+                            <Input
+                              id={inputId}
+                              type="text"
+                              className={cn(
+                                'text-base',
+                                field.field_kind === 'datetime' && 'font-mono tabular-nums',
+                              )}
+                              value={strVal}
+                              placeholder={
+                                field.placeholder ||
+                                (field.field_kind === 'datetime'
+                                  ? 'YYYY-MM-DD or 2026-12-05T09:00:00Z'
+                                  : undefined)
+                              }
+                              disabled={isSubmitting}
+                              required={field.is_required}
+                              onChange={(e) =>
+                                setDetailsDraft((prev) => ({
+                                  ...prev,
+                                  [field.field_key]: e.target.value,
+                                }))
+                              }
+                            />
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-3 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onCancel}
+              disabled={isSubmitting}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" className="min-w-34" disabled={isSubmitting}>
+              {isSubmitting ? 'Submitting...' : 'Submit Ticket'}
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
   );
 }

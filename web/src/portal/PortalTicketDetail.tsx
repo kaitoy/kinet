@@ -1,11 +1,26 @@
+import { AlertCircle, ArrowLeft, CheckCircle2, Info, RotateCcw, Send } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
+import { Separator } from '@/components/ui/separator';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Textarea } from '@/components/ui/textarea';
 import {
   PriorityBadge,
   StatusPill,
   TicketTypeBadge,
   useDelayedPending,
-} from '../shared/DesignPrimitives';
-import { apiFetch } from '../shared/api';
+} from '@/shared/DesignPrimitives';
+import { apiFetch } from '@/shared/api';
 import {
   DEFAULT_TICKET_SCHEMA,
   formatDetailDisplayValue,
@@ -14,13 +29,13 @@ import {
   getStatusOptions,
   isClosedStatusFromSchema,
   isInitialStatusFromSchema,
-} from '../shared/ticketSchema';
+} from '@/shared/ticketSchema';
 import type {
   TicketCommentRecord,
   TicketRecord,
   TicketSchemaBundle,
   TicketStatus,
-} from '../shared/types';
+} from '@/shared/types';
 import {
   formatPortalDate,
   getPortalErrorMessage,
@@ -37,14 +52,22 @@ interface PortalCommentResponse {
   ticket_status: string;
 }
 
+/** Props for {@link PortalTicketDetail}. */
 export interface PortalTicketDetailProps {
+  /** Identifier of the ticket being viewed. */
   ticketId: string;
   /** Active portal ticket schema (defaults to {@link DEFAULT_TICKET_SCHEMA}). */
   schema?: TicketSchemaBundle;
+  /** Callback invoked when returning to the ticket list. */
   onBack: () => void;
+  /** Optional callback notified whenever the ticket changes via reply or cancellation. */
   onTicketUpdated?: (ticket: TicketRecord) => void;
 }
 
+/**
+ * Requester Portal ticket detail view showing metadata, requester-visible fields,
+ * public-only comments, auto-resuming replies, and conditional initial-status cancellation.
+ */
 export function PortalTicketDetail({
   ticketId,
   schema = DEFAULT_TICKET_SCHEMA,
@@ -229,41 +252,65 @@ export function PortalTicketDetail({
 
   if (loading && !ticket) {
     return (
-      <section className="shell-panel portal-panel">
-        <div className="portal-toolbar">
-          <button type="button" className="btn btn-secondary" onClick={onBack}>
-            Back to My Tickets
-          </button>
-        </div>
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+          <Button type="button" variant="outline" onClick={onBack}>
+            <ArrowLeft className="size-4" aria-hidden="true" focusable="false" />
+            <span>Back to My Tickets</span>
+          </Button>
+        </CardHeader>
         {showDetailLoading ? (
-          <div className="portal-loading-state" aria-busy="true">
-            <progress aria-label="Loading ticket details" />
-            <p>Loading ticket details...</p>
-          </div>
+          <CardContent>
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label="Loading ticket details"
+              className="space-y-4 py-2"
+            >
+              <span className="sr-only">Loading ticket details...</span>
+              <div aria-hidden="true" className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Skeleton className="h-5 w-20" />
+                  <Skeleton className="h-5 w-20 rounded-full" />
+                  <Skeleton className="h-5 w-24 rounded-full" />
+                </div>
+                <Skeleton className="h-7 w-2/3" />
+                <Skeleton className="h-16 w-full" />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <Skeleton className="h-14 w-full" />
+                  <Skeleton className="h-14 w-full" />
+                  <Skeleton className="h-14 w-full" />
+                </div>
+              </div>
+            </div>
+          </CardContent>
         ) : null}
-      </section>
+      </Card>
     );
   }
 
   if (loadError || !ticket) {
     return (
-      <section className="shell-panel portal-panel">
-        <div className="portal-toolbar">
-          <button type="button" className="btn btn-secondary" onClick={onBack}>
-            Back to My Tickets
-          </button>
-        </div>
-        <div role="alert" className="form-alert portal-alert-row">
-          <span>{loadError ?? 'Ticket not found.'}</span>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={loadTicketDetail}
-          >
-            Retry
-          </button>
-        </div>
-      </section>
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+          <Button type="button" variant="outline" onClick={onBack}>
+            <ArrowLeft className="size-4" aria-hidden="true" focusable="false" />
+            <span>Back to My Tickets</span>
+          </Button>
+        </CardHeader>
+        <CardContent>
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" focusable="false" />
+            <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
+              <span>{loadError ?? 'Ticket not found.'}</span>
+              <Button type="button" variant="outline" onClick={loadTicketDetail}>
+                <RotateCcw className="size-4" aria-hidden="true" focusable="false" />
+                <span>Retry</span>
+              </Button>
+            </AlertDescription>
+          </Alert>
+        </CardContent>
+      </Card>
     );
   }
 
@@ -289,157 +336,221 @@ export function PortalTicketDetail({
     );
 
   return (
-    <section className="shell-panel portal-panel" aria-labelledby="portal-detail-title">
-      <div className="portal-toolbar">
-        <button type="button" className="btn btn-secondary" onClick={onBack}>
-          Back to My Tickets
-        </button>
+    <section aria-labelledby="portal-detail-title" className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button type="button" variant="outline" onClick={onBack}>
+          <ArrowLeft className="size-4" aria-hidden="true" focusable="false" />
+          <span>Back to My Tickets</span>
+        </Button>
         {canCancel ? (
-          <button
+          <Button
             type="button"
-            className="btn portal-btn-danger"
+            variant="destructive"
             onClick={() => void handleCancelTicket()}
             disabled={isCancelling || isSendingReply}
           >
             {isCancelling ? 'Cancelling...' : 'Cancel Ticket'}
-          </button>
+          </Button>
         ) : null}
       </div>
 
       {statusNotice ? (
-        <div role="status" className="portal-status-notice">
-          <span className="status-banner-message">
-            <span className="badge-glyph" aria-hidden="true">
-              ✓
-            </span>
-            <span>{statusNotice}</span>
-          </span>
-        </div>
+        <Alert
+          role="status"
+          className="border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+        >
+          <CheckCircle2 aria-hidden="true" focusable="false" />
+          <AlertDescription>{statusNotice}</AlertDescription>
+        </Alert>
       ) : null}
 
       {actionError ? (
-        <div role="alert" className="form-alert">
-          {actionError}
-        </div>
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" focusable="false" />
+          <AlertDescription>{actionError}</AlertDescription>
+        </Alert>
       ) : null}
 
-      <div className="portal-detail-header">
-        <div className="ops-detail-badges">
-          <span className="ops-ticket-key ops-ticket-key-lg">{ticket.ticket_key}</span>
-          <TicketTypeBadge ticketType={ticket.ticket_type} />
-          <StatusPill schema={schema} ticketType={ticket.ticket_type} status={ticket.status} />
-          <PriorityBadge schema={schema} priority={ticket.priority} />
-        </div>
-
-        <h2 id="portal-detail-title" className="portal-detail-title">
-          {ticket.title}
-        </h2>
-
-        <p className="ops-prose portal-detail-description">
-          {ticket.description || 'No description provided.'}
-        </p>
-
-        <dl className="portal-facts-grid">
-          <div>
-            <dt>Created</dt>
-            <dd>
-              <time dateTime={ticket.created_at}>{formatPortalDate(ticket.created_at)}</time>
-            </dd>
+      <Card>
+        <CardHeader className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-base font-bold tracking-tight text-foreground tabular-nums">
+              {ticket.ticket_key}
+            </span>
+            <TicketTypeBadge ticketType={ticket.ticket_type} />
+            <StatusPill schema={schema} ticketType={ticket.ticket_type} status={ticket.status} />
+            <PriorityBadge schema={schema} priority={ticket.priority} />
           </div>
-          <div>
-            <dt>Updated</dt>
-            <dd>
-              <time dateTime={ticket.updated_at}>{formatPortalDate(ticket.updated_at)}</time>
-            </dd>
-          </div>
-          {ticket.closed_at ? (
-            <div>
-              <dt>Closed</dt>
-              <dd>
-                <time dateTime={ticket.closed_at}>{formatPortalDate(ticket.closed_at)}</time>
+          <CardTitle>
+            <h2
+              id="portal-detail-title"
+              className="text-[1.375rem] leading-[1.3] font-bold tracking-tight text-foreground"
+            >
+              {ticket.title}
+            </h2>
+          </CardTitle>
+        </CardHeader>
+
+        <CardContent className="space-y-5">
+          <p className="whitespace-pre-wrap text-[0.9375rem] leading-relaxed text-foreground">
+            {ticket.description || 'No description provided.'}
+          </p>
+
+          <Separator />
+
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-[var(--radius-control)] bg-muted px-3 py-2.5">
+              <dt className="mb-0.5 text-[0.8125rem] font-semibold text-muted-foreground">
+                Created
+              </dt>
+              <dd className="text-sm text-foreground tabular-nums">
+                <time
+                  dateTime={ticket.created_at}
+                  className="font-mono text-[0.8125rem] font-medium tabular-nums"
+                >
+                  {formatPortalDate(ticket.created_at)}
+                </time>
               </dd>
             </div>
-          ) : null}
-          {visibleDetailRows.map((row) => (
-            <div key={row.id}>
-              <dt>{row.label}</dt>
-              <dd>{row.displayValue}</dd>
+            <div className="rounded-[var(--radius-control)] bg-muted px-3 py-2.5">
+              <dt className="mb-0.5 text-[0.8125rem] font-semibold text-muted-foreground">
+                Updated
+              </dt>
+              <dd className="text-sm text-foreground tabular-nums">
+                <time
+                  dateTime={ticket.updated_at}
+                  className="font-mono text-[0.8125rem] font-medium tabular-nums"
+                >
+                  {formatPortalDate(ticket.updated_at)}
+                </time>
+              </dd>
             </div>
-          ))}
-        </dl>
-      </div>
-
-      <section className="ops-section" aria-labelledby="portal-comments-heading">
-        <div>
-          <h3 id="portal-comments-heading" className="ops-section-title">
-            Public Comments ({comments.length})
-          </h3>
-          <p className="ops-muted">
-            Replies here are shared with the support team handling your ticket.
-          </p>
-        </div>
-
-        {comments.length === 0 ? (
-          <p className="ops-empty-inline">No public comments yet.</p>
-        ) : (
-          <ul className="ops-comments-list">
-            {comments.map((comment) => (
-              <li key={comment.id} className="ops-comment-card">
-                <div className="ops-comment-header">
-                  <div className="ops-comment-author">
-                    <strong>{comment.author_display_name || 'Support'}</strong>
-                    <span className="ops-badge ops-vis-public">
-                      <span className="badge-label">Public</span>
-                    </span>
-                  </div>
-                  <time dateTime={comment.created_at} className="ops-mono-meta">
-                    {formatPortalDate(comment.created_at)}
+            {ticket.closed_at ? (
+              <div className="rounded-[var(--radius-control)] bg-muted px-3 py-2.5">
+                <dt className="mb-0.5 text-[0.8125rem] font-semibold text-muted-foreground">
+                  Closed
+                </dt>
+                <dd className="text-sm text-foreground tabular-nums">
+                  <time
+                    dateTime={ticket.closed_at}
+                    className="font-mono text-[0.8125rem] font-medium tabular-nums"
+                  >
+                    {formatPortalDate(ticket.closed_at)}
                   </time>
-                </div>
-                <p className="ops-prose">{comment.body}</p>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {closed ? (
-          <p className="ops-muted portal-closed-note">
-            This ticket is{' '}
-            {formatStatusLabel(schema, ticket.ticket_type, ticket.status).toLowerCase()} and no
-            longer accepts new replies.
-          </p>
-        ) : (
-          <form className="ops-comment-composer" onSubmit={(e) => void handleReplySubmit(e)} noValidate>
-            <label htmlFor={replyInputId} className="field-label">
-              Reply
-            </label>
-            {canAutoResume ? (
-              <p className="ops-muted">
-                Sending a reply will automatically resume this ticket to{' '}
-                {formatStatusLabel(schema, ticket.ticket_type, 'in_progress')}.
-              </p>
+                </dd>
+              </div>
             ) : null}
-            <textarea
-              id={replyInputId}
-              className="field-input portal-textarea"
-              rows={3}
-              value={replyBody}
-              onChange={(e) => setReplyBody(e.target.value)}
-              placeholder="Write a public reply..."
-              disabled={isSendingReply || isCancelling}
-            />
-            <div className="portal-form-actions">
-              <button
-                type="submit"
-                className="btn btn-primary portal-action-btn btn-submit-stable"
+            {visibleDetailRows.map((row) => (
+              <div key={row.id} className="rounded-[var(--radius-control)] bg-muted px-3 py-2.5">
+                <dt className="mb-0.5 text-[0.8125rem] font-semibold text-muted-foreground">
+                  {row.label}
+                </dt>
+                <dd className="text-sm text-foreground tabular-nums">{row.displayValue}</dd>
+              </div>
+            ))}
+          </dl>
+        </CardContent>
+      </Card>
+
+      <Card aria-labelledby="portal-comments-heading">
+        <CardHeader>
+          <CardTitle>
+            <h3 id="portal-comments-heading" className="text-base font-semibold text-foreground">
+              Public Comments ({comments.length})
+            </h3>
+          </CardTitle>
+          <CardDescription>
+            Replies here are shared with the support team handling your ticket.
+          </CardDescription>
+        </CardHeader>
+
+        <CardContent className="space-y-5">
+          {comments.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No public comments yet.</p>
+          ) : (
+            <ul className="space-y-3">
+              {comments.map((comment) => (
+                <li key={comment.id}>
+                  <Card className="gap-2.5 py-4 shadow-none">
+                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 py-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong className="text-sm font-semibold text-foreground">
+                          {comment.author_display_name || 'Support'}
+                        </strong>
+                        <Badge
+                          variant="outline"
+                          className="border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] font-mono text-[0.71875rem] text-[var(--color-resolved-fg)]"
+                        >
+                          Public
+                        </Badge>
+                      </div>
+                      <time
+                        dateTime={comment.created_at}
+                        className="font-mono text-xs font-medium text-muted-foreground tabular-nums"
+                      >
+                        {formatPortalDate(comment.created_at)}
+                      </time>
+                    </CardHeader>
+                    <CardContent className="px-4 py-0">
+                      <p className="whitespace-pre-wrap text-[0.9375rem] leading-relaxed text-foreground">
+                        {comment.body}
+                      </p>
+                    </CardContent>
+                  </Card>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <Separator />
+
+          {closed ? (
+            <Alert role={undefined} className="bg-muted text-muted-foreground">
+              <Info aria-hidden="true" focusable="false" />
+              <AlertDescription className="text-muted-foreground">
+                This ticket is{' '}
+                {formatStatusLabel(schema, ticket.ticket_type, ticket.status).toLowerCase()} and no
+                longer accepts new replies.
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <form className="space-y-3" onSubmit={(e) => void handleReplySubmit(e)} noValidate>
+              <Label htmlFor={replyInputId}>Reply</Label>
+              {canAutoResume ? (
+                <Alert
+                  role={undefined}
+                  className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+                >
+                  <Info aria-hidden="true" focusable="false" />
+                  <AlertDescription>
+                    Sending a reply will automatically resume this ticket to{' '}
+                    {formatStatusLabel(schema, ticket.ticket_type, 'in_progress')}.
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              <Textarea
+                id={replyInputId}
+                className="min-h-24 text-base"
+                rows={3}
+                value={replyBody}
+                onChange={(e) => setReplyBody(e.target.value)}
+                placeholder="Write a public reply..."
                 disabled={isSendingReply || isCancelling}
-              >
-                {isSendingReply ? 'Sending...' : 'Send Reply'}
-              </button>
-            </div>
-          </form>
-        )}
-      </section>
+              />
+              <div className="flex flex-wrap justify-end gap-3">
+                <Button
+                  type="submit"
+                  className="min-w-32"
+                  disabled={isSendingReply || isCancelling}
+                >
+                  <Send className="size-4" aria-hidden="true" focusable="false" />
+                  <span>{isSendingReply ? 'Sending...' : 'Send Reply'}</span>
+                </Button>
+              </div>
+            </form>
+          )}
+        </CardContent>
+      </Card>
     </section>
   );
 }
