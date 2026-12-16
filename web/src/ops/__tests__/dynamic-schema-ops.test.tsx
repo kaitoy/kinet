@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
@@ -410,8 +410,15 @@ describe('Operator Workbench dynamic schema rendering', () => {
       </TicketSchemaProvider>,
     );
 
-    expect(screen.getByRole('option', { name: 'Awaiting Vendor' })).toBeTruthy();
-    expect(screen.getByRole('option', { name: 'P0 Blocker' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('combobox', { name: /^status$/i }));
+    const statusListbox = screen.getByRole('listbox');
+    expect(within(statusListbox).getByRole('option', { name: 'Awaiting Vendor' })).toBeTruthy();
+    fireEvent.keyDown(statusListbox, { key: 'Escape' });
+
+    fireEvent.click(screen.getByRole('combobox', { name: /^priority$/i }));
+    const priorityListbox = screen.getByRole('listbox');
+    expect(within(priorityListbox).getByRole('option', { name: 'P0 Blocker' })).toBeTruthy();
+    fireEvent.keyDown(priorityListbox, { key: 'Escape' });
     unmount();
 
     render(

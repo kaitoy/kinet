@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { PowerSyncContext } from '@powersync/react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -10,7 +11,7 @@ import type {
 } from '../../shared/types';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
 import { KinetPowerSyncConnector, type SyncRejectEvent } from '../sync/connector';
-import type { TicketLinkWithPeer } from '../sync/queries';
+import type { TicketLinkWithPeer, TicketListFilters } from '../sync/queries';
 
 vi.mock('../sync/mutations', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../sync/mutations')>();
@@ -34,6 +35,14 @@ import { TicketList } from '../components/TicketList';
 import { TicketSidebar } from '../components/TicketSidebar';
 import { LIST_TAB_ID, WorkspaceTabs } from '../components/WorkspaceTabs';
 import { useUsersDirectory } from '../sync/queries';
+import { hasOpenModalOverlay, isEditableKeyboardTarget } from '../ticketFieldMeta';
+
+function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
+  const trigger = screen.getByRole('combobox', { name: label });
+  fireEvent.click(trigger);
+  const listbox = screen.getByRole('listbox');
+  fireEvent.click(within(listbox).getByRole('option', { name: option }));
+}
 
 function makeMockDb(getAllRows: unknown[] = []) {
   const execute = vi.fn(async () => ({
@@ -1431,5 +1440,155 @@ describe('Operator Workspace UI components', () => {
     expect(composer.classList.contains('is-internal')).toBe(false);
     fireEvent.change(screen.getByLabelText(/^visibility$/i), { target: { value: 'internal' } });
     expect(composer.classList.contains('is-internal')).toBe(true);
+  });
+
+  it('guards keyboard shortcuts for editable inputs and Radix overlays via isEditableKeyboardTarget and hasOpenModalOverlay', () => {
+    expect(isEditableKeyboardTarget(null)).toBe(false);
+    expect(isEditableKeyboardTarget(document.body)).toBe(false);
+    expect(hasOpenModalOverlay()).toBe(false);
+
+    const input = document.createElement('input');
+    const textarea = document.createElement('textarea');
+    const select = document.createElement('select');
+    const editableDiv = document.createElement('div');
+    editableDiv.contentEditable = 'true';
+    Object.defineProperty(editableDiv, 'isContentEditable', { value: true });
+    const plainButton = document.createElement('button');
+
+    expect(isEditableKeyboardTarget(input)).toBe(true);
+    expect(isEditableKeyboardTarget(textarea)).toBe(true);
+    expect(isEditableKeyboardTarget(select)).toBe(true);
+    expect(isEditableKeyboardTarget(editableDiv)).toBe(true);
+    expect(isEditableKeyboardTarget(plainButton)).toBe(false);
+
+    for (const role of ['dialog', 'alertdialog', 'listbox', 'menu'] as const) {
+      const overlay = document.createElement('div');
+      overlay.setAttribute('role', role);
+      const childBtn = document.createElement('button');
+      overlay.appendChild(childBtn);
+      document.body.appendChild(overlay);
+      try {
+        expect(isEditableKeyboardTarget(childBtn)).toBe(true);
+        expect(hasOpenModalOverlay()).toBe(role === 'dialog' || role === 'alertdialog');
+      } finally {
+        overlay.remove();
+      }
+    }
+
+    for (const slot of ['dialog-content', 'select-content', 'dropdown-menu-content'] as const) {
+      const slotEl = document.createElement('div');
+      slotEl.setAttribute('data-slot', slot);
+      const childBtn = document.createElement('button');
+      slotEl.appendChild(childBtn);
+      document.body.appendChild(slotEl);
+      try {
+        expect(isEditableKeyboardTarget(childBtn)).toBe(true);
+      } finally {
+        slotEl.remove();
+      }
+    }
+
+    const nativeDialog = document.createElement('dialog');
+    nativeDialog.setAttribute('open', '');
+    const dialogBtn = document.createElement('button');
+    nativeDialog.appendChild(dialogBtn);
+    document.body.appendChild(nativeDialog);
+    try {
+      expect(isEditableKeyboardTarget(dialogBtn)).toBe(true);
+      expect(hasOpenModalOverlay()).toBe(true);
+    } finally {
+      nativeDialog.remove();
+    }
+    expect(hasOpenModalOverlay()).toBe(false);
+  });
+
+  it('filters TicketList with Radix Select controls, resets back to All cleanly, and suppresses j/k while listbox is open', () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const first = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000101',
+      ticket_key: 'INC-1',
+      title: 'First incident',
+    });
+    const second = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000102',
+      ticket_key: 'INC-2',
+      title: 'Second incident',
+    });
+    const onSelectTicket = vi.fn();
+    const onFiltersChange = vi.fn();
+
+    function StatefulTicketListHarness() {
+      const [filters, setFilters] = useState<TicketListFilters>({});
+      return (
+        <TicketList
+          tickets={[first, second]}
+          selectedTicketId={first.id}
+          onSelectTicket={onSelectTicket}
+          filters={filters}
+          onFiltersChange={(next) => {
+            onFiltersChange(next);
+            setFilters(next);
+          }}
+          operators={[currentUser]}
+          usersById={usersById}
+          hideTypeFilter={false}
+        />
+      );
+    }
+
+    render(<StatefulTicketListHarness />);
+
+    selectRadixOption(/^type$/i, 'Incident');
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ticketType: 'incident' }),
+    );
+
+    selectRadixOption(/^type$/i, 'All types');
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ticketType: 'all' }),
+    );
+
+    selectRadixOption(/^status$/i, 'In Progress');
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'in_progress' }),
+    );
+
+    selectRadixOption(/^status$/i, 'All statuses');
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'all' }),
+    );
+
+    selectRadixOption(/^priority$/i, 'Urgent');
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ priority: 'urgent' }),
+    );
+
+    selectRadixOption(/^priority$/i, 'All priorities');
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ priority: 'all' }),
+    );
+
+    selectRadixOption(/^assignee$/i, 'Unassigned');
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ assigneeId: 'unassigned' }),
+    );
+
+    selectRadixOption(/^assignee$/i, 'Anyone');
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ assigneeId: 'all' }),
+    );
+
+    // Ensure SELECT_EMPTY_VALUE never leaks into any filter callback.
+    for (const [callArg] of onFiltersChange.mock.calls) {
+      expect(Object.values(callArg as Record<string, unknown>)).not.toContain('__empty__');
+    }
+
+    // While a Radix Select listbox is open, j must not change row selection even if dispatched on document.body.
+    fireEvent.click(screen.getByRole('combobox', { name: /^status$/i }));
+    expect(screen.getByRole('listbox')).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'j' });
+    expect(onSelectTicket).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
   });
 });

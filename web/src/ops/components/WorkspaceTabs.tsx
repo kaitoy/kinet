@@ -1,5 +1,7 @@
+import { X } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from 'react';
-import type { TicketType } from '../../shared/types';
+import { cn } from '@/lib/utils';
+import type { TicketType } from '@/shared/types';
 
 /** Reserved tab ID for the pinned, non-closable Ticket List tab. */
 export const LIST_TAB_ID = 'list' as const;
@@ -50,6 +52,9 @@ function scrollTabIntoViewSafe(element: HTMLElement | null): void {
     element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }
+
+const TAB_BUTTON_CLASS =
+  "relative flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent py-2 ps-3.5 text-start text-sm font-semibold text-muted-foreground hover:text-foreground aria-selected:text-primary aria-selected:after:content-[''] aria-selected:after:absolute aria-selected:after:inset-x-0 aria-selected:after:bottom-0 aria-selected:after:border-b-[3px] aria-selected:after:border-b-primary focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 [@media(pointer:coarse)]:min-h-[3.25rem]";
 
 /**
  * Accessible WAI-ARIA tabbed workspace shell with a pinned Ticket List tab
@@ -136,14 +141,19 @@ export function WorkspaceTabs({
   }
 
   return (
-    <div className="ops-workspace-tabs">
-      <div className="ops-workspace-tabbar">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[var(--radius-panel)] border border-border bg-card">
+      <div className="min-w-0 border-b border-border bg-muted">
         <div
           role="tablist"
           aria-label="Open workspace views"
-          className="ops-workspace-tablist"
+          className="flex flex-nowrap items-stretch overflow-x-auto overscroll-x-contain [scroll-snap-type:inline_proximity]"
         >
-          <div className={`ops-workspace-tab-item is-pinned${isListActive ? ' is-selected' : ''}`}>
+          <div
+            className={cn(
+              'relative inline-flex shrink-0 snap-start items-stretch border-e border-border',
+              isListActive ? 'bg-card' : 'bg-transparent',
+            )}
+          >
             <button
               ref={(node) => setTabButtonRef(LIST_TAB_ID, node)}
               id={listTabId}
@@ -152,11 +162,11 @@ export function WorkspaceTabs({
               aria-selected={isListActive}
               aria-controls={listPanelId}
               tabIndex={isListActive ? 0 : -1}
-              className="ops-workspace-tab"
+              className={cn(TAB_BUTTON_CLASS, 'pe-3.5')}
               onClick={() => onSelectTab(LIST_TAB_ID)}
               onKeyDown={(event) => handleTabKeyDown(event, LIST_TAB_ID)}
             >
-              <span className="ops-workspace-tab-label">Ticket List</span>
+              <span className="whitespace-nowrap">Ticket List</span>
             </button>
           </div>
 
@@ -167,7 +177,12 @@ export function WorkspaceTabs({
             return (
               <div
                 key={tab.id}
-                className={`ops-workspace-tab-item${isSelected ? ' is-selected' : ''}`}
+                className={cn(
+                  'relative inline-flex flex-[0_1_auto] snap-start items-stretch border-e border-border',
+                  isSelected
+                    ? 'min-w-max max-w-[22rem] bg-card'
+                    : 'min-w-[8.5rem] max-w-64 bg-transparent',
+                )}
                 onMouseDown={(event) => {
                   if (event.button === 1) {
                     event.preventDefault();
@@ -188,26 +203,28 @@ export function WorkspaceTabs({
                   aria-selected={isSelected}
                   aria-controls={detailPanelId}
                   tabIndex={isSelected ? 0 : -1}
-                  className="ops-workspace-tab"
+                  className={cn(TAB_BUTTON_CLASS, 'pe-2')}
                   title={`${tab.ticket_key} · ${tab.title}`}
                   onClick={() => onSelectTab(tab.id)}
                   onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
                 >
-                  <span className="ops-workspace-tab-key">{tab.ticket_key}</span>
-                  <span className="ops-workspace-tab-sep" aria-hidden="true">
+                  <span className="shrink-0 font-mono text-[0.8125rem] font-semibold text-primary tabular-nums">
+                    {tab.ticket_key}
+                  </span>
+                  <span className="shrink-0 text-muted-foreground" aria-hidden="true">
                     ·
                   </span>
-                  <span className="ops-workspace-tab-title">{tab.title}</span>
+                  <span className="min-w-0 truncate">{tab.title}</span>
                 </button>
                 <button
                   type="button"
-                  className="ops-workspace-tab-close"
                   tabIndex={isSelected ? 0 : -1}
                   aria-label={`Close ${tab.ticket_key}`}
                   title={`Close ${tab.ticket_key} (Alt+W)`}
                   onClick={() => onCloseTab(tab.id, { focusAdjacent: isSelected })}
+                  className="me-1.5 inline-flex size-[26px] shrink-0 cursor-pointer items-center justify-center self-center rounded-[var(--radius-control)] border border-transparent bg-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 [@media(pointer:coarse)]:size-11"
                 >
-                  <span aria-hidden="true">&times;</span>
+                  <X className="size-3.5" aria-hidden="true" focusable="false" />
                 </button>
               </div>
             );
@@ -215,13 +232,13 @@ export function WorkspaceTabs({
         </div>
       </div>
 
-      <div className="ops-workspace-panel-host">
+      <div className="flex min-h-0 flex-1 flex-col">
         <div
           id={listPanelId}
           role="tabpanel"
           aria-labelledby={listTabId}
           hidden={!isListActive}
-          className="ops-workspace-tabpanel"
+          className={cn('min-h-0 flex-1 flex-col', isListActive ? 'flex' : 'hidden')}
         >
           {listPanel}
         </div>
@@ -231,7 +248,10 @@ export function WorkspaceTabs({
           role="tabpanel"
           aria-labelledby={activeDetailTab ? `${idPrefix}-tab-${activeDetailTab.id}` : listTabId}
           hidden={isListActive || !activeDetailTab}
-          className="ops-workspace-tabpanel"
+          className={cn(
+            'min-h-0 flex-1 flex-col [&>.ops-detail-pane]:flex-1 [&>.ops-detail-pane]:rounded-none [&>.ops-detail-pane]:border-0',
+            !isListActive && activeDetailTab ? 'flex' : 'hidden',
+          )}
         >
           {activeDetailTab ? detailPanel : null}
         </div>

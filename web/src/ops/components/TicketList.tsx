@@ -1,15 +1,27 @@
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
+import { Loader2, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
 import {
   PriorityBadge,
   StatusPill,
   TicketTypeBadge,
-} from '../../shared/DesignPrimitives';
+} from '@/shared/DesignPrimitives';
 import {
   getAllStatusOptions,
   getPriorityOptions,
   getStatusOptions,
-} from '../../shared/ticketSchema';
+} from '@/shared/ticketSchema';
 import {
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
@@ -17,12 +29,14 @@ import {
   type TicketRecord,
   type TicketType,
   type UserRecord,
-} from '../../shared/types';
+} from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import type { TicketListFilters } from '../sync/queries';
 import {
   formatRelativeTime,
   formatTimestamp,
+  hasOpenMenuOverlay,
+  hasOpenModalOverlay,
   isEditableKeyboardTarget,
 } from '../ticketFieldMeta';
 
@@ -88,6 +102,8 @@ export function TicketList({
     initialRect: { width: 760, height: 640 },
     observeElementRect: (instance, cb) =>
       observeElementRect(instance, (rect) => {
+        // jsdom lacks a layout engine so getBoundingClientRect() returns 0x0 even with
+        // ResizeObserverStub; preserve initialRect bounds so virtualized rows render in tests.
         const isJsdom =
           typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
         if (
@@ -128,7 +144,11 @@ export function TicketList({
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
         return;
       }
-      if (isEditableKeyboardTarget(event.target)) {
+      if (
+        hasOpenModalOverlay() ||
+        hasOpenMenuOverlay() ||
+        isEditableKeyboardTarget(event.target)
+      ) {
         return;
       }
 
@@ -190,34 +210,53 @@ export function TicketList({
   const virtualItems = virtualizer.getVirtualItems();
 
   return (
-    <section className="ops-list-pane" aria-label={viewTitle ? `${viewTitle} tickets` : 'Active tickets'}>
-      <div className="ops-list-controls">
+    <section
+      className="@container/ticket-list flex min-h-0 flex-1 flex-col overflow-hidden bg-card"
+      aria-label={viewTitle ? `${viewTitle} tickets` : 'Active tickets'}
+    >
+      <div className="flex flex-col gap-2.5 border-b border-border p-3.5">
         {viewTitle && (
-          <div className="ops-list-header-row">
-            <h2 className="ops-list-view-title">{viewTitle}</h2>
-            <span className="ops-list-count-meta">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-[1.0625rem] leading-[1.2941] font-bold tracking-[-0.01em] text-foreground">
+              {viewTitle}
+            </h2>
+            <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
               {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
             </span>
           </div>
         )}
 
-        <div className="ops-search-row">
-          <label htmlFor="ops-ticket-search" className="visually-hidden">
+        <div className="flex items-center gap-2">
+          <Label htmlFor="ops-ticket-search" className="sr-only">
             Search tickets
-          </label>
-          <input
-            ref={searchInputRef}
-            id="ops-ticket-search"
-            type="search"
-            className="ops-input"
-            placeholder="Search key, title, requester..."
-            value={filters.search ?? ''}
-            onChange={(event) => onFiltersChange({ ...filters, search: event.target.value })}
-          />
+          </Label>
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+              focusable="false"
+            />
+            <Input
+              ref={searchInputRef}
+              id="ops-ticket-search"
+              type="search"
+              placeholder="Search key, title, requester..."
+              value={filters.search ?? ''}
+              onChange={(event) => onFiltersChange({ ...filters, search: event.target.value })}
+              className="ps-8 pe-9"
+            />
+            <kbd
+              aria-hidden="true"
+              className="pointer-events-none absolute end-2.5 top-1/2 -translate-y-1/2 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-muted-foreground"
+            >
+              /
+            </kbd>
+          </div>
           {hasActiveFilters && (
-            <button
+            <Button
               type="button"
-              className="btn btn-secondary ops-btn-compact"
+              variant="outline"
+              size="sm"
               onClick={() =>
                 onFiltersChange(
                   hideTypeFilter && filters.ticketType ? { ticketType: filters.ticketType } : {},
@@ -225,22 +264,30 @@ export function TicketList({
               }
             >
               Clear
-            </button>
+            </Button>
           )}
         </div>
 
-        <div className={`ops-filter-grid${hideTypeFilter ? ' ops-filter-grid-compact' : ''}`}>
+        <div
+          className={cn(
+            'grid gap-2',
+            hideTypeFilter
+              ? 'grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))]'
+              : 'grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]',
+          )}
+        >
           {!hideTypeFilter && (
-            <div className="ops-filter-field">
-              <label htmlFor="ops-filter-type" className="ops-filter-label">
+            <div className="flex min-w-0 flex-col gap-1">
+              <Label
+                htmlFor="ops-filter-type"
+                className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
+              >
                 Type
-              </label>
-              <select
-                id="ops-filter-type"
-                className="ops-input ops-input-compact"
-                value={filters.ticketType ?? 'all'}
-                onChange={(event) => {
-                  const nextType = event.target.value as TicketType | 'all';
+              </Label>
+              <Select
+                value={toSelectValue(filters.ticketType || 'all')}
+                onValueChange={(value) => {
+                  const nextType = (fromSelectValue(value) || 'all') as TicketType | 'all';
                   const validStatuses =
                     nextType !== 'all'
                       ? getStatusOptions(schema, nextType).map((o) => o.option_key)
@@ -252,98 +299,139 @@ export function TicketList({
                   onFiltersChange({ ...filters, ticketType: nextType, status: nextStatus });
                 }}
               >
-                <option value="all">All types</option>
-                {TICKET_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {TICKET_TYPE_LABELS[type]}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="ops-filter-type" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All types</SelectItem>
+                  {TICKET_TYPES.map((type) => (
+                    <SelectItem key={type} value={type}>
+                      {TICKET_TYPE_LABELS[type]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           )}
 
-          <div className="ops-filter-field">
-            <label htmlFor="ops-filter-status" className="ops-filter-label">
-              Status
-            </label>
-            <select
-              id="ops-filter-status"
-              className="ops-input ops-input-compact"
-              value={filters.status ?? 'all'}
-              onChange={(event) => onFiltersChange({ ...filters, status: event.target.value })}
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label
+              htmlFor="ops-filter-status"
+              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
             >
-              <option value="all">All statuses</option>
-              {statusOptions.map((status) => (
-                <option key={status.option_key} value={status.option_key}>
-                  {status.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="ops-filter-field">
-            <label htmlFor="ops-filter-priority" className="ops-filter-label">
-              Priority
-            </label>
-            <select
-              id="ops-filter-priority"
-              className="ops-input ops-input-compact"
-              value={filters.priority ?? 'all'}
-              onChange={(event) =>
-                onFiltersChange({ ...filters, priority: event.target.value as Priority | 'all' })
+              Status
+            </Label>
+            <Select
+              value={toSelectValue(filters.status || 'all')}
+              onValueChange={(value) =>
+                onFiltersChange({ ...filters, status: fromSelectValue(value) || 'all' })
               }
             >
-              <option value="all">All priorities</option>
-              {priorityOptions.map((priority) => (
-                <option key={priority.id} value={priority.option_key}>
-                  {priority.label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id="ops-filter-status" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                {statusOptions.map((status) => (
+                  <SelectItem key={status.option_key} value={toSelectValue(status.option_key)}>
+                    {status.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <div className="ops-filter-field">
-            <label htmlFor="ops-filter-assignee" className="ops-filter-label">
-              Assignee
-            </label>
-            <select
-              id="ops-filter-assignee"
-              className="ops-input ops-input-compact"
-              value={filters.assigneeId ?? 'all'}
-              onChange={(event) => onFiltersChange({ ...filters, assigneeId: event.target.value })}
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label
+              htmlFor="ops-filter-priority"
+              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
             >
-              <option value="all">Anyone</option>
-              <option value="unassigned">Unassigned</option>
-              {operators.map((op) => (
-                <option key={op.id} value={op.id}>
-                  {op.display_name}
-                </option>
-              ))}
-            </select>
+              Priority
+            </Label>
+            <Select
+              value={toSelectValue(filters.priority || 'all')}
+              onValueChange={(value) =>
+                onFiltersChange({
+                  ...filters,
+                  priority: (fromSelectValue(value) || 'all') as Priority | 'all',
+                })
+              }
+            >
+              <SelectTrigger id="ops-filter-priority" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All priorities</SelectItem>
+                {priorityOptions.map((priority) => (
+                  <SelectItem key={priority.id} value={toSelectValue(priority.option_key)}>
+                    {priority.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex min-w-0 flex-col gap-1">
+            <Label
+              htmlFor="ops-filter-assignee"
+              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
+            >
+              Assignee
+            </Label>
+            <Select
+              value={toSelectValue(filters.assigneeId || 'all')}
+              onValueChange={(value) =>
+                onFiltersChange({ ...filters, assigneeId: fromSelectValue(value) || 'all' })
+              }
+            >
+              <SelectTrigger id="ops-filter-assignee" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Anyone</SelectItem>
+                <SelectItem value="unassigned">Unassigned</SelectItem>
+                {operators.map((op) => (
+                  <SelectItem key={op.id} value={op.id}>
+                    {op.display_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
-        <div className="ops-list-summary">
+        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs font-medium text-muted-foreground tabular-nums">
           <span>
             {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
           </span>
-          <span className="ops-shortcut-hint">j / k navigate · Enter open · / search · c new</span>
+          <span>j / k navigate · Enter open · / search · c new</span>
         </div>
       </div>
 
-      <div ref={scrollRef} className="ops-virtual-scroll">
+      <div
+        ref={scrollRef}
+        className="min-h-64 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] max-[900px]:max-h-[calc(100dvh-18rem)]"
+      >
         {isLoading && tickets.length === 0 ? (
-          <div className="ops-empty-state">
-            <progress aria-label="Loading tickets" />
-            <p>Loading local synced tickets...</p>
+          <div
+            role="status"
+            aria-label="Loading tickets"
+            className="flex flex-col items-center justify-center gap-2.5 p-8 text-center text-muted-foreground"
+          >
+            <Loader2
+              className="size-4 text-primary motion-safe:animate-spin"
+              aria-hidden="true"
+              focusable="false"
+            />
+            <p className="text-sm">Loading local synced tickets...</p>
           </div>
         ) : tickets.length === 0 ? (
-          <div className="ops-empty-state">
-            <p>No active tickets match the current filters.</p>
+          <div className="grid place-content-center justify-items-center gap-2.5 p-8 text-center text-muted-foreground">
+            <p className="text-sm">No active tickets match the current filters.</p>
           </div>
         ) : (
           <ul
-            className="ops-virtual-list"
+            className="relative w-full"
             style={{ blockSize: `${virtualizer.getTotalSize()}px` }}
           >
             {virtualItems.map((virtualRow) => {
@@ -360,7 +448,7 @@ export function TicketList({
                 <li
                   key={ticket.id}
                   data-index={virtualRow.index}
-                  className="ops-virtual-row"
+                  className="absolute inset-x-0 top-0"
                   style={{
                     blockSize: `${virtualRow.size}px`,
                     transform: `translateY(${virtualRow.start}px)`,
@@ -368,7 +456,6 @@ export function TicketList({
                 >
                   <button
                     type="button"
-                    className={`ops-ticket-row-btn${isSelected ? ' is-selected' : ''}`}
                     aria-pressed={isSelected}
                     onClick={() => {
                       onSelectTicket(ticket.id);
@@ -376,22 +463,32 @@ export function TicketList({
                         onOpenTicket(ticket.id);
                       }
                     }}
+                    className={cn(
+                      'flex h-full w-full cursor-pointer flex-col justify-center gap-1 border-0 border-s-[3px] border-b border-b-border px-3.5 py-2 text-start focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 @min-[46rem]/ticket-list:grid @min-[46rem]/ticket-list:grid-cols-[minmax(14rem,16.5rem)_minmax(0,1fr)_auto] @min-[46rem]/ticket-list:items-center @min-[46rem]/ticket-list:gap-3.5 @min-[46rem]/ticket-list:px-4',
+                      isSelected
+                        ? 'border-s-primary bg-accent/50 forced-colors:border-s-[Highlight]'
+                        : 'border-s-transparent bg-card hover:bg-muted/70',
+                    )}
                   >
-                    <div className="ops-row-top">
-                      <span className="ops-ticket-key">{ticket.ticket_key}</span>
+                    <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
+                      <span className="shrink-0 font-mono text-[0.8125rem] leading-[1.3846] font-semibold whitespace-nowrap text-primary tabular-nums">
+                        {ticket.ticket_key}
+                      </span>
                       <TicketTypeBadge ticketType={ticket.ticket_type} />
                       <PriorityBadge schema={schema} priority={ticket.priority} />
                     </div>
-                    <div className="ops-row-title">{ticket.title}</div>
-                    <div className="ops-row-meta">
+                    <div className="min-w-0 truncate text-sm leading-[1.35] font-semibold text-foreground">
+                      {ticket.title}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] leading-[1.3846] text-muted-foreground @min-[46rem]/ticket-list:flex-nowrap @min-[46rem]/ticket-list:justify-end @min-[46rem]/ticket-list:gap-3">
                       <StatusPill
                         schema={schema}
                         ticketType={ticket.ticket_type}
                         status={ticket.status}
                       />
-                      <span className="ops-row-assignee">{assigneeName}</span>
+                      <span className="truncate whitespace-nowrap">{assigneeName}</span>
                       <time
-                        className="ops-row-updated"
+                        className="shrink-0 font-mono text-xs font-medium whitespace-nowrap tabular-nums"
                         dateTime={ticket.updated_at}
                         title={formatTimestamp(ticket.updated_at)}
                       >

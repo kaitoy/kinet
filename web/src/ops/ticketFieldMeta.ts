@@ -291,20 +291,72 @@ export function buildDetailsCreatePayload(
   return { details, error: null };
 }
 
-export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
+const MODAL_OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], dialog[open]';
+
+const OPEN_MENU_OR_LISTBOX_SELECTOR = [
+  '[role="listbox"]:not([data-state="closed"]):not([hidden])',
+  '[role="menu"]:not([data-state="closed"]):not([hidden])',
+  '[data-slot="select-content"]:not([data-state="closed"]):not([hidden])',
+  '[data-slot="dropdown-menu-content"]:not([data-state="closed"]):not([hidden])',
+].join(', ');
+
+const EDITABLE_OR_OVERLAY_SELECTOR = [
+  'dialog[open]',
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="listbox"]',
+  '[role="menu"]',
+  '[data-slot="dialog-content"]',
+  '[data-slot="select-content"]',
+  '[data-slot="dropdown-menu-content"]',
+].join(', ');
+
+/**
+ * Returns `true` when a modal dialog overlay (`[role="dialog"]`, `[role="alertdialog"]`,
+ * or native `dialog[open]`) is currently mounted in the document so global single-key
+ * workbench shortcuts remain suppressed even if focus lands on `document.body`.
+ */
+export function hasOpenModalOverlay(): boolean {
+  if (typeof document === 'undefined') {
     return false;
   }
-  if (target.isContentEditable) {
+  return Boolean(document.querySelector(MODAL_OVERLAY_SELECTOR));
+}
+
+/**
+ * Returns `true` when an open Radix listbox or menu overlay is mounted in the document
+ * so single-key workbench navigation stays suppressed while dropdown menus or selects are open.
+ */
+export function hasOpenMenuOverlay(): boolean {
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  return Boolean(document.querySelector(OPEN_MENU_OR_LISTBOX_SELECTOR));
+}
+
+/**
+ * Returns `true` when a keyboard event originates from an editable form control
+ * (`INPUT`, `TEXTAREA`, `SELECT`, `contentEditable`) or from inside an open modal,
+ * listbox, or menu overlay so single-key workspace shortcuts do not misfire.
+ */
+export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  if (target instanceof HTMLElement && target.isContentEditable) {
     return true;
   }
   const tag = target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
     return true;
   }
-  return Boolean(target.closest('dialog[open]'));
+  return Boolean(target.closest(EDITABLE_OR_OVERLAY_SELECTOR));
 }
 
+/**
+ * Synchronizes the `open` / modal state of a legacy native `<dialog>` element.
+ * Retained until remaining `<dialog>` consumers migrate to shadcn `Dialog`.
+ */
 export function syncModalDialogOpen(dialog: HTMLDialogElement | null, open: boolean): void {
   if (!dialog) {
     return;

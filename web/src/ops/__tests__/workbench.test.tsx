@@ -206,6 +206,13 @@ vi.mock('../sync/mutations', async (importOriginal) => {
 
 import { OpsWorkspaceShell } from '../OpsApp';
 
+function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
+  const trigger = screen.getByRole('combobox', { name: label });
+  fireEvent.click(trigger);
+  const listbox = screen.getByRole('listbox');
+  fireEvent.click(within(listbox).getByRole('option', { name: option }));
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -288,6 +295,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearAuthSession();
+    delete document.documentElement.dataset.workspace;
     mockAuthUser = {
       id: operatorUser.id,
       display_name: operatorUser.display_name,
@@ -321,6 +329,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
   afterEach(() => {
     cleanup();
     clearAuthSession();
+    delete document.documentElement.dataset.workspace;
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
@@ -341,9 +350,8 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
 
     // Select Incident in sidebar and filter to an Incident-only status ("mitigated").
     fireEvent.click(within(sidebar).getByRole('button', { name: /INC-.*Incident/i }));
-    const statusSelect = screen.getByLabelText(/^status$/i) as HTMLSelectElement;
-    fireEvent.change(statusSelect, { target: { value: 'mitigated' } });
-    expect(statusSelect.value).toBe('mitigated');
+    selectRadixOption(/^status$/i, 'Mitigated');
+    expect(screen.getByRole('combobox', { name: /^status$/i }).textContent).toContain('Mitigated');
 
     // Open INC-101 detail tab from the list.
     fireEvent.click(screen.getByRole('button', { name: /INC-101/i }));
@@ -357,7 +365,9 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     fireEvent.click(within(sidebar).getByRole('button', { name: /PRB-.*Problem/i }));
     expect(within(tablist).getByRole('tab', { name: /ticket list/i }).getAttribute('aria-selected')).toBe('true');
     expect(within(tablist).getByRole('tab', { name: /INC-101/i })).toBeTruthy();
-    expect((screen.getByLabelText(/^status$/i) as HTMLSelectElement).value).toBe('all');
+    expect(screen.getByRole('combobox', { name: /^status$/i }).textContent).toContain(
+      'All statuses',
+    );
     expect(screen.getByRole('button', { name: /PRB-202/i })).toBeTruthy();
 
     // Live SQLite update to INC-101 title reflects immediately in the open tab even while Problem queue is active.
@@ -545,8 +555,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     const opSidebar = screen.getByRole('navigation', { name: /ticket types/i });
     expect(within(opSidebar).queryByRole('button', { name: /users/i })).toBeNull();
     // Active admin is still included in assignable operators in TicketList Assignee filter.
-    const assigneeFilter = screen.getByLabelText(/^assignee$/i);
-    expect(within(assigneeFilter).getByRole('option', { name: 'Sys Admin' })).toBeTruthy();
+    const assigneeTrigger = screen.getByRole('combobox', { name: /^assignee$/i });
+    fireEvent.click(assigneeTrigger);
+    const assigneeListbox = screen.getByRole('listbox');
+    expect(within(assigneeListbox).getByRole('option', { name: 'Sys Admin' })).toBeTruthy();
+    fireEvent.keyDown(assigneeListbox, { key: 'Escape' });
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     expect(screen.queryByRole('button', { name: /open user management/i })).toBeNull();
@@ -624,7 +637,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(await within(usersSectionFromPalette).findByText('Sys Admin')).toBeTruthy();
   });
 
-  it('applies DESIGN.md ops workspace sub-theme, inline logo, sync glyph pill, theme toggle, #ops-main skip link, and semantic row badges', () => {
+  it('applies ops workspace sub-theme on document root, inline logo, sync glyph pill, theme toggle, #ops-main skip link, and semantic row badges', () => {
     const db = makeMockDb();
     const { container } = render(
       <PowerSyncContext.Provider value={db}>
@@ -632,18 +645,60 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       </PowerSyncContext.Provider>,
     );
 
-    expect(container.querySelector('.app-shell')?.getAttribute('data-workspace')).toBe('ops');
+    expect(document.documentElement.dataset.workspace).toBe('ops');
+    expect(container.querySelector('[data-workspace="ops"]')).toBeTruthy();
     expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#ops-main');
     expect(document.getElementById('ops-main')?.getAttribute('tabindex')).toBe('-1');
-    expect(container.querySelector('.app-header .kinet-logo-mark')).toBeTruthy();
+    expect(container.querySelector('header .kinet-logo-mark')).toBeTruthy();
     expect(screen.getByRole('button', { name: /color theme/i })).toBeTruthy();
 
-    const syncBadge = container.querySelector('.ops-sync-badge');
+    const syncBadge = container.querySelector('[data-sync-state]');
     expect(syncBadge?.getAttribute('data-sync-state')).toBe('connected');
-    expect(syncBadge?.querySelector('.ops-sync-glyph')?.getAttribute('aria-hidden')).toBe('true');
+    expect(syncBadge?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     expect(syncBadge?.textContent).toContain('Connected');
 
     expect(container.querySelector('[data-status-slot="resolved"]')).toBeTruthy();
     expect(container.querySelector('[data-priority-tier="critical"]')).toBeTruthy();
+  });
+
+  it('suppresses c, /, j, and Enter shortcuts when a [role="dialog"] overlay is open even if focus is on document.body', () => {
+    const db = makeMockDb();
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+      </PowerSyncContext.Provider>,
+    );
+
+    expect(document.documentElement.dataset.workspace).toBe('ops');
+
+    const incRow = screen.getByRole('button', { name: /INC-101/i });
+    const prbRow = screen.getByRole('button', { name: /PRB-202/i });
+    expect(incRow.getAttribute('aria-pressed')).toBe('true');
+    expect(prbRow.getAttribute('aria-pressed')).toBe('false');
+
+    const modal = document.createElement('div');
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.appendChild(modal);
+
+    try {
+      document.body.focus();
+      fireEvent.keyDown(document.body, { key: 'c' });
+      expect(screen.queryByRole('heading', { name: /create new ticket/i })).toBeNull();
+      expect(screen.queryByLabelText(/^ticket type$/i)).toBeNull();
+
+      fireEvent.keyDown(document.body, { key: '/' });
+      expect(document.activeElement).not.toBe(screen.getByLabelText(/search tickets/i));
+
+      fireEvent.keyDown(document.body, { key: 'j' });
+      expect(incRow.getAttribute('aria-pressed')).toBe('true');
+      expect(prbRow.getAttribute('aria-pressed')).toBe('false');
+
+      fireEvent.keyDown(document.body, { key: 'Enter' });
+      const tablist = screen.getByRole('tablist', { name: /open workspace views/i });
+      expect(within(tablist).getAllByRole('tab')).toHaveLength(1);
+    } finally {
+      modal.remove();
+    }
   });
 });

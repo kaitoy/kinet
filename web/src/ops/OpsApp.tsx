@@ -6,6 +6,16 @@ import {
   type PowerSyncBackendConnector,
 } from '@powersync/web';
 import {
+  CheckCircle2,
+  CloudOff,
+  Command,
+  Loader2,
+  LogOut,
+  Plus,
+  RefreshCw,
+  type LucideIcon,
+} from 'lucide-react';
+import {
   createContext,
   useCallback,
   useContext,
@@ -14,20 +24,25 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useAuth } from '../auth/AuthContext';
+import { useAuth } from '@/auth/AuthContext';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 import {
   KineticLogoMark,
   RoleBadge,
   ThemeToggle,
   useDelayedPending,
-} from '../shared/DesignPrimitives';
-import { getStatusOptions } from '../shared/ticketSchema';
+} from '@/shared/DesignPrimitives';
+import { useWorkspaceTheme } from '@/shared/theme';
+import { getStatusOptions } from '@/shared/ticketSchema';
 import {
   TICKET_TYPE_LABELS,
   isWorkbenchRole,
   type TicketRecord,
   type TicketType,
-} from '../shared/types';
+} from '@/shared/types';
 import { TicketSchemaProvider } from './TicketSchemaContext';
 import { ArchiveSearchView } from './components/ArchiveSearchView';
 import { CommandPalette } from './components/CommandPalette';
@@ -56,7 +71,11 @@ import {
   type TicketTabSummary,
 } from './sync/queries';
 import { AppSchema } from './sync/schema';
-import { isEditableKeyboardTarget } from './ticketFieldMeta';
+import {
+  hasOpenMenuOverlay,
+  hasOpenModalOverlay,
+  isEditableKeyboardTarget,
+} from './ticketFieldMeta';
 
 export const LAST_OPERATOR_META_ID = 'last_operator_id';
 
@@ -166,12 +185,46 @@ export function useOpsConnector(): KinetPowerSyncConnector {
   return connector;
 }
 
+type SyncConnectionState = 'connected' | 'syncing' | 'connecting' | 'offline';
+
+const SYNC_STATE_META: Record<
+  SyncConnectionState,
+  { label: string; Icon: LucideIcon; badgeClass: string; iconClass: string }
+> = {
+  connected: {
+    label: 'Connected',
+    Icon: CheckCircle2,
+    badgeClass: 'border-border bg-muted text-[var(--color-ink-secondary)]',
+    iconClass: 'size-3 shrink-0 text-[var(--color-resolved-fg)]',
+  },
+  syncing: {
+    label: 'Syncing',
+    Icon: RefreshCw,
+    badgeClass:
+      'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+    iconClass: 'size-3 shrink-0 motion-safe:animate-spin',
+  },
+  connecting: {
+    label: 'Connecting',
+    Icon: Loader2,
+    badgeClass:
+      'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+    iconClass: 'size-3 shrink-0 motion-safe:animate-spin',
+  },
+  offline: {
+    label: 'Offline Ready',
+    Icon: CloudOff,
+    badgeClass: 'border-border bg-muted text-muted-foreground',
+    iconClass: 'size-3 shrink-0',
+  },
+};
+
 function OpsSyncStatusBadge() {
   const status = useStatus();
   const isActivelySyncing = Boolean(status.connected && (status.downloading || status.uploading));
   const showSyncing = useDelayedPending(isActivelySyncing, 200);
 
-  const state = status.connected
+  const state: SyncConnectionState = status.connected
     ? showSyncing
       ? 'syncing'
       : 'connected'
@@ -179,35 +232,21 @@ function OpsSyncStatusBadge() {
       ? 'connecting'
       : 'offline';
 
-  const glyph =
-    state === 'connected'
-      ? '●'
-      : state === 'syncing'
-        ? '↻'
-        : state === 'connecting'
-          ? '◌'
-          : '◇';
-
-  const label =
-    state === 'connected'
-      ? 'Connected'
-      : state === 'syncing'
-        ? 'Syncing'
-        : state === 'connecting'
-          ? 'Connecting'
-          : 'Offline Ready';
+  const { label, Icon, badgeClass, iconClass } = SYNC_STATE_META[state];
 
   return (
-    <span
-      className={`ops-sync-badge ops-sync-${state}`}
+    <Badge
+      variant="outline"
+      className={cn(
+        'gap-1.5 font-mono text-[0.71875rem] leading-[1.3913] tabular-nums forced-colors:border-[CanvasText]',
+        badgeClass,
+      )}
       data-sync-state={state}
       data-sync-connected={String(status.connected)}
     >
-      <span className="ops-sync-glyph" aria-hidden="true">
-        {glyph}
-      </span>
+      <Icon className={iconClass} aria-hidden="true" focusable="false" />
       <span>{label}</span>
-    </span>
+    </Badge>
   );
 }
 
@@ -223,6 +262,8 @@ export interface OpsWorkspaceShellProps {
  * alongside closable Ticket Detail tabs.
  */
 export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWorkspaceShellProps) {
+  useWorkspaceTheme('ops');
+
   const { user } = useAuth();
   const contextConnector = useContext(OpsConnectorContext);
   const connector = connectorProp ?? contextConnector;
@@ -395,7 +436,11 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
       if (createModalOpen || paletteOpen || activeView !== 'tickets') {
         return;
       }
-      if (isEditableKeyboardTarget(event.target)) {
+      if (
+        hasOpenModalOverlay() ||
+        hasOpenMenuOverlay() ||
+        isEditableKeyboardTarget(event.target)
+      ) {
         return;
       }
 
@@ -481,177 +526,211 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
 
   return (
     <TicketSchemaProvider schema={ticketSchema}>
-      <div className="app-shell" data-workspace="ops">
-      <a href="#ops-main" className="skip-link visually-hidden">
-        Skip to main content
-      </a>
+      <TooltipProvider>
+        <div
+          className="flex h-dvh flex-col overflow-hidden bg-background text-foreground max-[900px]:h-auto max-[900px]:min-h-dvh max-[900px]:overflow-visible"
+          data-workspace="ops"
+        >
+          <a
+            href="#ops-main"
+            className="skip-link sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-[100] focus:rounded-[var(--radius-control)] focus:bg-primary focus:px-4 focus:py-2.5 focus:font-semibold focus:text-primary-foreground focus:no-underline"
+          >
+            Skip to main content
+          </a>
 
-      <header className="app-header">
-        <div className="app-header-brand">
-          <KineticLogoMark size={22} />
-          <h1 id="ops-heading" className="ops-brand-heading">
-            Operator Workbench
-          </h1>
-          <RoleBadge role={user?.role ?? 'operator'} variant="header" />
-          <OpsSyncStatusBadge />
-        </div>
+          <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-card px-4 py-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <KineticLogoMark size={22} />
+              <div className="flex items-baseline gap-2">
+                <span className="font-sans text-sm font-bold tracking-tight text-foreground">
+                  kinet
+                </span>
+                <span className="text-border" aria-hidden="true">
+                  /
+                </span>
+                <h1
+                  id="ops-heading"
+                  className="text-[1.0625rem] leading-[1.2941] font-bold tracking-[-0.01em] text-foreground"
+                >
+                  Operator Workbench
+                </h1>
+              </div>
+              <RoleBadge role={user?.role ?? 'operator'} variant="header" />
+              <OpsSyncStatusBadge />
+            </div>
 
-        <nav aria-label="Operator workspace" className="app-header-nav">
-          <button
-            type="button"
-            className="btn btn-primary ops-btn-compact"
-            onClick={() => {
-              setCreateInitialType(defaultCreateType);
+            <nav aria-label="Operator workspace" className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPaletteOpen(true)}
+              >
+                <Command className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>Commands</span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-muted-foreground">
+                  Ctrl+K
+                </kbd>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setCreateInitialType(defaultCreateType);
+                  setCreateModalOpen(true);
+                }}
+              >
+                <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>New Ticket</span>
+              </Button>
+
+              <span className="px-1 text-xs text-muted-foreground">
+                {user?.display_name} ({user?.email})
+              </span>
+
+              <ThemeToggle />
+
+              <Button type="button" variant="outline" size="sm" onClick={() => void onSignOut()}>
+                <LogOut className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>Sign Out</span>
+              </Button>
+            </nav>
+          </header>
+
+          <main
+            id="ops-main"
+            tabIndex={-1}
+            className="mx-auto flex min-h-0 w-full max-w-[104rem] flex-1 flex-col p-3.5 focus:outline-none"
+          >
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 min-[901px]:grid-cols-[15rem_minmax(0,1fr)]">
+              <TicketSidebar
+                selectedView={selectedSidebarView}
+                archiveOpen={activeView === 'archive'}
+                usersOpen={activeView === 'users'}
+                fieldsOpen={activeView === 'fields'}
+                showUsersNav={isAdmin}
+                totalCount={totalActiveTickets}
+                countsByType={countsByType}
+                onSelectView={handleSelectSidebarView}
+                onOpenArchive={() => setActiveView('archive')}
+                onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
+                onOpenFields={isAdmin ? () => setActiveView('fields') : undefined}
+              />
+
+              <div
+                className={cn(
+                  'flex min-h-0 min-w-0 flex-col',
+                  activeView === 'tickets' ? 'overflow-hidden' : 'overflow-y-auto',
+                )}
+              >
+                {activeView === 'archive' ? (
+                  <ArchiveSearchView
+                    operators={operators}
+                    usersById={usersById}
+                    currentUserId={user?.id ?? ''}
+                    onBackToActive={() => setActiveView('tickets')}
+                    onTicketReopened={(reopenedTicket) => {
+                      setReopenedFallbacks((prev) => ({
+                        ...prev,
+                        [reopenedTicket.id]: reopenedTicket,
+                      }));
+                      openTicketTab(reopenedTicket.id, reopenedTicket);
+                    }}
+                  />
+                ) : activeView === 'users' && isAdmin ? (
+                  <UserManagementView
+                    currentUserId={user?.id ?? ''}
+                    onBackToActive={() => setActiveView('tickets')}
+                    onSelfSessionRevoked={() => void onSignOut()}
+                  />
+                ) : activeView === 'fields' && isAdmin ? (
+                  <FieldCustomizationView onBackToActive={() => setActiveView('tickets')} />
+                ) : (
+                  <WorkspaceTabs
+                    activeTabId={activeTabId}
+                    openTabs={openTabEntries}
+                    onSelectTab={(tabId) => setActiveTabId(tabId)}
+                    onCloseTab={closeTicketTab}
+                    focusRequest={tabFocusRequest}
+                    listPanel={
+                      <TicketList
+                        tickets={tickets}
+                        selectedTicketId={highlightedTicketId}
+                        onSelectTicket={(id) => setHighlightedTicketId(id)}
+                        onOpenTicket={(id) => openTicketTab(id)}
+                        filters={filters}
+                        onFiltersChange={setFilters}
+                        operators={operators}
+                        usersById={usersById}
+                        isLoading={listLoading}
+                        keyboardNavigationEnabled={
+                          activeView === 'tickets' &&
+                          activeTabId === LIST_TAB_ID &&
+                          !createModalOpen &&
+                          !paletteOpen
+                        }
+                        searchInputRef={searchInputRef}
+                        hideTypeFilter={true}
+                        viewTitle={activeQueueLabel}
+                      />
+                    }
+                    detailPanel={
+                      <TicketDetail
+                        ticket={activeTicket}
+                        comments={detail.comments}
+                        links={detail.links}
+                        currentUserId={user?.id ?? ''}
+                        operators={operators}
+                        usersById={usersById}
+                        isLoading={detail.isLoading}
+                        onSelectTicket={(id) => openTicketTab(id)}
+                      />
+                    }
+                  />
+                )}
+              </div>
+            </div>
+          </main>
+
+          <CreateTicketModal
+            open={createModalOpen}
+            onClose={() => setCreateModalOpen(false)}
+            initialTicketType={createInitialType}
+            users={users}
+            operators={operators}
+            currentUserId={user?.id ?? ''}
+            onCreated={(newId) => {
+              openTicketTab(newId);
+            }}
+          />
+
+          <CommandPalette
+            open={paletteOpen}
+            onOpenChange={(nextOpen) => {
+              if (nextOpen) {
+                setCreateModalOpen(false);
+              }
+              setPaletteOpen(nextOpen);
+            }}
+            onSelectTicket={(id) => {
+              openTicketTab(id);
+            }}
+            onCreateTicket={(ticketType) => {
+              setCreateInitialType(ticketType);
               setCreateModalOpen(true);
             }}
-          >
-            New Ticket
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary ops-btn-compact"
-            onClick={() => setPaletteOpen(true)}
-          >
-            Commands (Ctrl+K)
-          </button>
-
-          <span className="app-user-meta">
-            {user?.display_name} ({user?.email})
-          </span>
-
-          <ThemeToggle className="ops-btn-compact" />
-
-          <button
-            type="button"
-            className="btn btn-secondary ops-btn-compact"
-            onClick={() => void onSignOut()}
-          >
-            Sign Out
-          </button>
-        </nav>
-      </header>
-
-      <main id="ops-main" tabIndex={-1} className="ops-main">
-        <div className="ops-workbench-layout">
-          <TicketSidebar
-            selectedView={selectedSidebarView}
-            archiveOpen={activeView === 'archive'}
-            usersOpen={activeView === 'users'}
-            fieldsOpen={activeView === 'fields'}
-            showUsersNav={isAdmin}
-            totalCount={totalActiveTickets}
-            countsByType={countsByType}
-            onSelectView={handleSelectSidebarView}
             onOpenArchive={() => setActiveView('archive')}
             onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
             onOpenFields={isAdmin ? () => setActiveView('fields') : undefined}
           />
 
-          <div className="ops-workbench-main">
-            {activeView === 'archive' ? (
-              <ArchiveSearchView
-                operators={operators}
-                usersById={usersById}
-                currentUserId={user?.id ?? ''}
-                onBackToActive={() => setActiveView('tickets')}
-                onTicketReopened={(reopenedTicket) => {
-                  setReopenedFallbacks((prev) => ({
-                    ...prev,
-                    [reopenedTicket.id]: reopenedTicket,
-                  }));
-                  openTicketTab(reopenedTicket.id, reopenedTicket);
-                }}
-              />
-            ) : activeView === 'users' && isAdmin ? (
-              <UserManagementView
-                currentUserId={user?.id ?? ''}
-                onBackToActive={() => setActiveView('tickets')}
-                onSelfSessionRevoked={() => void onSignOut()}
-              />
-            ) : activeView === 'fields' && isAdmin ? (
-              <FieldCustomizationView onBackToActive={() => setActiveView('tickets')} />
-            ) : (
-              <WorkspaceTabs
-                activeTabId={activeTabId}
-                openTabs={openTabEntries}
-                onSelectTab={(tabId) => setActiveTabId(tabId)}
-                onCloseTab={closeTicketTab}
-                focusRequest={tabFocusRequest}
-                listPanel={
-                  <TicketList
-                    tickets={tickets}
-                    selectedTicketId={highlightedTicketId}
-                    onSelectTicket={(id) => setHighlightedTicketId(id)}
-                    onOpenTicket={(id) => openTicketTab(id)}
-                    filters={filters}
-                    onFiltersChange={setFilters}
-                    operators={operators}
-                    usersById={usersById}
-                    isLoading={listLoading}
-                    keyboardNavigationEnabled={
-                      activeView === 'tickets' &&
-                      activeTabId === LIST_TAB_ID &&
-                      !createModalOpen &&
-                      !paletteOpen
-                    }
-                    searchInputRef={searchInputRef}
-                    hideTypeFilter={true}
-                    viewTitle={activeQueueLabel}
-                  />
-                }
-                detailPanel={
-                  <TicketDetail
-                    ticket={activeTicket}
-                    comments={detail.comments}
-                    links={detail.links}
-                    currentUserId={user?.id ?? ''}
-                    operators={operators}
-                    usersById={usersById}
-                    isLoading={detail.isLoading}
-                    onSelectTicket={(id) => openTicketTab(id)}
-                  />
-                }
-              />
-            )}
-          </div>
+          <ConflictToast
+            connector={connector ?? undefined}
+            suppressed={createModalOpen || paletteOpen}
+          />
         </div>
-      </main>
-
-      <CreateTicketModal
-        open={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
-        initialTicketType={createInitialType}
-        users={users}
-        operators={operators}
-        currentUserId={user?.id ?? ''}
-        onCreated={(newId) => {
-          openTicketTab(newId);
-        }}
-      />
-
-      <CommandPalette
-        open={paletteOpen}
-        onOpenChange={(nextOpen) => {
-          if (nextOpen) {
-            setCreateModalOpen(false);
-          }
-          setPaletteOpen(nextOpen);
-        }}
-        onSelectTicket={(id) => {
-          openTicketTab(id);
-        }}
-        onCreateTicket={(ticketType) => {
-          setCreateInitialType(ticketType);
-          setCreateModalOpen(true);
-        }}
-        onOpenArchive={() => setActiveView('archive')}
-        onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
-        onOpenFields={isAdmin ? () => setActiveView('fields') : undefined}
-      />
-
-      <ConflictToast connector={connector ?? undefined} suppressed={createModalOpen || paletteOpen} />
-      </div>
+      </TooltipProvider>
     </TicketSchemaProvider>
   );
 }

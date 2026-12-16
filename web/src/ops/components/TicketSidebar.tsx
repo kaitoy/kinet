@@ -1,9 +1,12 @@
+import { Badge } from '@/components/ui/badge';
+import { Separator } from '@/components/ui/separator';
+import { cn } from '@/lib/utils';
 import {
   TICKET_KEY_PREFIXES,
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
   type TicketType,
-} from '../../shared/types';
+} from '@/shared/types';
 
 /** Ticket queue selection in the Operator Workbench sidebar. */
 export type SidebarTicketView = 'all' | TicketType;
@@ -34,6 +37,78 @@ export interface TicketSidebarProps {
   onOpenFields?: () => void;
 }
 
+const TICKET_TYPE_PREFIX_CLASSES: Record<TicketType, string> = {
+  incident:
+    'border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+  change_request:
+    'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+  inquiry:
+    'border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)]',
+  problem:
+    'border-[var(--color-problem-border)] bg-[var(--color-problem-bg)] text-[var(--color-problem-fg)]',
+  release:
+    'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+  request:
+    'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+};
+
+const NEUTRAL_PREFIX_CLASS = 'border-border bg-muted text-muted-foreground';
+
+interface SidebarNavButtonProps {
+  active: boolean;
+  prefix: string;
+  prefixClassName?: string;
+  label: string;
+  count?: number;
+  onClick: () => void;
+}
+
+function SidebarNavButton({
+  active,
+  prefix,
+  prefixClassName = NEUTRAL_PREFIX_CLASS,
+  label,
+  count,
+  onClick,
+}: SidebarNavButtonProps) {
+  return (
+    <button
+      type="button"
+      aria-current={active ? 'page' : undefined}
+      onClick={onClick}
+      className={cn(
+        'relative flex min-h-[var(--control-height)] w-full cursor-pointer items-center justify-between gap-2 rounded-[var(--radius-control)] border px-2.5 py-1.5 text-start text-sm font-semibold focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-ring max-[900px]:w-auto [@media(pointer:coarse)]:min-h-[3.25rem]',
+        active
+          ? 'border-[var(--color-accent-border)] bg-sidebar-accent text-sidebar-accent-foreground before:absolute before:inset-y-1.5 before:start-0 before:border-s-[3px] before:border-primary'
+          : 'border-transparent bg-transparent text-sidebar-foreground hover:bg-muted',
+      )}
+    >
+      <span className="inline-flex min-w-0 items-center gap-2">
+        <span
+          className={cn(
+            'shrink-0 rounded-[var(--radius-xs)] border px-1.5 py-px font-mono text-[0.71875rem] leading-[1.3913] font-semibold tabular-nums',
+            prefixClassName,
+          )}
+        >
+          {prefix}
+        </span>
+        <span className="truncate">{label}</span>
+      </span>
+      {count !== undefined && (
+        <Badge
+          variant="secondary"
+          className={cn(
+            'h-auto min-w-6 justify-center border-transparent px-1.5 py-px font-mono text-[0.71875rem] leading-[1.3913] font-semibold tabular-nums',
+            active ? 'bg-card text-sidebar-accent-foreground' : 'bg-muted text-muted-foreground',
+          )}
+        >
+          {count}
+        </Badge>
+      )}
+    </button>
+  );
+}
+
 /**
  * Left navigation sidebar for the Operator Workbench displaying All Tickets,
  * the six ITSM ticket types with live active counts, Archive Search access,
@@ -53,109 +128,93 @@ export function TicketSidebar({
   onOpenFields,
 }: TicketSidebarProps) {
   const showQueueSelection = !archiveOpen && !usersOpen && !fieldsOpen;
+  const showAdminSection = Boolean(showUsersNav && (onOpenUsers || onOpenFields));
 
   return (
-    <aside className="ops-sidebar" aria-label="Ticket views">
-      <nav aria-label="Ticket types" className="ops-sidebar-nav">
-        <div className="ops-sidebar-section">
-          <h2 className="ops-sidebar-heading">Queues</h2>
-          <ul className="ops-sidebar-list">
+    <aside
+      aria-label="Ticket views"
+      className="min-h-0 overflow-y-auto overscroll-contain rounded-[var(--radius-panel)] border border-sidebar-border border-r border-r-sidebar-border bg-sidebar p-3 text-sidebar-foreground [scrollbar-gutter:stable]"
+    >
+      <nav aria-label="Ticket types" className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1.5">
+          <h2 className="px-2 text-[0.71875rem] font-bold tracking-[0.05em] text-muted-foreground uppercase">
+            Queues
+          </h2>
+          <ul className="flex flex-col gap-1 max-[900px]:flex-row max-[900px]:flex-wrap">
             <li>
-              <button
-                type="button"
-                className={`ops-sidebar-item${showQueueSelection && selectedView === 'all' ? ' is-active' : ''}`}
-                aria-current={showQueueSelection && selectedView === 'all' ? 'page' : undefined}
+              <SidebarNavButton
+                active={showQueueSelection && selectedView === 'all'}
+                prefix="ALL"
+                label="All Tickets"
+                count={totalCount}
                 onClick={() => onSelectView('all')}
-              >
-                <span className="ops-sidebar-item-main">
-                  <span className="ops-sidebar-prefix ops-sidebar-prefix-all">ALL</span>
-                  <span className="ops-sidebar-label">All Tickets</span>
-                </span>
-                <span className="ops-sidebar-count">{totalCount}</span>
-              </button>
+              />
             </li>
 
-            {TICKET_TYPES.map((type) => {
-              const isSelected = showQueueSelection && selectedView === type;
-              const count = countsByType[type] ?? 0;
-
-              return (
-                <li key={type}>
-                  <button
-                    type="button"
-                    className={`ops-sidebar-item${isSelected ? ' is-active' : ''}`}
-                    aria-current={isSelected ? 'page' : undefined}
-                    onClick={() => onSelectView(type)}
-                  >
-                    <span className="ops-sidebar-item-main">
-                      <span className={`ops-sidebar-prefix ops-type-${type}`}>
-                        {TICKET_KEY_PREFIXES[type]}
-                      </span>
-                      <span className="ops-sidebar-label">{TICKET_TYPE_LABELS[type]}</span>
-                    </span>
-                    <span className="ops-sidebar-count">{count}</span>
-                  </button>
-                </li>
-              );
-            })}
+            {TICKET_TYPES.map((type) => (
+              <li key={type}>
+                <SidebarNavButton
+                  active={showQueueSelection && selectedView === type}
+                  prefix={TICKET_KEY_PREFIXES[type]}
+                  prefixClassName={TICKET_TYPE_PREFIX_CLASSES[type]}
+                  label={TICKET_TYPE_LABELS[type]}
+                  count={countsByType[type] ?? 0}
+                  onClick={() => onSelectView(type)}
+                />
+              </li>
+            ))}
           </ul>
         </div>
 
-        <div className="ops-sidebar-section ops-sidebar-section-secondary">
-          <h2 className="ops-sidebar-heading">History</h2>
-          <ul className="ops-sidebar-list">
+        <Separator />
+
+        <div className="flex flex-col gap-1.5">
+          <h2 className="px-2 text-[0.71875rem] font-bold tracking-[0.05em] text-muted-foreground uppercase">
+            History
+          </h2>
+          <ul className="flex flex-col gap-1 max-[900px]:flex-row max-[900px]:flex-wrap">
             <li>
-              <button
-                type="button"
-                className={`ops-sidebar-item${archiveOpen && !usersOpen && !fieldsOpen ? ' is-active' : ''}`}
-                aria-current={archiveOpen && !usersOpen && !fieldsOpen ? 'page' : undefined}
+              <SidebarNavButton
+                active={archiveOpen && !usersOpen && !fieldsOpen}
+                prefix="ARC"
+                label="Archive Search"
                 onClick={onOpenArchive}
-              >
-                <span className="ops-sidebar-item-main">
-                  <span className="ops-sidebar-prefix ops-sidebar-prefix-archive">ARC</span>
-                  <span className="ops-sidebar-label">Archive Search</span>
-                </span>
-              </button>
+              />
             </li>
           </ul>
         </div>
 
-        {showUsersNav && (onOpenUsers || onOpenFields) && (
-          <div className="ops-sidebar-section ops-sidebar-section-secondary">
-            <h2 className="ops-sidebar-heading">Administration</h2>
-            <ul className="ops-sidebar-list">
-              {onOpenUsers && (
-                <li>
-                  <button
-                    type="button"
-                    className={`ops-sidebar-item${usersOpen ? ' is-active' : ''}`}
-                    aria-current={usersOpen ? 'page' : undefined}
-                    onClick={onOpenUsers}
-                  >
-                    <span className="ops-sidebar-item-main">
-                      <span className="ops-sidebar-prefix ops-sidebar-prefix-users">USR</span>
-                      <span className="ops-sidebar-label">Users</span>
-                    </span>
-                  </button>
-                </li>
-              )}
-              {onOpenFields && (
-                <li>
-                  <button
-                    type="button"
-                    className={`ops-sidebar-item${fieldsOpen ? ' is-active' : ''}`}
-                    aria-current={fieldsOpen ? 'page' : undefined}
-                    onClick={onOpenFields}
-                  >
-                    <span className="ops-sidebar-item-main">
-                      <span className="ops-sidebar-prefix ops-sidebar-prefix-users">FLD</span>
-                      <span className="ops-sidebar-label">Ticket Fields</span>
-                    </span>
-                  </button>
-                </li>
-              )}
-            </ul>
-          </div>
+        {showAdminSection && (
+          <>
+            <Separator />
+            <div className="flex flex-col gap-1.5">
+              <h2 className="px-2 text-[0.71875rem] font-bold tracking-[0.05em] text-muted-foreground uppercase">
+                Administration
+              </h2>
+              <ul className="flex flex-col gap-1 max-[900px]:flex-row max-[900px]:flex-wrap">
+                {onOpenUsers && (
+                  <li>
+                    <SidebarNavButton
+                      active={usersOpen}
+                      prefix="USR"
+                      label="Users"
+                      onClick={onOpenUsers}
+                    />
+                  </li>
+                )}
+                {onOpenFields && (
+                  <li>
+                    <SidebarNavButton
+                      active={fieldsOpen}
+                      prefix="FLD"
+                      label="Ticket Fields"
+                      onClick={onOpenFields}
+                    />
+                  </li>
+                )}
+              </ul>
+            </div>
+          </>
         )}
       </nav>
     </aside>
