@@ -249,7 +249,7 @@ export function WorkspaceTabs({
           aria-labelledby={activeDetailTab ? `${idPrefix}-tab-${activeDetailTab.id}` : listTabId}
           hidden={isListActive || !activeDetailTab}
           className={cn(
-            'min-h-0 flex-1 flex-col [&>.ops-detail-pane]:flex-1 [&>.ops-detail-pane]:rounded-none [&>.ops-detail-pane]:border-0',
+            'min-h-0 flex-1 flex-col',
             !isListActive && activeDetailTab ? 'flex' : 'hidden',
           )}
         >
