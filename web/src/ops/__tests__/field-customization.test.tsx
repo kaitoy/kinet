@@ -241,6 +241,13 @@ describe('Admin FieldCustomizationView', () => {
     activateRadixTab(screen.getByRole('tab', { name: /schema audit log/i }));
     await waitFor(() => expect(screen.getByText('option_created')).toBeTruthy());
     expect(screen.getByText(/Admin User/)).toBeTruthy();
+
+    // Non-sticky audit table must use collapsed borders so TableRow border-b hairlines render.
+    const auditTable = screen.getByRole('table', { name: /schema audit log entries/i });
+    expect(auditTable.className).not.toContain('border-separate');
+    const auditRows = within(auditTable).getAllByRole('row');
+    expect(auditRows[1].className).toContain('border-b');
+    expect(auditRows[1].className).toContain('border-border');
   });
 
   it('TicketSidebar shows Ticket Fields navigation only when admin navigation is enabled', () => {

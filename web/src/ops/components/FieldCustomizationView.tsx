@@ -1630,7 +1630,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                 <p className="text-sm">No schema changes recorded yet.</p>
               </div>
             ) : auditItems.length > 0 ? (
-              <Table className="border-separate border-spacing-0 text-[0.8125rem]">
+              <Table className="text-[0.8125rem]">
                 <TableCaption id={auditCaptionId} className="sr-only">
                   Schema audit log entries
                 </TableCaption>

@@ -141,6 +141,13 @@ describe('UserManagementView and accessible dialogs', () => {
     const rows = within(table).getAllByRole('row');
     expect(rows).toHaveLength(4); // 1 header + 3 users
 
+    // Sticky-header separated table must paint 1px horizontal hairlines on body cells (td + row th).
+    const tbody = table.querySelector('tbody')!;
+    expect(table.className).toContain('border-separate');
+    expect(tbody.className).toContain('[&_tr:not(:last-child)>td]:border-b');
+    expect(tbody.className).toContain('[&_tr:not(:last-child)>th]:border-b');
+    expect(tbody.className).toContain('[&_tr>*]:border-border');
+
     // Row 1: current admin has (You) badge, Admin role badge, Active status badge, ISO time elements.
     const adminRow = rows[1];
     expect(within(adminRow).getByText('Ada Lovelace')).toBeTruthy();

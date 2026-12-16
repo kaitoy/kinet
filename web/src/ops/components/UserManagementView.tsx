@@ -444,7 +444,7 @@ export function UserManagementView({
                   </TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody className="[&_tr:not(:last-child)>td]:border-b [&_tr:not(:last-child)>th]:border-b [&_tr>*]:border-border">
                 {users.map((entry) => {
                   const isSelf = entry.id === currentUserId;
                   return (
