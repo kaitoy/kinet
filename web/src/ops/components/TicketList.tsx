@@ -214,7 +214,7 @@ export function TicketList({
       className="@container/ticket-list flex min-h-0 flex-1 flex-col overflow-hidden bg-card"
       aria-label={viewTitle ? `${viewTitle} tickets` : 'Active tickets'}
     >
-      <div className="flex flex-col gap-2.5 border-b border-border p-3.5">
+      <div className="flex shrink-0 flex-col gap-2.5 border-b border-border p-3.5">
         {viewTitle && (
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-[1.0625rem] leading-[1.2941] font-bold tracking-[-0.01em] text-foreground">
@@ -410,7 +410,7 @@ export function TicketList({
 
       <div
         ref={scrollRef}
-        className="min-h-64 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] max-[900px]:max-h-[calc(100dvh-18rem)]"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] max-[900px]:min-h-64 max-[900px]:max-h-[calc(100dvh-18rem)]"
       >
         {isLoading && tickets.length === 0 ? (
           <div

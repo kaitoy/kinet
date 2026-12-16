@@ -440,6 +440,11 @@ describe('Operator Workspace UI components', () => {
     expect(screen.getByText('INC-1')).toBeTruthy();
     expect(screen.getByText('Second incident')).toBeTruthy();
 
+    const scrollViewport = screen.getByRole('list').parentElement!;
+    expect(scrollViewport.classList.contains('min-h-0')).toBe(true);
+    expect(scrollViewport.classList.contains('max-[900px]:min-h-64')).toBe(true);
+    expect(scrollViewport.classList.contains('min-h-64')).toBe(false);
+
     fireEvent.keyDown(document.body, { key: 'j' });
     expect(onSelectTicket).toHaveBeenCalledWith(second.id);
 
