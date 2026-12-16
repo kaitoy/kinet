@@ -542,4 +542,39 @@ describe('Admin FieldCustomizationView', () => {
       vi.useRealTimers();
     }
   });
+
+  it('exposes aria-pressed on field selection buttons and forced-colors highlight on the selected row', async () => {
+    const schema = cloneSchema();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/schema') {
+        return jsonResponse(schema);
+      }
+      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(<FieldCustomizationView />);
+    await waitFor(() => expect(screen.getByText('Priority')).toBeTruthy());
+
+    // Switch to Incident scope which has multiple fields (Status selected initially, Severity unselected).
+    fireEvent.click(screen.getByRole('button', { name: 'Incident' }));
+    await waitFor(() => expect(screen.getByText('Severity')).toBeTruthy());
+
+    const statusButton = screen.getByRole('button', { name: 'Status' });
+    const severityButton = screen.getByRole('button', { name: 'Severity' });
+    const statusRow = statusButton.closest('li')!;
+    const severityRow = severityButton.closest('li')!;
+
+    expect(statusButton.getAttribute('aria-pressed')).toBe('true');
+    expect(severityButton.getAttribute('aria-pressed')).toBe('false');
+    expect(statusRow.className.split(/\s+/)).toContain('forced-colors:border-s-[Highlight]');
+    expect(severityRow.className.split(/\s+/)).not.toContain('forced-colors:border-s-[Highlight]');
+
+    // Selecting Severity updates aria-pressed and moves the forced-colors indicator.
+    fireEvent.click(severityButton);
+    expect(statusButton.getAttribute('aria-pressed')).toBe('false');
+    expect(severityButton.getAttribute('aria-pressed')).toBe('true');
+    expect(statusRow.className.split(/\s+/)).not.toContain('forced-colors:border-s-[Highlight]');
+    expect(severityRow.className.split(/\s+/)).toContain('forced-colors:border-s-[Highlight]');
+  });
 });

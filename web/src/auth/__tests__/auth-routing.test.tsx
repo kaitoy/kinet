@@ -49,8 +49,14 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     const passwordInput = screen.getByLabelText(/^password$/i) as HTMLInputElement;
     expect(emailInput.type).toBe('email');
     expect(emailInput.autocomplete).toBe('username');
+    const emailClasses = emailInput.className.split(/\s+/);
+    expect(emailClasses).toContain('text-base');
+    expect(emailClasses).not.toContain('text-sm');
     expect(passwordInput.type).toBe('password');
     expect(passwordInput.autocomplete).toBe('current-password');
+    const passwordClasses = passwordInput.className.split(/\s+/);
+    expect(passwordClasses).toContain('text-base');
+    expect(passwordClasses).not.toContain('text-sm');
 
     const main = screen.getByRole('main');
     expect(main.getAttribute('data-workspace')).toBe('portal');

@@ -1305,6 +1305,13 @@ describe('Operator Workspace UI components', () => {
     expect(secondDetailTab.getAttribute('aria-selected')).toBe('false');
     expect(secondDetailTab.tabIndex).toBe(-1);
 
+    // Active detail tab uses w-max + max-w-[22rem] (never min-w-max, which overrides max-width).
+    const firstTabClasses = firstDetailTab.parentElement!.className.split(/\s+/);
+    expect(firstTabClasses).toContain('w-max');
+    expect(firstTabClasses).toContain('min-w-[8.5rem]');
+    expect(firstTabClasses).toContain('max-w-[22rem]');
+    expect(firstTabClasses).not.toContain('min-w-max');
+
     // Every tab has aria-controls referencing an existing tabpanel.
     const detailPanelId = firstDetailTab.getAttribute('aria-controls');
     expect(detailPanelId).toBeTruthy();

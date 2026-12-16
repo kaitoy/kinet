@@ -919,13 +919,14 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                           className={cn(
                             'flex flex-col gap-2.5 rounded-[var(--radius-control)] border p-3',
                             isSelected
-                              ? 'border-[var(--color-accent-border)] border-s-[3px] border-s-primary bg-accent/40'
+                              ? 'border-[var(--color-accent-border)] border-s-[3px] border-s-primary bg-accent/40 forced-colors:border-s-[Highlight]'
                               : 'border-border bg-card',
                           )}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <button
                               type="button"
+                              aria-pressed={isSelected}
                               className="cursor-pointer border-0 bg-transparent p-0 text-start text-sm font-semibold text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-ring"
                               onClick={() => setSelectedFieldId(field.id)}
                             >

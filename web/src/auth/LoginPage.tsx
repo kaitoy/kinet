@@ -239,6 +239,7 @@ export default function LoginPage() {
                 required
                 aria-invalid={emailError ? 'true' : 'false'}
                 aria-describedby={emailError ? 'login-email-error' : undefined}
+                className="text-base"
                 value={email}
                 onChange={(event) => {
                   const nextValue = event.target.value;
@@ -277,7 +278,7 @@ export default function LoginPage() {
                   required
                   aria-invalid={passwordError ? 'true' : 'false'}
                   aria-describedby={passwordError ? 'login-password-error' : undefined}
-                  className="pr-11"
+                  className="pr-11 text-base"
                   value={password}
                   onChange={(event) => {
                     const nextValue = event.target.value;

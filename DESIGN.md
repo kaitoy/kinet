@@ -547,7 +547,7 @@ All Operator Workbench views mount inside `data-workspace="ops"` (`OpsApp` / `Op
 - Full-height panel (`bg-card`, `border border-border`, `rounded-[var(--radius-panel)]`, `overflow-hidden`) headed by a scrollable horizontal tab strip (`bg-muted`, `border-b border-border`).
 - **Tab anatomy**:
   - **Pinned `Ticket List` tab**: Always first, never closable, holds active queue context and scroll offset when hidden.
-  - **Closable Ticket Detail tabs**: Display monospace `ticket_key` + `·` + truncated title (`min-w-[8.5rem] max-w-64`, expanding to `min-w-max max-w-[22rem]` when selected) plus a trailing close button with Lucide `X` (`26px × 26px` desktop, `44px × 44px` on `pointer: coarse`, `title="Close <key> (Alt+W)"`).
+  - **Closable Ticket Detail tabs**: Display monospace `ticket_key` + `·` + truncated title (`min-w-[8.5rem] max-w-64`, expanding to `w-max min-w-[8.5rem] max-w-[22rem]` when selected) plus a trailing close button with Lucide `X` (`26px × 26px` desktop, `44px × 44px` on `pointer: coarse`, `title="Close <key> (Alt+W)"`).
 - **Selected tab state (`aria-selected="true"`)**: Surface lifts from `bg-muted` to `bg-card` with `text-primary` label/key text and a `3px` `--primary` bottom bar (`after:border-b-[3px] after:border-b-primary`).
 - **Keyboard & pointer behavior**: WAI-ARIA roving `tabindex` (`0` on active tab and its close button, `-1` on inactive tabs); `ArrowLeft` / `ArrowRight` / `Home` / `End` move focus and activate tabs immediately; `Delete` / `Backspace` on a focused detail tab, `Alt+W` anywhere in the ticket workspace, or middle-click (`button === 1`) closes the tab and transfers focus deterministically to the adjacent tab (or back to `Ticket List`).
 

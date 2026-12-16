@@ -180,7 +180,7 @@ export function WorkspaceTabs({
                 className={cn(
                   'relative inline-flex flex-[0_1_auto] snap-start items-stretch border-e border-border',
                   isSelected
-                    ? 'min-w-max max-w-[22rem] bg-card'
+                    ? 'w-max min-w-[8.5rem] max-w-[22rem] bg-card'
                     : 'min-w-[8.5rem] max-w-64 bg-transparent',
                 )}
                 onMouseDown={(event) => {
