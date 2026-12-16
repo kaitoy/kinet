@@ -1,4 +1,44 @@
-@layer reset, base, components;
+@layer reset, theme, base, components, utilities;
+
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans',
+    'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo,
+    Consolas, monospace;
+}
 
 @font-face {
   font-family: 'Inter Variable';
@@ -156,6 +196,33 @@
   --control-height: var(--space-portal-control-height);
   --shadow-panel: var(--surfaces-portal-shadow-panel);
   --focus-ring-width: 3px;
+
+  /* shadcn/ui semantic runtime tokens (portal baseline for auth/loading shell) */
+  --radius: var(--radius-portal-panel);
+  --background: var(--color-portal-canvas);
+  --foreground: var(--color-portal-ink);
+  --card: var(--color-portal-surface);
+  --card-foreground: var(--color-portal-ink);
+  --popover: var(--color-portal-surface-raised);
+  --popover-foreground: var(--color-portal-ink);
+  --primary: var(--color-accent);
+  --primary-foreground: var(--color-on-accent);
+  --secondary: var(--color-portal-surface-subtle);
+  --secondary-foreground: var(--color-portal-ink);
+  --muted: var(--color-portal-surface-subtle);
+  --muted-foreground: var(--color-portal-ink-muted);
+  --accent: var(--color-accent-soft);
+  --accent-foreground: var(--color-on-accent-soft);
+  --destructive: var(--color-danger);
+  --destructive-foreground: var(--color-on-danger);
+  --border: var(--color-portal-border);
+  --input: var(--color-portal-border-strong);
+  --ring: var(--color-focus-ring);
+  --sidebar: var(--color-portal-surface);
+  --sidebar-foreground: var(--color-portal-ink);
+  --sidebar-accent: var(--color-accent-soft);
+  --sidebar-accent-foreground: var(--color-on-accent-soft);
+  --sidebar-border: var(--color-portal-border);
 
   accent-color: var(--color-accent);
 }
@@ -342,8 +409,27 @@ html[data-theme='dark'] {
   --control-height: var(--space-ops-control-height);
   --shadow-panel: var(--surfaces-ops-shadow-panel);
   --focus-ring-width: 2px;
+  --radius: var(--radius-ops-panel);
+  --background: var(--color-ops-canvas);
+  --foreground: var(--color-ops-ink);
+  --card: var(--color-ops-surface);
+  --card-foreground: var(--color-ops-ink);
+  --popover: var(--color-ops-surface-raised);
+  --popover-foreground: var(--color-ops-ink);
+  --secondary: var(--color-ops-surface-subtle);
+  --secondary-foreground: var(--color-ops-ink);
+  --muted: var(--color-ops-surface-subtle);
+  --muted-foreground: var(--color-ops-ink-muted);
+  --border: var(--color-ops-border);
+  --input: var(--color-ops-border-strong);
+  --sidebar: var(--color-ops-surface);
+  --sidebar-foreground: var(--color-ops-ink);
+  --sidebar-border: var(--color-ops-border);
   background-color: var(--color-canvas);
   color: var(--color-ink);
+}
+
+[data-workspace='ops']:not(:root) {
   font-size: 0.875rem;
   line-height: 1.4286;
 }
@@ -364,8 +450,27 @@ html[data-theme='dark'] {
   --control-height: var(--space-portal-control-height);
   --shadow-panel: var(--surfaces-portal-shadow-panel);
   --focus-ring-width: 3px;
+  --radius: var(--radius-portal-panel);
+  --background: var(--color-portal-canvas);
+  --foreground: var(--color-portal-ink);
+  --card: var(--color-portal-surface);
+  --card-foreground: var(--color-portal-ink);
+  --popover: var(--color-portal-surface-raised);
+  --popover-foreground: var(--color-portal-ink);
+  --secondary: var(--color-portal-surface-subtle);
+  --secondary-foreground: var(--color-portal-ink);
+  --muted: var(--color-portal-surface-subtle);
+  --muted-foreground: var(--color-portal-ink-muted);
+  --border: var(--color-portal-border);
+  --input: var(--color-portal-border-strong);
+  --sidebar: var(--color-portal-surface);
+  --sidebar-foreground: var(--color-portal-ink);
+  --sidebar-border: var(--color-portal-border);
   background-color: var(--color-canvas);
   color: var(--color-ink);
+}
+
+[data-workspace='portal']:not(:root) {
   font-size: 0.9375rem;
   line-height: 1.6;
 }
@@ -411,15 +516,14 @@ html[data-theme='dark'] {
   input[type='number'] {
     font-variant-numeric: tabular-nums;
   }
+}
 
+@layer base {
   input::placeholder,
   textarea::placeholder {
     color: color-mix(in oklab, var(--color-ink-muted) 72%, var(--color-surface));
     opacity: 1;
   }
-}
-
-@layer base {
   :lang(ja),
   :lang(zh),
   :lang(ko) {

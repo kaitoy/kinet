@@ -88,7 +88,13 @@ export function TicketList({
     initialRect: { width: 760, height: 640 },
     observeElementRect: (instance, cb) =>
       observeElementRect(instance, (rect) => {
-        if (rect.height === 0 && rect.width === 0 && typeof ResizeObserver === 'undefined') {
+        const isJsdom =
+          typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
+        if (
+          rect.height === 0 &&
+          rect.width === 0 &&
+          (typeof ResizeObserver === 'undefined' || isJsdom)
+        ) {
           cb({ width: 760, height: 640 });
           return;
         }
