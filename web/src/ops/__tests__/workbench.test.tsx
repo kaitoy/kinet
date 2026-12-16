@@ -636,7 +636,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#ops-main');
     expect(document.getElementById('ops-main')?.getAttribute('tabindex')).toBe('-1');
     expect(container.querySelector('.app-header .kinet-logo-mark')).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: /color theme/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /color theme/i })).toBeTruthy();
 
     const syncBadge = container.querySelector('.ops-sync-badge');
     expect(syncBadge?.getAttribute('data-sync-state')).toBe('connected');

@@ -1,13 +1,49 @@
-import { useEffect, useId, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Ban,
+  Bug,
+  Check,
+  Circle,
+  CircleDot,
+  CircleHelp,
+  Dot,
+  Flame,
+  GitBranch,
+  Inbox,
+  Lock,
+  Minus,
+  Monitor,
+  Moon,
+  OctagonAlert,
+  Pause,
+  Rocket,
+  ShieldCheck,
+  Sun,
+  User,
+  UserCog,
+  type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { cn } from '@/lib/utils';
 import { useThemePreference, type ThemePreference } from './theme';
 import {
   DEFAULT_TICKET_SCHEMA,
-  PRIORITY_TIER_GLYPHS,
-  STATUS_SLOT_GLYPHS,
   formatPriorityLabel,
   formatStatusLabel,
   resolvePrioritySemanticTier,
   resolveStatusSemanticSlot,
+  type PrioritySemanticTier,
+  type StatusSemanticSlot,
 } from './ticketSchema';
 import {
   TICKET_TYPE_LABELS,
@@ -16,6 +52,133 @@ import {
   type TicketType,
   type UserRole,
 } from './types';
+
+const DOMAIN_BADGE_BASE_CLASS =
+  'max-w-64 overflow-hidden font-mono text-[0.71875rem] leading-[1.3913] tabular-nums forced-colors:border-[CanvasText]';
+
+const STATUS_SLOT_CLASSES: Record<StatusSemanticSlot, string> = {
+  closed:
+    'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-ink-muted)]',
+  initial:
+    'border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)]',
+  waiting:
+    'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+  resolved:
+    'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+  active:
+    'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+};
+
+const STATUS_SLOT_ICONS: Record<Exclude<StatusSemanticSlot, 'waiting'>, LucideIcon> = {
+  closed: Ban,
+  initial: Circle,
+  resolved: Check,
+  active: CircleDot,
+};
+
+const PRIORITY_TIER_META: Record<PrioritySemanticTier, { classes: string; Icon: LucideIcon }> = {
+  critical: {
+    classes:
+      'border-[1.5px] border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+    Icon: OctagonAlert,
+  },
+  high: {
+    classes:
+      'border-[var(--color-high-border)] bg-[var(--color-high-bg)] text-[var(--color-high-fg)]',
+    Icon: ArrowUp,
+  },
+  medium: {
+    classes:
+      'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-ink-secondary)]',
+    Icon: Minus,
+  },
+  low: {
+    classes:
+      'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-ink-muted)]',
+    Icon: ArrowDown,
+  },
+  custom: {
+    classes:
+      'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-ink-secondary)]',
+    Icon: Dot,
+  },
+};
+
+const TICKET_TYPE_META: Record<TicketType, { classes: string; Icon: LucideIcon }> = {
+  incident: {
+    classes:
+      'border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+    Icon: Flame,
+  },
+  change_request: {
+    classes:
+      'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+    Icon: GitBranch,
+  },
+  inquiry: {
+    classes:
+      'border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)]',
+    Icon: CircleHelp,
+  },
+  problem: {
+    classes:
+      'border-[var(--color-problem-border)] bg-[var(--color-problem-bg)] text-[var(--color-problem-fg)]',
+    Icon: Bug,
+  },
+  release: {
+    classes:
+      'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+    Icon: Rocket,
+  },
+  request: {
+    classes:
+      'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+    Icon: Inbox,
+  },
+};
+
+const USER_ROLE_META: Record<UserRole, { classes: string; Icon: LucideIcon }> = {
+  admin: {
+    classes:
+      'border-[var(--color-problem-border)] bg-[var(--color-problem-bg)] text-[var(--color-problem-fg)]',
+    Icon: ShieldCheck,
+  },
+  operator: {
+    classes:
+      'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+    Icon: UserCog,
+  },
+  requester: {
+    classes:
+      'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-ink-muted)]',
+    Icon: User,
+  },
+};
+
+function renderBadgeLucideIcon(Icon: LucideIcon) {
+  return <Icon className="size-3 shrink-0" aria-hidden="true" focusable="false" />;
+}
+
+interface DomainBadgeShellProps {
+  icon: ReactNode;
+  label: string;
+  className: string;
+  title?: string;
+  'data-status-slot'?: StatusSemanticSlot;
+  'data-priority-tier'?: PrioritySemanticTier;
+  'data-ticket-type'?: TicketType;
+  'data-role'?: UserRole;
+  'data-user-status'?: 'active' | 'inactive';
+}
+
+function DomainBadgeShell({ icon, label, className, ...rest }: DomainBadgeShellProps) {
+  return (
+    <Badge variant="outline" className={cn(DOMAIN_BADGE_BASE_CLASS, className)} {...rest}>
+      {icon}
+      <span className="badge-label truncate">{label}</span>
+    </Badge>
+  );
+}
 
 /** Props for {@link KineticLogoMark}. */
 export interface KineticLogoMarkProps {
@@ -75,42 +238,12 @@ export function KineticLogoMark({ size = 22 }: KineticLogoMarkProps) {
 
 /** Monochrome `currentColor` pause-bars icon for waiting/hold lifecycle status pills. */
 export function WaitingPauseIcon() {
-  return (
-    <svg
-      className="badge-glyph-svg"
-      viewBox="0 0 12 12"
-      width="11"
-      height="11"
-      fill="currentColor"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <rect x="2.25" y="1.75" width="2.5" height="8.5" rx="0.75" />
-      <rect x="7.25" y="1.75" width="2.5" height="8.5" rx="0.75" />
-    </svg>
-  );
+  return <Pause className="size-3 shrink-0" aria-hidden="true" focusable="false" />;
 }
 
 /** Monochrome `currentColor` padlock icon for internal operator notes (never color emoji). */
 export function InternalLockIcon() {
-  return (
-    <svg
-      className="badge-glyph-svg"
-      viewBox="0 0 14 14"
-      width="12"
-      height="12"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <rect x="2.75" y="6.25" width="8.5" height="6" rx="1.5" />
-      <path d="M4.75 6.25V4.5a2.25 2.25 0 0 1 4.5 0v1.75" />
-    </svg>
-  );
+  return <Lock className="size-3 shrink-0" aria-hidden="true" focusable="false" />;
 }
 
 /** Props for {@link ThemeToggle}. */
@@ -119,24 +252,55 @@ export interface ThemeToggleProps {
   className?: string;
 }
 
+const THEME_TRIGGER_META: Record<ThemePreference, { label: string; Icon: LucideIcon }> = {
+  system: { label: 'System', Icon: Monitor },
+  light: { label: 'Light', Icon: Sun },
+  dark: { label: 'Dark', Icon: Moon },
+};
+
 /**
- * Compact Light / Dark / System theme selector synchronized with `kinet.theme`,
- * `<html>[data-theme]`, and `<meta name="color-scheme">`.
+ * Compact Light / Dark / System theme selector implemented with shadcn `DropdownMenu`
+ * and synchronized with `kinet.theme`, `<html>[data-theme]`, and `<meta name="color-scheme">`.
  */
 export function ThemeToggle({ className }: ThemeToggleProps) {
   const { preference, systemTheme, setPreference } = useThemePreference();
+  const activeMeta = THEME_TRIGGER_META[preference];
+  const TriggerIcon = activeMeta.Icon;
 
   return (
-    <select
-      aria-label="Color theme"
-      className={className ? `theme-toggle ${className}` : 'theme-toggle'}
-      value={preference}
-      onChange={(event) => setPreference(event.target.value as ThemePreference)}
-    >
-      <option value="system">System ({systemTheme === 'dark' ? 'Dark' : 'Light'})</option>
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
-    </select>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label="Color theme"
+          className={cn('gap-1.5 font-semibold', className)}
+        >
+          <TriggerIcon className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+          <span>{activeMeta.label}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup
+          value={preference}
+          onValueChange={(value) => setPreference(value as ThemePreference)}
+        >
+          <DropdownMenuRadioItem value="system">
+            <Monitor className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+            <span>System ({systemTheme === 'dark' ? 'Dark' : 'Light'})</span>
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="light">
+            <Sun className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+            <span>Light</span>
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="dark">
+            <Moon className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+            <span>Dark</span>
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -153,8 +317,8 @@ export interface StatusPillProps {
 }
 
 /**
- * Lifecycle status pill combining a contrast-verified semantic slot triplet with
- * an `aria-hidden` leading geometric glyph.
+ * Lifecycle status pill built on shadcn `Badge`, pairing a contrast-verified semantic
+ * slot triplet with a monochrome `aria-hidden="true"` Lucide icon.
  */
 export function StatusPill({
   schema = DEFAULT_TICKET_SCHEMA,
@@ -164,22 +328,16 @@ export function StatusPill({
 }: StatusPillProps) {
   const slot = resolveStatusSemanticSlot(schema, ticketType, status);
   const label = labelProp ?? formatStatusLabel(schema, ticketType, status);
+  const icon = slot === 'waiting' ? <WaitingPauseIcon /> : renderBadgeLucideIcon(STATUS_SLOT_ICONS[slot]);
 
   return (
-    <span
-      className={`ops-status-pill ops-status-slot-${slot}`}
+    <DomainBadgeShell
+      icon={icon}
+      label={label}
+      className={STATUS_SLOT_CLASSES[slot]}
       data-status-slot={slot}
       title={label}
-    >
-      {slot === 'waiting' ? (
-        <WaitingPauseIcon />
-      ) : (
-        <span className="badge-glyph" aria-hidden="true">
-          {STATUS_SLOT_GLYPHS[slot]}
-        </span>
-      )}
-      <span className="badge-label">{label}</span>
-    </span>
+    />
   );
 }
 
@@ -194,8 +352,9 @@ export interface PriorityBadgeProps {
 }
 
 /**
- * Priority / severity badge resolving to semantic tiers (`critical`, `high`, `medium`,
- * `low`, or neutral `custom`) paired with an `aria-hidden` directional glyph.
+ * Priority / severity badge built on shadcn `Badge`, resolving to semantic tiers
+ * (`critical`, `high`, `medium`, `low`, or neutral `custom` fallback) paired with a
+ * monochrome `aria-hidden="true"` Lucide icon.
  */
 export function PriorityBadge({
   schema = DEFAULT_TICKET_SCHEMA,
@@ -204,18 +363,16 @@ export function PriorityBadge({
 }: PriorityBadgeProps) {
   const tier = resolvePrioritySemanticTier(priority);
   const label = labelProp ?? formatPriorityLabel(schema, priority);
+  const meta = PRIORITY_TIER_META[tier];
 
   return (
-    <span
-      className={`ops-badge ops-badge-priority ops-prio-tier-${tier} ops-prio-${priority}`}
+    <DomainBadgeShell
+      icon={renderBadgeLucideIcon(meta.Icon)}
+      label={label}
+      className={meta.classes}
       data-priority-tier={tier}
       title={label}
-    >
-      <span className="badge-glyph" aria-hidden="true">
-        {PRIORITY_TIER_GLYPHS[tier]}
-      </span>
-      <span className="badge-label">{label}</span>
-    </span>
+    />
   );
 }
 
@@ -225,13 +382,19 @@ export interface TicketTypeBadgeProps {
   ticketType: TicketType;
 }
 
-/** Semantic chip for one of the six fixed ITSM ticket types. */
+/** Semantic chip for one of the six fixed ITSM ticket types with a distinct monochrome icon. */
 export function TicketTypeBadge({ ticketType }: TicketTypeBadgeProps) {
   const label = TICKET_TYPE_LABELS[ticketType];
+  const meta = TICKET_TYPE_META[ticketType];
+
   return (
-    <span className={`ops-badge ops-badge-type ops-type-${ticketType}`} title={label}>
-      <span className="badge-label">{label}</span>
-    </span>
+    <DomainBadgeShell
+      icon={renderBadgeLucideIcon(meta.Icon)}
+      label={label}
+      className={meta.classes}
+      data-ticket-type={ticketType}
+      title={label}
+    />
   );
 }
 
@@ -246,8 +409,17 @@ export interface RoleBadgeProps {
 /** Semantic role badge (`admin` plum, `operator` cobalt, `requester` neutral). */
 export function RoleBadge({ role, variant = 'table' }: RoleBadgeProps) {
   const label = variant === 'header' ? role : USER_ROLE_LABELS[role];
-  const baseClass = variant === 'header' ? 'role-badge' : 'ops-badge';
-  return <span className={`${baseClass} ops-role-badge-${role}`}>{label}</span>;
+  const meta = USER_ROLE_META[role];
+
+  return (
+    <DomainBadgeShell
+      icon={renderBadgeLucideIcon(meta.Icon)}
+      label={label}
+      className={cn(meta.classes, variant === 'header' && 'gap-1.5')}
+      data-role={role}
+      title={USER_ROLE_LABELS[role]}
+    />
+  );
 }
 
 /** Props for {@link UserStatusBadge}. */
@@ -256,17 +428,21 @@ export interface UserStatusBadgeProps {
   isActive: boolean;
 }
 
-/** Account status pill pairing `✓ Active` (emerald) or `⊘ Inactive` (neutral). */
+/** Account status pill pairing emerald `Check` + `Active` or neutral `Ban` + `Inactive`. */
 export function UserStatusBadge({ isActive }: UserStatusBadgeProps) {
+  const label = isActive ? 'Active' : 'Inactive';
+  const classes = isActive
+    ? 'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]'
+    : 'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-ink-muted)]';
+
   return (
-    <span
-      className={`ops-badge ${isActive ? 'ops-status-badge-active' : 'ops-status-badge-inactive'}`}
-    >
-      <span className="badge-glyph" aria-hidden="true">
-        {isActive ? '✓' : '⊘'}
-      </span>
-      <span className="badge-label">{isActive ? 'Active' : 'Inactive'}</span>
-    </span>
+    <DomainBadgeShell
+      icon={renderBadgeLucideIcon(isActive ? Check : Ban)}
+      label={label}
+      className={classes}
+      data-user-status={isActive ? 'active' : 'inactive'}
+      title={label}
+    />
   );
 }
 

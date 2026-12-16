@@ -868,7 +868,7 @@ describe('Requester Portal UI', () => {
     expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#portal-main');
     expect(document.getElementById('portal-main')?.getAttribute('tabindex')).toBe('-1');
     expect(container.querySelector('.app-header .kinet-logo-mark')).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: /color theme/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /color theme/i })).toBeTruthy();
     expect(container.querySelector('[data-status-slot="waiting"]')).toBeTruthy();
     expect(container.querySelector('[data-priority-tier="critical"]')).toBeTruthy();
     expect(container.querySelector('.portal-ticket-card time.portal-ticket-updated')).toBeTruthy();

@@ -1,4 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+
+/** Active workspace theme identifier controlling surface density, radii, and focus ring width. */
+export type WorkspaceId = 'ops' | 'portal';
+
+const useIsomorphicLayoutEffect = typeof document !== 'undefined' ? useLayoutEffect : useEffect;
+
+/**
+ * Synchronizes `document.documentElement.dataset.workspace` with the active {@link WorkspaceId}
+ * so portaled Radix UI overlays mounted under `document.body` inherit the workspace's tokens.
+ */
+export function useWorkspaceTheme(workspace: WorkspaceId): void {
+  useIsomorphicLayoutEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.workspace = workspace;
+    }
+  }, [workspace]);
+}
 
 /** LocalStorage key persisting the user's selected color theme preference. */
 export const THEME_STORAGE_KEY = 'kinet.theme';
