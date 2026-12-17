@@ -193,6 +193,7 @@ fn render_scalar_html(nonce: &str) -> String {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>kinet API Reference</title>
   </head>
   <body>
@@ -369,7 +370,8 @@ mod tests {
         let nonce = &csp1[start..end];
         assert!(!nonce.is_empty());
 
-        // Self-hosted bundle + nonce on every script tag + zero CDN URLs
+        // Self-hosted favicon + bundle + nonce on every script tag + zero CDN URLs
+        assert!(html.contains(r#"<link rel="icon" type="image/svg+xml" href="/favicon.svg" />"#));
         assert!(html.contains(&format!(
             r#"<script src="/api-doc/scalar.js" nonce="{nonce}"></script>"#
         )));

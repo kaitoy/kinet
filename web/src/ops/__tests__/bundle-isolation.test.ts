@@ -138,6 +138,22 @@ describe('portal build chunk isolation', () => {
     assertBundleIsolation(distDir);
   });
 
+  it('emits the SVG logo favicon at /favicon.svg and links it from index.html', () => {
+    const distRoot = path.resolve(__dirname, '../../../dist');
+    const faviconPath = path.join(distRoot, 'favicon.svg');
+    const indexHtmlPath = path.join(distRoot, 'index.html');
+
+    expect(fs.existsSync(faviconPath)).toBe(true);
+    expect(fs.existsSync(indexHtmlPath)).toBe(true);
+
+    const faviconSvg = fs.readFileSync(faviconPath, 'utf8');
+    expect(faviconSvg).toContain('<svg');
+    expect(faviconSvg).toContain('aria-label="kinet"');
+
+    const indexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+    expect(indexHtml).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg" />');
+  });
+
   it('catches transitive static imports from PortalApp and allows lazy __vite__mapDeps entries in index', () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kinet-bundle-check-'));
     try {

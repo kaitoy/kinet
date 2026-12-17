@@ -257,6 +257,7 @@ The `kinet` emblem ([assets/img/logo.svg](assets/img/logo.svg) for light surface
 | **External docs & README** | Static SVG lockup (`logo.svg` / `logo-dark.svg` via `<picture media="(prefers-color-scheme: dark)">`) | The emblem tile is the **only** place in `kinet` where the cobalt-to-cyan brand gradient appears. |
 | **Login card (`/login`)** | Inline SVG Kinetic K mark (`28px`) + `kinet` wordmark in `Inter` (`700`, `-0.02em`) | Inline SVG follows `data-theme` immediately without waiting on OS `prefers-color-scheme`. |
 | **App Header (`/ops/*`, `/portal/*`)** | Compact inline Kinetic K mark (`22px`) + workspace title (`Operator Workbench` in `/ops/*`, `kinet` in `/portal/*`) | Never render an `<img>` pointing to a single-theme SVG inside the app header, because user-selected `data-theme` can differ from the OS color scheme. |
+| **Browser Favicon (`/favicon.svg`)** | Static SVG Kinetic K emblem (`web/public/favicon.svg`, referenced from `web/index.html` and `/api-doc`) | Adapts between the light and dark emblem palettes via `@media (prefers-color-scheme: dark)` to match browser tab chrome. |
 
 ### Theme, Sub-Theme Cascade & Architectural Boundary
 
