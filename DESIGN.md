@@ -398,7 +398,7 @@ The Portal avoids dense multi-pane application chrome in favor of a calm, docume
 
 ### Container Queries, Breakpoints & Touch Adaptation
 
-- **Component reflow uses `@container`, not `@media`**: Because the `240px` sidebar and split panes reduce available width independently of the browser window, `TicketList` wraps its root `<section>` in `@container/ticket-list`: below `46rem`, each virtualized row stacks into two compact lines (`~56px`: key/title/time -> type/priority/status/assignee); at `@min-[46rem]/ticket-list`, it switches to a dense `40px` (`2.5rem`) single-row 5-track grid (`minmax(5rem,auto)_minmax(9.5rem,11.5rem)_minmax(0,1fr)_auto_auto`) with `@tanstack/react-virtual` dynamic `measureElement` measurement so rows expand smoothly for narrow containers, coarse pointers (`>= 44px`), or OS text scaling without clipping. Admin `Users` and `Schema Audit Log` tables render semantic shadcn `Table` components inside bounded horizontal/vertical scroll containers (`overflow-auto overscroll-contain`) with sticky headers so narrow viewports never clip columns.
+- **Component reflow uses `@container`, not `@media`**: Because the `240px` sidebar and split panes reduce available width independently of the browser window, `TicketList` wraps its root `<section>` in `@container/ticket-list`: below `56rem`, each virtualized row stacks into two compact lines (`~56px`: key/title/time -> type/priority/status/assignee); at `@min-[56rem]/ticket-list`, it switches to a dense `40px` (`2.5rem`) single-row 5-track grid (`minmax(5rem,auto)_auto_minmax(0,1fr)_auto_auto`) with `@tanstack/react-virtual` dynamic `measureElement` measurement so rows expand smoothly for narrow containers, coarse pointers (`>= 44px`), or OS text scaling without clipping. Admin `Users` and `Schema Audit Log` tables render semantic shadcn `Table` components inside bounded horizontal/vertical scroll containers (`overflow-auto overscroll-contain`) with sticky headers so narrow viewports never clip columns.
 - **Shell viewport breakpoint (`max-[900px]` / `min-[901px]`)**: At `<= 900px`, the workbench shell collapses to a single column and `TicketSidebar` queue items wrap horizontally (`max-[900px]:flex-row max-[900px]:flex-wrap`) above the active pane.
 - **Coarse pointers (`@media (pointer: coarse)`)**: Interactive controls expand to `min-block-size: 52px` (`--space-touch-control-height: 3.25rem` mapped onto `--control-height`), and small secondary targets (such as a workspace tab's `×` close button) grow to `44px × 44px` (`[@media(pointer:coarse)]:size-11`). Hover-only affordances are forbidden — every action must remain visible and operable without a hover state.
 
@@ -551,16 +551,14 @@ All Operator Workbench views mount inside `data-workspace="ops"` (`OpsApp` / `Op
 
 #### Virtualized Ticket List (`TicketList`)
 
-- **Control header**:
-  - Queue title (`h2` at `17px/22px`) + live tabular count (`34 tickets`).
-  - Full-width `/` `Input` (`type="search"`, `Search key, title, requester...`, leading `Search` icon, trailing `/` `<kbd>`) with an inline `Clear` `outline` `Button` rendered whenever any filter or search query is active.
-  - Auto-fit filter bar (`Status`, `Priority`, `Assignee`, plus `Type` when viewing unconstrained lists) using Radix `Select` controls populated dynamically from `TicketSchemaContext`.
-  - Summary strip pairing result count with monospace keyboard hints (`j / k navigate · Enter open · / search · c new`).
+- **Compact 2-row control header**:
+  - Top summary row: queue title (`h2` at `14px/20px`, when shown) + single live tabular count (`34 tickets`) paired with right-aligned monospace keyboard hints (`j / k navigate · Enter open · / search · c new`).
+  - Inline filter toolbar: compact `/` `Input` (`h-8`, `type="search"`, `Search key, title, requester...`, leading `Search` icon, trailing `/` `<kbd>`) beside compact (`size="compact"`, `h-8`) Radix `Select` filters (`Status`, `Priority`, `Assignee`, plus `Type` when viewing unconstrained lists, each paired with an `sr-only` `<Label htmlFor>`) and a conditional `Clear` `outline` `Button`; all controls expand to `--control-height` (`52px`) under `@media (pointer: coarse)`.
 - **Virtualized viewport**:
-  - Powered by `@tanstack/react-virtual` with a **fixed row height budget** (`ROW_HEIGHT_PX = 76`, `overscan: 8`). Never allow multi-line description previews or wrapping badge stacks inside queue rows — deterministic row height is what keeps `10,000`-row scrolling lock-free at 60/120Hz.
+  - Powered by `@tanstack/react-virtual` with dynamic `measureElement` row measurement (`overscan: 10`) and responsive height estimates (`ROW_HEIGHT_WIDE_PX = 40` at `>= 56rem`, `ROW_HEIGHT_NARROW_PX = 56` below `56rem`). Keep queue titles single-line truncated (`title` tooltip for full text) so `10,000`-row scrolling stays lock-free while narrow containers, coarse pointers (`min-h-11`), and OS text scaling never clip text.
   - Each row is a full-width `<button>` separated by a `1px solid --border` bottom hairline:
-    - Narrow container (`< 46rem`): stacked lines (`mono-key` + `TicketTypeBadge` + `PriorityBadge` -> bold single-line truncated title -> `StatusPill` + assignee + relative `<time>` with full ISO timestamp in `title`).
-    - Wide container (`@min-[46rem]/ticket-list`): single-row 3-column grid (`grid-cols-[minmax(14rem,16.5rem)_minmax(0,1fr)_auto]`).
+    - Narrow container (`< 56rem`): two compact lines (`mono-key` + truncated title + relative `<time>` on line 1; `TicketTypeBadge`, `PriorityBadge`, `StatusPill`, and truncated assignee wrapping cleanly on line 2).
+    - Wide container (`@min-[56rem]/ticket-list`): dense `40px` (`min-h-10`) single-row 5-track grid (`grid-cols-[minmax(5rem,auto)_auto_minmax(0,1fr)_auto_auto]`).
   - **Selected / highlighted row (`aria-pressed="true"`)**: Driven by `j`/`k` keys or pointer click; marked with `border-s-[3px] border-s-primary bg-accent/50`. Pressing `Enter` (or clicking the row) opens or focuses the ticket's detail tab in `0ms`.
 
 #### Ticket Detail Form (`TicketDetail`)
@@ -739,7 +737,7 @@ Never gate business logic or focus restoration on `transitionend` / `animationen
 | Do | Don't |
 |---|---|
 | Apply `JetBrains Mono` + `font-variant-numeric: tabular-nums` to all ticket keys, counts, confidence percentages, timestamps, and pagination numbers. | **Never** render ticket keys (`INC-000108`) or live-updating queue counters in proportional sans-serif digits. |
-| Keep virtualized `TicketList` rows at a fixed height budget (`76px`) with single-line truncated titles and `@container/ticket-list` internal grid reflow. | **Never** allow multi-line wrapping descriptions or wrapping pill stacks inside virtualized queue rows. |
+| Keep virtualized `TicketList` rows dense (`40px` wide / `56px` narrow estimates with dynamic `measureElement`), single-line truncated titles, and `@container/ticket-list` grid reflow (`>= 56rem`). | **Never** allow multi-line description previews inside virtualized queue rows or fixed inline row heights that clip content on narrow/coarse-pointer viewports. |
 | Pair every status, priority, severity, ticket type, comment visibility, and sync indicator with its designated monochrome `lucide-react` icon (`aria-hidden="true"`) or monospace prefix + text label. | **Never** use color alone (such as an unlabeled green/amber/red circle) or OS color emoji to convey state or urgency. |
 | Keep `ConflictToast` (`409` sync collisions) persistent until the operator clicks `Dismiss`, showing both `Server value` and `Your edit`. | **Never** auto-dismiss conflict or sync-rejection toasts on a timer, and never discard an operator's rejected edit silently. |
 | Render all local OPFS SQLite reads, filters, `j`/`k` navigation, and tab switches in `0ms`, and use delayed `Skeleton` placeholders (`useDelayedPending(..., 200)`) only for network-bound REST requests. | **Never** render native `<progress>` indicators, and never add skeleton shimmers, row-stagger animations, or network-style spinners to routine local SQLite queries. |

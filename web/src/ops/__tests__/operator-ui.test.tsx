@@ -1932,10 +1932,13 @@ describe('Operator Workspace UI components', () => {
     expect(screen.getAllByText('2 tickets')).toHaveLength(1);
     expect(screen.getByText(/j \/ k navigate/i)).toBeTruthy();
 
-    // All four filter comboboxes keep accessible names and use compact triggers
+    // All four filter comboboxes keep accessible names, use compact triggers, and preserve coarse-pointer specificity
     for (const label of [/^type$/i, /^status$/i, /^priority$/i, /^assignee$/i]) {
       const trigger = screen.getByRole('combobox', { name: label });
       expect(trigger.getAttribute('data-size')).toBe('compact');
+      expect(trigger.className).toContain(
+        'data-[size=compact]:[@media(pointer:coarse)]:h-[var(--control-height)]',
+      );
     }
 
     // Virtualized <li> items omit fixed inline blockSize and space rows at 40px wide estimate in jsdom
@@ -1946,10 +1949,17 @@ describe('Operator Workspace UI components', () => {
     expect(listItems[0].style.transform).toBe('translateY(0px)');
     expect(listItems[1].style.transform).toBe('translateY(40px)');
 
-    // Row buttons enforce 40px desktop minimum and 44px coarse-pointer target floor
+    // Row buttons enforce 40px desktop minimum at 56rem, uncapped Track 2 badges, and 44px coarse-pointer floor
     const rowButton = within(listItems[0]).getByRole('button');
-    expect(rowButton.className).toContain('@min-[46rem]/ticket-list:min-h-10');
+    expect(rowButton.className).toContain('@min-[56rem]/ticket-list:min-h-10');
+    expect(rowButton.className).toContain(
+      '@min-[56rem]/ticket-list:grid-cols-[minmax(5rem,auto)_auto_minmax(0,1fr)_auto_auto]',
+    );
     expect(rowButton.className).toContain('[@media(pointer:coarse)]:min-h-11');
+    const typeBadgeWrapper = rowButton.querySelector('[data-ticket-type="incident"]')?.parentElement;
+    expect(typeBadgeWrapper?.className).not.toContain('overflow-clip');
+    expect(typeBadgeWrapper?.className).toContain('flex-wrap');
+    expect(typeBadgeWrapper?.className).toContain('@min-[56rem]/ticket-list:flex-nowrap');
 
     // When viewTitle is omitted, count and shortcut legend still render once cleanly
     rerender(
@@ -1967,6 +1977,120 @@ describe('Operator Workspace UI components', () => {
     expect(screen.getAllByText('2 tickets')).toHaveLength(1);
     expect(screen.getByText(/j \/ k navigate/i)).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: /^type$/i })).toBeNull();
+  });
+
+  it('guards TicketList hidden-tab width=0 and re-measures mounted rows when crossing the 56rem breakpoint', () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const observers: Array<{
+      callback: ResizeObserverCallback;
+      elements: Element[];
+    }> = [];
+
+    class MockResizeObserver implements ResizeObserver {
+      private record: { callback: ResizeObserverCallback; elements: Element[] };
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, elements: [] };
+        observers.push(this.record);
+      }
+      observe(target: Element) {
+        this.record.elements.push(target);
+      }
+      unobserve(target: Element) {
+        this.record.elements = this.record.elements.filter((el) => el !== target);
+      }
+      disconnect() {
+        this.record.elements = [];
+      }
+    }
+
+    globalThis.ResizeObserver = MockResizeObserver;
+    try {
+      const currentUser = makeOperator();
+      const usersById = new Map([[currentUser.id, currentUser]]);
+      const first: TicketRecord = {
+        ...makeIncidentTicket({
+          id: '01950000-0000-7000-8000-000000000201',
+          ticket_key: 'CHG-201',
+          title: 'Database upgrade window',
+        }),
+        ticket_type: 'change_request',
+        status: 'draft',
+        details: {},
+      };
+      const second: TicketRecord = {
+        ...makeIncidentTicket({
+          id: '01950000-0000-7000-8000-000000000202',
+          ticket_key: 'CHG-202',
+          title: 'Firewall rule rotation',
+        }),
+        ticket_type: 'change_request',
+        status: 'draft',
+        details: {},
+      };
+
+      render(
+        <TicketList
+          tickets={[first, second]}
+          selectedTicketId={first.id}
+          onSelectTicket={vi.fn()}
+          filters={{}}
+          onFiltersChange={vi.fn()}
+          operators={[currentUser]}
+          usersById={usersById}
+          viewTitle="Change Request"
+        />,
+      );
+
+      const scrollEl = screen.getByRole('list').parentElement!;
+      const scrollObserver = observers.find((o) => o.elements.includes(scrollEl));
+      expect(scrollObserver).toBeTruthy();
+
+      const fireResize = (width: number, height: number) => {
+        Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: width });
+        Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: height });
+        act(() => {
+          scrollObserver!.callback(
+            [
+              {
+                target: scrollEl,
+                borderBoxSize: [{ inlineSize: width, blockSize: height }],
+                contentRect: { width, height } as DOMRectReadOnly,
+              } as unknown as ResizeObserverEntry,
+            ],
+            {} as ResizeObserver,
+          );
+        });
+      };
+
+      // Hidden tab reports 0x0 (e.g. display:none): must preserve wide 40px spacing
+      fireResize(0, 0);
+      expect(screen.getAllByRole('listitem')[1].style.transform).toBe('translateY(40px)');
+
+      // Narrow resize (< 56rem = 896px) with mounted row height 62px must re-measure mounted <li> nodes
+      const firstItem = screen.getAllByRole('listitem')[0];
+      const rectSpy = vi.spyOn(firstItem, 'getBoundingClientRect').mockReturnValue({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        bottom: 62,
+        right: 480,
+        width: 480,
+        height: 62,
+        toJSON: () => ({}),
+      });
+      fireResize(480, 640);
+      expect(screen.getAllByRole('listitem')[1].style.transform).toBe('translateY(62px)');
+
+      // Restore zero height and resize back to wide then narrow to verify 56px narrow fallback
+      rectSpy.mockRestore();
+      fireResize(960, 640);
+      expect(screen.getAllByRole('listitem')[1].style.transform).toBe('translateY(40px)');
+      fireResize(480, 640);
+      expect(screen.getAllByRole('listitem')[1].style.transform).toBe('translateY(56px)');
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
   });
 
   it('renders compact ArchiveSearchView filters, expanded 72dvh viewport, and 2-line archived result rows', async () => {

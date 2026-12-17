@@ -352,11 +352,7 @@ export function ArchiveSearchView({
                 });
               }}
             >
-              <SelectTrigger
-                id={`${idPrefix}-type`}
-                size="compact"
-                className="w-full [@media(pointer:coarse)]:h-[var(--control-height)]"
-              >
+              <SelectTrigger id={`${idPrefix}-type`} size="compact" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -383,11 +379,7 @@ export function ArchiveSearchView({
                 setDraftFilters((prev) => ({ ...prev, status: fromSelectValue(nextValue) }))
               }
             >
-              <SelectTrigger
-                id={`${idPrefix}-status`}
-                size="compact"
-                className="w-full [@media(pointer:coarse)]:h-[var(--control-height)]"
-              >
+              <SelectTrigger id={`${idPrefix}-status`} size="compact" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -420,11 +412,7 @@ export function ArchiveSearchView({
                 }))
               }
             >
-              <SelectTrigger
-                id={`${idPrefix}-priority`}
-                size="compact"
-                className="w-full [@media(pointer:coarse)]:h-[var(--control-height)]"
-              >
+              <SelectTrigger id={`${idPrefix}-priority`} size="compact" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -454,11 +442,7 @@ export function ArchiveSearchView({
                 }))
               }
             >
-              <SelectTrigger
-                id={`${idPrefix}-assignee`}
-                size="compact"
-                className="w-full [@media(pointer:coarse)]:h-[var(--control-height)]"
-              >
+              <SelectTrigger id={`${idPrefix}-assignee`} size="compact" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

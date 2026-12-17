@@ -64,7 +64,7 @@ export interface TicketListProps {
 
 const ROW_HEIGHT_WIDE_PX = 40;
 const ROW_HEIGHT_NARROW_PX = 56;
-const WIDE_CONTAINER_REM = 46;
+const WIDE_CONTAINER_REM = 56;
 
 function getWideContainerThresholdPx(): number {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -122,7 +122,7 @@ export function TicketList({
     },
     getItemKey: (index) => tickets[index]?.id ?? index,
     overscan: 10,
-    initialRect: { width: 760, height: 640 },
+    initialRect: { width: 960, height: 640 },
     observeElementRect: (instance, cb) =>
       observeElementRect(instance, (rect) => {
         // jsdom lacks a layout engine so getBoundingClientRect() returns 0x0 even with
@@ -133,12 +133,14 @@ export function TicketList({
           rect.height === 0 &&
           rect.width === 0 &&
           (typeof ResizeObserver === 'undefined' || isJsdom)
-            ? { width: 760, height: 640 }
+            ? { width: 960, height: 640 }
             : rect;
-        const nextIsWide = effectiveRect.width >= getWideContainerThresholdPx();
-        if (nextIsWide !== isWideContainerRef.current) {
-          isWideContainerRef.current = nextIsWide;
-          setIsWideContainer(nextIsWide);
+        if (effectiveRect.width > 0) {
+          const nextIsWide = effectiveRect.width >= getWideContainerThresholdPx();
+          if (nextIsWide !== isWideContainerRef.current) {
+            isWideContainerRef.current = nextIsWide;
+            setIsWideContainer(nextIsWide);
+          }
         }
         cb(effectiveRect);
       }),
@@ -150,6 +152,9 @@ export function TicketList({
       return;
     }
     virtualizer.measure();
+    scrollRef.current
+      ?.querySelectorAll<HTMLLIElement>('li[data-index]')
+      .forEach((element) => virtualizer.measureElement(element));
   }, [isWideContainer, virtualizer]);
 
   const statusOptions = useMemo(() => {
@@ -315,7 +320,7 @@ export function TicketList({
                 <SelectTrigger
                   id="ops-filter-type"
                   size="compact"
-                  className="w-auto min-w-[7.5rem] max-w-[11rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
+                  className="w-auto min-w-[7.5rem] max-w-[11rem]"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -344,7 +349,7 @@ export function TicketList({
               <SelectTrigger
                 id="ops-filter-status"
                 size="compact"
-                className="w-auto min-w-[7.5rem] max-w-[11rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
+                className="w-auto min-w-[7.5rem] max-w-[11rem]"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -375,7 +380,7 @@ export function TicketList({
               <SelectTrigger
                 id="ops-filter-priority"
                 size="compact"
-                className="w-auto min-w-[7.5rem] max-w-[11rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
+                className="w-auto min-w-[7.5rem] max-w-[11rem]"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -403,7 +408,7 @@ export function TicketList({
               <SelectTrigger
                 id="ops-filter-assignee"
                 size="compact"
-                className="w-auto min-w-[7.5rem] max-w-[11rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
+                className="w-auto min-w-[7.5rem] max-w-[11rem]"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -493,7 +498,7 @@ export function TicketList({
                       }
                     }}
                     className={cn(
-                      'grid w-full min-h-[3.5rem] cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-0 border-s-[3px] border-b border-b-border px-3 py-1.5 text-start focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 [@media(pointer:coarse)]:min-h-11 @min-[46rem]/ticket-list:min-h-10 @min-[46rem]/ticket-list:grid-cols-[minmax(5rem,auto)_minmax(9.5rem,11.5rem)_minmax(0,1fr)_auto_auto] @min-[46rem]/ticket-list:gap-x-2.5 @min-[46rem]/ticket-list:gap-y-0 @min-[46rem]/ticket-list:py-1',
+                      'grid w-full min-h-[3.5rem] cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-0 border-s-[3px] border-b border-b-border px-3 py-1.5 text-start focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 [@media(pointer:coarse)]:min-h-11 @min-[56rem]/ticket-list:min-h-10 @min-[56rem]/ticket-list:grid-cols-[minmax(5rem,auto)_auto_minmax(0,1fr)_auto_auto] @min-[56rem]/ticket-list:gap-x-2.5 @min-[56rem]/ticket-list:gap-y-0 @min-[56rem]/ticket-list:py-1',
                       isSelected
                         ? 'border-s-primary bg-accent/50 forced-colors:border-s-[Highlight]'
                         : 'border-s-transparent bg-card hover:bg-muted/70',
@@ -504,29 +509,29 @@ export function TicketList({
                     </span>
                     <span
                       title={ticket.title}
-                      className="col-start-2 row-start-1 min-w-0 truncate text-[0.8125rem] leading-[1.35] font-semibold text-foreground @min-[46rem]/ticket-list:col-start-3"
+                      className="col-start-2 row-start-1 min-w-0 truncate text-[0.8125rem] leading-[1.35] font-semibold text-foreground @min-[56rem]/ticket-list:col-start-3"
                     >
                       {ticket.title}
                     </span>
                     <time
-                      className="col-start-3 row-start-1 shrink-0 font-mono text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums @min-[46rem]/ticket-list:col-start-5"
+                      className="col-start-3 row-start-1 shrink-0 font-mono text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums @min-[56rem]/ticket-list:col-start-5"
                       dateTime={ticket.updated_at}
                       title={formatTimestamp(ticket.updated_at)}
                     >
                       {formatRelativeTime(ticket.updated_at)}
                     </time>
-                    <div className="col-span-3 row-start-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 @min-[46rem]/ticket-list:contents">
-                      <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-clip @min-[46rem]/ticket-list:col-start-2 @min-[46rem]/ticket-list:row-start-1">
+                    <div className="col-span-3 row-start-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 @min-[56rem]/ticket-list:contents">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5 @min-[56rem]/ticket-list:col-start-2 @min-[56rem]/ticket-list:row-start-1 @min-[56rem]/ticket-list:flex-nowrap">
                         <TicketTypeBadge ticketType={ticket.ticket_type} />
                         <PriorityBadge schema={schema} priority={ticket.priority} />
                       </div>
-                      <div className="flex min-w-0 items-center justify-end gap-2 text-xs leading-4 text-muted-foreground @min-[46rem]/ticket-list:col-start-4 @min-[46rem]/ticket-list:row-start-1 @min-[46rem]/ticket-list:gap-2.5">
+                      <div className="flex min-w-0 items-center justify-end gap-2 text-xs leading-4 text-muted-foreground @min-[56rem]/ticket-list:col-start-4 @min-[56rem]/ticket-list:row-start-1 @min-[56rem]/ticket-list:gap-2.5">
                         <StatusPill
                           schema={schema}
                           ticketType={ticket.ticket_type}
                           status={ticket.status}
                         />
-                        <span className="max-w-28 truncate whitespace-nowrap @min-[46rem]/ticket-list:max-w-32">
+                        <span className="max-w-28 truncate whitespace-nowrap @min-[56rem]/ticket-list:max-w-32">
                           {assigneeName}
                         </span>
                       </div>
