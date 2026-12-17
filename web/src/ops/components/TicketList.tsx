@@ -1,6 +1,6 @@
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { Loader2, Search } from 'lucide-react';
-import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -62,7 +62,19 @@ export interface TicketListProps {
   viewTitle?: string;
 }
 
-const ROW_HEIGHT_PX = 76;
+const ROW_HEIGHT_WIDE_PX = 40;
+const ROW_HEIGHT_NARROW_PX = 56;
+const WIDE_CONTAINER_REM = 46;
+
+function getWideContainerThresholdPx(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return WIDE_CONTAINER_REM * 16;
+  }
+  const rootFontSize = Number.parseFloat(
+    window.getComputedStyle(document.documentElement).fontSize,
+  );
+  return WIDE_CONTAINER_REM * (Number.isFinite(rootFontSize) && rootFontSize > 0 ? rootFontSize : 16);
+}
 
 function isInteractiveKeyboardControl(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -92,13 +104,24 @@ export function TicketList({
 }: TicketListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const schema = useOpsTicketSchema();
+  const [isWideContainer, setIsWideContainer] = useState(true);
+  const isWideContainerRef = useRef(isWideContainer);
+  isWideContainerRef.current = isWideContainer;
+  const didMountRef = useRef(false);
 
   const virtualizer = useVirtualizer({
     count: tickets.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT_PX,
+    estimateSize: () => (isWideContainerRef.current ? ROW_HEIGHT_WIDE_PX : ROW_HEIGHT_NARROW_PX),
+    measureElement: (element) => {
+      const measuredHeight = Math.round(element.getBoundingClientRect().height);
+      if (measuredHeight > 0) {
+        return measuredHeight;
+      }
+      return isWideContainerRef.current ? ROW_HEIGHT_WIDE_PX : ROW_HEIGHT_NARROW_PX;
+    },
     getItemKey: (index) => tickets[index]?.id ?? index,
-    overscan: 8,
+    overscan: 10,
     initialRect: { width: 760, height: 640 },
     observeElementRect: (instance, cb) =>
       observeElementRect(instance, (rect) => {
@@ -106,17 +129,28 @@ export function TicketList({
         // ResizeObserverStub; preserve initialRect bounds so virtualized rows render in tests.
         const isJsdom =
           typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
-        if (
+        const effectiveRect =
           rect.height === 0 &&
           rect.width === 0 &&
           (typeof ResizeObserver === 'undefined' || isJsdom)
-        ) {
-          cb({ width: 760, height: 640 });
-          return;
+            ? { width: 760, height: 640 }
+            : rect;
+        const nextIsWide = effectiveRect.width >= getWideContainerThresholdPx();
+        if (nextIsWide !== isWideContainerRef.current) {
+          isWideContainerRef.current = nextIsWide;
+          setIsWideContainer(nextIsWide);
         }
-        cb(rect);
+        cb(effectiveRect);
       }),
   });
+
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    virtualizer.measure();
+  }, [isWideContainer, virtualizer]);
 
   const statusOptions = useMemo(() => {
     if (filters.ticketType && filters.ticketType !== 'all') {
@@ -214,25 +248,30 @@ export function TicketList({
       className="@container/ticket-list flex min-h-0 flex-1 flex-col overflow-hidden bg-card"
       aria-label={viewTitle ? `${viewTitle} tickets` : 'Active tickets'}
     >
-      <div className="flex shrink-0 flex-col gap-2.5 border-b border-border p-3.5">
-        {viewTitle && (
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-[1.0625rem] leading-[1.2941] font-bold tracking-[-0.01em] text-foreground">
-              {viewTitle}
-            </h2>
+      <div className="flex shrink-0 flex-col gap-1.5 border-b border-border px-3 py-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <div className="flex items-baseline gap-2">
+            {viewTitle && (
+              <h2 className="text-sm leading-5 font-bold tracking-[-0.01em] text-foreground">
+                {viewTitle}
+              </h2>
+            )}
             <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
               {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
             </span>
           </div>
-        )}
+          <span className="font-mono text-[0.71875rem] font-medium text-muted-foreground">
+            j / k navigate · Enter open · / search · c new
+          </span>
+        </div>
 
-        <div className="flex items-center gap-2">
-          <Label htmlFor="ops-ticket-search" className="sr-only">
-            Search tickets
-          </Label>
-          <div className="relative min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="relative min-w-[12rem] flex-1">
+            <Label htmlFor="ops-ticket-search" className="sr-only">
+              Search tickets
+            </Label>
             <Search
-              className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
               focusable="false"
             />
@@ -243,45 +282,19 @@ export function TicketList({
               placeholder="Search key, title, requester..."
               value={filters.search ?? ''}
               onChange={(event) => onFiltersChange({ ...filters, search: event.target.value })}
-              className="ps-8 pe-9"
+              className="h-8 ps-7.5 pe-8 text-[0.8125rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
             />
             <kbd
               aria-hidden="true"
-              className="pointer-events-none absolute end-2.5 top-1/2 -translate-y-1/2 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-muted-foreground"
+              className="pointer-events-none absolute end-2 top-1/2 -translate-y-1/2 rounded border border-border bg-muted px-1 py-px font-mono text-[0.6875rem] font-medium text-muted-foreground"
             >
               /
             </kbd>
           </div>
-          {hasActiveFilters && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                onFiltersChange(
-                  hideTypeFilter && filters.ticketType ? { ticketType: filters.ticketType } : {},
-                )
-              }
-            >
-              Clear
-            </Button>
-          )}
-        </div>
 
-        <div
-          className={cn(
-            'grid gap-2',
-            hideTypeFilter
-              ? 'grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))]'
-              : 'grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]',
-          )}
-        >
           {!hideTypeFilter && (
-            <div className="flex min-w-0 flex-col gap-1">
-              <Label
-                htmlFor="ops-filter-type"
-                className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
-              >
+            <div className="min-w-0">
+              <Label htmlFor="ops-filter-type" className="sr-only">
                 Type
               </Label>
               <Select
@@ -299,7 +312,11 @@ export function TicketList({
                   onFiltersChange({ ...filters, ticketType: nextType, status: nextStatus });
                 }}
               >
-                <SelectTrigger id="ops-filter-type" className="w-full">
+                <SelectTrigger
+                  id="ops-filter-type"
+                  size="compact"
+                  className="w-auto min-w-[7.5rem] max-w-[11rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -314,11 +331,8 @@ export function TicketList({
             </div>
           )}
 
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor="ops-filter-status"
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
-            >
+          <div className="min-w-0">
+            <Label htmlFor="ops-filter-status" className="sr-only">
               Status
             </Label>
             <Select
@@ -327,7 +341,11 @@ export function TicketList({
                 onFiltersChange({ ...filters, status: fromSelectValue(value) || 'all' })
               }
             >
-              <SelectTrigger id="ops-filter-status" className="w-full">
+              <SelectTrigger
+                id="ops-filter-status"
+                size="compact"
+                className="w-auto min-w-[7.5rem] max-w-[11rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -341,11 +359,8 @@ export function TicketList({
             </Select>
           </div>
 
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor="ops-filter-priority"
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
-            >
+          <div className="min-w-0">
+            <Label htmlFor="ops-filter-priority" className="sr-only">
               Priority
             </Label>
             <Select
@@ -357,7 +372,11 @@ export function TicketList({
                 })
               }
             >
-              <SelectTrigger id="ops-filter-priority" className="w-full">
+              <SelectTrigger
+                id="ops-filter-priority"
+                size="compact"
+                className="w-auto min-w-[7.5rem] max-w-[11rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -371,11 +390,8 @@ export function TicketList({
             </Select>
           </div>
 
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor="ops-filter-assignee"
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
-            >
+          <div className="min-w-0">
+            <Label htmlFor="ops-filter-assignee" className="sr-only">
               Assignee
             </Label>
             <Select
@@ -384,7 +400,11 @@ export function TicketList({
                 onFiltersChange({ ...filters, assigneeId: fromSelectValue(value) || 'all' })
               }
             >
-              <SelectTrigger id="ops-filter-assignee" className="w-full">
+              <SelectTrigger
+                id="ops-filter-assignee"
+                size="compact"
+                className="w-auto min-w-[7.5rem] max-w-[11rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -398,13 +418,22 @@ export function TicketList({
               </SelectContent>
             </Select>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs font-medium text-muted-foreground tabular-nums">
-          <span>
-            {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
-          </span>
-          <span>j / k navigate · Enter open · / search · c new</span>
+          {hasActiveFilters && (
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              className="[@media(pointer:coarse)]:h-[var(--control-height)]"
+              onClick={() =>
+                onFiltersChange(
+                  hideTypeFilter && filters.ticketType ? { ticketType: filters.ticketType } : {},
+                )
+              }
+            >
+              Clear
+            </Button>
+          )}
         </div>
       </div>
 
@@ -447,10 +476,10 @@ export function TicketList({
               return (
                 <li
                   key={ticket.id}
+                  ref={virtualizer.measureElement}
                   data-index={virtualRow.index}
                   className="absolute inset-x-0 top-0"
                   style={{
-                    blockSize: `${virtualRow.size}px`,
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
                 >
@@ -464,36 +493,43 @@ export function TicketList({
                       }
                     }}
                     className={cn(
-                      'flex h-full w-full cursor-pointer flex-col justify-center gap-1 border-0 border-s-[3px] border-b border-b-border px-3.5 py-2 text-start focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 @min-[46rem]/ticket-list:grid @min-[46rem]/ticket-list:grid-cols-[minmax(14rem,16.5rem)_minmax(0,1fr)_auto] @min-[46rem]/ticket-list:items-center @min-[46rem]/ticket-list:gap-3.5 @min-[46rem]/ticket-list:px-4',
+                      'grid w-full min-h-[3.5rem] cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-0 border-s-[3px] border-b border-b-border px-3 py-1.5 text-start focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 [@media(pointer:coarse)]:min-h-11 @min-[46rem]/ticket-list:min-h-10 @min-[46rem]/ticket-list:grid-cols-[minmax(5rem,auto)_minmax(9.5rem,11.5rem)_minmax(0,1fr)_auto_auto] @min-[46rem]/ticket-list:gap-x-2.5 @min-[46rem]/ticket-list:gap-y-0 @min-[46rem]/ticket-list:py-1',
                       isSelected
                         ? 'border-s-primary bg-accent/50 forced-colors:border-s-[Highlight]'
                         : 'border-s-transparent bg-card hover:bg-muted/70',
                     )}
                   >
-                    <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
-                      <span className="shrink-0 font-mono text-[0.8125rem] leading-[1.3846] font-semibold whitespace-nowrap text-primary tabular-nums">
-                        {ticket.ticket_key}
-                      </span>
-                      <TicketTypeBadge ticketType={ticket.ticket_type} />
-                      <PriorityBadge schema={schema} priority={ticket.priority} />
-                    </div>
-                    <div className="min-w-0 truncate text-sm leading-[1.35] font-semibold text-foreground">
+                    <span className="col-start-1 row-start-1 shrink-0 font-mono text-xs leading-4 font-semibold whitespace-nowrap text-primary tabular-nums">
+                      {ticket.ticket_key}
+                    </span>
+                    <span
+                      title={ticket.title}
+                      className="col-start-2 row-start-1 min-w-0 truncate text-[0.8125rem] leading-[1.35] font-semibold text-foreground @min-[46rem]/ticket-list:col-start-3"
+                    >
                       {ticket.title}
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] leading-[1.3846] text-muted-foreground @min-[46rem]/ticket-list:flex-nowrap @min-[46rem]/ticket-list:justify-end @min-[46rem]/ticket-list:gap-3">
-                      <StatusPill
-                        schema={schema}
-                        ticketType={ticket.ticket_type}
-                        status={ticket.status}
-                      />
-                      <span className="truncate whitespace-nowrap">{assigneeName}</span>
-                      <time
-                        className="shrink-0 font-mono text-xs font-medium whitespace-nowrap tabular-nums"
-                        dateTime={ticket.updated_at}
-                        title={formatTimestamp(ticket.updated_at)}
-                      >
-                        {formatRelativeTime(ticket.updated_at)}
-                      </time>
+                    </span>
+                    <time
+                      className="col-start-3 row-start-1 shrink-0 font-mono text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums @min-[46rem]/ticket-list:col-start-5"
+                      dateTime={ticket.updated_at}
+                      title={formatTimestamp(ticket.updated_at)}
+                    >
+                      {formatRelativeTime(ticket.updated_at)}
+                    </time>
+                    <div className="col-span-3 row-start-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 @min-[46rem]/ticket-list:contents">
+                      <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-clip @min-[46rem]/ticket-list:col-start-2 @min-[46rem]/ticket-list:row-start-1">
+                        <TicketTypeBadge ticketType={ticket.ticket_type} />
+                        <PriorityBadge schema={schema} priority={ticket.priority} />
+                      </div>
+                      <div className="flex min-w-0 items-center justify-end gap-2 text-xs leading-4 text-muted-foreground @min-[46rem]/ticket-list:col-start-4 @min-[46rem]/ticket-list:row-start-1 @min-[46rem]/ticket-list:gap-2.5">
+                        <StatusPill
+                          schema={schema}
+                          ticketType={ticket.ticket_type}
+                          status={ticket.status}
+                        />
+                        <span className="max-w-28 truncate whitespace-nowrap @min-[46rem]/ticket-list:max-w-32">
+                          {assigneeName}
+                        </span>
+                      </div>
                     </div>
                   </button>
                 </li>

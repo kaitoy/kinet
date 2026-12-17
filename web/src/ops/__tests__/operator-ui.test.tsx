@@ -1899,4 +1899,73 @@ describe('Operator Workspace UI components', () => {
     expect(onSelectTicket).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
   });
+
+  it('renders dense TicketList rows with 40px wide estimate fallback, single ticket count, compact accessible filters, and coarse-pointer floor', () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const first = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000101',
+      ticket_key: 'INC-101',
+      title: 'Primary checkout gateway latency alert',
+    });
+    const second = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000102',
+      ticket_key: 'INC-102',
+      title: 'Secondary replica lag warning',
+    });
+
+    const { rerender } = render(
+      <TicketList
+        tickets={[first, second]}
+        selectedTicketId={first.id}
+        onSelectTicket={vi.fn()}
+        filters={{}}
+        onFiltersChange={vi.fn()}
+        operators={[currentUser]}
+        usersById={usersById}
+        hideTypeFilter={false}
+        viewTitle="All Tickets"
+      />,
+    );
+
+    // Ticket count appears once (no duplicate count between header and footer)
+    expect(screen.getAllByText('2 tickets')).toHaveLength(1);
+    expect(screen.getByText(/j \/ k navigate/i)).toBeTruthy();
+
+    // All four filter comboboxes keep accessible names and use compact triggers
+    for (const label of [/^type$/i, /^status$/i, /^priority$/i, /^assignee$/i]) {
+      const trigger = screen.getByRole('combobox', { name: label });
+      expect(trigger.getAttribute('data-size')).toBe('compact');
+    }
+
+    // Virtualized <li> items omit fixed inline blockSize and space rows at 40px wide estimate in jsdom
+    const listItems = screen.getAllByRole('listitem');
+    expect(listItems).toHaveLength(2);
+    expect(listItems[0].style.blockSize).toBe('');
+    expect(listItems[1].style.blockSize).toBe('');
+    expect(listItems[0].style.transform).toBe('translateY(0px)');
+    expect(listItems[1].style.transform).toBe('translateY(40px)');
+
+    // Row buttons enforce 40px desktop minimum and 44px coarse-pointer target floor
+    const rowButton = within(listItems[0]).getByRole('button');
+    expect(rowButton.className).toContain('@min-[46rem]/ticket-list:min-h-10');
+    expect(rowButton.className).toContain('[@media(pointer:coarse)]:min-h-11');
+
+    // When viewTitle is omitted, count and shortcut legend still render once cleanly
+    rerender(
+      <TicketList
+        tickets={[first, second]}
+        selectedTicketId={first.id}
+        onSelectTicket={vi.fn()}
+        filters={{}}
+        onFiltersChange={vi.fn()}
+        operators={[currentUser]}
+        usersById={usersById}
+        hideTypeFilter={true}
+      />,
+    );
+    expect(screen.getAllByText('2 tickets')).toHaveLength(1);
+    expect(screen.getByText(/j \/ k navigate/i)).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /^type$/i })).toBeNull();
+  });
 });

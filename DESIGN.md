@@ -200,7 +200,7 @@ spacing:
   ops-panel-padding: 1rem
   ops-control-height: 2.25rem
   ops-control-compact-height: 1.75rem
-  ops-row-height: 4.5rem
+  ops-row-height: 2.5rem
   portal-max-width: 60rem
   portal-form-max-width: 44rem
   auth-card-max-width: 26rem
@@ -372,17 +372,14 @@ The Workbench is a viewport-locked application frame (`max-inline-size: 104rem`,
 ├──────────────────┬───────────────────────────────────────────────────────────┤
 │ QUEUES           │ [ Ticket List ] [ INC-000142 · Checkout 502 × ] [ CHG-… × ]│
 │ ▌ALL All     128 ├───────────────────────────────────────────────────────────┤
-│  INC- Incident 34│ Queue Title                                    34 tickets │
-│  CHG- Change   12│ [ Search key, title, requester...               ] [Clear] │
-│  INQ- Inquiry  29│ [ Status ▾ ]   [ Priority ▾ ]   [ Assignee ▾ ]            │
-│  PRB- Problem   7├───────────────────────────────────────────────────────────┤
-│  REL- Release   5│ ▌INC-000142 [Incident] [Urgent]     Checkout API 502 spike │
-│  REQ- Request  41│ ▌                                   [In Progress] Alice 2m│
-│ ──────────────── │ ───────────────────────────────────────────────────────── │
-│ HISTORY          │  INC-000139 [Incident] [High]       EU webhook retry delay │
-│  ARC  Archive    │                                     [New]     Unassigned 9m│
+│  INC- Incident 34│ Queue Title · 34 tickets    j/k navigate · Enter · / · c  │
+│  CHG- Change   12│ [ Search key, title... / ] [Status▾] [Priority▾] [Assign▾]│
+│  INQ- Inquiry  29├───────────────────────────────────────────────────────────┤
+│  PRB- Problem   7│ ▌INC-000142 [Incident][Urgent] Checkout API 502 [In Prog]…│
+│  REL- Release   5│  INC-000139 [Incident][High]   EU webhook retry [New]    …│
+│  REQ- Request  41│  REQ-000138 [Request] [Medium] VPN contractor   [Waiting]…│
 │ ──────────────── │                                                           │
-│ ADMINISTRATION   │  (Virtualized @tanstack/react-virtual scroll viewport)    │
+│ HISTORY          │  (Virtualized @tanstack/react-virtual, 40px dense rows)   │
 │  USR  Users      │                                                           │
 │  FLD  Fields     │                                              [Conflict 409]│
 └──────────────────┴───────────────────────────────────────────────────────────┘
@@ -401,7 +398,7 @@ The Portal avoids dense multi-pane application chrome in favor of a calm, docume
 
 ### Container Queries, Breakpoints & Touch Adaptation
 
-- **Component reflow uses `@container`, not `@media`**: Because the `240px` sidebar and split panes reduce available width independently of the browser window, `TicketList` wraps its root `<section>` in `@container/ticket-list`: below `46rem`, each virtualized row stacks into compact lines (identifiers/badges -> title -> status/assignee/time); at `@min-[46rem]/ticket-list`, it switches to a single-row 3-track grid (`minmax(14rem,16.5rem)_minmax(0,1fr)_auto`) without changing outer row height. Admin `Users` and `Schema Audit Log` tables render semantic shadcn `Table` components inside bounded horizontal/vertical scroll containers (`overflow-auto overscroll-contain`) with sticky headers so narrow viewports never clip columns.
+- **Component reflow uses `@container`, not `@media`**: Because the `240px` sidebar and split panes reduce available width independently of the browser window, `TicketList` wraps its root `<section>` in `@container/ticket-list`: below `46rem`, each virtualized row stacks into two compact lines (`~56px`: key/title/time -> type/priority/status/assignee); at `@min-[46rem]/ticket-list`, it switches to a dense `40px` (`2.5rem`) single-row 5-track grid (`minmax(5rem,auto)_minmax(9.5rem,11.5rem)_minmax(0,1fr)_auto_auto`) with `@tanstack/react-virtual` dynamic `measureElement` measurement so rows expand smoothly for narrow containers, coarse pointers (`>= 44px`), or OS text scaling without clipping. Admin `Users` and `Schema Audit Log` tables render semantic shadcn `Table` components inside bounded horizontal/vertical scroll containers (`overflow-auto overscroll-contain`) with sticky headers so narrow viewports never clip columns.
 - **Shell viewport breakpoint (`max-[900px]` / `min-[901px]`)**: At `<= 900px`, the workbench shell collapses to a single column and `TicketSidebar` queue items wrap horizontally (`max-[900px]:flex-row max-[900px]:flex-wrap`) above the active pane.
 - **Coarse pointers (`@media (pointer: coarse)`)**: Interactive controls expand to `min-block-size: 52px` (`--space-touch-control-height: 3.25rem` mapped onto `--control-height`), and small secondary targets (such as a workspace tab's `×` close button) grow to `44px × 44px` (`[@media(pointer:coarse)]:size-11`). Hover-only affordances are forbidden — every action must remain visible and operable without a hover state.
 
