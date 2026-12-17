@@ -7,7 +7,23 @@
 
 **kinet is a zero-latency, local-first ITSM ticket management platform built with Rust, PowerSync, PostgreSQL, and React.** It eliminates the network round-trip tax of traditional enterprise service desks: IT operators query, filter, sort, and update active tickets directly against an in-browser OPFS SQLite database with 0ms perceived latency, while end-user requesters interact through a lightweight, strictly isolated REST-only portal.
 
-📖 **[Read the manual](https://kaitoy.github.io/kinet/)** ([日本語](https://kaitoy.github.io/kinet/ja/))
+🚀 **[Try the live demo](https://d12bqo3643725r.cloudfront.net)** · 📖 **[Read the manual](https://kaitoy.github.io/kinet/)** ([日本語](https://kaitoy.github.io/kinet/ja/))
+
+## Live demo
+
+A public demo environment is running at **<https://d12bqo3643725r.cloudfront.net>**.
+
+Open the sign-in page and click **Use** next to either pre-configured account in the demo accounts panel to fill its credentials automatically:
+
+| Account | Email | Workspace |
+|---|---|---|
+| **Operator** | `operator@demo.kinet.invalid` | **Operator Workbench (`/ops`)** — local-first OPFS SQLite + PowerSync real-time sync, all 6 ITSM ticket types, comments, cross-ticket links, and archive search |
+| **Requester** | `requester@demo.kinet.invalid` | **Requester Portal (`/portal`)** — zero-WASM REST portal scoped to the requester's own `Inquiry` and `Request` tickets and public comments |
+
+- **Pre-seeded dataset:** Starts with 12 sample tickets spanning all 6 ITSM ticket types, including comments and traceability links.
+- **Daily reset:** Data is shared across visitors and automatically resets every day at **03:00 JST** (`18:00 UTC`). Please do not enter sensitive or personal information.
+- **Permissions:** Neither demo account has `admin` privileges (user management and schema customization are restricted to the administrator account).
+- **Deploy your own:** The demo runs on AWS Free Tier (EC2 + Amazon RDS for PostgreSQL 17 + CloudFront) using the CloudFormation stack in [infra/aws/README.md](infra/aws/README.md).
 
 ## Features
 
