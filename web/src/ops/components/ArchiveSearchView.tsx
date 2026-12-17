@@ -277,10 +277,10 @@ export function ArchiveSearchView({
   const hasNext = offset + PAGE_SIZE < total;
 
   return (
-    <section className="flex min-w-0 flex-col gap-3.5" aria-label="Archive search">
-      <Card className="gap-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl leading-[1.3] font-bold tracking-[-0.01em] text-foreground">
+    <section className="flex min-w-0 flex-col gap-2.5" aria-label="Archive search">
+      <Card className="gap-2 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base leading-[1.3] font-bold tracking-[-0.01em] text-foreground">
             Archive &amp; Full History Search
           </h2>
           {onBackToActive && (
@@ -293,18 +293,18 @@ export function ArchiveSearchView({
 
         <form
           onSubmit={handleSearchSubmit}
-          className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(14rem,1.4fr)_repeat(4,minmax(9rem,1fr))_auto_auto]"
+          className="grid grid-cols-1 items-end gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(14rem,1.4fr)_repeat(4,minmax(8.5rem,1fr))_auto_auto]"
         >
           <div className="flex min-w-0 flex-col gap-1">
             <Label
               htmlFor={`${idPrefix}-q`}
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
+              className="text-xs leading-4 font-semibold text-muted-foreground"
             >
               Keyword
             </Label>
             <div className="relative min-w-0">
               <Search
-                className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
                 focusable="false"
               />
@@ -319,7 +319,7 @@ export function ArchiveSearchView({
                 onChange={(event) =>
                   setDraftFilters((prev) => ({ ...prev, q: event.target.value }))
                 }
-                className="ps-8"
+                className="h-8 ps-7.5 text-[0.8125rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
               />
             </div>
           </div>
@@ -327,7 +327,7 @@ export function ArchiveSearchView({
           <div className="flex min-w-0 flex-col gap-1">
             <Label
               htmlFor={`${idPrefix}-type`}
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
+              className="text-xs leading-4 font-semibold text-muted-foreground"
             >
               Type
             </Label>
@@ -352,7 +352,11 @@ export function ArchiveSearchView({
                 });
               }}
             >
-              <SelectTrigger id={`${idPrefix}-type`} className="w-full">
+              <SelectTrigger
+                id={`${idPrefix}-type`}
+                size="compact"
+                className="w-full [@media(pointer:coarse)]:h-[var(--control-height)]"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -369,7 +373,7 @@ export function ArchiveSearchView({
           <div className="flex min-w-0 flex-col gap-1">
             <Label
               htmlFor={`${idPrefix}-status`}
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
+              className="text-xs leading-4 font-semibold text-muted-foreground"
             >
               Status
             </Label>
@@ -379,7 +383,11 @@ export function ArchiveSearchView({
                 setDraftFilters((prev) => ({ ...prev, status: fromSelectValue(nextValue) }))
               }
             >
-              <SelectTrigger id={`${idPrefix}-status`} className="w-full">
+              <SelectTrigger
+                id={`${idPrefix}-status`}
+                size="compact"
+                className="w-full [@media(pointer:coarse)]:h-[var(--control-height)]"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -399,7 +407,7 @@ export function ArchiveSearchView({
           <div className="flex min-w-0 flex-col gap-1">
             <Label
               htmlFor={`${idPrefix}-priority`}
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
+              className="text-xs leading-4 font-semibold text-muted-foreground"
             >
               Priority
             </Label>
@@ -412,7 +420,11 @@ export function ArchiveSearchView({
                 }))
               }
             >
-              <SelectTrigger id={`${idPrefix}-priority`} className="w-full">
+              <SelectTrigger
+                id={`${idPrefix}-priority`}
+                size="compact"
+                className="w-full [@media(pointer:coarse)]:h-[var(--control-height)]"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -429,7 +441,7 @@ export function ArchiveSearchView({
           <div className="flex min-w-0 flex-col gap-1">
             <Label
               htmlFor={`${idPrefix}-assignee`}
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
+              className="text-xs leading-4 font-semibold text-muted-foreground"
             >
               Assignee
             </Label>
@@ -442,7 +454,11 @@ export function ArchiveSearchView({
                 }))
               }
             >
-              <SelectTrigger id={`${idPrefix}-assignee`} className="w-full">
+              <SelectTrigger
+                id={`${idPrefix}-assignee`}
+                size="compact"
+                className="w-full [@media(pointer:coarse)]:h-[var(--control-height)]"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -456,7 +472,7 @@ export function ArchiveSearchView({
             </Select>
           </div>
 
-          <div className="flex h-[var(--control-height)] items-center gap-2">
+          <div className="flex h-8 items-center gap-2 [@media(pointer:coarse)]:h-[var(--control-height)]">
             <Checkbox
               id={`${idPrefix}-include-archived`}
               checked={draftFilters.includeArchived}
@@ -469,14 +485,19 @@ export function ArchiveSearchView({
             />
             <Label
               htmlFor={`${idPrefix}-include-archived`}
-              className="cursor-pointer text-sm font-medium text-foreground"
+              className="cursor-pointer text-[0.8125rem] font-medium text-foreground"
             >
               Include archived
             </Label>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" size="compact" aria-busy={searchLoading}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="submit"
+              size="compact"
+              aria-busy={searchLoading}
+              className="[@media(pointer:coarse)]:h-[var(--control-height)]"
+            >
               <Search className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
               <span>Search Archive</span>
             </Button>
@@ -485,6 +506,7 @@ export function ArchiveSearchView({
               variant="outline"
               size="compact"
               disabled={!canReset || searchLoading}
+              className="[@media(pointer:coarse)]:h-[var(--control-height)]"
               onClick={handleResetFilters}
             >
               <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
@@ -501,9 +523,9 @@ export function ArchiveSearchView({
         </Alert>
       )}
 
-      <div className="grid grid-cols-1 gap-3.5 min-[901px]:grid-cols-[minmax(21rem,27rem)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-2.5 min-[901px]:grid-cols-[minmax(21rem,27rem)_minmax(0,1fr)]">
         <Card className="flex min-w-0 flex-col gap-0 overflow-hidden py-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
             <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
               Showing {startNum}–{endNum} of {total}
             </span>
@@ -531,28 +553,30 @@ export function ArchiveSearchView({
             </div>
           </div>
 
-          <div className="min-h-48 max-h-[65dvh] overflow-y-auto overscroll-contain">
+          <div className="min-h-48 max-h-[72dvh] overflow-y-auto overscroll-contain">
             {showSearchLoading ? (
               <div
                 role="status"
                 aria-busy="true"
                 aria-label="Searching archive"
-                className="space-y-2.5 p-3.5"
+                className="space-y-1.5 p-2.5"
               >
                 <span className="sr-only">Searching server history...</span>
-                {[0, 1, 2, 3].map((index) => (
+                {[0, 1, 2, 3, 4].map((index) => (
                   <div
                     key={index}
                     aria-hidden="true"
-                    className="space-y-2 rounded-[var(--radius-control)] border border-border p-3"
+                    className="space-y-1.5 rounded-[var(--radius-control)] border border-border px-2.5 py-2"
                   >
-                    <div className="flex items-center gap-2">
-                      <Skeleton className="h-4 w-16" />
-                      <Skeleton className="h-4 w-20 rounded-full" />
-                      <Skeleton className="h-4 w-14 rounded-full" />
+                    <div className="flex items-center justify-between gap-2">
+                      <Skeleton className="h-3.5 w-3/4" />
+                      <Skeleton className="h-3.5 w-10" />
                     </div>
-                    <Skeleton className="h-4 w-4/5" />
-                    <Skeleton className="h-3.5 w-24" />
+                    <div className="flex items-center gap-1.5">
+                      <Skeleton className="h-4 w-16 rounded-full" />
+                      <Skeleton className="h-4 w-14 rounded-full" />
+                      <Skeleton className="h-4 w-18 rounded-full" />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -571,18 +595,38 @@ export function ArchiveSearchView({
                         aria-pressed={isSelected}
                         onClick={() => void handleSelectRow(item.id)}
                         className={cn(
-                          'flex w-full cursor-pointer flex-col gap-1.5 border-0 border-s-[3px] px-3.5 py-2.5 text-start transition-colors duration-[var(--motion-duration-fast)] focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2',
+                          'flex w-full cursor-pointer flex-col gap-1 border-0 border-s-[3px] px-3 py-1.5 text-start transition-colors duration-[var(--motion-duration-fast)] focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 [@media(pointer:coarse)]:min-h-11',
                           isSelected
                             ? 'border-s-primary bg-accent/50 forced-colors:border-s-[Highlight]'
                             : 'border-s-transparent bg-card hover:bg-muted/70',
                         )}
                       >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-[0.8125rem] font-semibold text-primary tabular-nums">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="shrink-0 font-mono text-xs leading-4 font-semibold whitespace-nowrap text-primary tabular-nums">
                             {item.ticket_key}
                           </span>
+                          <span
+                            title={item.title}
+                            className="min-w-0 flex-1 truncate text-[0.8125rem] leading-[1.35] font-semibold text-foreground"
+                          >
+                            {item.title}
+                          </span>
+                          <time
+                            className="shrink-0 font-mono text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums"
+                            dateTime={item.updated_at}
+                            title={formatTimestamp(item.updated_at)}
+                          >
+                            {formatRelativeTime(item.updated_at)}
+                          </time>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <TicketTypeBadge ticketType={item.ticket_type} />
                           <PriorityBadge schema={schema} priority={item.priority} />
+                          <StatusPill
+                            schema={schema}
+                            ticketType={item.ticket_type}
+                            status={item.status}
+                          />
                           {item.is_archived && (
                             <Badge
                               variant="outline"
@@ -596,23 +640,6 @@ export function ArchiveSearchView({
                               <span>Archived</span>
                             </Badge>
                           )}
-                        </div>
-                        <div className="min-w-0 truncate text-sm leading-[1.35] font-semibold text-foreground">
-                          {item.title}
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <StatusPill
-                            schema={schema}
-                            ticketType={item.ticket_type}
-                            status={item.status}
-                          />
-                          <time
-                            className="font-mono text-xs font-medium text-muted-foreground tabular-nums"
-                            dateTime={item.updated_at}
-                            title={formatTimestamp(item.updated_at)}
-                          >
-                            {formatRelativeTime(item.updated_at)}
-                          </time>
                         </div>
                       </button>
                     </li>

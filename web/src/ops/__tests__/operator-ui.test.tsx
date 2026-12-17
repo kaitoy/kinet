@@ -1968,4 +1968,70 @@ describe('Operator Workspace UI components', () => {
     expect(screen.getByText(/j \/ k navigate/i)).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: /^type$/i })).toBeNull();
   });
+
+  it('renders compact ArchiveSearchView filters, expanded 72dvh viewport, and 2-line archived result rows', async () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const longTitle =
+      'Extremely long historical incident title describing regional failover across multiple clusters';
+    const archivedTicket = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000888',
+      ticket_key: 'INC-888',
+      title: longTitle,
+      status: 'closed',
+      priority: 'high',
+      is_archived: true,
+    });
+
+    setAccessToken('ops-token');
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/v1/tickets/search')) {
+        return jsonResponse({
+          items: [archivedTicket],
+          total: 1,
+          limit: 25,
+          offset: 0,
+        });
+      }
+      return jsonResponse({ error: 'not_found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <ArchiveSearchView
+        operators={[currentUser]}
+        usersById={usersById}
+        currentUserId={currentUser.id}
+        onTicketReopened={vi.fn()}
+      />,
+    );
+
+    // Filter triggers use compact sizing
+    for (const label of [/^type$/i, /^status$/i, /^priority$/i, /^assignee$/i]) {
+      const trigger = screen.getByRole('combobox', { name: label });
+      expect(trigger.getAttribute('data-size')).toBe('compact');
+    }
+
+    const rowButton = await screen.findByRole('button', { name: /INC-888/i });
+    expect(rowButton.className).toContain('py-1.5');
+    expect(rowButton.className).toContain('[@media(pointer:coarse)]:min-h-11');
+
+    // Compact 2-line row structure: Line 1 (key + truncated title + time), Line 2 (badges + status + archived)
+    const lines = Array.from(rowButton.children) as HTMLElement[];
+    expect(lines).toHaveLength(2);
+    expect(within(lines[0]).getByText('INC-888')).toBeTruthy();
+    const titleEl = within(lines[0]).getByText(longTitle);
+    expect(titleEl.className).toContain('truncate');
+    expect(titleEl.getAttribute('title')).toBe(longTitle);
+    expect(lines[0].querySelector('time')).toBeTruthy();
+
+    expect(lines[1].querySelector('[data-ticket-type="incident"]')).toBeTruthy();
+    expect(lines[1].querySelector('[data-priority-tier="high"]')).toBeTruthy();
+    expect(lines[1].querySelector('[data-status-slot="closed"]')).toBeTruthy();
+    expect(within(lines[1]).getByText('Archived')).toBeTruthy();
+
+    // Results scroll container expands to max-h-[72dvh]
+    const scrollContainer = rowButton.closest('ul')!.parentElement!;
+    expect(scrollContainer.className).toContain('max-h-[72dvh]');
+  });
 });
