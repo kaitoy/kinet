@@ -3,7 +3,10 @@
 //! Binary payloads are streamed through `kinet-api` (no presigned URLs) so every download is
 //! RBAC-checked on a single origin; only metadata lives in PostgreSQL and syncs via PowerSync.
 
+pub mod hash;
+
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
@@ -14,12 +17,14 @@ use axum::{Extension, Json, Router};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use object_store::aws::AmazonS3Builder;
+use object_store::multipart::MultipartStore;
 use object_store::path::Path as StorePath;
 use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use tokio::sync::OwnedSemaphorePermit;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -44,6 +49,14 @@ const REQUESTER_VISIBLE_FILTER: &str = "visibility = 'public' AND NOT EXISTS (
 
 /// Allowance for multipart boundaries and the non-file form fields on top of the file limit.
 const MULTIPART_OVERHEAD_BYTES: u64 = 64 * 1024;
+
+/// Maximum time to wait for a global attachment upload concurrency permit.
+const UPLOAD_PERMIT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Object store supporting both single-object operations and multipart uploads.
+pub trait AttachmentStore: ObjectStore + MultipartStore {}
+
+impl<T: ObjectStore + MultipartStore + ?Sized> AttachmentStore for T {}
 
 /// Raster image types served `inline` (for thumbnails); everything else downloads as a file.
 const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -100,6 +113,10 @@ pub struct AttachmentSettings {
     pub enabled: bool,
     /// Maximum accepted file size in bytes.
     pub max_bytes: u64,
+    /// Fixed part size in bytes used for chunked multipart uploads.
+    pub part_bytes: u64,
+    /// Maximum file size in bytes accepted by the legacy single-POST upload endpoints.
+    pub single_upload_max_bytes: u64,
 }
 
 impl AttachmentSettings {
@@ -108,6 +125,11 @@ impl AttachmentSettings {
         Self {
             enabled: state.storage.is_some(),
             max_bytes: state.config.attachment_max_bytes,
+            part_bytes: state.config.attachment_part_bytes,
+            single_upload_max_bytes: state
+                .config
+                .attachment_max_bytes
+                .min(state.config.attachment_part_bytes),
         }
     }
 }
@@ -143,9 +165,11 @@ struct UploadForm {
 }
 
 /// Build the router for operator and portal attachment upload, download, and removal endpoints.
-pub fn router(max_bytes: u64) -> Router<AppState> {
+pub fn router(max_bytes: u64, part_bytes: u64) -> Router<AppState> {
+    let single_upload_max_bytes = max_bytes.min(part_bytes);
     let body_limit =
-        usize::try_from(max_bytes.saturating_add(MULTIPART_OVERHEAD_BYTES)).unwrap_or(usize::MAX);
+        usize::try_from(single_upload_max_bytes.saturating_add(MULTIPART_OVERHEAD_BYTES))
+            .unwrap_or(usize::MAX);
     Router::new()
         .route(
             "/api/v1/tickets/{id}/attachments",
@@ -171,7 +195,7 @@ pub fn router(max_bytes: u64) -> Router<AppState> {
 ///
 /// Credentials not set in `StorageConfig` fall back to the standard `AWS_*` environment
 /// variables and instance metadata.
-pub fn build_object_store(cfg: &StorageConfig) -> anyhow::Result<Arc<dyn ObjectStore>> {
+pub fn build_object_store(cfg: &StorageConfig) -> anyhow::Result<Arc<dyn AttachmentStore>> {
     let mut builder = AmazonS3Builder::from_env()
         .with_bucket_name(&cfg.bucket)
         .with_region(&cfg.region);
@@ -209,6 +233,21 @@ pub(crate) async fn list_ticket_attachments(
         .await
 }
 
+/// Acquire a global attachment upload concurrency permit, waiting up to 30 seconds.
+pub async fn acquire_upload_permit(state: &AppState) -> Result<OwnedSemaphorePermit, ApiError> {
+    tokio::time::timeout(
+        UPLOAD_PERMIT_TIMEOUT,
+        Arc::clone(&state.upload_semaphore).acquire_owned(),
+    )
+    .await
+    .map_err(|_| {
+        ApiError::ServiceUnavailable(
+            "upload capacity temporarily exhausted; please retry".to_string(),
+        )
+    })?
+    .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))
+}
+
 /// Upload a `public` or `internal` file to a ticket (or one of its comments) as an operator.
 #[utoipa::path(
     post,
@@ -236,7 +275,12 @@ pub async fn upload_ticket_attachment(
     multipart: Multipart,
 ) -> Result<impl IntoResponse, ApiError> {
     let store = storage(&state)?;
-    let form = read_upload_form(multipart, state.config.attachment_max_bytes).await?;
+    let _permit = acquire_upload_permit(&state).await?;
+    let single_upload_max_bytes = state
+        .config
+        .attachment_max_bytes
+        .min(state.config.attachment_part_bytes);
+    let form = read_upload_form(multipart, single_upload_max_bytes).await?;
     let visibility = CommentVisibility::parse(
         form.visibility
             .as_deref()
@@ -309,7 +353,12 @@ pub async fn portal_upload_attachment(
     multipart: Multipart,
 ) -> Result<impl IntoResponse, ApiError> {
     let store = storage(&state)?;
-    let mut form = read_upload_form(multipart, state.config.attachment_max_bytes).await?;
+    let _permit = acquire_upload_permit(&state).await?;
+    let single_upload_max_bytes = state
+        .config
+        .attachment_max_bytes
+        .min(state.config.attachment_part_bytes);
+    let mut form = read_upload_form(multipart, single_upload_max_bytes).await?;
     // Requesters can only attach public, ticket-level files.
     form.comment_id = None;
 
@@ -502,7 +551,7 @@ pub async fn delete_attachment(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn storage(state: &AppState) -> Result<&Arc<dyn ObjectStore>, ApiError> {
+fn storage(state: &AppState) -> Result<&Arc<dyn AttachmentStore>, ApiError> {
     state.storage.as_ref().ok_or_else(|| {
         ApiError::ServiceUnavailable("attachment storage is not configured".to_string())
     })
@@ -512,7 +561,7 @@ fn storage(state: &AppState) -> Result<&Arc<dyn ObjectStore>, ApiError> {
 /// row in a single atomic statement.
 async fn store_attachment(
     pool: &PgPool,
-    store: &Arc<dyn ObjectStore>,
+    store: &Arc<dyn AttachmentStore>,
     ticket_id: Uuid,
     actor_id: Uuid,
     visibility: CommentVisibility,
@@ -584,7 +633,7 @@ async fn store_attachment(
     inserted
 }
 
-async fn delete_object_best_effort(store: &Arc<dyn ObjectStore>, storage_key: &str) {
+async fn delete_object_best_effort(store: &Arc<dyn AttachmentStore>, storage_key: &str) {
     if let Err(err) = store.delete(&StorePath::from(storage_key)).await {
         tracing::warn!(error = ?err, storage_key, "failed to delete attachment object");
     }
@@ -768,7 +817,7 @@ fn content_disposition(disposition: &str, filename: &str) -> String {
 }
 
 async fn file_response(
-    store: &Arc<dyn ObjectStore>,
+    store: &Arc<dyn AttachmentStore>,
     stored: StoredAttachment,
 ) -> Result<Response, ApiError> {
     let result = store

@@ -239,12 +239,16 @@ mod tests {
             JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
                 .expect("ephemeral jwt"),
         );
+        let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
+            config.attachment_upload_concurrency,
+        ));
         let state = AppState {
             pool,
             config: Arc::new(config),
             jwt,
             decision: None,
             storage: None,
+            upload_semaphore,
         };
         let app = build_router(state.clone());
         (app, state)

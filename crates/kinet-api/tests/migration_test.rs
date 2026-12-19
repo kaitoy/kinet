@@ -126,12 +126,16 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .unwrap(),
     );
+    let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
+        config.attachment_upload_concurrency,
+    ));
     let app = build_router(AppState {
         pool,
         config,
         jwt,
         decision: None,
         storage: None,
+        upload_semaphore,
     });
 
     let health_resp = app
@@ -260,12 +264,16 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .unwrap(),
     );
+    let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
+        config.attachment_upload_concurrency,
+    ));
     let app = build_router(AppState {
         pool,
         config: Arc::new(config),
         jwt,
         decision: None,
         storage: None,
+        upload_semaphore,
     });
 
     let preflight = app

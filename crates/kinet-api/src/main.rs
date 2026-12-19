@@ -102,12 +102,16 @@ async fn main() -> anyhow::Result<()> {
                 pool.clone(),
                 config.archive_after_days,
             );
+            let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
+                config.attachment_upload_concurrency,
+            ));
             let app = build_router(AppState {
                 pool,
                 config,
                 jwt,
                 decision,
                 storage,
+                upload_semaphore,
             });
             let listener = TcpListener::bind(addr)
                 .await

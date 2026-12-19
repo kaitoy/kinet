@@ -499,6 +499,14 @@ async fn storage_disabled_returns_503(pool: PgPool) {
         enabled["attachments"]["max_bytes"],
         kinet_api::config::DEFAULT_ATTACHMENT_MAX_BYTES
     );
+    assert_eq!(
+        enabled["attachments"]["part_bytes"],
+        kinet_api::config::ATTACHMENT_PART_BYTES
+    );
+    assert_eq!(
+        enabled["attachments"]["single_upload_max_bytes"],
+        kinet_api::config::ATTACHMENT_PART_BYTES
+    );
 
     let uri = format!("/api/v1/tickets/{}/attachments", f.ticket_id);
     let (status, _) = upload(
@@ -767,4 +775,67 @@ async fn streamed_multichunk_upload_computes_sha256_and_portal_rejects_closed_ti
         indexdef.contains("WHERE (is_archived = false)"),
         "expected partial index on active rows, got: {indexdef}"
     );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn single_upload_caps_at_part_bytes_even_when_max_bytes_is_larger(pool: PgPool) {
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.attachment_part_bytes = 128;
+    config.attachment_max_bytes = 1024;
+    let f = fixture(&pool, Some(config)).await;
+
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({ "email": "alice@example.com", "password": "AlicePassword123!" })),
+        None,
+        None,
+    )
+    .await;
+    let (_, _, login) = common::read_response_json(resp).await;
+    assert_eq!(login["attachments"]["enabled"], true);
+    assert_eq!(login["attachments"]["max_bytes"], 1024);
+    assert_eq!(login["attachments"]["part_bytes"], 128);
+    assert_eq!(login["attachments"]["single_upload_max_bytes"], 128);
+
+    let ops_uri = format!("/api/v1/tickets/{}/attachments", f.ticket_id);
+    let portal_uri = format!("/api/v1/portal/tickets/{}/attachments", f.ticket_id);
+
+    let (status, _) = upload(
+        &f.app,
+        &ops_uri,
+        &f.ops_auth,
+        &[("visibility", "public")],
+        "over.bin",
+        "application/octet-stream",
+        &[b'a'; 129],
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let (status, _) = upload(
+        &f.app,
+        &portal_uri,
+        &f.alice_auth,
+        &[],
+        "over.bin",
+        "application/octet-stream",
+        &[b'a'; 129],
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let (status, body) = upload(
+        &f.app,
+        &ops_uri,
+        &f.ops_auth,
+        &[("visibility", "public")],
+        "exact.bin",
+        "application/octet-stream",
+        &[b'a'; 128],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["size_bytes"], 128);
 }

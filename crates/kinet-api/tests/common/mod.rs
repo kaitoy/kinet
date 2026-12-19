@@ -31,12 +31,16 @@ pub fn test_app_with_config(pool: PgPool, config: Config) -> (Router, AppState) 
     let decision = config.decision_api.clone().map(|cfg| {
         Arc::new(DecisionClient::new(cfg).expect("valid test DecisionApiConfig should build"))
     });
+    let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
+        config.attachment_upload_concurrency,
+    ));
     let state = AppState {
         pool,
         config: Arc::new(config),
         jwt,
         decision,
         storage: Some(Arc::new(object_store::memory::InMemory::new())),
+        upload_semaphore,
     };
     let app = build_router(state.clone());
     (app, state)

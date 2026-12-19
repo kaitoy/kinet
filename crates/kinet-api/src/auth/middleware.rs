@@ -121,12 +121,16 @@ mod tests {
             JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
                 .unwrap(),
         );
+        let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
+            config.attachment_upload_concurrency,
+        ));
         AppState {
             pool,
             config: Arc::new(config),
             jwt,
             decision: None,
             storage: None,
+            upload_semaphore,
         }
     }
 
