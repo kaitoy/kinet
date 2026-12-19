@@ -5,6 +5,42 @@ export type ClientOptions = {
 };
 
 /**
+ * Structured error payload returned in the `error` field of an [`ApiResponse`].
+ */
+export type ApiEnvelopeError = {
+    /**
+     * Machine-readable snake_case error code.
+     */
+    code: string;
+    /**
+     * Optional structured error details.
+     */
+    details?: unknown;
+    /**
+     * Human-readable error message.
+     */
+    message: string;
+};
+
+/**
+ * Request metadata block included in every `{ meta, data, error }` response envelope.
+ */
+export type ApiMeta = {
+    /**
+     * UTC timestamp when the request was received.
+     */
+    received_at: string;
+    /**
+     * Request correlation identifier.
+     */
+    request_id: string;
+    /**
+     * UTC timestamp when the response envelope was constructed.
+     */
+    responded_at: string;
+};
+
+/**
  * Audit log entry enriched with actor display name for `GET /api/v1/tickets/{id}/audit-logs`.
  */
 export type AuditLogItem = {
@@ -21,10 +57,18 @@ export type AuditLogItem = {
 };
 
 /**
- * Audit log list response for `GET /api/v1/tickets/{id}/audit-logs`.
+ * Enveloped audit log list response for `GET /api/v1/tickets/{id}/audit-logs`.
  */
 export type AuditLogsResponse = {
-    items: Array<AuditLogItem>;
+    /**
+     * Ordered page of audit log entries when the request succeeded.
+     */
+    data?: Array<AuditLogItem> | null;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Request correlation and timing metadata.
+     */
+    meta: ApiMeta;
 };
 
 /**
@@ -492,6 +536,78 @@ export type ResetUserPasswordRequest = {
      * Replacement plaintext password (8..=1024 UTF-8 bytes, at least 8 characters).
      */
     password: string;
+};
+
+/**
+ * Request body for batch ID-to-label resolution endpoints (`POST /api/v1*resolve-names`).
+ */
+export type ResolveIdsRequest = {
+    /**
+     * Entity UUIDs to resolve (at most 1000; duplicates are ignored).
+     */
+    ids: Array<string>;
+};
+
+/**
+ * Resolved ticket summary returned by `POST /api/v1/tickets/resolve-names`.
+ */
+export type ResolvedTicketName = {
+    /**
+     * Ticket UUID.
+     */
+    id: string;
+    /**
+     * Human-readable ticket key (e.g. `INC-42`).
+     */
+    ticket_key: string;
+    /**
+     * Ticket title.
+     */
+    title: string;
+};
+
+/**
+ * Enveloped response returned by `POST /api/v1/tickets/resolve-names`.
+ */
+export type ResolvedTicketNamesResponse = {
+    /**
+     * Resolved ticket keys and titles (unknown IDs are silently omitted).
+     */
+    data?: Array<ResolvedTicketName> | null;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Request correlation and timing metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Resolved user ID and display name returned by `POST /api/v1/users/resolve-names`.
+ */
+export type ResolvedUserName = {
+    /**
+     * User display name (includes inactive accounts so historical references stay readable).
+     */
+    display_name: string;
+    /**
+     * User UUID.
+     */
+    id: string;
+};
+
+/**
+ * Enveloped response returned by `POST /api/v1/users/resolve-names`.
+ */
+export type ResolvedUserNamesResponse = {
+    /**
+     * Resolved user display names (unknown IDs are silently omitted).
+     */
+    data?: Array<ResolvedUserName> | null;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Request correlation and timing metadata.
+     */
+    meta: ApiMeta;
 };
 
 /**
@@ -1582,6 +1698,39 @@ export type SyncUploadResponses = {
 
 export type SyncUploadResponse2 = SyncUploadResponses[keyof SyncUploadResponses];
 
+export type TicketsResolveNamesData = {
+    body: ResolveIdsRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/tickets/resolve-names';
+};
+
+export type TicketsResolveNamesErrors = {
+    /**
+     * Validation error (e.g. more than 1000 IDs)
+     */
+    400: ResolvedTicketNamesResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+};
+
+export type TicketsResolveNamesError = TicketsResolveNamesErrors[keyof TicketsResolveNamesErrors];
+
+export type TicketsResolveNamesResponses = {
+    /**
+     * Resolved ticket keys and titles
+     */
+    200: ResolvedTicketNamesResponse;
+};
+
+export type TicketsResolveNamesResponse = TicketsResolveNamesResponses[keyof TicketsResolveNamesResponses];
+
 export type TicketsSearchData = {
     body?: never;
     path?: never;
@@ -1718,11 +1867,36 @@ export type TicketsGetAuditLogsData = {
          */
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields (`id`, `actor_id`, `actor_display_name`, `action`, `request_id`, `created_at`); prefix `-` for descending (defaults to `-created_at`).
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters (`op` in `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `like`, `in`).
+         */
+        q?: Array<string>;
+        /**
+         * Repeatable diff-field key presence filters (e.g. `status`, `details.severity`), combined with AND.
+         */
+        field?: Array<string>;
+    };
     url: '/api/v1/tickets/{id}/audit-logs';
 };
 
 export type TicketsGetAuditLogsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: AuditLogsResponse;
     /**
      * Unauthorized
      */
@@ -1734,14 +1908,14 @@ export type TicketsGetAuditLogsErrors = {
     /**
      * Ticket not found
      */
-    404: ErrorResponse;
+    404: AuditLogsResponse;
 };
 
 export type TicketsGetAuditLogsError = TicketsGetAuditLogsErrors[keyof TicketsGetAuditLogsErrors];
 
 export type TicketsGetAuditLogsResponses = {
     /**
-     * Ordered ticket audit history
+     * Enveloped ticket audit history page
      */
     200: AuditLogsResponse;
 };
@@ -1942,6 +2116,39 @@ export type UsersCreateResponses = {
 };
 
 export type UsersCreateResponse = UsersCreateResponses[keyof UsersCreateResponses];
+
+export type UsersResolveNamesData = {
+    body: ResolveIdsRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/users/resolve-names';
+};
+
+export type UsersResolveNamesErrors = {
+    /**
+     * Validation error (e.g. more than 1000 IDs)
+     */
+    400: ResolvedUserNamesResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+};
+
+export type UsersResolveNamesError = UsersResolveNamesErrors[keyof UsersResolveNamesErrors];
+
+export type UsersResolveNamesResponses = {
+    /**
+     * Resolved user display names
+     */
+    200: ResolvedUserNamesResponse;
+};
+
+export type UsersResolveNamesResponse = UsersResolveNamesResponses[keyof UsersResolveNamesResponses];
 
 export type UsersUpdateData = {
     body: UpdateUserRequest;

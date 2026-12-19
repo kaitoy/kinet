@@ -1496,6 +1496,73 @@
         ]
       }
     },
+    "/api/v1/tickets/resolve-names": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Resolve a batch of ticket UUIDs to their `ticket_key` and `title` (operator/admin only).",
+        "description": "Includes archived tickets so audit log link references remain readable even after archival.\nUnknown IDs are silently omitted so callers can fall back to rendering the raw UUID.",
+        "operationId": "tickets_resolve_names",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveIdsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Resolved ticket keys and titles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedTicketNamesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (e.g. more than 1000 IDs)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedTicketNamesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/tickets/search": {
       "get": {
         "tags": [
@@ -1753,7 +1820,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Fetch immutable audit history for a ticket ordered newest-first with actor display names.",
+        "summary": "Fetch paginated, filterable, sortable immutable audit history for a ticket in `{ meta, data, error }` format.",
         "operationId": "tickets_get_audit_logs",
         "parameters": [
           {
@@ -1765,11 +1832,74 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields (`id`, `actor_id`, `actor_display_name`, `action`, `request_id`, `created_at`); prefix `-` for descending (defaults to `-created_at`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters (`op` in `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `like`, `in`).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "field",
+            "in": "query",
+            "description": "Repeatable diff-field key presence filters (e.g. `status`, `details.severity`), combined with AND.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Ordered ticket audit history",
+            "description": "Enveloped ticket audit history page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
             "content": {
               "application/json": {
                 "schema": {
@@ -1803,7 +1933,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/AuditLogsResponse"
                 }
               }
             }
@@ -2207,6 +2337,73 @@
         ]
       }
     },
+    "/api/v1/users/resolve-names": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Resolve a batch of user UUIDs to their display names (operator/admin only).",
+        "description": "Includes inactive accounts so historical audit references remain readable.\nUnknown IDs are silently omitted so callers can fall back to rendering the raw ID.",
+        "operationId": "users_resolve_names",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveIdsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Resolved user display names",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedUserNamesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (e.g. more than 1000 IDs)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedUserNamesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/users/{id}": {
       "patch": {
         "tags": [
@@ -2441,6 +2638,52 @@
   },
   "components": {
     "schemas": {
+      "ApiEnvelopeError": {
+        "type": "object",
+        "description": "Structured error payload returned in the `error` field of an [`ApiResponse`].",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Machine-readable snake_case error code."
+          },
+          "details": {
+            "description": "Optional structured error details."
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable error message."
+          }
+        }
+      },
+      "ApiMeta": {
+        "type": "object",
+        "description": "Request metadata block included in every `{ meta, data, error }` response envelope.",
+        "required": [
+          "request_id",
+          "received_at",
+          "responded_at"
+        ],
+        "properties": {
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp when the request was received."
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Request correlation identifier."
+          },
+          "responded_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp when the response envelope was constructed."
+          }
+        }
+      },
       "AuditLogItem": {
         "type": "object",
         "description": "Audit log entry enriched with actor display name for `GET /api/v1/tickets/{id}/audit-logs`.",
@@ -2489,16 +2732,35 @@
       },
       "AuditLogsResponse": {
         "type": "object",
-        "description": "Audit log list response for `GET /api/v1/tickets/{id}/audit-logs`.",
+        "description": "Enveloped audit log list response for `GET /api/v1/tickets/{id}/audit-logs`.",
         "required": [
-          "items"
+          "meta"
         ],
         "properties": {
-          "items": {
-            "type": "array",
+          "data": {
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "$ref": "#/components/schemas/AuditLogItem"
-            }
+            },
+            "description": "Ordered page of audit log entries when the request succeeded."
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error payload when the request failed."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Request correlation and timing metadata."
           }
         }
       },
@@ -3368,6 +3630,134 @@
           "password": {
             "type": "string",
             "description": "Replacement plaintext password (8..=1024 UTF-8 bytes, at least 8 characters)."
+          }
+        }
+      },
+      "ResolveIdsRequest": {
+        "type": "object",
+        "description": "Request body for batch ID-to-label resolution endpoints (`POST /api/v1/*/resolve-names`).",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Entity UUIDs to resolve (at most 1000; duplicates are ignored)."
+          }
+        }
+      },
+      "ResolvedTicketName": {
+        "type": "object",
+        "description": "Resolved ticket summary returned by `POST /api/v1/tickets/resolve-names`.",
+        "required": [
+          "id",
+          "ticket_key",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Ticket UUID."
+          },
+          "ticket_key": {
+            "type": "string",
+            "description": "Human-readable ticket key (e.g. `INC-42`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Ticket title."
+          }
+        }
+      },
+      "ResolvedTicketNamesResponse": {
+        "type": "object",
+        "description": "Enveloped response returned by `POST /api/v1/tickets/resolve-names`.",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ResolvedTicketName"
+            },
+            "description": "Resolved ticket keys and titles (unknown IDs are silently omitted)."
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error payload when the request failed."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Request correlation and timing metadata."
+          }
+        }
+      },
+      "ResolvedUserName": {
+        "type": "object",
+        "description": "Resolved user ID and display name returned by `POST /api/v1/users/resolve-names`.",
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "User display name (includes inactive accounts so historical references stay readable)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "User UUID."
+          }
+        }
+      },
+      "ResolvedUserNamesResponse": {
+        "type": "object",
+        "description": "Enveloped response returned by `POST /api/v1/users/resolve-names`.",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ResolvedUserName"
+            },
+            "description": "Resolved user display names (unknown IDs are silently omitted)."
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error payload when the request failed."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Request correlation and timing metadata."
           }
         }
       },
