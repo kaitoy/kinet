@@ -53,7 +53,8 @@ Files are always uploaded and downloaded through `kinet-api`, so the bucket neve
 | `STORAGE_REGION` | `us-east-1` | Region name | Bucket region (use `auto` for Cloudflare R2). |
 | `STORAGE_ACCESS_KEY_ID` | *(unset)* | Access key ID | Credentials for the bucket. When unset, the standard `AWS_*` environment variables or the instance role are used. |
 | `STORAGE_SECRET_ACCESS_KEY` | *(unset)* | Secret string | Secret for `STORAGE_ACCESS_KEY_ID` (redacted in logs). |
-| `ATTACHMENT_MAX_BYTES` | `26214400` (25 MiB) | Positive integer | Maximum accepted file size. Keep Nginx `client_max_body_size` (`30m` in the bundled `kinet-web`) above this value. |
+| `ATTACHMENT_MAX_BYTES` | `1073741824` (1 GiB) | `1`–`52428800000` (up to 10,000 × 5 MiB parts) | Maximum accepted file size in bytes. Files larger than 5 MiB are uploaded in 5 MiB chunks, keeping Nginx `client_max_body_size` small (`10m` for standard uploads and `6m` with request buffering disabled for streaming part uploads in the bundled `kinet-web`). |
+| `ATTACHMENT_UPLOAD_CONCURRENCY` | `4` | Integer `1`–`32` | Maximum number of simultaneous upload parts held in memory across `kinet-api`. |
 
 The credentials need `s3:PutObject`, `s3:GetObject`, and `s3:DeleteObject` on the bucket. HTML, SVG, JavaScript, and executable files are always rejected, and downloads are served with `Content-Disposition`, `X-Content-Type-Options: nosniff`, and a sandboxing `Content-Security-Policy`.
 
@@ -66,7 +67,7 @@ The credentials need `s3:PutObject`, `s3:GetObject`, and `s3:DeleteObject` on th
 | `POWERSYNC_PORT` | `8081` | Host port bound to `powersync`. |
 | `POSTGRES_PORT` | `5432` | Host port bound to primary `postgres`. |
 | `KINET_DATABASE_URL` | `postgres://kinet:kinet@postgres:5432/kinet` | Overrides `DATABASE_URL` passed to `kinet-api` in Compose. |
-| `STORAGE_*`, `ATTACHMENT_MAX_BYTES` | Bundled `object-storage` service | Override to point the local stack at another bucket; set `STORAGE_BUCKET=` (empty) to disable attachments. |
+| `STORAGE_*`, `ATTACHMENT_MAX_BYTES`, `ATTACHMENT_UPLOAD_CONCURRENCY` | Bundled `object-storage` service | Override to point the local stack at another bucket; set `STORAGE_BUCKET=` (empty) to disable attachments. |
 
 ## PowerSync configuration (`powersync.yaml`)
 

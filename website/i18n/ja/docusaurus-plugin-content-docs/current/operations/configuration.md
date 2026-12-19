@@ -53,7 +53,8 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `STORAGE_REGION` | `us-east-1` | リージョン名 | バケットのリージョン（Cloudflare R2 では `auto`）。 |
 | `STORAGE_ACCESS_KEY_ID` | *(未設定)* | アクセスキー ID | バケットの認証情報。未設定の場合は標準の `AWS_*` 環境変数またはインスタンスロールを使用します。 |
 | `STORAGE_SECRET_ACCESS_KEY` | *(未設定)* | シークレット文字列 | `STORAGE_ACCESS_KEY_ID` のシークレット（ログではマスクされます）。 |
-| `ATTACHMENT_MAX_BYTES` | `26214400`（25 MiB） | 正の整数 | 受け付けるファイルの最大サイズ。Nginx の `client_max_body_size`（同梱の `kinet-web` では `30m`）はこの値より大きくしてください。 |
+| `ATTACHMENT_MAX_BYTES` | `1073741824`（1 GiB） | `1`–`52428800000`（最大 10,000 × 5 MiB パート） | 受け付けるファイルの最大サイズ（バイト）。5 MiB を超えるファイルは 5 MiB チャンクに分割してアップロードされるため、Nginx の `client_max_body_size` を小さく保てます（同梱の `kinet-web` では通常アップロードが `10m`、パートアップロードはリクエストバッファリング無効の `6m`）。 |
+| `ATTACHMENT_UPLOAD_CONCURRENCY` | `4` | 整数 `1`–`32` | 同時にメモリ上に保持して処理するアップロードパート数の上限。 |
 
 認証情報には、対象バケットに対する `s3:PutObject`、`s3:GetObject`、`s3:DeleteObject` の権限が必要です。HTML、SVG、JavaScript、実行ファイルは常に拒否されます。ダウンロード時には `Content-Disposition`、`X-Content-Type-Options: nosniff`、およびサンドボックス化する `Content-Security-Policy` ヘッダーが付与されます。
 
@@ -66,7 +67,7 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `POWERSYNC_PORT` | `8081` | `powersync` に割り当てるホストポート。 |
 | `POSTGRES_PORT` | `5432` | プライマリ `postgres` に割り当てるホストポート。 |
 | `KINET_DATABASE_URL` | `postgres://kinet:kinet@postgres:5432/kinet` | Compose 内で `kinet-api` に渡す `DATABASE_URL` を上書き。 |
-| `STORAGE_*`、`ATTACHMENT_MAX_BYTES` | 同梱の `object-storage` サービス | ローカル環境で別のバケットを使う場合に上書き。`STORAGE_BUCKET=`（空）で添付ファイルを無効化。 |
+| `STORAGE_*`、`ATTACHMENT_MAX_BYTES`、`ATTACHMENT_UPLOAD_CONCURRENCY` | 同梱の `object-storage` サービス | ローカル環境で別のバケットを使う場合に上書き。`STORAGE_BUCKET=`（空）で添付ファイルを無効化。 |
 
 ## PowerSync 設定 (`powersync.yaml`) {#powersync-configuration-powersyncyaml}
 
