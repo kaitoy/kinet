@@ -1,6 +1,6 @@
-# Deploying a `kinet` Public Demo on AWS Free Tier (EC2 + RDS + CloudFront)
+# Deploying a `kinet` Public Demo on AWS Free Tier (EC2 + CloudFront)
 
-This directory contains a self-contained CloudFormation template, runtime Docker Compose configuration, and bash scripts to launch a publicly reachable `kinet` demo environment on AWS within Free Tier / Always Free limits, and tear it down cleanly when finished.
+This directory contains a self-contained CloudFormation template, runtime Docker Compose configuration, and bash scripts to launch a publicly reachable `kinet` demo environment on a single AWS EC2 instance (`t3.micro`) behind CloudFront within Free Tier / Always Free limits, and tear it down cleanly when finished.
 
 ## Architecture
 
@@ -11,21 +11,19 @@ Browser (HTTPS)
 Amazon CloudFront (*.cloudfront.net, Always Free tier)
    │  HTTP :80 (EC2 security group restricted to CloudFront origin-facing prefix list)
    ▼
-Amazon EC2 (t3.micro / t2.micro, Amazon Linux 2023, 2 GB swap, Docker Compose)
-   ├── kinet-web   (Nginx reverse proxy + React SPA + /demo.json)
-   ├── kinet-api   (Rust / Axum API + migrations, persistent RS256 key)
-   └── powersync   (PowerSync sync service, Node heap capped)
-   │  TLS verify-full :5432 (RDS SG restricted to EC2 SG only, not publicly accessible)
-   ▼
-Amazon RDS for PostgreSQL 17 (db.t4g.micro, Single-AZ, 20 GB gp2, logical replication)
-   ├── database: kinet              (owned by kinet_app; publication: powersync)
-   └── database: powersync_storage  (owned by powersync_storage)
+Amazon EC2 (t3.micro / t2.micro, Amazon Linux 2023, 1 GB RAM + 2 GB swap, Docker Compose)
+   ├── kinet-web   (Nginx reverse proxy + React SPA + /demo.json, 64m limit)
+   ├── kinet-api   (Rust / Axum API + migrations, persistent RS256 key, 192m limit)
+   ├── powersync   (PowerSync sync service, Node heap capped, 384m limit)
+   └── postgres    (PostgreSQL 17, low-memory tuned, logical replication, 256m limit)
+       ├── database: kinet              (owned by kinet_app; publication: powersync)
+       └── database: powersync_storage  (owned by powersync_storage)
 ```
 
 ### Design choices & trade-offs
 
 - **Prebuilt images from Docker Hub (`kaitoy/kinet-api`, `kaitoy/kinet-web`):** A 1 GB RAM Free Tier EC2 instance cannot build Rust or Vite bundles without OOM-ing. `build-push.sh` builds `linux/amd64` images locally and pushes them; EC2 only pulls.
-- **PowerSync bucket storage on the same RDS instance:** Hosting `powersync_storage` as a second logical database on the Single-AZ RDS instance avoids running a local PostgreSQL container on the 1 GB EC2 host. The trade-off is sharing RDS IOPS and connections with the primary `kinet` database, which is fine for demo workloads.
+- **Single memory-tuned PostgreSQL 17 container on EC2 (no RDS):** Running one `postgres:17` container hosting both `kinet` and `powersync_storage` eliminates RDS costs and cuts stack provisioning/teardown time. To fit comfortably on a 1 GB `t3.micro` alongside `powersync`, `kinet-api`, and `kinet-web`, Postgres is constrained with `mem_limit: 256m`, `shm_size: 96m`, `shared_buffers=48MB`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `max_connections=60`, `max_parallel_workers=2`, and `max_slot_wal_keep_size=512MB`, backed by a 2 GB `/swapfile`. The trade-off is that DB state lives on EC2 EBS (acceptable for a demo that resets daily) and shares host resources.
 - **HTTPS via CloudFront without a custom domain:** The Operator Workbench stores WA-SQLite in browser OPFS, which requires a secure HTTPS context, and `kinet-api` sets `Secure` on the refresh cookie (`COOKIE_SECURE=true`). CloudFront provides HTTPS on `*.cloudfront.net` inside the Always Free allowance without requiring a custom domain or Route 53 hosted zone.
 - **No SSH keys or open port 22:** Shell access and deployments use AWS Systems Manager (SSM Run Command and Session Manager).
 
@@ -33,10 +31,10 @@ Amazon RDS for PostgreSQL 17 (db.t4g.micro, Single-AZ, 20 GB gp2, logical replic
 
 AWS updated its Free Tier program on **July 15, 2025**:
 
-- **Accounts created on or after July 15, 2025 (Free Plan):** Receive up to $200 in Free Plan credits valid for 6 months. `t3.micro` / `t2.micro` EC2 and Single-AZ `db.t4g.micro` / `db.t3.micro` RDS PostgreSQL 17 are eligible.
-- **Accounts created before July 15, 2025 (Legacy Free Tier):** Receive 750 hours/month of `t2.micro` (or `t3.micro` where `t2.micro` is unavailable) EC2 and 750 hours/month of Single-AZ `db.t3.micro` / `db.t4g.micro` RDS + 20 GB storage for 12 months.
+- **Accounts created on or after July 15, 2025 (Free Plan):** Receive up to $200 in Free Plan credits valid for 6 months. `t3.micro` / `t2.micro` EC2 instances are eligible, and running PostgreSQL inside Docker Compose avoids separate RDS hourly/storage charges.
+- **Accounts created before July 15, 2025 (Legacy Free Tier):** Receive 750 hours/month of `t2.micro` (or `t3.micro` where `t2.micro` is unavailable) EC2 + 30 GB EBS for 12 months.
 - **Always Free components used here:** CloudFormation, CloudFront (1 TB data transfer out + 10M requests/month), SSM Parameter Store (Standard tier), SSM Session Manager / Run Command, and AWS Budgets (first 2 budgets).
-- **Paid components intentionally avoided:** No NAT Gateway, no ALB/NLB, no Secrets Manager, no customer-managed KMS keys, no Route 53 hosted zones, no Elastic IPs, no CloudWatch Logs ingestion, no Performance Insights, and no RDS final snapshots.
+- **Paid components intentionally avoided:** No RDS, no NAT Gateway, no ALB/NLB, no Secrets Manager, no customer-managed KMS keys, no Route 53 hosted zones, no Elastic IPs, and no CloudWatch Logs ingestion.
 - **Watch out for public IPv4 charges:** Once your free 750 hours/month EC2 public IPv4 allowance (or Free Plan credits) expires, an EC2 public IPv4 address costs ~$3.60/month. Always configure `BUDGET_EMAIL` and `BUDGET_LIMIT_USD` in `demo.env`, and run `teardown.sh` when you no longer need the demo.
 
 ## Prerequisites
@@ -79,9 +77,9 @@ bash infra/aws/deploy.sh
 `deploy.sh` performs six phases:
 1. Verifies AWS credentials and checks that both images exist on Docker Hub.
 2. Generates strong random passwords and a persistent RSA-2048 PKCS#8 private key in SSM Parameter Store under `/<PROJECT_NAME>/` (existing parameters are preserved on redeploys).
-3. Resolves a Free-Tier-eligible x86_64 EC2 instance type, the regional CloudFront origin-facing prefix list, and the latest RDS PostgreSQL 17 minor version.
+3. Resolves a Free-Tier-eligible x86_64 EC2 instance type and the regional CloudFront origin-facing prefix list.
 4. Deploys `infra/aws/template.yaml` via CloudFormation.
-5. Sends the Compose files, PowerSync config, RDS bootstrap/reset SQL, and daily reset systemd timer to EC2 via SSM Run Command, renders `/opt/kinet/.env` (`0600`), `/opt/kinet/jwt.env` (`0600`), `/opt/kinet/decision.env` (`0600`), and `/opt/kinet/demo.json` (`0644`), and runs `docker compose up -d`.
+5. Sends the Compose files, PowerSync config, PostgreSQL bootstrap/reset SQL, and daily reset systemd timer to EC2 via SSM Run Command, renders `/opt/kinet/.env` (`0600`), `/opt/kinet/jwt.env` (`0600`), `/opt/kinet/decision.env` (`0600`), and `/opt/kinet/demo.json` (`0644`), and runs `docker compose up -d`.
 6. Polls `https://<distribution>.cloudfront.net/readyz` until HTTP `200`.
 
 ### 4. Seed the administrator and public demo data
@@ -123,27 +121,26 @@ aws ssm send-command --region us-east-1 --instance-ids "$INSTANCE_ID" \
 
 ## Day-2 Operations
 
-- **Deploy a new image tag:** Push with `bash infra/aws/build-push.sh <tag>` and roll out with `bash infra/aws/deploy.sh <tag>`. Existing SSM secrets and RDS data are preserved.
+- **Deploy a new image tag:** Push with `bash infra/aws/build-push.sh <tag>` and roll out with `bash infra/aws/deploy.sh <tag>`. Existing SSM secrets and the `postgres_data` Docker volume are preserved.
 - **Interactive shell (no SSH):** `aws ssm start-session --target <InstanceId> --region <region>`
 - **View container logs:** Inside Session Manager, run `sudo docker compose -f /opt/kinet/docker-compose.yml logs -f --tail=100`.
 - **After stopping/starting EC2:** Stopping and starting EC2 assigns a new public DNS name, which breaks the CloudFront origin until updated. Re-run `bash infra/aws/deploy.sh` to update the CloudFront origin automatically.
 
 ## Troubleshooting
 
-- **`rds.logical_replication` not enabled / PowerSync cannot create replication slot:** Confirm the RDS instance parameter group status is `in-sync` (not `pending-reboot`). CloudFormation attaches `DbParameterGroup` on creation, so a fresh stack should be `in-sync` immediately; if modified later, reboot the RDS instance.
-- **`permission denied for publication` or `rds_replication` errors:** Check `docker compose logs db-init` on EC2. `db-init.sql` must complete before `kinet-api` runs migrations so `kinet_app` owns the `powersync` publication and `powersync_repl` has `rds_replication` + `SELECT` privileges.
-- **PowerSync TLS / CA certificate errors:** Verify `/opt/kinet/certs/global-bundle.pem` exists and is non-empty on EC2, and that `PGSSLROOTCERT` and `NODE_EXTRA_CA_CERTS` point to `/certs/global-bundle.pem`.
+- **`wal_level=logical` / replication slot errors:** Check `docker compose logs postgres` and `docker compose logs db-init` on EC2. `db-init.sql` must complete before `kinet-api` runs migrations so `kinet_app` owns the `powersync` publication and `powersync_repl` has the `REPLICATION` attribute and `SELECT` privileges.
+- **Disk usage / WAL growth:** `postgres` caps unconsumed replication WAL via `max_slot_wal_keep_size=512MB` and `max_wal_size=256MB`. Check free space on EC2 with `df -h` and replication slots via `docker compose exec postgres psql -U kinet_master -d kinet -c "SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) FROM pg_replication_slots;"`.
 - **CloudFront `502` or `504`:** Check that `kinet-web` is healthy on port 80 (`docker compose ps`), that `Ec2SecurityGroup` allows TCP 80 from the region's `com.amazonaws.global.cloudfront.origin-facing` prefix list, and that the CloudFront origin matches the current `Ec2Instance.PublicDnsName`.
-- **Out-of-memory (OOM) on 1 GB RAM:** Confirm the 2 GB `/swapfile` is active (`swapon --show`) and container memory limits are applied (`docker stats --no-stream`). On Free Plan accounts with credits, you can set `INSTANCE_TYPE=t3.small` in `demo.env`.
+- **Out-of-memory (OOM) on 1 GB RAM:** Confirm the 2 GB `/swapfile` is active (`swapon --show`) and container memory limits are applied (`docker stats --no-stream`). If traffic outgrows `t3.micro`, set `INSTANCE_TYPE=t3.small` in `demo.env` for 2 GB RAM.
 - **Docker Hub rate limits or private repos:** Create `/<PROJECT_NAME>/dockerhub/token` as an SSM SecureString containing a Docker Hub access token; `deploy.sh` will automatically run `docker login` on EC2.
 - **AI field & link suggestions (Decision API / Jev):** Set `DECISION_API_PROVIDER` (e.g. `jev`, `microsoft`, or `gemini`) and any optional `DECISION_API_*` overrides in `infra/aws/demo.env`, then store the API key in SSM Parameter Store at `/<PROJECT_NAME>/decision-api/key` (or run `DECISION_API_KEY=<key> bash infra/aws/deploy.sh` once to upsert it into SSM). `deploy.sh` reads the key directly on EC2 into `/opt/kinet/decision.env` (`0600`).
 
 ## Teardown
 
-To delete every AWS resource (EC2, RDS, VPC, security groups, parameter groups, CloudFront distribution, Budget) and all SSM parameters under `/<PROJECT_NAME>/`:
+To delete every AWS resource (EC2, VPC, security group, CloudFront distribution, Budget) and all SSM parameters under `/<PROJECT_NAME>/`:
 
 ```bash
 bash infra/aws/teardown.sh
 ```
 
-Pass `--yes` to skip the interactive confirmation prompt. `teardown.sh` waits for CloudFormation stack deletion (typically 10–20 minutes because CloudFront disables the distribution before deleting it), removes all SSM parameters, and queries the AWS Resource Groups Tagging API to verify zero resources tagged `Project=<PROJECT_NAME>` remain.
+Pass `--yes` to skip the interactive confirmation prompt. `teardown.sh` waits for CloudFormation stack deletion (typically 5–15 minutes because CloudFront disables the distribution before deleting it), removes all SSM parameters, and queries the AWS Resource Groups Tagging API to verify zero resources tagged `Project=<PROJECT_NAME>` remain.

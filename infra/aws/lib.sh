@@ -47,8 +47,6 @@ load_demo_env() {
   export AWS_PROFILE="${AWS_PROFILE:-}"
   export DOCKERHUB_NAMESPACE="${DOCKERHUB_NAMESPACE:-kaitoy}"
   export POWERSYNC_TAG="${POWERSYNC_TAG:-latest}"
-  export DB_INSTANCE_CLASS="${DB_INSTANCE_CLASS:-db.t4g.micro}"
-  export DB_ENGINE_VERSION="${DB_ENGINE_VERSION:-}"
   export INSTANCE_TYPE="${INSTANCE_TYPE:-}"
   export ADMIN_EMAIL="${ADMIN_EMAIL:-admin@kinet.local}"
   export ADMIN_NAME="${ADMIN_NAME:-kinet Demo Admin}"
@@ -190,23 +188,6 @@ resolve_cf_prefix_list_id() {
     die "Could not resolve com.amazonaws.global.cloudfront.origin-facing prefix list in ${AWS_REGION}"
   fi
   printf '%s' "$pl_id"
-}
-
-resolve_pg17_engine_version() {
-  if [ -n "${DB_ENGINE_VERSION:-}" ]; then
-    printf '%s' "$DB_ENGINE_VERSION"
-    return 0
-  fi
-
-  local ver
-  ver="$(aws_cli rds describe-db-engine-versions \
-    --engine postgres \
-    --query "DBEngineVersions[?starts_with(EngineVersion, '17.')].EngineVersion" \
-    --output text | tr '\t' '\n' | sort -V | tail -n 1)"
-  if [ -z "$ver" ] || [ "$ver" = "None" ]; then
-    die "Could not find an available Amazon RDS PostgreSQL 17 engine version in ${AWS_REGION}"
-  fi
-  printf '%s' "$ver"
 }
 
 wait_ssm_online() {

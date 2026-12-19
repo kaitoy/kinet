@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  kinet AWS Free Tier demo stack: single-AZ RDS PostgreSQL 17 with logical
-  replication, EC2 (Amazon Linux 2023 + Docker Compose), CloudFront HTTPS
-  front-end, SSM Session Manager access, and optional AWS Budgets alert.
+  kinet AWS Free Tier demo stack: single EC2 instance (Amazon Linux 2023 +
+  Docker Compose running kinet-web, kinet-api, powersync, and memory-tuned
+  PostgreSQL 17 with logical replication), CloudFront HTTPS front-end, SSM
+  Session Manager access, and optional AWS Budgets alert.
 
 Parameters:
   ProjectName:
@@ -15,16 +16,6 @@ Parameters:
     Type: String
     Default: t3.micro
     Description: Free-Tier-eligible x86_64 EC2 instance type (e.g. t3.micro or t2.micro).
-
-  DbInstanceClass:
-    Type: String
-    Default: db.t4g.micro
-    Description: Free-Tier-eligible RDS PostgreSQL instance class (db.t4g.micro or db.t3.micro).
-
-  DbEngineVersion:
-    Type: String
-    Default: '17.4'
-    Description: Amazon RDS PostgreSQL 17 minor engine version.
 
   AmiId:
     Type: 'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>'
@@ -65,7 +56,7 @@ Conditions:
 
 Resources:
   # ---------------------------------------------------------------------------
-  # Dedicated VPC (2 public subnets across 2 AZs, IGW, no NAT Gateway)
+  # Dedicated VPC (single public subnet, IGW, no NAT Gateway)
   # ---------------------------------------------------------------------------
   Vpc:
     Type: AWS::EC2::VPC
@@ -107,19 +98,6 @@ Resources:
         - Key: Project
           Value: !Ref ProjectName
 
-  PublicSubnetB:
-    Type: AWS::EC2::Subnet
-    Properties:
-      VpcId: !Ref Vpc
-      CidrBlock: 10.42.2.0/24
-      AvailabilityZone: !Select [1, !GetAZs '']
-      MapPublicIpOnLaunch: true
-      Tags:
-        - Key: Name
-          Value: !Sub '${ProjectName}-subnet-b'
-        - Key: Project
-          Value: !Ref ProjectName
-
   PublicRouteTable:
     Type: AWS::EC2::RouteTable
     Properties:
@@ -144,14 +122,8 @@ Resources:
       SubnetId: !Ref PublicSubnetA
       RouteTableId: !Ref PublicRouteTable
 
-  SubnetBRouteAssociation:
-    Type: AWS::EC2::SubnetRouteTableAssociation
-    Properties:
-      SubnetId: !Ref PublicSubnetB
-      RouteTableId: !Ref PublicRouteTable
-
   # ---------------------------------------------------------------------------
-  # Security Groups (HTTP 80 from CloudFront only; PG 5432 from EC2 only; no SSH)
+  # Security Group (HTTP 80 from CloudFront only; no SSH, no public DB port)
   # ---------------------------------------------------------------------------
   Ec2SecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -167,87 +139,10 @@ Resources:
       SecurityGroupEgress:
         - IpProtocol: '-1'
           CidrIp: 0.0.0.0/0
-          Description: Allow outbound traffic (RDS, Docker Hub, SSM, OS updates)
+          Description: Allow outbound traffic (Docker Hub, SSM, OS updates)
       Tags:
         - Key: Name
           Value: !Sub '${ProjectName}-ec2-sg'
-        - Key: Project
-          Value: !Ref ProjectName
-
-  RdsSecurityGroup:
-    Type: AWS::EC2::SecurityGroup
-    Properties:
-      GroupDescription: !Sub 'Allow PostgreSQL 5432 only from ${ProjectName} EC2'
-      VpcId: !Ref Vpc
-      SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 5432
-          ToPort: 5432
-          SourceSecurityGroupId: !Ref Ec2SecurityGroup
-          Description: PostgreSQL from EC2 only
-      Tags:
-        - Key: Name
-          Value: !Sub '${ProjectName}-rds-sg'
-        - Key: Project
-          Value: !Ref ProjectName
-
-  # ---------------------------------------------------------------------------
-  # Amazon RDS for PostgreSQL 17 (Single-AZ, Private, Logical Replication)
-  # ---------------------------------------------------------------------------
-  DbParameterGroup:
-    Type: AWS::RDS::DBParameterGroup
-    Properties:
-      Description: !Sub '${ProjectName} PostgreSQL 17 parameter group with logical replication for PowerSync'
-      Family: postgres17
-      Parameters:
-        rds.logical_replication: '1'
-        max_replication_slots: '10'
-        max_wal_senders: '10'
-      Tags:
-        - Key: Project
-          Value: !Ref ProjectName
-
-  DbSubnetGroup:
-    Type: AWS::RDS::DBSubnetGroup
-    Properties:
-      DBSubnetGroupDescription: !Sub '${ProjectName} private RDS subnet group'
-      SubnetIds:
-        - !Ref PublicSubnetA
-        - !Ref PublicSubnetB
-      Tags:
-        - Key: Project
-          Value: !Ref ProjectName
-
-  DbInstance:
-    Type: AWS::RDS::DBInstance
-    DeletionPolicy: Delete
-    UpdateReplacePolicy: Delete
-    Properties:
-      DBInstanceIdentifier: !Sub '${ProjectName}-pg'
-      Engine: postgres
-      EngineVersion: !Ref DbEngineVersion
-      DBInstanceClass: !Ref DbInstanceClass
-      AllocatedStorage: '20'
-      StorageType: gp2
-      StorageEncrypted: true
-      MultiAZ: false
-      PubliclyAccessible: false
-      DBName: kinet
-      MasterUsername: kinet_master
-      MasterUserPassword: !Sub '{{resolve:ssm-secure:${SsmPrefix}/db/master-password}}'
-      DBSubnetGroupName: !Ref DbSubnetGroup
-      DBParameterGroupName: !Ref DbParameterGroup
-      VPCSecurityGroups:
-        - !Ref RdsSecurityGroup
-      BackupRetentionPeriod: 1
-      DeleteAutomatedBackups: true
-      EnablePerformanceInsights: false
-      MonitoringInterval: 0
-      DeletionProtection: false
-      AutoMinorVersionUpgrade: true
-      Tags:
-        - Key: Name
-          Value: !Sub '${ProjectName}-pg'
         - Key: Project
           Value: !Ref ProjectName
 
@@ -338,12 +233,9 @@ Resources:
             -o /usr/local/lib/docker/cli-plugins/docker-compose
           chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 
-          # 3. Prepare runtime directory and download AWS RDS global CA bundle
-          mkdir -p /opt/kinet/certs
+          # 3. Prepare runtime directory
+          mkdir -p /opt/kinet
           chmod 700 /opt/kinet
-          curl -fsSL https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem \
-            -o /opt/kinet/certs/global-bundle.pem
-          chmod 644 /opt/kinet/certs/global-bundle.pem
       Tags:
         - Key: Name
           Value: !Sub '${ProjectName}-ec2'
@@ -447,10 +339,6 @@ Outputs:
   InstanceId:
     Description: EC2 instance ID (for SSM Run Command and Session Manager)
     Value: !Ref Ec2Instance
-
-  DbEndpoint:
-    Description: Private Amazon RDS PostgreSQL 17 endpoint address
-    Value: !GetAtt DbInstance.Endpoint.Address
 
   DistributionId:
     Description: CloudFront distribution ID

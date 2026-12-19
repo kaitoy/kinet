@@ -23,7 +23,7 @@ Open the sign-in page and click **Use** next to either pre-configured account in
 - **Pre-seeded dataset:** Starts with 12 sample tickets spanning all 6 ITSM ticket types, including comments and traceability links.
 - **Daily reset:** Data is shared across visitors and automatically resets every day at **03:00 JST** (`18:00 UTC`). Please do not enter sensitive or personal information.
 - **Permissions:** Neither demo account has `admin` privileges (user management and schema customization are restricted to the administrator account).
-- **Deploy your own:** The demo runs on AWS Free Tier (EC2 + Amazon RDS for PostgreSQL 17 + CloudFront) using the CloudFormation stack in [infra/aws/README.md](infra/aws/README.md).
+- **Deploy your own:** The demo runs on AWS Free Tier (single EC2 instance with Docker Compose + CloudFront) using the CloudFormation stack in [infra/aws/README.md](infra/aws/README.md).
 
 ## Features
 
@@ -124,7 +124,7 @@ The full user, operator, and architecture manual is published at **<https://kait
 | [Guides](https://kaitoy.github.io/kinet/docs/guides/operator-workbench) | Operator Workbench, Requester Portal, archive search & reopen, and user provisioning |
 | [Architecture](https://kaitoy.github.io/kinet/docs/architecture/overview) | CQRS sync flow, PowerSync bucket design, JWKS auth boundary, and future OIDC integration |
 | [Operations](https://kaitoy.github.io/kinet/docs/operations/deployment) | Configuration reference, RS256 key rotation, PostgreSQL 17 HA failover, and scaling PowerSync |
-| [AWS Free Tier Demo](infra/aws/README.md) | Automated CloudFormation + Docker Compose deployment and teardown on AWS EC2, RDS PostgreSQL 17, and CloudFront |
+| [AWS Free Tier Demo](infra/aws/README.md) | Automated CloudFormation + Docker Compose deployment and teardown on AWS EC2 (including PostgreSQL 17) and CloudFront |
 
 ## License
 

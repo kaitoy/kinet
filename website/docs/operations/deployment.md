@@ -44,8 +44,7 @@ For rotating keys later without dropping active sessions, follow [Zero-downtime 
 The repository includes a self-contained CloudFormation and Docker Compose deployment under `infra/aws/` tailored for an AWS Free Tier demo or single-node cloud deployment:
 
 - **CloudFront** provides HTTPS termination (`*.cloudfront.net`) required for OPFS and `COOKIE_SECURE=true`, forwarding `/api/*`, `/.well-known/*`, and `/powersync/*` without caching.
-- **EC2** (Amazon Linux 2023, managed via AWS Systems Manager Session Manager with no SSH port exposed) runs `kinet-web`, `kinet-api`, and `powersync` via Docker Compose.
-- **RDS PostgreSQL 17** (logical replication enabled, TLS `verify-full`) hosts the `kinet` and `powersync_storage` databases.
+- **EC2** (single `t3.micro` running Amazon Linux 2023 with 2 GB swap, managed via AWS Systems Manager Session Manager with no SSH port exposed) runs `kinet-web`, `kinet-api`, `powersync`, and a memory-tuned **PostgreSQL 17** container (logical replication enabled, hosting both `kinet` and `powersync_storage`) via Docker Compose.
 
 The deployment scripts follow a repeatable lifecycle (`infra/aws/README.md` has the step-by-step commands):
 

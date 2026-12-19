@@ -2,12 +2,12 @@ replication:
   connections:
     - type: postgresql
       uri: !env PS_REPL_URI
-      sslmode: verify-full
+      sslmode: disable
 
 storage:
   type: postgresql
   uri: !env PS_STORAGE_URI
-  sslmode: verify-full
+  sslmode: disable
 
 port: 8080
 

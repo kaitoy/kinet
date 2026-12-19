@@ -21,23 +21,15 @@ set +a
 echo "[demo-reset] Starting daily demo reset ($(date -u '+%Y-%m-%dT%H:%M:%SZ'))"
 
 # 1. Wipe ticket rows and non-demo users via DELETE (PowerSync-safe)
-docker run --rm \
-  --memory=64m \
-  -e PGHOST="${DB_HOST}" \
-  -e PGPORT="${DB_PORT:-5432}" \
-  -e PGDATABASE="kinet" \
-  -e PGUSER="kinet_app" \
+docker compose exec -T \
   -e PGPASSWORD="${DB_APP_PASSWORD}" \
-  -e PGSSLMODE="verify-full" \
-  -e PGSSLROOTCERT="/certs/global-bundle.pem" \
-  -v "${APP_DIR}/demo-reset.sql:/reset/demo-reset.sql:ro" \
-  -v "${APP_DIR}/certs/global-bundle.pem:/certs/global-bundle.pem:ro" \
-  postgres:17 \
-  psql -v ON_ERROR_STOP=1 \
+  postgres \
+  psql -h 127.0.0.1 -p "${DB_PORT:-5432}" -U kinet_app -d kinet \
+    -v ON_ERROR_STOP=1 \
     -v "admin_email=${ADMIN_EMAIL}" \
     -v "demo_operator_email=${DEMO_OPERATOR_EMAIL}" \
     -v "demo_requester_email=${DEMO_REQUESTER_EMAIL}" \
-    -f /reset/demo-reset.sql
+    -f - < "${APP_DIR}/demo-reset.sql"
 
 # 2. Re-seed demo accounts and demo tickets against the local kinet-web service
 COMPOSE_NETWORK="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' "$(docker compose ps -q kinet-web)")"

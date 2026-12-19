@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cleanly tear down all AWS resources created by deploy.sh:
-#   1. Delete the CloudFormation stack (EC2, RDS, VPC, SGs, CloudFront, Budget)
+#   1. Delete the CloudFormation stack (EC2, VPC, SG, CloudFront, Budget)
 #   2. Delete all SSM Parameter Store parameters under /<PROJECT_NAME>/
 #   3. Verify zero tagged resources remain via Resource Groups Tagging API
 #
@@ -39,7 +39,7 @@ fi
 log "=== Step 1/3: Deleting CloudFormation stack '${PROJECT_NAME}' ==="
 if aws_cli cloudformation describe-stacks --stack-name "$PROJECT_NAME" >/dev/null 2>&1; then
   aws_cli cloudformation delete-stack --stack-name "$PROJECT_NAME"
-  log "Waiting for stack deletion (CloudFront disable + RDS delete can take 10-20 minutes)..."
+  log "Waiting for stack deletion (CloudFront disable/delete can take 5-15 minutes)..."
   aws_cli cloudformation wait stack-delete-complete --stack-name "$PROJECT_NAME"
   log "CloudFormation stack '${PROJECT_NAME}' deleted."
 else

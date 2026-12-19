@@ -28,7 +28,7 @@ docker manifest inspect "$API_IMAGE" >/dev/null || die "Image not found on Docke
 docker manifest inspect "$WEB_IMAGE" >/dev/null || die "Image not found on Docker Hub: ${WEB_IMAGE}. Run build-push.sh first."
 
 log "=== Phase 2/6: Ensuring SSM Parameter Store secrets under ${SSM_PREFIX} ==="
-ensure_ssm_secret "${SSM_PREFIX}/db/master-password" "$(generate_random_password)" "RDS master password for kinet_master"
+ensure_ssm_secret "${SSM_PREFIX}/db/master-password" "$(generate_random_password)" "PostgreSQL superuser password for kinet_master"
 ensure_ssm_secret "${SSM_PREFIX}/db/app-password" "$(generate_random_password)" "PostgreSQL password for kinet_app"
 ensure_ssm_secret "${SSM_PREFIX}/db/replication-password" "$(generate_random_password)" "PostgreSQL password for powersync_repl"
 ensure_ssm_secret "${SSM_PREFIX}/db/storage-password" "$(generate_random_password)" "PostgreSQL password for powersync_storage"
@@ -53,10 +53,8 @@ fi
 log "=== Phase 3/6: Resolving regional AWS parameters ==="
 RESOLVED_INSTANCE_TYPE="$(resolve_free_tier_instance_type)"
 CF_PREFIX_LIST_ID="$(resolve_cf_prefix_list_id)"
-RESOLVED_PG_VERSION="$(resolve_pg17_engine_version)"
 
 log "EC2 InstanceType: ${RESOLVED_INSTANCE_TYPE}"
-log "RDS EngineVersion: postgres ${RESOLVED_PG_VERSION} (${DB_INSTANCE_CLASS})"
 log "CloudFront PrefixListId: ${CF_PREFIX_LIST_ID}"
 
 log "=== Phase 4/6: Deploying CloudFormation stack '${PROJECT_NAME}' ==="
@@ -76,8 +74,6 @@ aws_cli cloudformation deploy \
   --parameter-overrides \
     "ProjectName=${PROJECT_NAME}" \
     "InstanceType=${RESOLVED_INSTANCE_TYPE}" \
-    "DbInstanceClass=${DB_INSTANCE_CLASS}" \
-    "DbEngineVersion=${RESOLVED_PG_VERSION}" \
     "CloudFrontPrefixListId=${CF_PREFIX_LIST_ID}" \
     "SsmPrefix=${SSM_PREFIX}" \
     "BudgetEmail=${BUDGET_EMAIL}" \
@@ -85,8 +81,7 @@ aws_cli cloudformation deploy \
 
 APP_URL="$(get_stack_output AppUrl)"
 INSTANCE_ID="$(get_stack_output InstanceId)"
-DB_ENDPOINT="$(get_stack_output DbEndpoint)"
-log "Stack ready: AppUrl=${APP_URL} | InstanceId=${INSTANCE_ID} | DbEndpoint=${DB_ENDPOINT}"
+log "Stack ready: AppUrl=${APP_URL} | InstanceId=${INSTANCE_ID}"
 
 log "=== Phase 5/6: Rolling out application stack to EC2 via SSM Run Command ==="
 wait_ssm_online "$INSTANCE_ID"
@@ -103,19 +98,14 @@ ROLLOUT_SCRIPT="$(mktemp)"
 cat > "$ROLLOUT_SCRIPT" <<EOF
 set -euo pipefail
 
-# Wait for EC2 cloud-init bootstrap (swap, Docker, Compose plugin, RDS CA bundle)
+# Wait for EC2 cloud-init bootstrap (swap, Docker, Compose plugin)
 if command -v cloud-init >/dev/null 2>&1; then
   cloud-init status --wait || true
 fi
 
-mkdir -p /opt/kinet/certs
+mkdir -p /opt/kinet
 chmod 700 /opt/kinet
 cd /opt/kinet
-
-if [ ! -f /opt/kinet/certs/global-bundle.pem ]; then
-  curl -fsSL https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /opt/kinet/certs/global-bundle.pem
-  chmod 644 /opt/kinet/certs/global-bundle.pem
-fi
 
 printf '%s' '${COMPOSE_B64}' | base64 -d > /opt/kinet/docker-compose.yml
 printf '%s' '${POWERSYNC_B64}' | base64 -d > /opt/kinet/powersync.yaml
@@ -133,7 +123,7 @@ export SSM_PREFIX="${SSM_PREFIX}"
 export DOCKERHUB_NAMESPACE="${DOCKERHUB_NAMESPACE}"
 export IMAGE_TAG="${TAG}"
 export POWERSYNC_TAG="${POWERSYNC_TAG}"
-export DB_HOST="${DB_ENDPOINT}"
+export DB_HOST="postgres"
 export APP_URL="${APP_URL}"
 export ADMIN_EMAIL="${ADMIN_EMAIL}"
 export DEMO_OPERATOR_EMAIL="${DEMO_OPERATOR_EMAIL}"

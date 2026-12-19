@@ -1,5 +1,5 @@
--- Idempotent Amazon RDS for PostgreSQL 17 bootstrap for kinet + PowerSync.
--- Executed as kinet_master (rds_superuser) before kinet-api migrations run.
+-- Idempotent PostgreSQL 17 bootstrap for kinet + PowerSync on EC2 Docker Compose.
+-- Executed as kinet_master (PostgreSQL superuser) before kinet-api migrations run.
 -- Required psql variables:
 --   -v app_password=...
 --   -v repl_password=...
@@ -23,6 +23,7 @@ GRANT kinet_app TO kinet_master;
 ALTER DATABASE kinet OWNER TO kinet_app;
 ALTER SCHEMA public OWNER TO kinet_app;
 GRANT ALL ON SCHEMA public TO kinet_app;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- 2. Logical replication publication (must exist and be owned by kinet_app before migrations)
 DO $$
@@ -37,23 +38,22 @@ ALTER PUBLICATION powersync OWNER TO kinet_app;
 
 -- 3. PowerSync replication role (read-only logical replication consumer)
 SELECT format(
-  'CREATE ROLE powersync_repl WITH LOGIN PASSWORD %L',
+  'CREATE ROLE powersync_repl WITH LOGIN REPLICATION PASSWORD %L',
   :'repl_password'
 )
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'powersync_repl')
 \gexec
 
-SELECT format('ALTER ROLE powersync_repl WITH LOGIN PASSWORD %L', :'repl_password')
+SELECT format('ALTER ROLE powersync_repl WITH LOGIN REPLICATION PASSWORD %L', :'repl_password')
 \gexec
 
-GRANT rds_replication TO powersync_repl;
 GRANT CONNECT ON DATABASE kinet TO powersync_repl;
 GRANT USAGE ON SCHEMA public TO powersync_repl;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO powersync_repl;
 ALTER DEFAULT PRIVILEGES FOR ROLE kinet_app IN SCHEMA public
   GRANT SELECT ON TABLES TO powersync_repl;
 
--- 4. PowerSync bucket storage role & dedicated logical database on the same RDS instance
+-- 4. PowerSync bucket storage role & dedicated logical database on the same PostgreSQL container
 SELECT format(
   'CREATE ROLE powersync_storage WITH LOGIN PASSWORD %L',
   :'storage_password'

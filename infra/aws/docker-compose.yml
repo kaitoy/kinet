@@ -1,22 +1,77 @@
-# Standalone EC2 runtime stack for AWS Free Tier demo (external RDS PostgreSQL 17).
+# Standalone EC2 runtime stack for AWS Free Tier demo (single t3.micro with
+# memory-tuned PostgreSQL 17 container hosting both kinet and powersync_storage).
 # Rendered and managed on EC2 at /opt/kinet by infra/aws/deploy.sh.
-# No local PostgreSQL containers or image build stages run on the 1 GB instance.
+# No image build stages run on the 1 GB instance.
 services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    mem_limit: 256m
+    shm_size: 96m
+    environment:
+      POSTGRES_DB: kinet
+      POSTGRES_USER: kinet_master
+      POSTGRES_PASSWORD: "${DB_MASTER_PASSWORD}"
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_replication_slots=10
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_slot_wal_keep_size=512MB
+      - -c
+      - max_connections=60
+      - -c
+      - shared_buffers=48MB
+      - -c
+      - effective_cache_size=128MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - wal_buffers=2MB
+      - -c
+      - max_worker_processes=4
+      - -c
+      - max_parallel_workers=2
+      - -c
+      - max_parallel_workers_per_gather=1
+      - -c
+      - max_wal_size=256MB
+      - -c
+      - min_wal_size=64MB
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - autovacuum_max_workers=2
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kinet_master -d kinet"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
   db-init:
     image: postgres:17
     restart: "no"
     mem_limit: 64m
     environment:
-      PGHOST: "${DB_HOST}"
+      PGHOST: "${DB_HOST:-postgres}"
       PGPORT: "${DB_PORT:-5432}"
       PGDATABASE: kinet
       PGUSER: kinet_master
       PGPASSWORD: "${DB_MASTER_PASSWORD}"
-      PGSSLMODE: verify-full
-      PGSSLROOTCERT: /certs/global-bundle.pem
     volumes:
       - ./db-init.sql:/init/db-init.sql:ro
-      - ./certs/global-bundle.pem:/certs/global-bundle.pem:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
     command:
       - psql
       - -v
@@ -38,7 +93,7 @@ services:
       - ./jwt.env
       - ./decision.env
     environment:
-      DATABASE_URL: "postgres://kinet_app:${DB_APP_PASSWORD}@${DB_HOST}:${DB_PORT:-5432}/kinet?sslmode=verify-full&sslrootcert=/certs/global-bundle.pem"
+      DATABASE_URL: "postgres://kinet_app:${DB_APP_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/kinet"
       HOST: "0.0.0.0"
       PORT: "8080"
       JWT_ISSUER: "${JWT_ISSUER:-kinet-api}"
@@ -56,9 +111,9 @@ services:
       DECISION_API_AUTH_HEADER: "${DECISION_API_AUTH_HEADER:-}"
       DECISION_API_CONTEXT_FIELD: "${DECISION_API_CONTEXT_FIELD:-}"
       RUST_LOG: "${RUST_LOG:-kinet_api=info,tower_http=info}"
-    volumes:
-      - ./certs/global-bundle.pem:/certs/global-bundle.pem:ro
     depends_on:
+      postgres:
+        condition: service_healthy
       db-init:
         condition: service_completed_successfully
     healthcheck:
@@ -75,16 +130,15 @@ services:
     command: ["start", "-r", "unified"]
     environment:
       POWERSYNC_CONFIG_PATH: /config/powersync.yaml
-      PS_REPL_URI: "postgresql://powersync_repl:${DB_REPL_PASSWORD}@${DB_HOST}:${DB_PORT:-5432}/kinet"
-      PS_STORAGE_URI: "postgresql://powersync_storage:${DB_STORAGE_PASSWORD}@${DB_HOST}:${DB_PORT:-5432}/powersync_storage"
-      PGSSLROOTCERT: /certs/global-bundle.pem
-      NODE_EXTRA_CA_CERTS: /certs/global-bundle.pem
+      PS_REPL_URI: "postgresql://powersync_repl:${DB_REPL_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/kinet"
+      PS_STORAGE_URI: "postgresql://powersync_storage:${DB_STORAGE_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/powersync_storage"
       NODE_OPTIONS: "--max-old-space-size=256"
     volumes:
       - ./powersync.yaml:/config/powersync.yaml:ro
       - ./sync-rules.yaml:/config/sync-rules.yaml:ro
-      - ./certs/global-bundle.pem:/certs/global-bundle.pem:ro
     depends_on:
+      postgres:
+        condition: service_healthy
       kinet-api:
         condition: service_healthy
     healthcheck:
@@ -113,3 +167,6 @@ services:
       timeout: 5s
       retries: 10
       start_period: 5s
+
+volumes:
+  postgres_data:
