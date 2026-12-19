@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -12,28 +14,60 @@ use uuid::Uuid;
 use crate::auth::OperatorUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
-use crate::schema::TicketSchemaSnapshot;
+use crate::schema::{FieldKind, TicketSchemaSnapshot};
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
+
+const QUALIFIED_TICKET_COLUMNS: &str = "
+    t.id, t.ticket_key, t.ticket_type, t.title, t.description, t.status, t.priority,
+    t.requester_id, t.requester_email, t.requester_name, t.assignee_id,
+    t.details, t.version, t.is_archived, t.created_at, t.updated_at, t.closed_at
+";
 
 /// Query parameters for `GET /api/v1/tickets/search`.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct TicketSearchParams {
+    /// Global case-insensitive substring matched against `ticket_key`, `title`, and `description`.
     #[serde(default)]
     pub q: Option<String>,
+    /// Case-insensitive substring filter for `ticket_key`.
+    #[serde(default)]
+    pub ticket_key: Option<String>,
+    /// Case-insensitive substring filter for `title`.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Case-insensitive substring filter matched against requester display name or email.
+    #[serde(default)]
+    pub requester: Option<String>,
+    /// Optional ticket type filter.
     #[serde(default)]
     pub ticket_type: Option<String>,
+    /// Optional status option key filter.
     #[serde(default)]
     pub status: Option<String>,
+    /// Optional priority option key filter.
     #[serde(default)]
     pub priority: Option<String>,
+    /// Optional assignee UUID filter, or `"unassigned"` to match tickets with no assignee.
     #[serde(default)]
     pub assignee_id: Option<String>,
+    /// Optional JSON-encoded object mapping custom `details` field keys to filter values.
+    #[serde(default)]
+    pub detail_filters: Option<String>,
+    /// Whether to include archived tickets (`true`/`false`, defaults to `true`).
     #[serde(default)]
     pub include_archived: Option<String>,
+    /// Optional sort column (`ticket_key`, `ticket_type`, `title`, `status`, `priority`, `assignee`, `requester`, `is_archived`, `created_at`, `updated_at`, or `detail:<field_key>`).
+    #[serde(default)]
+    pub sort_by: Option<String>,
+    /// Optional sort direction (`"asc"` or `"desc"`).
+    #[serde(default)]
+    pub sort_dir: Option<String>,
+    /// Maximum number of records to return (`1..=100`, defaults to `50`).
     #[serde(default)]
     pub limit: Option<String>,
+    /// Number of matching records to skip (`>= 0`, defaults to `0`).
     #[serde(default)]
     pub offset: Option<String>,
 }
@@ -107,18 +141,87 @@ pub struct AuditLogsResponse {
     pub items: Vec<AuditLogItem>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SortDirection {
+    Asc,
+    Desc,
+}
+
+impl SortDirection {
+    fn parse(raw: &str) -> Result<Self, ApiError> {
+        match raw.to_ascii_lowercase().as_str() {
+            "asc" => Ok(Self::Asc),
+            "desc" => Ok(Self::Desc),
+            _ => Err(ApiError::Validation(format!(
+                "invalid sort_dir '{raw}'; expected 'asc' or 'desc'"
+            ))),
+        }
+    }
+
+    const fn as_sql(&self) -> &'static str {
+        match self {
+            Self::Asc => "ASC",
+            Self::Desc => "DESC",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AssigneeFilter {
+    Unassigned,
+    Specific(Uuid),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DetailFilterClause {
+    TextContains { key: String, pattern: String },
+    Exact { key: String, value: String },
+    MultiContainsAll { key: String, values: Vec<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TicketSortBy {
+    TicketKey,
+    TicketType,
+    Title,
+    Status,
+    Priority,
+    Assignee,
+    Requester,
+    IsArchived,
+    CreatedAt,
+    UpdatedAt,
+    Detail { key: String, kind: FieldKind },
+}
+
 struct ParsedSearchFilters {
     q_pattern: Option<String>,
+    ticket_key_pattern: Option<String>,
+    title_pattern: Option<String>,
+    requester_pattern: Option<String>,
     ticket_type: Option<TicketType>,
     status: Option<String>,
     priority: Option<String>,
-    assignee_id: Option<Uuid>,
+    assignee: Option<AssigneeFilter>,
+    detail_filters: Vec<DetailFilterClause>,
     include_archived: bool,
+    sort_by: TicketSortBy,
+    sort_dir: SortDirection,
     limit: i64,
     offset: i64,
 }
 
-/// Search across all active and archived tickets using `pg_trgm` `ILIKE` matching and filters.
+impl ParsedSearchFilters {
+    fn needs_requester_join(&self) -> bool {
+        self.requester_pattern.is_some() || matches!(self.sort_by, TicketSortBy::Requester)
+    }
+
+    fn needs_assignee_join(&self) -> bool {
+        matches!(self.sort_by, TicketSortBy::Assignee)
+    }
+}
+
+/// Search across all active and archived tickets using `pg_trgm` `ILIKE` matching, column filters, and sorting.
 #[utoipa::path(
     get,
     path = "/api/v1/tickets/search",
@@ -128,7 +231,7 @@ struct ParsedSearchFilters {
     params(TicketSearchParams),
     responses(
         (status = 200, description = "Paginated matching tickets", body = TicketSearchResponse),
-        (status = 400, description = "Invalid filter parameter", body = ErrorResponse),
+        (status = 400, description = "Invalid filter or sort parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
     )
@@ -141,14 +244,24 @@ pub async fn search_tickets(
     let schema = TicketSchemaSnapshot::load(&state.pool).await?;
     let filters = parse_search_filters(&params, &schema)?;
 
-    let mut count_qb = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM tickets");
+    let mut count_qb = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM tickets t");
+    if filters.needs_requester_join() {
+        count_qb.push(" LEFT JOIN users requester_u ON requester_u.id = t.requester_id");
+    }
     apply_search_filters(&mut count_qb, &filters);
     let total: i64 = count_qb.build_query_scalar().fetch_one(&state.pool).await?;
 
     let mut select_qb =
-        QueryBuilder::<Postgres>::new(format!("SELECT {TICKET_COLUMNS} FROM tickets"));
+        QueryBuilder::<Postgres>::new(format!("SELECT {QUALIFIED_TICKET_COLUMNS} FROM tickets t"));
+    if filters.needs_assignee_join() {
+        select_qb.push(" LEFT JOIN users assignee_u ON assignee_u.id = t.assignee_id");
+    }
+    if filters.needs_requester_join() {
+        select_qb.push(" LEFT JOIN users requester_u ON requester_u.id = t.requester_id");
+    }
     apply_search_filters(&mut select_qb, &filters);
-    select_qb.push(" ORDER BY updated_at DESC, id DESC LIMIT ");
+    apply_search_order(&mut select_qb, &filters, &schema);
+    select_qb.push(" LIMIT ");
     select_qb.push_bind(filters.limit);
     select_qb.push(" OFFSET ");
     select_qb.push_bind(filters.offset);
@@ -319,11 +432,198 @@ pub fn escape_ilike_pattern(raw: &str) -> String {
     escaped
 }
 
+fn resolve_detail_field_kind(
+    schema: &TicketSchemaSnapshot,
+    field_key: &str,
+    ticket_type: Option<TicketType>,
+) -> Option<FieldKind> {
+    let mut fallback: Option<FieldKind> = None;
+    for field in schema.fields() {
+        if field.definition.storage_kind != "detail" || field.definition.field_key != field_key {
+            continue;
+        }
+        let Ok(kind) = FieldKind::parse(&field.definition.field_kind) else {
+            continue;
+        };
+        if let Some(tt) = ticket_type {
+            if field.definition.scope == tt.as_str() {
+                return Some(kind);
+            }
+            if field.definition.scope == "global" {
+                fallback = Some(kind);
+            }
+        } else {
+            if field.definition.scope == "global" {
+                return Some(kind);
+            }
+            if fallback.is_none() {
+                fallback = Some(kind);
+            }
+        }
+    }
+    fallback
+}
+
+fn parse_detail_filters(
+    raw: Option<&str>,
+    schema: &TicketSchemaSnapshot,
+    ticket_type: Option<TicketType>,
+) -> Result<Vec<DetailFilterClause>, ApiError> {
+    let Some(text) = normalize_optional_text(raw) else {
+        return Ok(Vec::new());
+    };
+    let parsed: Value = serde_json::from_str(text).map_err(|_| {
+        ApiError::Validation("detail_filters must be a valid JSON object".to_string())
+    })?;
+    let Some(obj) = parsed.as_object() else {
+        return Err(ApiError::Validation(
+            "detail_filters must be a JSON object".to_string(),
+        ));
+    };
+
+    let mut clauses = Vec::new();
+    for (field_key, value) in obj {
+        let Some(kind) = resolve_detail_field_kind(schema, field_key, ticket_type) else {
+            return Err(ApiError::Validation(format!(
+                "unknown detail filter field '{field_key}'"
+            )));
+        };
+
+        match kind {
+            FieldKind::Text | FieldKind::Textarea | FieldKind::Datetime | FieldKind::Number => {
+                let Some(s) = value.as_str() else {
+                    return Err(ApiError::Validation(format!(
+                        "detail filter '{field_key}' must be a string"
+                    )));
+                };
+                if let Some(trimmed) = normalize_optional_text(Some(s)) {
+                    clauses.push(DetailFilterClause::TextContains {
+                        key: field_key.clone(),
+                        pattern: escape_ilike_pattern(trimmed),
+                    });
+                }
+            }
+            FieldKind::Select => {
+                let Some(s) = value.as_str() else {
+                    return Err(ApiError::Validation(format!(
+                        "detail filter '{field_key}' must be a string"
+                    )));
+                };
+                if let Some(trimmed) = normalize_optional_text(Some(s)) {
+                    clauses.push(DetailFilterClause::Exact {
+                        key: field_key.clone(),
+                        value: trimmed.to_string(),
+                    });
+                }
+            }
+            FieldKind::Boolean => {
+                let normalized = match value {
+                    Value::Bool(b) => Some(if *b { "true" } else { "false" }),
+                    Value::String(s) => match normalize_optional_text(Some(s.as_str())) {
+                        None => None,
+                        Some("true") => Some("true"),
+                        Some("false") => Some("false"),
+                        Some(other) => {
+                            return Err(ApiError::Validation(format!(
+                                "invalid boolean detail filter '{field_key}': '{other}'"
+                            )));
+                        }
+                    },
+                    _ => {
+                        return Err(ApiError::Validation(format!(
+                            "detail filter '{field_key}' must be a boolean or 'true'/'false'"
+                        )));
+                    }
+                };
+                if let Some(bool_val) = normalized {
+                    clauses.push(DetailFilterClause::Exact {
+                        key: field_key.clone(),
+                        value: bool_val.to_string(),
+                    });
+                }
+            }
+            FieldKind::MultiSelect => {
+                let Some(arr) = value.as_array() else {
+                    return Err(ApiError::Validation(format!(
+                        "detail filter '{field_key}' must be an array of option keys"
+                    )));
+                };
+                let mut values = Vec::new();
+                for item in arr {
+                    let Some(s) = item.as_str() else {
+                        return Err(ApiError::Validation(format!(
+                            "detail filter '{field_key}' entries must be strings"
+                        )));
+                    };
+                    if let Some(trimmed) = normalize_optional_text(Some(s)) {
+                        values.push(trimmed.to_string());
+                    }
+                }
+                if !values.is_empty() {
+                    clauses.push(DetailFilterClause::MultiContainsAll {
+                        key: field_key.clone(),
+                        values,
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(clauses)
+}
+
+fn parse_sort_by(
+    raw: Option<&str>,
+    schema: &TicketSchemaSnapshot,
+    ticket_type: Option<TicketType>,
+) -> Result<Option<TicketSortBy>, ApiError> {
+    let Some(value) = normalize_optional_text(raw) else {
+        return Ok(None);
+    };
+    if let Some(detail_key) = value.strip_prefix("detail:") {
+        let Some(kind) = resolve_detail_field_kind(schema, detail_key, ticket_type) else {
+            return Err(ApiError::Validation(format!(
+                "unknown detail sort field '{detail_key}'"
+            )));
+        };
+        if kind == FieldKind::MultiSelect {
+            return Err(ApiError::Validation(format!(
+                "multi_select detail field '{detail_key}' is not sortable"
+            )));
+        }
+        return Ok(Some(TicketSortBy::Detail {
+            key: detail_key.to_string(),
+            kind,
+        }));
+    }
+
+    match value {
+        "ticket_key" => Ok(Some(TicketSortBy::TicketKey)),
+        "ticket_type" => Ok(Some(TicketSortBy::TicketType)),
+        "title" => Ok(Some(TicketSortBy::Title)),
+        "status" => Ok(Some(TicketSortBy::Status)),
+        "priority" => Ok(Some(TicketSortBy::Priority)),
+        "assignee" => Ok(Some(TicketSortBy::Assignee)),
+        "requester" => Ok(Some(TicketSortBy::Requester)),
+        "is_archived" => Ok(Some(TicketSortBy::IsArchived)),
+        "created_at" => Ok(Some(TicketSortBy::CreatedAt)),
+        "updated_at" => Ok(Some(TicketSortBy::UpdatedAt)),
+        other => Err(ApiError::Validation(format!(
+            "invalid sort_by column '{other}'"
+        ))),
+    }
+}
+
 fn parse_search_filters(
     params: &TicketSearchParams,
     schema: &TicketSchemaSnapshot,
 ) -> Result<ParsedSearchFilters, ApiError> {
     let q_pattern = normalize_optional_text(params.q.as_deref()).map(escape_ilike_pattern);
+    let ticket_key_pattern =
+        normalize_optional_text(params.ticket_key.as_deref()).map(escape_ilike_pattern);
+    let title_pattern = normalize_optional_text(params.title.as_deref()).map(escape_ilike_pattern);
+    let requester_pattern =
+        normalize_optional_text(params.requester.as_deref()).map(escape_ilike_pattern);
     let ticket_type = normalize_optional_text(params.ticket_type.as_deref())
         .map(TicketType::parse)
         .transpose()?;
@@ -338,13 +638,15 @@ fn parse_search_filters(
         }
         None => None,
     };
-    let assignee_id =
-        match normalize_optional_text(params.assignee_id.as_deref()) {
-            Some(raw) => Some(Uuid::parse_str(raw).map_err(|_| {
-                ApiError::Validation("assignee_id must be a valid UUID".to_string())
-            })?),
-            None => None,
-        };
+    let assignee = match normalize_optional_text(params.assignee_id.as_deref()) {
+        Some("unassigned") => Some(AssigneeFilter::Unassigned),
+        Some(raw) => Some(AssigneeFilter::Specific(Uuid::parse_str(raw).map_err(
+            |_| ApiError::Validation("assignee_id must be a valid UUID".to_string()),
+        )?)),
+        None => None,
+    };
+    let detail_filters =
+        parse_detail_filters(params.detail_filters.as_deref(), schema, ticket_type)?;
     let include_archived = match normalize_optional_text(params.include_archived.as_deref()) {
         None => true,
         Some(raw) if raw.eq_ignore_ascii_case("true") || raw == "1" => true,
@@ -354,6 +656,17 @@ fn parse_search_filters(
                 "invalid include_archived value '{raw}'"
             )));
         }
+    };
+    let parsed_sort_by = parse_sort_by(params.sort_by.as_deref(), schema, ticket_type)?;
+    let parsed_sort_dir = normalize_optional_text(params.sort_dir.as_deref())
+        .map(SortDirection::parse)
+        .transpose()?;
+    let (sort_by, sort_dir) = match parsed_sort_by {
+        Some(col) => (col, parsed_sort_dir.unwrap_or(SortDirection::Asc)),
+        None => (
+            TicketSortBy::UpdatedAt,
+            parsed_sort_dir.unwrap_or(SortDirection::Desc),
+        ),
     };
     let limit = match normalize_optional_text(params.limit.as_deref()) {
         None => 50,
@@ -372,11 +685,17 @@ fn parse_search_filters(
 
     Ok(ParsedSearchFilters {
         q_pattern,
+        ticket_key_pattern,
+        title_pattern,
+        requester_pattern,
         ticket_type,
         status,
         priority,
-        assignee_id,
+        assignee,
+        detail_filters,
         include_archived,
+        sort_by,
+        sort_dir,
         limit,
         offset,
     })
@@ -386,33 +705,248 @@ fn apply_search_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filters: &'a Pa
     qb.push(" WHERE 1=1");
 
     if !filters.include_archived {
-        qb.push(" AND is_archived = FALSE");
+        qb.push(" AND t.is_archived = FALSE");
     }
     if let Some(tt) = filters.ticket_type {
-        qb.push(" AND ticket_type = ");
+        qb.push(" AND t.ticket_type = ");
         qb.push_bind(tt.as_str());
     }
     if let Some(ref status) = filters.status {
-        qb.push(" AND status = ");
+        qb.push(" AND t.status = ");
         qb.push_bind(status.as_str());
     }
     if let Some(ref priority) = filters.priority {
-        qb.push(" AND priority = ");
+        qb.push(" AND t.priority = ");
         qb.push_bind(priority.as_str());
     }
-    if let Some(assignee_id) = filters.assignee_id {
-        qb.push(" AND assignee_id = ");
-        qb.push_bind(assignee_id);
+    match filters.assignee {
+        Some(AssigneeFilter::Unassigned) => {
+            qb.push(" AND t.assignee_id IS NULL");
+        }
+        Some(AssigneeFilter::Specific(assignee_id)) => {
+            qb.push(" AND t.assignee_id = ");
+            qb.push_bind(assignee_id);
+        }
+        None => {}
     }
-    if let Some(ref pattern) = filters.q_pattern {
-        qb.push(" AND (ticket_key ILIKE ");
+    if let Some(ref pattern) = filters.ticket_key_pattern {
+        qb.push(" AND t.ticket_key ILIKE ");
         qb.push_bind(pattern.as_str());
-        qb.push(r" ESCAPE '\' OR title ILIKE ");
+        qb.push(r" ESCAPE '\'");
+    }
+    if let Some(ref pattern) = filters.title_pattern {
+        qb.push(" AND t.title ILIKE ");
         qb.push_bind(pattern.as_str());
-        qb.push(r" ESCAPE '\' OR description ILIKE ");
+        qb.push(r" ESCAPE '\'");
+    }
+    if let Some(ref pattern) = filters.requester_pattern {
+        qb.push(" AND (COALESCE(t.requester_name, '') ILIKE ");
+        qb.push_bind(pattern.as_str());
+        qb.push(r" ESCAPE '\' OR COALESCE(t.requester_email, '') ILIKE ");
+        qb.push_bind(pattern.as_str());
+        qb.push(r" ESCAPE '\' OR COALESCE(requester_u.display_name, '') ILIKE ");
+        qb.push_bind(pattern.as_str());
+        qb.push(r" ESCAPE '\' OR COALESCE(requester_u.email, '') ILIKE ");
         qb.push_bind(pattern.as_str());
         qb.push(r" ESCAPE '\')");
     }
+    if let Some(ref pattern) = filters.q_pattern {
+        qb.push(" AND (t.ticket_key ILIKE ");
+        qb.push_bind(pattern.as_str());
+        qb.push(r" ESCAPE '\' OR t.title ILIKE ");
+        qb.push_bind(pattern.as_str());
+        qb.push(r" ESCAPE '\' OR t.description ILIKE ");
+        qb.push_bind(pattern.as_str());
+        qb.push(r" ESCAPE '\')");
+    }
+
+    for clause in &filters.detail_filters {
+        match clause {
+            DetailFilterClause::TextContains { key, pattern } => {
+                qb.push(" AND COALESCE(t.details ->> ");
+                qb.push_bind(key.as_str());
+                qb.push(", '') ILIKE ");
+                qb.push_bind(pattern.as_str());
+                qb.push(r" ESCAPE '\'");
+            }
+            DetailFilterClause::Exact { key, value } => {
+                qb.push(" AND (t.details ->> ");
+                qb.push_bind(key.as_str());
+                qb.push(") = ");
+                qb.push_bind(value.as_str());
+            }
+            DetailFilterClause::MultiContainsAll { key, values } => {
+                for val in values {
+                    qb.push(
+                        " AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(t.details -> ",
+                    );
+                    qb.push_bind(key.as_str());
+                    qb.push(") = 'array' THEN t.details -> ");
+                    qb.push_bind(key.as_str());
+                    qb.push(" ELSE '[]'::jsonb END) AS elem WHERE elem = ");
+                    qb.push_bind(val.as_str());
+                    qb.push(")");
+                }
+            }
+        }
+    }
+}
+
+fn push_ordered_option_case<'a>(
+    qb: &mut QueryBuilder<'a, Postgres>,
+    column_expr: &str,
+    ordered_keys: Vec<String>,
+) {
+    if ordered_keys.is_empty() {
+        qb.push("LOWER(");
+        qb.push(column_expr);
+        qb.push(")");
+        return;
+    }
+    qb.push("CASE ");
+    qb.push(column_expr);
+    for (idx, key) in ordered_keys.into_iter().enumerate() {
+        qb.push(" WHEN ");
+        qb.push_bind(key);
+        qb.push(" THEN ");
+        qb.push_bind(idx as i32);
+    }
+    qb.push(" ELSE 999999 END");
+}
+
+fn ordered_priority_keys(schema: &TicketSchemaSnapshot) -> Vec<String> {
+    let Some(field) = schema
+        .fields()
+        .iter()
+        .find(|f| f.definition.storage_kind == "priority")
+    else {
+        return Vec::new();
+    };
+    let mut opts = field.options.clone();
+    opts.sort_by(|a, b| a.display_order.cmp(&b.display_order).then(a.id.cmp(&b.id)));
+    opts.into_iter().map(|o| o.option_key).collect()
+}
+
+fn ordered_status_keys(
+    schema: &TicketSchemaSnapshot,
+    ticket_type: Option<TicketType>,
+) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    for field in schema.fields() {
+        if field.definition.storage_kind != "status" {
+            continue;
+        }
+        if let Some(tt) = ticket_type {
+            if field.definition.scope != tt.as_str() {
+                continue;
+            }
+        }
+        let mut opts = field.options.clone();
+        opts.sort_by(|a, b| a.display_order.cmp(&b.display_order).then(a.id.cmp(&b.id)));
+        for opt in opts {
+            if seen.insert(opt.option_key.clone()) {
+                result.push(opt.option_key);
+            }
+        }
+    }
+    result
+}
+
+fn apply_search_order<'a>(
+    qb: &mut QueryBuilder<'a, Postgres>,
+    filters: &'a ParsedSearchFilters,
+    schema: &TicketSchemaSnapshot,
+) {
+    let dir = filters.sort_dir.as_sql();
+    qb.push(" ORDER BY ");
+    match &filters.sort_by {
+        TicketSortBy::TicketKey => {
+            qb.push("split_part(t.ticket_key, '-', 1) ");
+            qb.push(dir);
+            qb.push(", NULLIF(regexp_replace(split_part(t.ticket_key, '-', 2), '[^0-9]', '', 'g'), '')::bigint ");
+            qb.push(dir);
+            qb.push(" NULLS LAST, t.ticket_key ");
+            qb.push(dir);
+        }
+        TicketSortBy::TicketType => {
+            qb.push("t.ticket_type ");
+            qb.push(dir);
+        }
+        TicketSortBy::Title => {
+            qb.push("LOWER(t.title) ");
+            qb.push(dir);
+        }
+        TicketSortBy::Status => {
+            push_ordered_option_case(
+                qb,
+                "t.status",
+                ordered_status_keys(schema, filters.ticket_type),
+            );
+            qb.push(" ");
+            qb.push(dir);
+            qb.push(", LOWER(t.status) ");
+            qb.push(dir);
+        }
+        TicketSortBy::Priority => {
+            push_ordered_option_case(qb, "t.priority", ordered_priority_keys(schema));
+            qb.push(" ");
+            qb.push(dir);
+            qb.push(", LOWER(t.priority) ");
+            qb.push(dir);
+        }
+        TicketSortBy::Assignee => {
+            qb.push("LOWER(assignee_u.display_name) ");
+            qb.push(dir);
+            qb.push(" NULLS LAST");
+        }
+        TicketSortBy::Requester => {
+            qb.push("LOWER(NULLIF(COALESCE(t.requester_name, requester_u.display_name, t.requester_email, requester_u.email, ''), '')) ");
+            qb.push(dir);
+            qb.push(" NULLS LAST");
+        }
+        TicketSortBy::IsArchived => {
+            qb.push("t.is_archived ");
+            qb.push(dir);
+        }
+        TicketSortBy::CreatedAt => {
+            qb.push("t.created_at ");
+            qb.push(dir);
+        }
+        TicketSortBy::UpdatedAt => {
+            qb.push("t.updated_at ");
+            qb.push(dir);
+        }
+        TicketSortBy::Detail { key, kind } => match kind {
+            FieldKind::Number => {
+                qb.push("CASE WHEN (t.details ->> ");
+                qb.push_bind(key.as_str());
+                qb.push(r") ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (t.details ->> ");
+                qb.push_bind(key.as_str());
+                qb.push(")::double precision END ");
+                qb.push(dir);
+                qb.push(" NULLS LAST");
+            }
+            FieldKind::Boolean => {
+                qb.push("CASE WHEN (t.details ->> ");
+                qb.push_bind(key.as_str());
+                qb.push(") IN ('true', 'false') THEN (t.details ->> ");
+                qb.push_bind(key.as_str());
+                qb.push(")::boolean END ");
+                qb.push(dir);
+                qb.push(" NULLS LAST");
+            }
+            _ => {
+                qb.push("LOWER(NULLIF(t.details ->> ");
+                qb.push_bind(key.as_str());
+                qb.push(", '')) ");
+                qb.push(dir);
+                qb.push(" NULLS LAST");
+            }
+        },
+    }
+    qb.push(", t.id ");
+    qb.push(dir);
 }
 
 fn normalize_optional_text(raw: Option<&str>) -> Option<&str> {

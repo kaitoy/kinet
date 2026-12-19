@@ -1,0 +1,407 @@
+import { Archive } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import {
+  BOOL_FILTER_OPTIONS,
+  boolCell,
+  type DataTableColumnDef,
+  type DataTableColumnFilter,
+} from '@/components/ui/data-table';
+import type { TableHeaderFilterOption } from '@/components/ui/table-header-menu';
+import {
+  PriorityBadge,
+  StatusPill,
+  TicketTypeBadge,
+} from '@/shared/DesignPrimitives';
+import {
+  formatDetailDisplayValue,
+  getAllStatusOptions,
+  getDetailFields,
+  getPriorityOptions,
+  getStatusOptions,
+} from '@/shared/ticketSchema';
+import {
+  TICKET_TYPES,
+  TICKET_TYPE_LABELS,
+  type TicketFieldDefinition,
+  type TicketRecord,
+  type TicketSchemaBundle,
+  type TicketType,
+  type UserRecord,
+} from '@/shared/types';
+import { formatRelativeTime, formatTimestamp } from '../ticketFieldMeta';
+
+/** Options for {@link buildTicketColumns}. */
+export interface BuildTicketColumnsOptions {
+  /** Active ticket schema bundle providing dynamic status, priority, and custom detail fields. */
+  schema: TicketSchemaBundle;
+  /** Assignable operators offered in the Assignee column filter. */
+  operators: readonly UserRecord[];
+  /** Lookup map of all known users keyed by user ID. */
+  usersById: Map<string, UserRecord>;
+  /** When scoped to a single ticket type queue, narrows status & custom detail fields to that type. */
+  selectedTicketType?: TicketType | null;
+  /** Hides the Type column's filter control (e.g. when ticket type is driven by the sidebar). */
+  hideTypeFilter?: boolean;
+  /** Hides the Type column completely (e.g. when viewing a single-type queue). */
+  hideTypeColumn?: boolean;
+  /** Includes inactive schema options in filters (used by Archive Search for historical records). */
+  includeInactiveOptions?: boolean;
+  /** Includes the `Archived` column (used by Archive Search). */
+  showArchivedColumn?: boolean;
+  /** Called when the user activates a row's ticket key button. */
+  onActivateTicket: (ticket: TicketRecord) => void;
+}
+
+/**
+ * Collects deduplicated active custom `details` field definitions available as
+ * optional table columns for the given `selectedTicketType` (or across all
+ * ticket types when viewing All Tickets).
+ */
+export function collectTableDetailFields(
+  schema: TicketSchemaBundle,
+  selectedTicketType?: TicketType | null,
+): TicketFieldDefinition[] {
+  if (selectedTicketType) {
+    return getDetailFields(schema, selectedTicketType);
+  }
+
+  const byKey = new Map<string, TicketFieldDefinition>();
+  const globalFields = schema.fields
+    .filter((f) => f.storage_kind === 'detail' && f.scope === 'global' && f.is_active)
+    .sort((a, b) => a.display_order - b.display_order || a.id.localeCompare(b.id));
+
+  for (const field of globalFields) {
+    byKey.set(field.field_key, field);
+  }
+
+  for (const ticketType of TICKET_TYPES) {
+    const typeFields = schema.fields
+      .filter((f) => f.storage_kind === 'detail' && f.scope === ticketType && f.is_active)
+      .sort((a, b) => a.display_order - b.display_order || a.id.localeCompare(b.id));
+    for (const field of typeFields) {
+      const existing = byKey.get(field.field_key);
+      if (!existing) {
+        byKey.set(field.field_key, field);
+      } else if (
+        existing.field_kind === field.field_kind &&
+        (field.field_kind === 'select' || field.field_kind === 'multi_select')
+      ) {
+        const mergedOpts = [...existing.options];
+        const seenKeys = new Set(mergedOpts.map((o) => o.option_key));
+        for (const opt of field.options) {
+          if (!seenKeys.has(opt.option_key)) {
+            seenKeys.add(opt.option_key);
+            mergedOpts.push(opt);
+          }
+        }
+        byKey.set(field.field_key, { ...existing, options: mergedOpts });
+      }
+    }
+  }
+
+  return Array.from(byKey.values());
+}
+
+function buildDetailColumnFilter(
+  field: TicketFieldDefinition,
+  includeInactive: boolean,
+): DataTableColumnFilter {
+  const orderedOptions = [...field.options]
+    .sort((a, b) => a.display_order - b.display_order || a.id.localeCompare(b.id))
+    .filter((opt) => includeInactive || opt.is_active)
+    .map<TableHeaderFilterOption>((opt) => ({
+      value: opt.option_key,
+      label: opt.is_active ? opt.label : `${opt.label} (Inactive)`,
+    }));
+
+  switch (field.field_kind) {
+    case 'select':
+      return {
+        kind: 'select',
+        options: orderedOptions,
+        allLabel: 'All',
+      };
+    case 'boolean':
+      return {
+        kind: 'select',
+        options: BOOL_FILTER_OPTIONS,
+        allLabel: 'All',
+      };
+    case 'multi_select':
+      return {
+        kind: 'multi_select',
+        options: orderedOptions,
+      };
+    case 'text':
+    case 'textarea':
+    case 'number':
+    case 'datetime':
+      return {
+        kind: 'text',
+        placeholder: `Filter ${field.label.toLowerCase()}...`,
+      };
+  }
+}
+
+function resolveRequesterDisplay(
+  ticket: TicketRecord,
+  usersById: Map<string, UserRecord>,
+): string {
+  const linked = ticket.requester_id ? usersById.get(ticket.requester_id) : undefined;
+  return (
+    ticket.requester_name?.trim() ||
+    linked?.display_name ||
+    ticket.requester_email?.trim() ||
+    linked?.email ||
+    '—'
+  );
+}
+
+/**
+ * Builds the shared {@link DataTableColumnDef} array for Operator Workbench
+ * ticket tables ({@link TicketList} and {@link ArchiveSearchView}), combining
+ * built-in ticket fields with dynamic schema-defined custom detail columns.
+ */
+export function buildTicketColumns({
+  schema,
+  operators,
+  usersById,
+  selectedTicketType = null,
+  hideTypeFilter = false,
+  hideTypeColumn = false,
+  includeInactiveOptions = false,
+  showArchivedColumn = false,
+  onActivateTicket,
+}: BuildTicketColumnsOptions): DataTableColumnDef<TicketRecord>[] {
+  const statusOptions: TableHeaderFilterOption[] = (
+    selectedTicketType
+      ? getStatusOptions(schema, selectedTicketType, { includeInactive: includeInactiveOptions })
+      : getAllStatusOptions(schema, { includeInactive: includeInactiveOptions })
+  ).map((opt) => ({
+    value: opt.option_key,
+    label: opt.is_active ? opt.label : `${opt.label} (Inactive)`,
+  }));
+
+  const priorityOptions: TableHeaderFilterOption[] = getPriorityOptions(schema, {
+    includeInactive: includeInactiveOptions,
+  }).map((opt) => ({
+    value: opt.option_key,
+    label: opt.is_active ? opt.label : `${opt.label} (Inactive)`,
+  }));
+
+  const assigneeOptions: TableHeaderFilterOption[] = [
+    { value: 'unassigned', label: 'Unassigned' },
+    ...operators.map((op) => ({ value: op.id, label: op.display_name })),
+  ];
+
+  const typeOptions: TableHeaderFilterOption[] = TICKET_TYPES.map((type) => ({
+    value: type,
+    label: TICKET_TYPE_LABELS[type],
+  }));
+
+  const columns: DataTableColumnDef<TicketRecord>[] = [
+    {
+      id: 'ticket_key',
+      header: 'Key',
+      visibility: 'always',
+      noTruncate: true,
+      sortKey: 'ticket_key',
+      filterKey: 'ticket_key',
+      filter: { kind: 'text', placeholder: 'Filter key...' },
+      cell: (ticket) => (
+        <button
+          type="button"
+          onClick={() => onActivateTicket(ticket)}
+          className="cursor-pointer rounded-[var(--radius-xs)] font-mono text-xs leading-4 font-semibold whitespace-nowrap text-primary tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-ring"
+        >
+          {ticket.ticket_key}
+        </button>
+      ),
+    },
+  ];
+
+  if (!hideTypeColumn) {
+    columns.push({
+      id: 'ticket_type',
+      header: 'Type',
+      visibility: 'default',
+      noTruncate: true,
+      sortKey: 'ticket_type',
+      filterKey: 'ticket_type',
+      filter: hideTypeFilter
+        ? undefined
+        : {
+            kind: 'select',
+            options: typeOptions,
+            allLabel: 'All types',
+          },
+      cell: (ticket) => <TicketTypeBadge ticketType={ticket.ticket_type} />,
+    });
+  }
+
+  columns.push(
+    {
+      id: 'title',
+      header: 'Title',
+      visibility: 'always',
+      sortKey: 'title',
+      filterKey: 'title',
+      filter: { kind: 'text', placeholder: 'Filter title...' },
+      className: 'font-semibold text-foreground',
+      cell: (ticket) => ticket.title,
+    },
+    {
+      id: 'priority',
+      header: 'Priority',
+      visibility: 'default',
+      noTruncate: true,
+      sortKey: 'priority',
+      filterKey: 'priority',
+      filter: {
+        kind: 'select',
+        options: priorityOptions,
+        allLabel: 'All priorities',
+      },
+      cell: (ticket) => <PriorityBadge schema={schema} priority={ticket.priority} />,
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      visibility: 'default',
+      noTruncate: true,
+      sortKey: 'status',
+      filterKey: 'status',
+      filter: {
+        kind: 'select',
+        options: statusOptions,
+        allLabel: 'All statuses',
+      },
+      cell: (ticket) => (
+        <StatusPill
+          schema={schema}
+          ticketType={ticket.ticket_type}
+          status={ticket.status}
+        />
+      ),
+    },
+    {
+      id: 'assignee',
+      header: 'Assignee',
+      visibility: 'default',
+      sortKey: 'assignee',
+      filterKey: 'assignee',
+      filter: {
+        kind: 'select',
+        options: assigneeOptions,
+        allLabel: 'Anyone',
+      },
+      className: 'text-muted-foreground',
+      cell: (ticket) =>
+        ticket.assignee_id
+          ? (usersById.get(ticket.assignee_id)?.display_name ?? 'Assigned')
+          : 'Unassigned',
+    },
+  );
+
+  if (showArchivedColumn) {
+    columns.push({
+      id: 'is_archived',
+      header: 'Archived',
+      visibility: 'default',
+      noTruncate: true,
+      sortKey: 'is_archived',
+      cell: (ticket) =>
+        ticket.is_archived ? (
+          <Badge
+            variant="outline"
+            className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] font-mono text-[0.71875rem] text-[var(--color-waiting-fg)]"
+          >
+            <Archive className="size-3 shrink-0" aria-hidden="true" focusable="false" />
+            <span>Archived</span>
+          </Badge>
+        ) : (
+          <span className="font-mono text-xs text-muted-foreground">Active</span>
+        ),
+    });
+  }
+
+  columns.push(
+    {
+      id: 'updated_at',
+      header: 'Updated',
+      visibility: 'default',
+      noTruncate: true,
+      sortKey: 'updated_at',
+      cell: (ticket) => (
+        <time
+          className="font-mono text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums"
+          dateTime={ticket.updated_at}
+          title={formatTimestamp(ticket.updated_at)}
+        >
+          {formatRelativeTime(ticket.updated_at)}
+        </time>
+      ),
+    },
+    {
+      id: 'requester',
+      header: 'Requester',
+      visibility: 'optional',
+      sortKey: 'requester',
+      filterKey: 'requester',
+      filter: { kind: 'text', placeholder: 'Filter requester...' },
+      className: 'text-muted-foreground',
+      cell: (ticket) => resolveRequesterDisplay(ticket, usersById),
+    },
+    {
+      id: 'created_at',
+      header: 'Created',
+      visibility: 'optional',
+      noTruncate: true,
+      sortKey: 'created_at',
+      cell: (ticket) => (
+        <time
+          className="font-mono text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums"
+          dateTime={ticket.created_at}
+          title={formatTimestamp(ticket.created_at)}
+        >
+          {formatTimestamp(ticket.created_at)}
+        </time>
+      ),
+    },
+  );
+
+  const detailFields = collectTableDetailFields(schema, selectedTicketType);
+  for (const field of detailFields) {
+    const colId = `detail:${field.field_key}`;
+    columns.push({
+      id: colId,
+      header: field.label,
+      visibility: 'optional',
+      sortKey: field.field_kind === 'multi_select' ? undefined : colId,
+      filterKey: colId,
+      filter: buildDetailColumnFilter(field, includeInactiveOptions),
+      className:
+        field.field_kind === 'boolean'
+          ? 'text-center font-mono text-muted-foreground'
+          : field.field_kind === 'number' || field.field_kind === 'datetime'
+            ? 'font-mono text-xs text-muted-foreground tabular-nums'
+            : 'text-muted-foreground',
+      cell: (ticket) => {
+        const raw = (ticket.details as Record<string, unknown> | undefined)?.[field.field_key];
+        if (field.field_kind === 'boolean') {
+          return boolCell(typeof raw === 'boolean' ? raw : null);
+        }
+        if (field.field_kind === 'datetime' && typeof raw === 'string' && raw.trim()) {
+          return (
+            <time dateTime={raw} title={formatTimestamp(raw)}>
+              {formatTimestamp(raw)}
+            </time>
+          );
+        }
+        return formatDetailDisplayValue(field, raw) ?? '—';
+      },
+    });
+  }
+
+  return columns;
+}

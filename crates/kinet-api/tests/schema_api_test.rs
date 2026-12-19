@@ -1977,3 +1977,137 @@ async fn update_field_rejects_ineffective_system_field_mutations(pool: PgPool) {
     );
     assert_eq!(body["default_value"], "high");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn schema_audit_logs_supports_filtering_sorting_and_validation(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_a = common::create_local_user(
+        &pool,
+        "alice-schema@kinet.local",
+        "Alice Schema",
+        "Password123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let admin_z = common::create_local_user(
+        &pool,
+        "zara-schema@kinet.local",
+        "Zara Schema",
+        "Password123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+
+    let auth_a = common::bearer_for(&state, admin_a, Role::Admin);
+    let auth_z = common::bearer_for(&state, admin_z, Role::Admin);
+
+    // Create a field as Alice -> entity_type = field_definition, action = field_created
+    let (st, _, created_field) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "audit_test_select",
+                "label": "Audit Test Select",
+                "scope": "global",
+                "field_kind": "select",
+                "options": [{ "option_key": "one", "label": "One" }]
+            })),
+            Some(&auth_a),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{created_field}");
+    let field_id = created_field["id"].as_str().unwrap();
+
+    // Add an option as Zara -> entity_type = field_option, action = option_created
+    let (st, _, created_opt) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/schema/fields/{field_id}/options"),
+            Some(json!({ "option_key": "two", "label": "Two" })),
+            Some(&auth_z),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{created_opt}");
+
+    // Filter by entity_type=field_option
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema/audit-logs?entity_type=field_option",
+            None,
+            Some(&auth_a),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["action"], "option_created");
+
+    // Filter by actor=Alice
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema/audit-logs?actor=Alice",
+            None,
+            Some(&auth_a),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["action"], "field_created");
+
+    // Sort by actor ascending: Alice Schema before Zara Schema
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/schema/audit-logs?sort_by=actor&sort_dir=asc",
+            None,
+            Some(&auth_a),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let actors: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["actor_display_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(actors, vec!["Alice Schema", "Zara Schema"]);
+
+    // Reject invalid entity_type, sort_by, and sort_dir -> 400
+    for bad_url in [
+        "/api/v1/schema/audit-logs?entity_type=ticket",
+        "/api/v1/schema/audit-logs?sort_by=diffs",
+        "/api/v1/schema/audit-logs?sort_dir=random",
+    ] {
+        let resp =
+            common::send_request(&app, Method::GET, bad_url, None, Some(&auth_a), None).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "expected 400 for {bad_url}"
+        );
+    }
+}

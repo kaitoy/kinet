@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   Power,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -17,6 +18,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ColumnPicker } from '@/components/ui/column-picker';
+import {
+  DataTable,
+  type DataTableColumnDef,
+  type DataTableFilterValues,
+  type DataTableSort,
+} from '@/components/ui/data-table';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -27,17 +35,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { useColumnVisibility } from '@/lib/useColumnVisibility';
 import { cn } from '@/lib/utils';
 import { useDelayedPending } from '@/shared/DesignPrimitives';
 import { ApiClientError, apiFetch } from '@/shared/api';
@@ -138,7 +138,6 @@ function formatDefaultValueInput(value: unknown): string {
  */
 export function FieldCustomizationView({ onBackToActive }: FieldCustomizationViewProps) {
   const idPrefix = useId();
-  const auditCaptionId = useId();
   const schemaAbortRef = useRef<AbortController | null>(null);
   const auditAbortRef = useRef<AbortController | null>(null);
 
@@ -194,6 +193,10 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
   const [auditOffset, setAuditOffset] = useState(0);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditActionFilter, setAuditActionFilter] = useState('');
+  const [auditEntityTypeFilter, setAuditEntityTypeFilter] = useState('');
+  const [auditActorFilter, setAuditActorFilter] = useState('');
+  const [auditSort, setAuditSort] = useState<DataTableSort | null>(null);
   const showSchemaLoading = useDelayedPending(loading && fields.length === 0);
   const showAuditLoading = useDelayedPending(auditLoading && auditItems.length === 0);
 
@@ -222,33 +225,67 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
     }
   }, []);
 
-  const loadAuditLogs = useCallback(async (targetOffset = 0) => {
-    auditAbortRef.current?.abort();
-    const controller = new AbortController();
-    auditAbortRef.current = controller;
+  const loadAuditLogs = useCallback(
+    async (
+      targetOffset = 0,
+      overrides?: {
+        action?: string;
+        entityType?: string;
+        actor?: string;
+        sort?: DataTableSort | null;
+      },
+    ) => {
+      auditAbortRef.current?.abort();
+      const controller = new AbortController();
+      auditAbortRef.current = controller;
 
-    setAuditLoading(true);
-    setAuditError(null);
-    try {
-      const data = await apiFetch<SchemaAuditLogsResponse>(
-        `/api/v1/schema/audit-logs?limit=${AUDIT_PAGE_SIZE}&offset=${targetOffset}`,
-        { signal: controller.signal },
-      );
-      if (!controller.signal.aborted) {
-        setAuditItems(data.items);
-        setAuditTotal(data.total);
-        setAuditOffset(data.offset);
+      const effectiveAction = (overrides?.action ?? auditActionFilter).trim();
+      const effectiveEntityType = (overrides?.entityType ?? auditEntityTypeFilter).trim();
+      const effectiveActor = (overrides?.actor ?? auditActorFilter).trim();
+      const effectiveSort =
+        overrides && 'sort' in overrides ? (overrides.sort ?? null) : auditSort;
+
+      setAuditLoading(true);
+      setAuditError(null);
+      try {
+        const params = new URLSearchParams();
+        if (effectiveAction) {
+          params.set('action', effectiveAction);
+        }
+        if (effectiveEntityType) {
+          params.set('entity_type', effectiveEntityType);
+        }
+        if (effectiveActor) {
+          params.set('actor', effectiveActor);
+        }
+        if (effectiveSort) {
+          params.set('sort_by', effectiveSort.field);
+          params.set('sort_dir', effectiveSort.direction);
+        }
+        params.set('limit', String(AUDIT_PAGE_SIZE));
+        params.set('offset', String(targetOffset));
+
+        const data = await apiFetch<SchemaAuditLogsResponse>(
+          `/api/v1/schema/audit-logs?${params.toString()}`,
+          { signal: controller.signal },
+        );
+        if (!controller.signal.aborted) {
+          setAuditItems(data.items);
+          setAuditTotal(data.total);
+          setAuditOffset(data.offset);
+        }
+      } catch (error) {
+        if (!isAbortError(error) && !controller.signal.aborted) {
+          setAuditError(getErrorMessage(error, 'Unable to load schema audit logs.'));
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setAuditLoading(false);
+        }
       }
-    } catch (error) {
-      if (!isAbortError(error) && !controller.signal.aborted) {
-        setAuditError(getErrorMessage(error, 'Unable to load schema audit logs.'));
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setAuditLoading(false);
-      }
-    }
-  }, []);
+    },
+    [auditActionFilter, auditActorFilter, auditEntityTypeFilter, auditSort],
+  );
 
   useEffect(() => {
     void loadSchema();
@@ -263,6 +300,132 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
       void loadAuditLogs(0);
     }
   }, [activeTab, loadAuditLogs]);
+
+  const auditColumns = useMemo<DataTableColumnDef<SchemaAuditLogRecord>[]>(
+    () => [
+      {
+        id: 'action',
+        header: 'Action',
+        visibility: 'always',
+        noTruncate: true,
+        sortKey: 'action',
+        filterKey: 'action',
+        filter: { kind: 'text', placeholder: 'Filter action...' },
+        className: 'align-top',
+        cell: (entry) => (
+          <Badge variant="outline" className="font-mono text-[0.71875rem]">
+            {entry.action}
+          </Badge>
+        ),
+      },
+      {
+        id: 'entity_type',
+        header: 'Entity Type',
+        visibility: 'default',
+        noTruncate: true,
+        sortKey: 'entity_type',
+        filterKey: 'entity_type',
+        filter: {
+          kind: 'select',
+          allLabel: 'All types',
+          options: [
+            { value: 'field_definition', label: 'Field Definition' },
+            { value: 'field_option', label: 'Field Option' },
+          ],
+        },
+        className: 'align-top font-mono text-xs text-foreground',
+        cell: (entry) => entry.entity_type,
+      },
+      {
+        id: 'entity_id',
+        header: 'Entity ID',
+        visibility: 'optional',
+        className: 'align-top font-mono text-xs text-muted-foreground',
+        cell: (entry) => entry.entity_id,
+      },
+      {
+        id: 'actor',
+        header: 'Actor',
+        visibility: 'default',
+        sortKey: 'actor',
+        filterKey: 'actor',
+        filter: { kind: 'text', placeholder: 'Filter actor...' },
+        className: 'align-top font-medium text-foreground',
+        cell: (entry) => entry.actor_display_name,
+      },
+      {
+        id: 'created_at',
+        header: 'Timestamp',
+        visibility: 'default',
+        noTruncate: true,
+        sortKey: 'created_at',
+        className: 'align-top',
+        cell: (entry) => (
+          <time
+            dateTime={entry.created_at}
+            title={formatTimestamp(entry.created_at)}
+            className="font-mono text-xs text-muted-foreground tabular-nums"
+          >
+            {formatTimestamp(entry.created_at)}
+          </time>
+        ),
+      },
+      {
+        id: 'diffs',
+        header: 'Diffs',
+        visibility: 'default',
+        noTruncate: true,
+        shrinkable: true,
+        className: 'align-top whitespace-normal',
+        cell: (entry) => (
+          <pre className="m-0 max-w-xl overflow-x-auto rounded-[var(--radius-xs)] border border-border bg-[var(--color-ops-surface-recessed)] p-2 font-mono text-xs leading-relaxed text-foreground">
+            {JSON.stringify(entry.diffs, null, 2)}
+          </pre>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const {
+    visibleColumns: visibleAuditColumns,
+    options: auditColumnOptions,
+    selected: selectedAuditColumns,
+    setSelected: setSelectedAuditColumns,
+    reset: resetAuditColumns,
+    customized: auditColumnsCustomized,
+  } = useColumnVisibility('ops-schema-audit', auditColumns);
+
+  const auditTableFilters = useMemo<DataTableFilterValues>(
+    () => ({
+      action: auditActionFilter,
+      entity_type: auditEntityTypeFilter,
+      actor: auditActorFilter,
+    }),
+    [auditActionFilter, auditActorFilter, auditEntityTypeFilter],
+  );
+
+  const handleAuditFilterChange = useCallback(
+    (filterKey: string, value: string | string[] | undefined) => {
+      const scalar = typeof value === 'string' ? value : '';
+      switch (filterKey) {
+        case 'action':
+          setAuditActionFilter(scalar);
+          break;
+        case 'entity_type':
+          setAuditEntityTypeFilter(scalar);
+          break;
+        case 'actor':
+          setAuditActorFilter(scalar);
+          break;
+      }
+    },
+    [],
+  );
+
+  const hasAuditFiltersOrSort = Boolean(
+    auditActionFilter.trim() || auditEntityTypeFilter || auditActorFilter.trim() || auditSort,
+  );
 
   const scopeFields = useMemo(() => {
     return fields
@@ -1590,7 +1753,31 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                   ? 'Showing 0 of 0'
                   : `Showing ${auditOffset + 1}–${auditOffset + auditItems.length} of ${auditTotal}`}
               </span>
-              <div className="inline-flex items-center gap-1.5">
+              <div className="inline-flex flex-wrap items-center gap-1.5">
+                {hasAuditFiltersOrSort && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="compact"
+                    disabled={auditLoading}
+                    onClick={() => {
+                      setAuditActionFilter('');
+                      setAuditEntityTypeFilter('');
+                      setAuditActorFilter('');
+                      setAuditSort(null);
+                    }}
+                  >
+                    <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                    <span>Reset</span>
+                  </Button>
+                )}
+                <ColumnPicker
+                  options={auditColumnOptions}
+                  value={selectedAuditColumns}
+                  onChange={setSelectedAuditColumns}
+                  onReset={resetAuditColumns}
+                  customized={auditColumnsCustomized}
+                />
                 <Button
                   type="button"
                   variant="outline"
@@ -1614,76 +1801,20 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
               </div>
             </div>
 
-            {showAuditLoading ? (
-              <div
-                role="status"
-                aria-busy="true"
-                aria-label="Loading schema audit history"
-                className="space-y-2.5 p-4"
-              >
-                <span className="sr-only">Loading schema audit history...</span>
-                {[0, 1, 2].map((index) => (
-                  <Skeleton key={index} className="h-20 w-full" />
-                ))}
-              </div>
-            ) : !auditLoading && auditItems.length === 0 ? (
-              <div className="grid place-content-center justify-items-center p-8 text-center text-muted-foreground">
-                <p className="text-sm">No schema changes recorded yet.</p>
-              </div>
-            ) : auditItems.length > 0 ? (
-              <Table className="text-[0.8125rem]">
-                <TableCaption id={auditCaptionId} className="sr-only">
-                  Schema audit log entries
-                </TableCaption>
-                <TableHeader className="bg-muted/60">
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead className="h-9 border-b border-border px-4 text-[0.78125rem]">
-                      Action
-                    </TableHead>
-                    <TableHead className="h-9 border-b border-border px-4 text-[0.78125rem]">
-                      Entity
-                    </TableHead>
-                    <TableHead className="h-9 border-b border-border px-4 text-[0.78125rem]">
-                      Actor &amp; Time
-                    </TableHead>
-                    <TableHead className="h-9 border-b border-border px-4 text-[0.78125rem]">
-                      Diffs
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {auditItems.map((entry) => (
-                    <TableRow key={entry.id}>
-                      <TableCell className="px-4 py-3 align-top">
-                        <Badge variant="outline" className="font-mono text-[0.71875rem]">
-                          {entry.action}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="px-4 py-3 align-top font-mono text-xs whitespace-normal text-muted-foreground">
-                        <div className="font-semibold text-foreground">{entry.entity_type}</div>
-                        <div className="break-all">{entry.entity_id}</div>
-                      </TableCell>
-                      <TableCell className="px-4 py-3 align-top whitespace-normal">
-                        <div className="text-sm font-medium text-foreground">
-                          {entry.actor_display_name}
-                        </div>
-                        <time
-                          dateTime={entry.created_at}
-                          className="font-mono text-xs text-muted-foreground tabular-nums"
-                        >
-                          {formatTimestamp(entry.created_at)}
-                        </time>
-                      </TableCell>
-                      <TableCell className="px-4 py-3 align-top whitespace-normal">
-                        <pre className="m-0 max-w-xl overflow-x-auto rounded-[var(--radius-xs)] border border-border bg-[var(--color-ops-surface-recessed)] p-2 font-mono text-xs leading-relaxed text-foreground">
-                          {JSON.stringify(entry.diffs, null, 2)}
-                        </pre>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            ) : null}
+            <DataTable
+              columns={visibleAuditColumns}
+              rows={auditItems}
+              caption="Schema audit log entries"
+              getRowKey={(entry) => entry.id}
+              loading={showAuditLoading}
+              loadingLabel="Loading schema audit history"
+              emptyMessage="No schema changes recorded yet."
+              sort={auditSort}
+              onSortChange={setAuditSort}
+              filters={auditTableFilters}
+              onFilterChange={handleAuditFilterChange}
+              containerClassName="max-h-[min(65dvh,42rem)]"
+            />
           </Card>
         </TabsContent>
       </Tabs>

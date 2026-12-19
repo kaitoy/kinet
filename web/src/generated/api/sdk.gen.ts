@@ -126,7 +126,7 @@ export const schemaGet = <ThrowOnError extends boolean = false>(options?: Option
 });
 
 /**
- * List paginated schema customization audit logs newest-first (admin-only).
+ * List paginated schema customization audit logs with optional column filters and sorting (admin-only).
  */
 export const schemaListAuditLogs = <ThrowOnError extends boolean = false>(options?: Options<SchemaListAuditLogsData, ThrowOnError>): RequestResult<SchemaListAuditLogsResponses, SchemaListAuditLogsErrors, ThrowOnError> => (options?.client ?? client).get<SchemaListAuditLogsResponses, SchemaListAuditLogsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -244,7 +244,7 @@ export const syncUpload = <ThrowOnError extends boolean = false>(options: Option
 });
 
 /**
- * Search across all active and archived tickets using `pg_trgm` `ILIKE` matching and filters.
+ * Search across all active and archived tickets using `pg_trgm` `ILIKE` matching, column filters, and sorting.
  */
 export const ticketsSearch = <ThrowOnError extends boolean = false>(options?: Options<TicketsSearchData, ThrowOnError>): RequestResult<TicketsSearchResponses, TicketsSearchErrors, ThrowOnError> => (options?.client ?? client).get<TicketsSearchResponses, TicketsSearchErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

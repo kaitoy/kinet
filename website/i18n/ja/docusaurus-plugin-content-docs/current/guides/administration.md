@@ -11,10 +11,11 @@ description: ユーザー・ロール・パスワード管理、および実行�
 
 **Administration → Users**（`USR`）から、3 つのロールすべてのアカウントを作成・管理できます。
 
-### 絞り込みと一覧表示 {#filtering-and-browsing}
+### 絞り込み・ソートと一覧表示 {#filtering-sorting-and-browsing}
 
-- 表示名またはメールアドレスで検索します。
-- **Role**（`All roles`、`Admin`、`Operator`、`Requester`）および **Status**（`All statuses`、`Active`、`Inactive`）で絞り込みます。
+- 上部検索バーで表示名またはメールアドレスを検索し、**Reset filters** で検索・列フィルタ・ソート条件を一括クリア、**Columns** で表示列を切り替えられます。
+- 各列ヘッダーをクリックしてサーバー側ソート（**Display Name**、**Email**、**Role**、**Status**、**Created**、**Updated**）や列ごとのフィルタ（**Display Name**・**Email** のテキスト絞り込み、**Role**・**Status** のドロップダウン）を設定できます。
+- ヘッダー右端のドラッグで列幅を調整でき、省略表示されたセルはホバーまたはフォーカス時にツールチップで全文を確認できます。
 - 結果は 1 ページ 25 件でページネーション表示されます。
 
 ### ユーザーの作成・編集・無効化 {#creating-editing-and-deactivating-users}
@@ -33,7 +34,7 @@ description: ユーザー・ロール・パスワード管理、および実行�
 
 **Administration → Ticket Fields**（`FLD`）では、kinet を再起動・再デプロイすることなく、ステータス・優先度・カスタム詳細項目を実行時にカスタマイズできます。
 
-画面には **Fields & Options** タブと **Audit Log** タブ（1 ページ 50 件、全スキーマ変更を記録）があります。
+画面には **Fields & Options** タブと **Audit Log** タブ（1 ページ 50 件、全スキーマ変更を記録。**Action**・**Entity Type**・**Actor**・**Timestamp** の列ヘッダーによるソート・フィルタ、列幅リサイズ、オプションの **Entity ID** 列を切り替える **Columns** ピッカーに対応）があります。
 
 ### スコープと項目タイプ {#scopes-and-field-kinds}
 

@@ -11,10 +11,11 @@ Administrators (`admin` role) have access to two management views under **Admini
 
 Open **Administration → Users** (`USR`) to provision and maintain accounts across all three roles.
 
-### Filtering and browsing
+### Filtering, sorting, and browsing
 
-- Search by display name or email address.
-- Filter by **Role** (`All roles`, `Admin`, `Operator`, `Requester`) and **Status** (`All statuses`, `Active`, `Inactive`).
+- Use the top search bar to search across display names and email addresses, **Reset filters** to clear all search/filter/sort criteria, and **Columns** to toggle visible columns.
+- Click column headers to sort (**Display Name**, **Email**, **Role**, **Status**, **Created**, **Updated**) or filter per column (**Display Name** and **Email** text filters; **Role** and **Status** dropdowns).
+- Drag column header edges to resize columns; truncated cells reveal their full text in a tooltip on hover or focus.
 - Results are paginated at 25 users per page.
 
 ### Creating, editing, and deactivating users
@@ -33,7 +34,7 @@ Open **Administration → Users** (`USR`) to provision and maintain accounts acr
 
 Open **Administration → Ticket Fields** (`FLD`) to customize statuses, priorities, and custom detail fields at runtime without restarting or redeploying kinet.
 
-The view has two tabs: **Fields & Options** and **Audit Log** (paginated at 50 entries per page, recording every schema change).
+The view has two tabs: **Fields & Options** and **Audit Log** (paginated at 50 entries per page, recording every schema change, with sortable/filterable column headers for **Action**, **Entity Type**, **Actor**, and **Timestamp**, drag-resizable columns, and a **Columns** picker including optional **Entity ID**).
 
 ### Scopes and field kinds
 

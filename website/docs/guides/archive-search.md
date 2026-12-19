@@ -16,20 +16,15 @@ Active operator queues hold open tickets and recently closed tickets (within `AR
 
 Unlike the active Ticket List, **Archive Search** queries PostgreSQL directly using trigram (`pg_trgm`) text indexing across all active and archived tickets.
 
-| Filter | Behavior |
-|---|---|
-| **Keyword** | Matches ticket key, title, or description across full history. |
-| **Type** | Filter by any of the six ITSM ticket types. |
-| **Status** | Filter by any status, including inactive historical statuses. |
-| **Priority** | Filter by any priority, including inactive historical priorities. |
-| **Assignee** | Filter by assigned operator. |
-| **Include archived** | Checked by default; uncheck to restrict results to non-archived tickets. |
+- **Top search bar**: Enter a global **Keyword** (matching ticket key, title, or description), toggle **Include archived** (checked by default), click **Search Archive**, or click **Reset** to restore defaults.
+- **Column header menus**: Click any column header (**Key**, **Type**, **Title**, **Priority**, **Status**, **Assignee**, **Archived**, **Updated**, or enabled optional/custom columns) to sort server-side or filter by column. **Status**, **Priority**, and custom select filters include inactive historical options so archived records remain searchable.
+- **Columns picker & resizing**: Click **Columns** to display **Requester**, **Created**, or any active custom detail field as a sortable/filterable column, and drag header edges to resize columns.
 
-Click **Search Archive** to execute the query. Results are paginated at **25 tickets per page** with **Previous** and **Next** controls. Click **Back to Active Queue** at any time to return to your synced workbench queues.
+Results are paginated at **25 tickets per page** with **Previous** and **Next** controls. Click **Back to Active Queue** at any time to return to your synced workbench queues.
 
 ## Previewing and reopening an archived ticket
 
-1. Click any row in the search results to load its read-only detail pane on the right (including description, detail fields, links, and comments).
+1. Click any row (or ticket key) in the full-width results table to load its read-only detail pane below the table (including description, detail fields, links, and comments).
 2. If the ticket is closed or archived and needs further work, click **Reopen Ticket**.
 3. kinet performs the following atomically on PostgreSQL:
    - Clears `is_archived` and `closed_at` on the ticket.

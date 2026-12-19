@@ -36,7 +36,7 @@ import {
   useDelayedPending,
 } from '@/shared/DesignPrimitives';
 import { useWorkspaceTheme } from '@/shared/theme';
-import { getStatusOptions } from '@/shared/ticketSchema';
+import { getDetailFields, getStatusOptions } from '@/shared/ticketSchema';
 import {
   TICKET_TYPE_LABELS,
   isWorkbenchRole,
@@ -285,11 +285,11 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
   const [paletteOpen, setPaletteOpen] = useState(false);
   const isAdmin = user?.role === 'admin';
 
-  const { tickets, isLoading: listLoading } = useActiveTickets(filters);
+  const { schema: ticketSchema } = useTicketSchema();
+  const { tickets, isLoading: listLoading } = useActiveTickets(filters, ticketSchema);
   const { total: totalActiveTickets, countsByType } = useActiveTicketCountsByType();
   const { summariesById } = useTicketSummariesByIds(openTabIds);
   const { users, usersById, operators } = useUsersDirectory();
-  const { schema: ticketSchema } = useTicketSchema();
 
   const activeDetailTicketId = activeTabId === LIST_TAB_ID ? null : activeTabId;
   const detail = useTicketDetail(activeDetailTicketId);
@@ -416,10 +416,30 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
           prev.status && prev.status !== 'all' && !validStatuses.includes(prev.status)
             ? 'all'
             : prev.status;
+        const validDetailKeys = new Set(
+          getDetailFields(ticketSchema, view).map((field) => field.field_key),
+        );
+        let nextCustomFilters = prev.customFilters;
+        if (prev.customFilters) {
+          const keptEntries = Object.entries(prev.customFilters).filter(([key]) =>
+            validDetailKeys.has(key),
+          );
+          nextCustomFilters =
+            keptEntries.length > 0 ? Object.fromEntries(keptEntries) : undefined;
+        }
+        const nextSort =
+          prev.sort?.field.startsWith('detail:') &&
+          !validDetailKeys.has(prev.sort.field.slice('detail:'.length))
+            ? null
+            : prev.sort?.field === 'ticket_type'
+              ? null
+              : prev.sort;
         return {
           ...prev,
           ticketType: view,
           status: nextStatus,
+          customFilters: nextCustomFilters,
+          sort: nextSort,
         };
       });
       setActiveView('tickets');

@@ -481,7 +481,7 @@ describe('Operator Workbench dynamic schema rendering', () => {
     expect(JSON.stringify(params)).not.toContain('__empty__');
   });
 
-  it('TicketList and ArchiveSearchView populate filters and badges from dynamic schema', async () => {
+  it('TicketList and ArchiveSearchView populate column header filters, custom field columns, and badges from dynamic schema', async () => {
     const schema = makeDynamicOpsSchema();
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ items: [], total: 0, limit: 25, offset: 0 }), {
@@ -502,7 +502,10 @@ describe('Operator Workbench dynamic schema rendering', () => {
       requester_email: OP_USER.email,
       requester_name: OP_USER.display_name,
       assignee_id: null,
-      details: {},
+      details: {
+        escalated: true,
+        customer_tier: 'enterprise',
+      },
       version: 1,
       is_archived: false,
       created_at: '2026-12-08T00:00:00Z',
@@ -524,16 +527,32 @@ describe('Operator Workbench dynamic schema rendering', () => {
       </TicketSchemaProvider>,
     );
 
-    fireEvent.click(screen.getByRole('combobox', { name: /^status$/i }));
+    // Status column header menu populates active custom status options
+    fireEvent.click(screen.getByTestId('data-table-header-status'));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter Status' }));
     const statusListbox = screen.getByRole('listbox');
     expect(within(statusListbox).getByRole('option', { name: 'Awaiting Vendor' })).toBeTruthy();
     fireEvent.keyDown(statusListbox, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape' });
 
-    fireEvent.click(screen.getByRole('combobox', { name: /^priority$/i }));
+    // Priority column header menu populates active custom priority options
+    fireEvent.click(screen.getByTestId('data-table-header-priority'));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter Priority' }));
     const priorityListbox = screen.getByRole('listbox');
     expect(within(priorityListbox).getByRole('option', { name: 'P0 Blocker' })).toBeTruthy();
     fireEvent.keyDown(priorityListbox, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // Custom detail fields are available in ColumnPicker and render formatted cell values when enabled
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    const picker = screen.getByRole('dialog', { name: 'Column visibility' });
+    fireEvent.click(within(picker).getByLabelText('Escalated'));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByTestId('data-table-header-detail:escalated')).toBeTruthy();
+    expect(screen.getByText('✓')).toBeTruthy();
     unmount();
+
+    window.localStorage.clear();
 
     render(
       <TicketSchemaProvider schema={schema}>
@@ -546,14 +565,18 @@ describe('Operator Workbench dynamic schema rendering', () => {
     );
 
     // ArchiveSearchView includes inactive options too so historical records remain searchable
-    fireEvent.click(screen.getByRole('combobox', { name: /^priority$/i }));
+    fireEvent.click(screen.getByTestId('data-table-header-priority'));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter Priority' }));
     const archivePrioListbox = screen.getByRole('listbox');
     expect(within(archivePrioListbox).getByRole('option', { name: 'Legacy P9 (Inactive)' })).toBeTruthy();
     fireEvent.keyDown(archivePrioListbox, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape' });
 
-    fireEvent.click(screen.getByRole('combobox', { name: /^status$/i }));
+    fireEvent.click(screen.getByTestId('data-table-header-status'));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter Status' }));
     const archiveStatusListbox = screen.getByRole('listbox');
     expect(within(archiveStatusListbox).getByRole('option', { name: 'Old Open (Inactive)' })).toBeTruthy();
     fireEvent.keyDown(archiveStatusListbox, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape' });
   });
 });

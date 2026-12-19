@@ -1049,3 +1049,305 @@ async fn archive_sweep_respects_advisory_lock_retention_and_reopen_targets_all_t
     assert_eq!(logs[0]["action"], "reopened");
     assert_eq!(logs[1]["action"], "created");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn search_supports_column_filters_sorting_unassigned_and_custom_detail_fields(
+    pool: sqlx::PgPool,
+) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-sort@example.com",
+        "Admin Sorter",
+        "AdminPassword123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let ops_a = common::create_local_user(
+        &pool,
+        "alice-ops@example.com",
+        "Alice Ops",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ops_z = common::create_local_user(
+        &pool,
+        "zara-ops@example.com",
+        "Zara Ops",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let req_bob = common::create_local_user(
+        &pool,
+        "bob-req@example.com",
+        "Bob Requester",
+        "ReqPassword123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+    let ops_auth = common::bearer_for(&state, ops_a, Role::Operator);
+
+    // Create custom boolean, number, and multi_select detail fields on incident
+    let (st_bool, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(serde_json::json!({
+                "field_key": "customer_impact",
+                "label": "Customer Impact",
+                "scope": "incident",
+                "field_kind": "boolean"
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st_bool, StatusCode::CREATED);
+
+    let (st_num, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(serde_json::json!({
+                "field_key": "affected_users",
+                "label": "Affected Users",
+                "scope": "incident",
+                "field_kind": "number"
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st_num, StatusCode::CREATED);
+
+    let (st_multi, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(serde_json::json!({
+                "field_key": "regions",
+                "label": "Regions",
+                "scope": "incident",
+                "field_kind": "multi_select",
+                "options": [
+                    { "option_key": "ap_east", "label": "AP East" },
+                    { "option_key": "us_west", "label": "US West" }
+                ]
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st_multi, StatusCode::CREATED);
+
+    let t1 = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "INC-2",
+            ticket_type: "incident",
+            title: "Beta gateway timeout",
+            description: "Timeout details",
+            status: "new",
+            priority: "low",
+            requester_id: req_bob,
+            assignee_id: Some(ops_z),
+            closed_days_ago: None,
+            is_archived: false,
+        },
+    )
+    .await;
+    let t2 = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "INC-10",
+            ticket_type: "incident",
+            title: "Alpha payment 502",
+            description: "Payment details",
+            status: "in_progress",
+            priority: "urgent",
+            requester_id: ops_a,
+            assignee_id: None,
+            closed_days_ago: None,
+            is_archived: false,
+        },
+    )
+    .await;
+
+    sqlx::query("UPDATE tickets SET details = $2 WHERE id = $1")
+        .bind(t1)
+        .bind(serde_json::json!({
+            "severity": "sev2",
+            "affected_service": "gateway-edge",
+            "customer_impact": false,
+            "affected_users": 25,
+            "regions": ["us_west"]
+        }))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    sqlx::query("UPDATE tickets SET details = $2 WHERE id = $1")
+        .bind(t2)
+        .bind(serde_json::json!({
+            "severity": "sev1",
+            "affected_service": "payments-core",
+            "customer_impact": true,
+            "affected_users": 500,
+            "regions": ["ap_east", "us_west"]
+        }))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // 1. Natural ticket_key ascending sort: INC-2 comes before INC-10
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/tickets/search?sort_by=ticket_key&sort_dir=asc",
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let keys: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["ticket_key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, vec!["INC-2", "INC-10"]);
+
+    // 2. Priority schema order ascending: urgent before low
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/tickets/search?sort_by=priority&sort_dir=asc",
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["ticket_key"], "INC-10");
+    assert_eq!(body["items"][1]["ticket_key"], "INC-2");
+
+    // 3. Unassigned filter + requester filter
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/tickets/search?assignee_id=unassigned",
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["ticket_key"], "INC-10");
+
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/tickets/search?requester=Bob",
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["ticket_key"], "INC-2");
+
+    // 4. Custom detail filters (select + boolean + multi_select AND) and numeric detail sort
+    let detail_filters = serde_json::json!({
+        "severity": "sev1",
+        "customer_impact": "true",
+        "regions": ["ap_east", "us_west"]
+    })
+    .to_string();
+    let encoded = detail_filters
+        .replace('{', "%7B")
+        .replace('}', "%7D")
+        .replace('[', "%5B")
+        .replace(']', "%5D")
+        .replace('"', "%22")
+        .replace(':', "%3A")
+        .replace(',', "%2C");
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!("/api/v1/tickets/search?detail_filters={encoded}"),
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["ticket_key"], "INC-10");
+
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/tickets/search?sort_by=detail:affected_users&sort_dir=desc",
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["ticket_key"], "INC-10");
+    assert_eq!(body["items"][1]["ticket_key"], "INC-2");
+
+    // 5. Reject invalid sort_by, multi_select sort_by, and unknown detail filter with 400
+    for bad_url in [
+        "/api/v1/tickets/search?sort_by=nonexistent",
+        "/api/v1/tickets/search?sort_by=detail:regions",
+        "/api/v1/tickets/search?sort_dir=sideways",
+        "/api/v1/tickets/search?detail_filters=%7B%22unknown_key%22%3A%22x%22%7D",
+    ] {
+        let resp =
+            common::send_request(&app, Method::GET, bad_url, None, Some(&ops_auth), None).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "expected 400 for {bad_url}"
+        );
+    }
+}

@@ -1288,3 +1288,109 @@ async fn concurrent_admin_lockout_race_allows_only_one_deactivation_or_demotion(
             .expect("count remaining active admins");
     assert_eq!(remaining_active_admins, 1);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn list_users_supports_column_filters_and_sorting_and_rejects_invalid_params(
+    pool: sqlx::PgPool,
+) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin = common::create_local_user(
+        &pool,
+        "zara-admin@example.com",
+        "Zara Admin",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let _alice = common::create_local_user(
+        &pool,
+        "alice@corp.local",
+        "Alice Operator",
+        "UserPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let _bob = common::create_local_user(
+        &pool,
+        "bob@vendor.io",
+        "Bob Requester",
+        "UserPass123!",
+        Role::Requester,
+        false,
+    )
+    .await;
+
+    let admin_auth = common::bearer_for(&state, admin, Role::Admin);
+
+    // Filter by display_name column
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/users?display_name=Alice",
+            None,
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["email"], "alice@corp.local");
+
+    // Filter by email column
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/users?email=vendor.io",
+            None,
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["display_name"], "Bob Requester");
+
+    // Sort by display_name ascending
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/users?sort_by=display_name&sort_dir=asc",
+            None,
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let names: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["display_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["Alice Operator", "Bob Requester", "Zara Admin"]);
+
+    // Reject invalid sort_by and sort_dir -> 400
+    for bad_url in [
+        "/api/v1/users?sort_by=password_hash",
+        "/api/v1/users?sort_dir=up",
+    ] {
+        let resp =
+            common::send_request(&app, Method::GET, bad_url, None, Some(&admin_auth), None).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "expected 400 for {bad_url}"
+        );
+    }
+}

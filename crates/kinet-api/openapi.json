@@ -610,12 +610,58 @@
         "tags": [
           "schema"
         ],
-        "summary": "List paginated schema customization audit logs newest-first (admin-only).",
+        "summary": "List paginated schema customization audit logs with optional column filters and sorting (admin-only).",
         "operationId": "schema_list_audit_logs",
         "parameters": [
           {
+            "name": "action",
+            "in": "query",
+            "description": "Optional case-insensitive substring filter for `action`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entity_type",
+            "in": "query",
+            "description": "Optional exact entity type filter (`\"field_definition\"` or `\"field_option\"`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "description": "Optional case-insensitive substring filter for actor display name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "description": "Optional sort column (`\"action\"`, `\"entity_type\"`, `\"actor\"`, or `\"created_at\"`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_dir",
+            "in": "query",
+            "description": "Optional sort direction (`\"asc\"` or `\"desc\"`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of records to return (`1..=100`, defaults to `50`).",
             "required": false,
             "schema": {
               "type": "integer",
@@ -625,6 +671,7 @@
           {
             "name": "offset",
             "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
             "required": false,
             "schema": {
               "type": "integer",
@@ -639,6 +686,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SchemaAuditLogsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter or sort parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1444,12 +1501,40 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Search across all active and archived tickets using `pg_trgm` `ILIKE` matching and filters.",
+        "summary": "Search across all active and archived tickets using `pg_trgm` `ILIKE` matching, column filters, and sorting.",
         "operationId": "tickets_search",
         "parameters": [
           {
             "name": "q",
             "in": "query",
+            "description": "Global case-insensitive substring matched against `ticket_key`, `title`, and `description`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket_key",
+            "in": "query",
+            "description": "Case-insensitive substring filter for `ticket_key`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "description": "Case-insensitive substring filter for `title`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "requester",
+            "in": "query",
+            "description": "Case-insensitive substring filter matched against requester display name or email.",
             "required": false,
             "schema": {
               "type": "string"
@@ -1458,6 +1543,7 @@
           {
             "name": "ticket_type",
             "in": "query",
+            "description": "Optional ticket type filter.",
             "required": false,
             "schema": {
               "type": "string"
@@ -1466,6 +1552,7 @@
           {
             "name": "status",
             "in": "query",
+            "description": "Optional status option key filter.",
             "required": false,
             "schema": {
               "type": "string"
@@ -1474,6 +1561,7 @@
           {
             "name": "priority",
             "in": "query",
+            "description": "Optional priority option key filter.",
             "required": false,
             "schema": {
               "type": "string"
@@ -1482,6 +1570,16 @@
           {
             "name": "assignee_id",
             "in": "query",
+            "description": "Optional assignee UUID filter, or `\"unassigned\"` to match tickets with no assignee.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "detail_filters",
+            "in": "query",
+            "description": "Optional JSON-encoded object mapping custom `details` field keys to filter values.",
             "required": false,
             "schema": {
               "type": "string"
@@ -1490,6 +1588,25 @@
           {
             "name": "include_archived",
             "in": "query",
+            "description": "Whether to include archived tickets (`true`/`false`, defaults to `true`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "description": "Optional sort column (`ticket_key`, `ticket_type`, `title`, `status`, `priority`, `assignee`, `requester`, `is_archived`, `created_at`, `updated_at`, or `detail:<field_key>`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_dir",
+            "in": "query",
+            "description": "Optional sort direction (`\"asc\"` or `\"desc\"`).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1498,6 +1615,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Maximum number of records to return (`1..=100`, defaults to `50`).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1506,6 +1624,7 @@
           {
             "name": "offset",
             "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1524,7 +1643,7 @@
             }
           },
           "400": {
-            "description": "Invalid filter parameter",
+            "description": "Invalid filter or sort parameter",
             "content": {
               "application/json": {
                 "schema": {
@@ -1891,6 +2010,24 @@
             }
           },
           {
+            "name": "display_name",
+            "in": "query",
+            "description": "Optional case-insensitive substring filter for `display_name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "email",
+            "in": "query",
+            "description": "Optional case-insensitive substring filter for `email`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "role",
             "in": "query",
             "description": "Optional role filter (`\"admin\"`, `\"operator\"`, or `\"requester\"`).",
@@ -1906,6 +2043,24 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "description": "Optional sort column (`\"display_name\"`, `\"email\"`, `\"role\"`, `\"is_active\"`, `\"created_at\"`, `\"updated_at\"`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_dir",
+            "in": "query",
+            "description": "Optional sort direction (`\"asc\"` or `\"desc\"`).",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {

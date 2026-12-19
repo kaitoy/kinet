@@ -1,44 +1,25 @@
-import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
-import { Loader2, Search } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { Button } from '@/components/ui/button';
+import { ColumnPicker } from '@/components/ui/column-picker';
+import {
+  DataTable,
+  type DataTableFilterValues,
+  type DataTableSort,
+} from '@/components/ui/data-table';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
-import {
-  PriorityBadge,
-  StatusPill,
-  TicketTypeBadge,
-} from '@/shared/DesignPrimitives';
-import {
-  getAllStatusOptions,
-  getPriorityOptions,
-  getStatusOptions,
-} from '@/shared/ticketSchema';
-import {
-  TICKET_TYPES,
-  TICKET_TYPE_LABELS,
-  type Priority,
-  type TicketRecord,
-  type TicketType,
-  type UserRecord,
-} from '@/shared/types';
+import { useColumnVisibility } from '@/lib/useColumnVisibility';
+import { getStatusOptions } from '@/shared/ticketSchema';
+import type { Priority, TicketRecord, TicketType, UserRecord } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import type { TicketListFilters } from '../sync/queries';
 import {
-  formatRelativeTime,
-  formatTimestamp,
   hasOpenMenuOverlay,
   hasOpenModalOverlay,
   isEditableKeyboardTarget,
 } from '../ticketFieldMeta';
+import { buildTicketColumns } from './ticketColumns';
 
 /** Props for {@link TicketList}. */
 export interface TicketListProps {
@@ -56,36 +37,25 @@ export interface TicketListProps {
   isLoading?: boolean;
   keyboardNavigationEnabled?: boolean;
   searchInputRef?: RefObject<HTMLInputElement | null>;
-  /** Hides the inline Type dropdown when ticket type is selected from the sidebar. */
+  /** Hides the Type column filter (and Type column when scoped to a single type from the sidebar). */
   hideTypeFilter?: boolean;
   /** Optional heading displayed for the currently active queue view. */
   viewTitle?: string;
-}
-
-const ROW_HEIGHT_WIDE_PX = 40;
-const ROW_HEIGHT_NARROW_PX = 56;
-const WIDE_CONTAINER_REM = 56;
-
-function getWideContainerThresholdPx(): number {
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return WIDE_CONTAINER_REM * 16;
-  }
-  const rootFontSize = Number.parseFloat(
-    window.getComputedStyle(document.documentElement).fontSize,
-  );
-  return WIDE_CONTAINER_REM * (Number.isFinite(rootFontSize) && rootFontSize > 0 ? rootFontSize : 16);
 }
 
 function isInteractiveKeyboardControl(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
   }
-  return Boolean(target.closest('button, a, [role="tab"], [role="button"], [role="menuitem"]'));
+  return Boolean(
+    target.closest('button, a, [role="tab"], [role="button"], [role="menuitem"]'),
+  );
 }
 
 /**
- * Full-width virtualized list of active tickets backed by local SQLite with
- * inline search/status/priority/assignee filters and j/k/Enter keyboard workflows.
+ * Full-width virtualized ticket table backed by local SQLite with interactive
+ * column header sort/filter menus, drag column resizing, column visibility
+ * picker (including dynamic custom detail fields), and j/k/Enter navigation.
  */
 export function TicketList({
   tickets,
@@ -102,76 +72,147 @@ export function TicketList({
   hideTypeFilter = false,
   viewTitle,
 }: TicketListProps) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollToIndexRef = useRef<((index: number) => void) | null>(null);
   const schema = useOpsTicketSchema();
-  const [isWideContainer, setIsWideContainer] = useState(true);
-  const isWideContainerRef = useRef(isWideContainer);
-  isWideContainerRef.current = isWideContainer;
-  const didMountRef = useRef(false);
 
-  const virtualizer = useVirtualizer({
-    count: tickets.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => (isWideContainerRef.current ? ROW_HEIGHT_WIDE_PX : ROW_HEIGHT_NARROW_PX),
-    measureElement: (element) => {
-      const measuredHeight = Math.round(element.getBoundingClientRect().height);
-      if (measuredHeight > 0) {
-        return measuredHeight;
+  const selectedTicketType: TicketType | null =
+    filters.ticketType && filters.ticketType !== 'all' ? filters.ticketType : null;
+
+  const activateTicket = useCallback(
+    (ticket: TicketRecord) => {
+      onSelectTicket(ticket.id);
+      if (onOpenTicket) {
+        onOpenTicket(ticket.id);
       }
-      return isWideContainerRef.current ? ROW_HEIGHT_WIDE_PX : ROW_HEIGHT_NARROW_PX;
     },
-    getItemKey: (index) => tickets[index]?.id ?? index,
-    overscan: 10,
-    initialRect: { width: 960, height: 640 },
-    observeElementRect: (instance, cb) =>
-      observeElementRect(instance, (rect) => {
-        // jsdom lacks a layout engine so getBoundingClientRect() returns 0x0 even with
-        // ResizeObserverStub; preserve initialRect bounds so virtualized rows render in tests.
-        const isJsdom =
-          typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
-        const effectiveRect =
-          rect.height === 0 &&
-          rect.width === 0 &&
-          (typeof ResizeObserver === 'undefined' || isJsdom)
-            ? { width: 960, height: 640 }
-            : rect;
-        if (effectiveRect.width > 0) {
-          const nextIsWide = effectiveRect.width >= getWideContainerThresholdPx();
-          if (nextIsWide !== isWideContainerRef.current) {
-            isWideContainerRef.current = nextIsWide;
-            setIsWideContainer(nextIsWide);
-          }
-        }
-        cb(effectiveRect);
+    [onOpenTicket, onSelectTicket],
+  );
+
+  const allColumns = useMemo(
+    () =>
+      buildTicketColumns({
+        schema,
+        operators,
+        usersById,
+        selectedTicketType,
+        hideTypeFilter,
+        hideTypeColumn: Boolean(hideTypeFilter && selectedTicketType),
+        includeInactiveOptions: false,
+        showArchivedColumn: false,
+        onActivateTicket: activateTicket,
       }),
-  });
+    [activateTicket, hideTypeFilter, operators, schema, selectedTicketType, usersById],
+  );
 
-  useEffect(() => {
-    if (!didMountRef.current) {
-      didMountRef.current = true;
-      return;
+  const storageKey = `ops-tickets.${selectedTicketType ?? 'all'}`;
+  const { visibleColumns, options, selected, setSelected, reset, customized } =
+    useColumnVisibility(storageKey, allColumns);
+
+  const tableFilters = useMemo<DataTableFilterValues>(() => {
+    const map: DataTableFilterValues = {
+      ticket_key: filters.ticketKey ?? '',
+      title: filters.title ?? '',
+      priority: filters.priority && filters.priority !== 'all' ? filters.priority : '',
+      status: filters.status && filters.status !== 'all' ? filters.status : '',
+      assignee: filters.assigneeId && filters.assigneeId !== 'all' ? filters.assigneeId : '',
+      requester: filters.requester ?? '',
+    };
+    if (!hideTypeFilter) {
+      map.ticket_type =
+        filters.ticketType && filters.ticketType !== 'all' ? filters.ticketType : '';
     }
-    virtualizer.measure();
-    scrollRef.current
-      ?.querySelectorAll<HTMLLIElement>('li[data-index]')
-      .forEach((element) => virtualizer.measureElement(element));
-  }, [isWideContainer, virtualizer]);
-
-  const statusOptions = useMemo(() => {
-    if (filters.ticketType && filters.ticketType !== 'all') {
-      return getStatusOptions(schema, filters.ticketType);
+    if (filters.customFilters) {
+      for (const [key, value] of Object.entries(filters.customFilters)) {
+        map[`detail:${key}`] = value;
+      }
     }
-    return getAllStatusOptions(schema);
-  }, [filters.ticketType, schema]);
+    return map;
+  }, [filters, hideTypeFilter]);
 
-  const priorityOptions = useMemo(() => getPriorityOptions(schema), [schema]);
+  const handleTableFilterChange = useCallback(
+    (filterKey: string, value: string | string[] | undefined) => {
+      const scalar = typeof value === 'string' ? value : '';
+      switch (filterKey) {
+        case 'ticket_key':
+          onFiltersChange({ ...filters, ticketKey: scalar || undefined });
+          return;
+        case 'title':
+          onFiltersChange({ ...filters, title: scalar || undefined });
+          return;
+        case 'requester':
+          onFiltersChange({ ...filters, requester: scalar || undefined });
+          return;
+        case 'ticket_type': {
+          const nextType = (scalar || 'all') as TicketType | 'all';
+          const validStatuses =
+            nextType !== 'all'
+              ? getStatusOptions(schema, nextType).map((o) => o.option_key)
+              : null;
+          const nextStatus =
+            validStatuses && filters.status && !validStatuses.includes(filters.status)
+              ? 'all'
+              : filters.status;
+          onFiltersChange({ ...filters, ticketType: nextType, status: nextStatus });
+          return;
+        }
+        case 'status':
+          onFiltersChange({ ...filters, status: scalar || 'all' });
+          return;
+        case 'priority':
+          onFiltersChange({ ...filters, priority: (scalar || 'all') as Priority | 'all' });
+          return;
+        case 'assignee':
+          onFiltersChange({ ...filters, assigneeId: scalar || 'all' });
+          return;
+        default: {
+          if (!filterKey.startsWith('detail:')) {
+            return;
+          }
+          const detailKey = filterKey.slice('detail:'.length);
+          const nextCustom = { ...(filters.customFilters ?? {}) };
+          const hasValue = Array.isArray(value)
+            ? value.length > 0
+            : typeof value === 'string' && value.length > 0;
+          if (hasValue && value !== undefined) {
+            nextCustom[detailKey] = value;
+          } else {
+            delete nextCustom[detailKey];
+          }
+          onFiltersChange({
+            ...filters,
+            customFilters: Object.keys(nextCustom).length > 0 ? nextCustom : undefined,
+          });
+        }
+      }
+    },
+    [filters, onFiltersChange, schema],
+  );
 
-  const hasActiveFilters = Boolean(
+  const handleSortChange = useCallback(
+    (nextSort: DataTableSort | null) => {
+      onFiltersChange({ ...filters, sort: nextSort });
+    },
+    [filters, onFiltersChange],
+  );
+
+  const hasCustomFilters = Boolean(
+    filters.customFilters &&
+      Object.values(filters.customFilters).some((v) =>
+        Array.isArray(v) ? v.length > 0 : Boolean(v.trim()),
+      ),
+  );
+
+  const hasActiveFiltersOrSort = Boolean(
     (!hideTypeFilter && filters.ticketType && filters.ticketType !== 'all') ||
       (filters.status && filters.status !== 'all') ||
       (filters.priority && filters.priority !== 'all') ||
       (filters.assigneeId && filters.assigneeId !== 'all') ||
-      filters.search?.trim(),
+      filters.search?.trim() ||
+      filters.ticketKey?.trim() ||
+      filters.title?.trim() ||
+      filters.requester?.trim() ||
+      hasCustomFilters ||
+      filters.sort,
   );
 
   useEffect(() => {
@@ -230,7 +271,7 @@ export function TicketList({
         return;
       }
       onSelectTicket(nextTicket.id);
-      virtualizer.scrollToIndex(nextIndex, { align: 'auto' });
+      scrollToIndexRef.current?.(nextIndex);
     }
 
     window.addEventListener('keydown', handleKeyDown);
@@ -243,14 +284,11 @@ export function TicketList({
     onSelectTicket,
     selectedTicketId,
     tickets,
-    virtualizer,
   ]);
-
-  const virtualItems = virtualizer.getVirtualItems();
 
   return (
     <section
-      className="@container/ticket-list flex min-h-0 flex-1 flex-col overflow-hidden bg-card"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card"
       aria-label={viewTitle ? `${viewTitle} tickets` : 'Active tickets'}
     >
       <div className="flex shrink-0 flex-col gap-1.5 border-b border-border px-3 py-2">
@@ -297,134 +335,7 @@ export function TicketList({
             </kbd>
           </div>
 
-          {!hideTypeFilter && (
-            <div className="min-w-0">
-              <Label htmlFor="ops-filter-type" className="sr-only">
-                Type
-              </Label>
-              <Select
-                value={toSelectValue(filters.ticketType || 'all')}
-                onValueChange={(value) => {
-                  const nextType = (fromSelectValue(value) || 'all') as TicketType | 'all';
-                  const validStatuses =
-                    nextType !== 'all'
-                      ? getStatusOptions(schema, nextType).map((o) => o.option_key)
-                      : null;
-                  const nextStatus =
-                    validStatuses && filters.status && !validStatuses.includes(filters.status)
-                      ? 'all'
-                      : filters.status;
-                  onFiltersChange({ ...filters, ticketType: nextType, status: nextStatus });
-                }}
-              >
-                <SelectTrigger
-                  id="ops-filter-type"
-                  size="compact"
-                  className="w-auto min-w-[7.5rem] max-w-[11rem]"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All types</SelectItem>
-                  {TICKET_TYPES.map((type) => (
-                    <SelectItem key={type} value={type}>
-                      {TICKET_TYPE_LABELS[type]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          <div className="min-w-0">
-            <Label htmlFor="ops-filter-status" className="sr-only">
-              Status
-            </Label>
-            <Select
-              value={toSelectValue(filters.status || 'all')}
-              onValueChange={(value) =>
-                onFiltersChange({ ...filters, status: fromSelectValue(value) || 'all' })
-              }
-            >
-              <SelectTrigger
-                id="ops-filter-status"
-                size="compact"
-                className="w-auto min-w-[7.5rem] max-w-[11rem]"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All statuses</SelectItem>
-                {statusOptions.map((status) => (
-                  <SelectItem key={status.option_key} value={toSelectValue(status.option_key)}>
-                    {status.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="min-w-0">
-            <Label htmlFor="ops-filter-priority" className="sr-only">
-              Priority
-            </Label>
-            <Select
-              value={toSelectValue(filters.priority || 'all')}
-              onValueChange={(value) =>
-                onFiltersChange({
-                  ...filters,
-                  priority: (fromSelectValue(value) || 'all') as Priority | 'all',
-                })
-              }
-            >
-              <SelectTrigger
-                id="ops-filter-priority"
-                size="compact"
-                className="w-auto min-w-[7.5rem] max-w-[11rem]"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All priorities</SelectItem>
-                {priorityOptions.map((priority) => (
-                  <SelectItem key={priority.id} value={toSelectValue(priority.option_key)}>
-                    {priority.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="min-w-0">
-            <Label htmlFor="ops-filter-assignee" className="sr-only">
-              Assignee
-            </Label>
-            <Select
-              value={toSelectValue(filters.assigneeId || 'all')}
-              onValueChange={(value) =>
-                onFiltersChange({ ...filters, assigneeId: fromSelectValue(value) || 'all' })
-              }
-            >
-              <SelectTrigger
-                id="ops-filter-assignee"
-                size="compact"
-                className="w-auto min-w-[7.5rem] max-w-[11rem]"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Anyone</SelectItem>
-                <SelectItem value="unassigned">Unassigned</SelectItem>
-                {operators.map((op) => (
-                  <SelectItem key={op.id} value={op.id}>
-                    {op.display_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {hasActiveFilters && (
+          {hasActiveFiltersOrSort && (
             <Button
               type="button"
               variant="outline"
@@ -439,110 +350,36 @@ export function TicketList({
               Clear
             </Button>
           )}
+
+          <ColumnPicker
+            options={options}
+            value={selected}
+            onChange={setSelected}
+            onReset={reset}
+            customized={customized}
+          />
         </div>
       </div>
 
-      <div
-        ref={scrollRef}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] max-[900px]:min-h-64 max-[900px]:max-h-[calc(100dvh-18rem)]"
-      >
-        {isLoading && tickets.length === 0 ? (
-          <div
-            role="status"
-            aria-label="Loading tickets"
-            className="flex flex-col items-center justify-center gap-2.5 p-8 text-center text-muted-foreground"
-          >
-            <Loader2
-              className="size-4 text-primary motion-safe:animate-spin"
-              aria-hidden="true"
-              focusable="false"
-            />
-            <p className="text-sm">Loading local synced tickets...</p>
-          </div>
-        ) : tickets.length === 0 ? (
-          <div className="grid place-content-center justify-items-center gap-2.5 p-8 text-center text-muted-foreground">
-            <p className="text-sm">No active tickets match the current filters.</p>
-          </div>
-        ) : (
-          <ul
-            className="relative w-full"
-            style={{ blockSize: `${virtualizer.getTotalSize()}px` }}
-          >
-            {virtualItems.map((virtualRow) => {
-              const ticket = tickets[virtualRow.index];
-              if (!ticket) {
-                return null;
-              }
-              const isSelected = ticket.id === selectedTicketId;
-              const assigneeName = ticket.assignee_id
-                ? (usersById.get(ticket.assignee_id)?.display_name ?? 'Assigned')
-                : 'Unassigned';
-
-              return (
-                <li
-                  key={ticket.id}
-                  ref={virtualizer.measureElement}
-                  data-index={virtualRow.index}
-                  className="absolute inset-x-0 top-0"
-                  style={{
-                    transform: `translateY(${virtualRow.start}px)`,
-                  }}
-                >
-                  <button
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => {
-                      onSelectTicket(ticket.id);
-                      if (onOpenTicket) {
-                        onOpenTicket(ticket.id);
-                      }
-                    }}
-                    className={cn(
-                      'grid w-full min-h-[3.5rem] cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-0 border-s-[3px] border-b border-b-border px-3 py-1.5 text-start focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 [@media(pointer:coarse)]:min-h-11 @min-[56rem]/ticket-list:min-h-10 @min-[56rem]/ticket-list:grid-cols-[minmax(5rem,auto)_auto_minmax(0,1fr)_auto_auto] @min-[56rem]/ticket-list:gap-x-2.5 @min-[56rem]/ticket-list:gap-y-0 @min-[56rem]/ticket-list:py-1',
-                      isSelected
-                        ? 'border-s-primary bg-accent/50 forced-colors:border-s-[Highlight]'
-                        : 'border-s-transparent bg-card hover:bg-muted/70',
-                    )}
-                  >
-                    <span className="col-start-1 row-start-1 shrink-0 font-mono text-xs leading-4 font-semibold whitespace-nowrap text-primary tabular-nums">
-                      {ticket.ticket_key}
-                    </span>
-                    <span
-                      title={ticket.title}
-                      className="col-start-2 row-start-1 min-w-0 truncate text-[0.8125rem] leading-[1.35] font-semibold text-foreground @min-[56rem]/ticket-list:col-start-3"
-                    >
-                      {ticket.title}
-                    </span>
-                    <time
-                      className="col-start-3 row-start-1 shrink-0 font-mono text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums @min-[56rem]/ticket-list:col-start-5"
-                      dateTime={ticket.updated_at}
-                      title={formatTimestamp(ticket.updated_at)}
-                    >
-                      {formatRelativeTime(ticket.updated_at)}
-                    </time>
-                    <div className="col-span-3 row-start-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 @min-[56rem]/ticket-list:contents">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5 @min-[56rem]/ticket-list:col-start-2 @min-[56rem]/ticket-list:row-start-1 @min-[56rem]/ticket-list:flex-nowrap">
-                        <TicketTypeBadge ticketType={ticket.ticket_type} />
-                        <PriorityBadge schema={schema} priority={ticket.priority} />
-                      </div>
-                      <div className="flex min-w-0 items-center justify-end gap-2 text-xs leading-4 text-muted-foreground @min-[56rem]/ticket-list:col-start-4 @min-[56rem]/ticket-list:row-start-1 @min-[56rem]/ticket-list:gap-2.5">
-                        <StatusPill
-                          schema={schema}
-                          ticketType={ticket.ticket_type}
-                          status={ticket.status}
-                        />
-                        <span className="max-w-28 truncate whitespace-nowrap @min-[56rem]/ticket-list:max-w-32">
-                          {assigneeName}
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+      <DataTable
+        columns={visibleColumns}
+        rows={tickets}
+        caption={viewTitle ? `${viewTitle} tickets` : 'Active tickets'}
+        getRowKey={(ticket) => ticket.id}
+        loading={isLoading && tickets.length === 0}
+        loadingLabel="Loading tickets"
+        emptyMessage="No active tickets match the current filters."
+        sort={filters.sort ?? null}
+        onSortChange={handleSortChange}
+        filters={tableFilters}
+        onFilterChange={handleTableFilterChange}
+        selectedRowKey={selectedTicketId}
+        onRowClick={activateTicket}
+        virtualize={true}
+        estimatedRowHeight={40}
+        scrollToIndexRef={scrollToIndexRef}
+        containerClassName="min-h-0 flex-1 max-[900px]:min-h-64 max-[900px]:max-h-[calc(100dvh-18rem)]"
+      />
     </section>
   );
 }

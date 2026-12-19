@@ -754,7 +754,7 @@ describe('Optimistic SQLite mutations', () => {
 });
 
 describe('SQLite queries and row mappers', () => {
-  it('buildActiveTicketsQuery constructs parameterized filters and escapes LIKE wildcards', () => {
+  it('buildActiveTicketsQuery constructs parameterized filters, sorts, custom detail filters, and escapes LIKE wildcards', () => {
     const query = buildActiveTicketsQuery({
       ticketType: 'incident',
       status: 'in_progress',
@@ -763,13 +763,13 @@ describe('SQLite queries and row mappers', () => {
       search: '100%_outage\\fix',
     });
 
-    expect(query.sql).toContain('FROM tickets');
-    expect(query.sql).toContain('ticket_type = ?');
-    expect(query.sql).toContain('status = ?');
-    expect(query.sql).toContain('priority = ?');
-    expect(query.sql).toContain('assignee_id IS NULL');
+    expect(query.sql).toContain('FROM tickets t');
+    expect(query.sql).toContain('t.ticket_type = ?');
+    expect(query.sql).toContain('t.status = ?');
+    expect(query.sql).toContain('t.priority = ?');
+    expect(query.sql).toContain('t.assignee_id IS NULL');
     expect(query.sql).toContain("ESCAPE '\\'");
-    expect(query.sql).toContain('ORDER BY updated_at DESC, id DESC');
+    expect(query.sql).toContain('ORDER BY t.updated_at DESC, t.id DESC');
     expect(query.params).toEqual([
       'incident',
       'in_progress',
@@ -780,6 +780,27 @@ describe('SQLite queries and row mappers', () => {
       '%100\\%\\_outage\\\\fix%',
       '%100\\%\\_outage\\\\fix%',
     ]);
+
+    const sortedFiltered = buildActiveTicketsQuery({
+      ticketType: 'incident',
+      ticketKey: 'INC-4',
+      title: 'checkout',
+      requester: 'bob',
+      customFilters: {
+        severity: 'sev1',
+        affected_service: 'api',
+      },
+      sort: { field: 'detail:affected_service', direction: 'asc' },
+    });
+    expect(sortedFiltered.sql).toContain('LEFT JOIN users requester_u ON requester_u.id = t.requester_id');
+    expect(sortedFiltered.sql).toContain('LOWER(t.ticket_key) LIKE ?');
+    expect(sortedFiltered.sql).toContain('LOWER(t.title) LIKE ?');
+    expect(sortedFiltered.sql).toContain('json_extract(t.details, ?) = ?');
+    expect(sortedFiltered.sql).toContain('LOWER(CAST(COALESCE(json_extract(t.details, ?)');
+    expect(sortedFiltered.sql).toContain('LOWER(CAST(json_extract(t.details, ?) AS TEXT)) ASC');
+    expect(sortedFiltered.params).toContain('$.severity');
+    expect(sortedFiltered.params).toContain('sev1');
+    expect(sortedFiltered.params).toContain('$.affected_service');
   });
 
   it('maps SQLite rows for tickets, comments, links, and users cleanly', () => {

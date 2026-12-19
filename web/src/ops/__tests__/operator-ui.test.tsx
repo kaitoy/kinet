@@ -506,7 +506,7 @@ describe('Operator Workspace UI components', () => {
     expect(screen.getByText('INC-1')).toBeTruthy();
     expect(screen.getByText('Second incident')).toBeTruthy();
 
-    const scrollViewport = screen.getByRole('list').parentElement!;
+    const scrollViewport = screen.getByRole('table', { name: /active tickets/i }).parentElement!;
     expect(scrollViewport.classList.contains('min-h-0')).toBe(true);
     expect(scrollViewport.classList.contains('max-[900px]:min-h-64')).toBe(true);
     expect(scrollViewport.classList.contains('min-h-64')).toBe(false);
@@ -1021,18 +1021,17 @@ describe('Operator Workspace UI components', () => {
 
     await screen.findByRole('button', { name: /INC-100/i });
 
-    // 1. Edit draft filter WITHOUT submitting Search Archive, then click Next -> pagination must use submittedFilters (no ticket_type=release).
-    selectRadixOption(/^type$/i, 'Release');
+    // 1. Edit draft keyword WITHOUT submitting Search Archive, then click Next -> pagination must use submittedFilters (no q=unsubmitted).
+    fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'unsubmitted' } });
     fireEvent.click(screen.getByRole('button', { name: /^next$/i }));
 
     await waitFor(() => {
       expect(seenSearchUrls.some((u) => u.includes('offset=25'))).toBe(true);
     });
     const paginatedUrl = seenSearchUrls.find((u) => u.includes('offset=25'))!;
-    expect(paginatedUrl).not.toContain('ticket_type=release');
+    expect(paginatedUrl).not.toContain('q=unsubmitted');
 
-    // Reset draft type back to all and test out-of-order search abort/staleness.
-    selectRadixOption(/^type$/i, 'All types');
+    // Test out-of-order search abort/staleness.
     fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'first' } });
     fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
 
@@ -1161,18 +1160,29 @@ describe('Operator Workspace UI components', () => {
       });
       expect(requestedUrls[0]).toBe('/api/v1/tickets/search?include_archived=true&limit=25&offset=0');
 
-      // Select all filter controls + uncheck Include archived, submit Search Archive
+      // Select keyword, column header filters, sort, and uncheck Include archived
       fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'gateway' } });
-      selectRadixOption(/^type$/i, 'Incident');
-      selectRadixOption(/^status$/i, 'In Progress');
-      selectRadixOption(/^priority$/i, 'Urgent');
-      selectRadixOption(/^assignee$/i, 'Ops Alice');
       const archivedCheckbox = screen.getByRole('checkbox', { name: /include archived/i });
       expect(archivedCheckbox.getAttribute('aria-checked')).toBe('true');
       fireEvent.click(archivedCheckbox);
       expect(archivedCheckbox.getAttribute('aria-checked')).toBe('false');
 
-      fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+      fireEvent.click(screen.getByTestId('data-table-header-ticket_type'));
+      selectRadixOption('Filter Type', 'Incident');
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      fireEvent.click(screen.getByTestId('data-table-header-status'));
+      selectRadixOption('Filter Status', 'In Progress');
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      fireEvent.click(screen.getByTestId('data-table-header-priority'));
+      selectRadixOption('Filter Priority', 'Urgent');
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      fireEvent.click(screen.getByTestId('data-table-header-assignee'));
+      selectRadixOption('Filter Assignee', 'Ops Alice');
+      fireEvent.keyDown(window, { key: 'Escape' });
+
       await act(async () => {
         await Promise.resolve();
       });
@@ -1181,12 +1191,23 @@ describe('Operator Workspace UI components', () => {
         `/api/v1/tickets/search?q=gateway&ticket_type=incident&status=in_progress&priority=urgent&assignee_id=${encodeURIComponent(currentUser.id)}&include_archived=false&limit=25&offset=0`,
       );
 
-      // Reset each Radix Select back to empty sentinel and re-submit -> zero __empty__ leaked
-      selectRadixOption(/^type$/i, 'All types');
-      selectRadixOption(/^status$/i, 'All statuses');
-      selectRadixOption(/^priority$/i, 'All priorities');
-      selectRadixOption(/^assignee$/i, 'Anyone');
-      fireEvent.click(screen.getByRole('button', { name: /search archive/i }));
+      // Reset each column header Select back to empty sentinel -> zero __empty__ leaked
+      fireEvent.click(screen.getByTestId('data-table-header-ticket_type'));
+      selectRadixOption('Filter Type', 'All types');
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      fireEvent.click(screen.getByTestId('data-table-header-status'));
+      selectRadixOption('Filter Status', 'All statuses');
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      fireEvent.click(screen.getByTestId('data-table-header-priority'));
+      selectRadixOption('Filter Priority', 'All priorities');
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      fireEvent.click(screen.getByTestId('data-table-header-assignee'));
+      selectRadixOption('Filter Assignee', 'Anyone');
+      fireEvent.keyDown(window, { key: 'Escape' });
+
       await act(async () => {
         await Promise.resolve();
       });
@@ -1810,7 +1831,7 @@ describe('Operator Workspace UI components', () => {
     expect(hasOpenModalOverlay()).toBe(false);
   });
 
-  it('filters TicketList with Radix Select controls, resets back to All cleanly, and suppresses j/k while listbox is open', () => {
+  it('filters and sorts TicketList via column header menus, resets back to All cleanly, and suppresses j/k while header menu is open', () => {
     const currentUser = makeOperator();
     const usersById = new Map([[currentUser.id, currentUser]]);
     const first = makeIncidentTicket({
@@ -1847,44 +1868,57 @@ describe('Operator Workspace UI components', () => {
 
     render(<StatefulTicketListHarness />);
 
-    selectRadixOption(/^type$/i, 'Incident');
+    const pickColumnOption = (colId: string, filterLabel: string, optionLabel: string) => {
+      fireEvent.click(screen.getByTestId(`data-table-header-${colId}`));
+      selectRadixOption(filterLabel, optionLabel);
+      fireEvent.keyDown(window, { key: 'Escape' });
+    };
+
+    pickColumnOption('ticket_type', 'Filter Type', 'Incident');
     expect(onFiltersChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ ticketType: 'incident' }),
     );
 
-    selectRadixOption(/^type$/i, 'All types');
+    pickColumnOption('ticket_type', 'Filter Type', 'All types');
     expect(onFiltersChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ ticketType: 'all' }),
     );
 
-    selectRadixOption(/^status$/i, 'In Progress');
+    pickColumnOption('status', 'Filter Status', 'In Progress');
     expect(onFiltersChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ status: 'in_progress' }),
     );
 
-    selectRadixOption(/^status$/i, 'All statuses');
+    pickColumnOption('status', 'Filter Status', 'All statuses');
     expect(onFiltersChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ status: 'all' }),
     );
 
-    selectRadixOption(/^priority$/i, 'Urgent');
+    pickColumnOption('priority', 'Filter Priority', 'Urgent');
     expect(onFiltersChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ priority: 'urgent' }),
     );
 
-    selectRadixOption(/^priority$/i, 'All priorities');
+    pickColumnOption('priority', 'Filter Priority', 'All priorities');
     expect(onFiltersChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ priority: 'all' }),
     );
 
-    selectRadixOption(/^assignee$/i, 'Unassigned');
+    pickColumnOption('assignee', 'Filter Assignee', 'Unassigned');
     expect(onFiltersChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ assigneeId: 'unassigned' }),
     );
 
-    selectRadixOption(/^assignee$/i, 'Anyone');
+    pickColumnOption('assignee', 'Filter Assignee', 'Anyone');
     expect(onFiltersChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ assigneeId: 'all' }),
+    );
+
+    // Sort ascending via column header menu
+    fireEvent.click(screen.getByTestId('data-table-header-priority'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sort ascending' }));
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sort: { field: 'priority', direction: 'asc' } }),
     );
 
     // Ensure SELECT_EMPTY_VALUE never leaks into any filter callback.
@@ -1892,15 +1926,15 @@ describe('Operator Workspace UI components', () => {
       expect(Object.values(callArg as Record<string, unknown>)).not.toContain('__empty__');
     }
 
-    // While a Radix Select listbox is open, j must not change row selection even if dispatched on document.body.
-    fireEvent.click(screen.getByRole('combobox', { name: /^status$/i }));
-    expect(screen.getByRole('listbox')).toBeTruthy();
+    // While a column header menu dialog is open, j must not change row selection even if dispatched on document.body.
+    fireEvent.click(screen.getByTestId('data-table-header-status'));
+    expect(screen.getByRole('dialog', { name: 'Status column menu' })).toBeTruthy();
     fireEvent.keyDown(document.body, { key: 'j' });
     expect(onSelectTicket).not.toHaveBeenCalled();
-    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape' });
   });
 
-  it('renders dense TicketList rows with 40px wide estimate fallback, single ticket count, compact accessible filters, and coarse-pointer floor', () => {
+  it('renders TicketList as a dense virtualized DataTable with column headers, single ticket count, ColumnPicker, and coarse-pointer floor', () => {
     const currentUser = makeOperator();
     const usersById = new Map([[currentUser.id, currentUser]]);
     const first = makeIncidentTicket({
@@ -1931,43 +1965,38 @@ describe('Operator Workspace UI components', () => {
     // Ticket count appears once (no duplicate count between header and footer)
     expect(screen.getAllByText('2 tickets')).toHaveLength(1);
     expect(screen.getByText(/j \/ k navigate/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Columns' })).toBeTruthy();
 
-    // All four filter comboboxes keep accessible names, use compact triggers, and preserve coarse-pointer specificity
-    for (const label of [/^type$/i, /^status$/i, /^priority$/i, /^assignee$/i]) {
-      const trigger = screen.getByRole('combobox', { name: label });
-      expect(trigger.getAttribute('data-size')).toBe('compact');
-      expect(trigger.className).toContain(
-        'data-[size=compact]:[@media(pointer:coarse)]:h-[var(--control-height)]',
-      );
-    }
+    // Column headers render interactive TableHeaderMenu triggers
+    const table = screen.getByRole('table', { name: 'All Tickets tickets' });
+    const columnHeaders = within(table).getAllByRole('columnheader');
+    expect(columnHeaders.map((h) => h.textContent?.trim())).toEqual([
+      'Key',
+      'Type',
+      'Title',
+      'Priority',
+      'Status',
+      'Assignee',
+      'Updated',
+    ]);
 
-    // Virtualized <li> items omit fixed inline blockSize and space rows at 40px wide estimate in jsdom
-    const listItems = screen.getAllByRole('listitem');
-    expect(listItems).toHaveLength(2);
-    expect(listItems[0].style.blockSize).toBe('');
-    expect(listItems[1].style.blockSize).toBe('');
-    expect(listItems[0].style.transform).toBe('translateY(0px)');
-    expect(listItems[1].style.transform).toBe('translateY(40px)');
+    // Virtualized <tr> rows enforce 40px desktop / 44px coarse-pointer cell heights and selected rail
+    const rows = screen.getAllByTestId('data-table-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].getAttribute('data-state')).toBe('selected');
+    expect(rows[1].getAttribute('data-state')).toBeNull();
+    const firstCell = rows[0].querySelector('td')!;
+    expect(firstCell.className).toContain('h-10');
+    expect(firstCell.className).toContain('[@media(pointer:coarse)]:h-11');
+    expect(firstCell.className).toContain('border-s-primary!');
 
-    // Row buttons enforce 40px desktop minimum at 56rem, uncapped Track 2 badges, and 44px coarse-pointer floor
-    const rowButton = within(listItems[0]).getByRole('button');
-    expect(rowButton.className).toContain('@min-[56rem]/ticket-list:min-h-10');
-    expect(rowButton.className).toContain(
-      '@min-[56rem]/ticket-list:grid-cols-[minmax(5rem,auto)_auto_minmax(0,1fr)_auto_auto]',
-    );
-    expect(rowButton.className).toContain('[@media(pointer:coarse)]:min-h-11');
-    const typeBadgeWrapper = rowButton.querySelector('[data-ticket-type="incident"]')?.parentElement;
-    expect(typeBadgeWrapper?.className).not.toContain('overflow-clip');
-    expect(typeBadgeWrapper?.className).toContain('flex-wrap');
-    expect(typeBadgeWrapper?.className).toContain('@min-[56rem]/ticket-list:flex-nowrap');
-
-    // When viewTitle is omitted, count and shortcut legend still render once cleanly
+    // When hideTypeFilter is true and scoped to a single type, redundant Type column is omitted
     rerender(
       <TicketList
         tickets={[first, second]}
         selectedTicketId={first.id}
         onSelectTicket={vi.fn()}
-        filters={{}}
+        filters={{ ticketType: 'incident' }}
         onFiltersChange={vi.fn()}
         operators={[currentUser]}
         usersById={usersById}
@@ -1975,125 +2004,53 @@ describe('Operator Workspace UI components', () => {
       />,
     );
     expect(screen.getAllByText('2 tickets')).toHaveLength(1);
-    expect(screen.getByText(/j \/ k navigate/i)).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: /^type$/i })).toBeNull();
+    expect(screen.queryByTestId('data-table-header-ticket_type')).toBeNull();
   });
 
-  it('guards TicketList hidden-tab width=0 and re-measures mounted rows when crossing the 56rem breakpoint', () => {
-    const originalResizeObserver = globalThis.ResizeObserver;
-    const observers: Array<{
-      callback: ResizeObserverCallback;
-      elements: Element[];
-    }> = [];
+  it('renders TicketList with optional built-in and custom detail columns toggled via ColumnPicker', () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const first = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000201',
+      ticket_key: 'INC-201',
+      title: 'Database upgrade window',
+      details: {
+        severity: 'sev1',
+        affected_service: 'payments-db',
+      },
+    });
 
-    class MockResizeObserver implements ResizeObserver {
-      private record: { callback: ResizeObserverCallback; elements: Element[] };
-      constructor(callback: ResizeObserverCallback) {
-        this.record = { callback, elements: [] };
-        observers.push(this.record);
-      }
-      observe(target: Element) {
-        this.record.elements.push(target);
-      }
-      unobserve(target: Element) {
-        this.record.elements = this.record.elements.filter((el) => el !== target);
-      }
-      disconnect() {
-        this.record.elements = [];
-      }
-    }
+    window.localStorage.clear();
+    render(
+      <TicketList
+        tickets={[first]}
+        selectedTicketId={first.id}
+        onSelectTicket={vi.fn()}
+        filters={{ ticketType: 'incident' }}
+        onFiltersChange={vi.fn()}
+        operators={[currentUser]}
+        usersById={usersById}
+        hideTypeFilter={true}
+        viewTitle="Incident"
+      />,
+    );
 
-    globalThis.ResizeObserver = MockResizeObserver;
-    try {
-      const currentUser = makeOperator();
-      const usersById = new Map([[currentUser.id, currentUser]]);
-      const first: TicketRecord = {
-        ...makeIncidentTicket({
-          id: '01950000-0000-7000-8000-000000000201',
-          ticket_key: 'CHG-201',
-          title: 'Database upgrade window',
-        }),
-        ticket_type: 'change_request',
-        status: 'draft',
-        details: {},
-      };
-      const second: TicketRecord = {
-        ...makeIncidentTicket({
-          id: '01950000-0000-7000-8000-000000000202',
-          ticket_key: 'CHG-202',
-          title: 'Firewall rule rotation',
-        }),
-        ticket_type: 'change_request',
-        status: 'draft',
-        details: {},
-      };
+    expect(screen.queryByText('payments-db')).toBeNull();
 
-      render(
-        <TicketList
-          tickets={[first, second]}
-          selectedTicketId={first.id}
-          onSelectTicket={vi.fn()}
-          filters={{}}
-          onFiltersChange={vi.fn()}
-          operators={[currentUser]}
-          usersById={usersById}
-          viewTitle="Change Request"
-        />,
-      );
+    // Open ColumnPicker and enable Requester + Affected Service
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    const picker = screen.getByRole('dialog', { name: 'Column visibility' });
+    fireEvent.click(within(picker).getByLabelText('Requester'));
+    fireEvent.click(within(picker).getByLabelText('Affected Service'));
+    fireEvent.keyDown(window, { key: 'Escape' });
 
-      const scrollEl = screen.getByRole('list').parentElement!;
-      const scrollObserver = observers.find((o) => o.elements.includes(scrollEl));
-      expect(scrollObserver).toBeTruthy();
-
-      const fireResize = (width: number, height: number) => {
-        Object.defineProperty(scrollEl, 'clientWidth', { configurable: true, value: width });
-        Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, value: height });
-        act(() => {
-          scrollObserver!.callback(
-            [
-              {
-                target: scrollEl,
-                borderBoxSize: [{ inlineSize: width, blockSize: height }],
-                contentRect: { width, height } as DOMRectReadOnly,
-              } as unknown as ResizeObserverEntry,
-            ],
-            {} as ResizeObserver,
-          );
-        });
-      };
-
-      // Hidden tab reports 0x0 (e.g. display:none): must preserve wide 40px spacing
-      fireResize(0, 0);
-      expect(screen.getAllByRole('listitem')[1].style.transform).toBe('translateY(40px)');
-
-      // Narrow resize (< 56rem = 896px) with mounted row height 62px must re-measure mounted <li> nodes
-      const firstItem = screen.getAllByRole('listitem')[0];
-      const rectSpy = vi.spyOn(firstItem, 'getBoundingClientRect').mockReturnValue({
-        x: 0,
-        y: 0,
-        top: 0,
-        left: 0,
-        bottom: 62,
-        right: 480,
-        width: 480,
-        height: 62,
-        toJSON: () => ({}),
-      });
-      fireResize(480, 640);
-      expect(screen.getAllByRole('listitem')[1].style.transform).toBe('translateY(62px)');
-
-      // Restore zero height and resize back to wide then narrow to verify 56px narrow fallback
-      rectSpy.mockRestore();
-      fireResize(960, 640);
-      expect(screen.getAllByRole('listitem')[1].style.transform).toBe('translateY(40px)');
-      fireResize(480, 640);
-      expect(screen.getAllByRole('listitem')[1].style.transform).toBe('translateY(56px)');
-    } finally {
-      globalThis.ResizeObserver = originalResizeObserver;
-    }
+    expect(screen.getByText('Bob Requester')).toBeTruthy();
+    expect(screen.getByText('payments-db')).toBeTruthy();
+    expect(screen.getByTestId('data-table-header-detail:affected_service')).toBeTruthy();
+    window.localStorage.clear();
   });
 
-  it('renders compact ArchiveSearchView filters, expanded 72dvh viewport, and 2-line archived result rows', async () => {
+  it('renders stacked ArchiveSearchView DataTable with sortable/filterable headers, ColumnPicker, and archived badge', async () => {
     const currentUser = makeOperator();
     const usersById = new Map([[currentUser.id, currentUser]]);
     const longTitle =
@@ -2130,32 +2087,24 @@ describe('Operator Workspace UI components', () => {
       />,
     );
 
-    // Filter triggers use compact sizing
-    for (const label of [/^type$/i, /^status$/i, /^priority$/i, /^assignee$/i]) {
-      const trigger = screen.getByRole('combobox', { name: label });
-      expect(trigger.getAttribute('data-size')).toBe('compact');
-    }
+    expect(screen.getByRole('button', { name: 'Columns' })).toBeTruthy();
+    expect(screen.getByTestId('data-table-header-ticket_key')).toBeTruthy();
+    expect(screen.getByTestId('data-table-header-ticket_type')).toBeTruthy();
+    expect(screen.getByTestId('data-table-header-priority')).toBeTruthy();
+    expect(screen.getByTestId('data-table-header-status')).toBeTruthy();
+    expect(screen.getByTestId('data-table-header-assignee')).toBeTruthy();
 
-    const rowButton = await screen.findByRole('button', { name: /INC-888/i });
-    expect(rowButton.className).toContain('py-1.5');
-    expect(rowButton.className).toContain('[@media(pointer:coarse)]:min-h-11');
+    const keyButton = await screen.findByRole('button', { name: /INC-888/i });
+    const row = keyButton.closest('tr')!;
+    expect(within(row).getByText(longTitle).className).toContain('truncate');
+    expect(row.querySelector('[data-ticket-type="incident"]')).toBeTruthy();
+    expect(row.querySelector('[data-priority-tier="high"]')).toBeTruthy();
+    expect(row.querySelector('[data-status-slot="closed"]')).toBeTruthy();
+    expect(within(row).getByText('Archived')).toBeTruthy();
+    expect(row.querySelector('time')).toBeTruthy();
 
-    // Compact 2-line row structure: Line 1 (key + truncated title + time), Line 2 (badges + status + archived)
-    const lines = Array.from(rowButton.children) as HTMLElement[];
-    expect(lines).toHaveLength(2);
-    expect(within(lines[0]).getByText('INC-888')).toBeTruthy();
-    const titleEl = within(lines[0]).getByText(longTitle);
-    expect(titleEl.className).toContain('truncate');
-    expect(titleEl.getAttribute('title')).toBe(longTitle);
-    expect(lines[0].querySelector('time')).toBeTruthy();
-
-    expect(lines[1].querySelector('[data-ticket-type="incident"]')).toBeTruthy();
-    expect(lines[1].querySelector('[data-priority-tier="high"]')).toBeTruthy();
-    expect(lines[1].querySelector('[data-status-slot="closed"]')).toBeTruthy();
-    expect(within(lines[1]).getByText('Archived')).toBeTruthy();
-
-    // Results scroll container expands to max-h-[72dvh]
-    const scrollContainer = rowButton.closest('ul')!.parentElement!;
-    expect(scrollContainer.className).toContain('max-h-[72dvh]');
+    // Results scroll container is bounded at max-h-[48dvh] above TicketDetail preview
+    const scrollContainer = screen.getByRole('table', { name: 'Archive search results' }).parentElement!;
+    expect(scrollContainer.className).toContain('max-h-[48dvh]');
   });
 });

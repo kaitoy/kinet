@@ -1,7 +1,12 @@
 import { useMemo } from 'react';
 import { useQuery } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
-import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
+import {
+  DEFAULT_TICKET_SCHEMA,
+  getAllStatusOptions,
+  getPriorityOptions,
+  getStatusOptions,
+} from '../../shared/ticketSchema';
 import {
   TICKET_TYPES,
   isWorkbenchRole,
@@ -24,12 +29,31 @@ import {
   type UserRole,
 } from '../../shared/types';
 
+/** Active sort directive for the local Operator Workbench ticket list. */
+export interface TicketListSort {
+  /** Built-in column key or `detail:<field_key>` custom detail field key. */
+  field: string;
+  /** Sort direction (`'asc'` or `'desc'`). */
+  direction: 'asc' | 'desc';
+}
+
+/** Reactive local SQLite filter and sort state for {@link useActiveTickets}. */
 export interface TicketListFilters {
   ticketType?: TicketType | 'all' | '';
   status?: string | 'all' | '';
   assigneeId?: string | 'unassigned' | 'all' | '';
   priority?: Priority | 'all' | '';
   search?: string;
+  /** Per-column substring filter for `ticket_key`. */
+  ticketKey?: string;
+  /** Per-column substring filter for `title`. */
+  title?: string;
+  /** Per-column substring filter for requester name or email. */
+  requester?: string;
+  /** Per-column filters for dynamic `details` fields, keyed by `field_key`. */
+  customFilters?: Record<string, string | string[]>;
+  /** Active sort directive, or `null` for default `updated_at DESC`. */
+  sort?: TicketListSort | null;
 }
 
 export interface TicketLinkWithPeer extends TicketLinkRecord {
@@ -227,64 +251,319 @@ export function mapUserRow(row: SqliteUserRow): UserRecord {
   };
 }
 
-export function buildActiveTicketsQuery(filters: TicketListFilters = {}): {
+const QUALIFIED_TICKET_SELECT_COLUMNS = `
+  t.id,
+  t.ticket_key,
+  t.ticket_type,
+  t.title,
+  t.description,
+  t.status,
+  t.priority,
+  t.requester_id,
+  t.requester_email,
+  t.requester_name,
+  t.assignee_id,
+  t.details,
+  t.version,
+  t.created_at,
+  t.updated_at,
+  t.closed_at
+`;
+
+const SAFE_DETAIL_KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
+
+function resolveDetailFieldKind(
+  schema: TicketSchemaBundle,
+  fieldKey: string,
+  ticketType?: TicketType | 'all' | '',
+): FieldKind | null {
+  let fallback: FieldKind | null = null;
+  for (const field of schema.fields) {
+    if (field.storage_kind !== 'detail' || field.field_key !== fieldKey) {
+      continue;
+    }
+    if (ticketType && ticketType !== 'all') {
+      if (field.scope === ticketType) {
+        return field.field_kind;
+      }
+      if (field.scope === 'global') {
+        fallback = field.field_kind;
+      }
+    } else {
+      if (field.scope === 'global') {
+        return field.field_kind;
+      }
+      if (!fallback) {
+        fallback = field.field_kind;
+      }
+    }
+  }
+  return fallback;
+}
+
+function buildOrderedCaseExpr(
+  columnExpr: string,
+  keys: readonly string[],
+  params: string[],
+): string {
+  if (keys.length === 0) {
+    return `LOWER(${columnExpr})`;
+  }
+  const branches = keys.map((key, idx) => {
+    params.push(key);
+    return `WHEN ? THEN ${idx}`;
+  });
+  return `CASE ${columnExpr} ${branches.join(' ')} ELSE 999999 END`;
+}
+
+/**
+ * Builds a parameterized local SQLite query for active synced tickets supporting
+ * global search, built-in and dynamic custom-field column filters, and sorting.
+ */
+export function buildActiveTicketsQuery(
+  filters: TicketListFilters = {},
+  schema: TicketSchemaBundle = DEFAULT_TICKET_SCHEMA,
+): {
   sql: string;
   params: string[];
 } {
   const clauses: string[] = [];
   const params: string[] = [];
 
+  const trimmedRequester = filters.requester?.trim();
+  const sortField = filters.sort?.field ?? null;
+  const sortDir: 'ASC' | 'DESC' = filters.sort?.direction === 'asc' ? 'ASC' : 'DESC';
+  const needsAssigneeJoin = sortField === 'assignee';
+  const needsRequesterJoin = Boolean(trimmedRequester) || sortField === 'requester';
+
   if (filters.ticketType && filters.ticketType !== 'all') {
-    clauses.push('ticket_type = ?');
+    clauses.push('t.ticket_type = ?');
     params.push(filters.ticketType);
   }
 
   if (filters.status && filters.status !== 'all') {
-    clauses.push('status = ?');
+    clauses.push('t.status = ?');
     params.push(filters.status);
   }
 
   if (filters.priority && filters.priority !== 'all') {
-    clauses.push('priority = ?');
+    clauses.push('t.priority = ?');
     params.push(filters.priority);
   }
 
   if (filters.assigneeId === 'unassigned') {
-    clauses.push('assignee_id IS NULL');
+    clauses.push('t.assignee_id IS NULL');
   } else if (filters.assigneeId && filters.assigneeId !== 'all') {
-    clauses.push('assignee_id = ?');
+    clauses.push('t.assignee_id = ?');
     params.push(filters.assigneeId);
+  }
+
+  const trimmedTicketKey = filters.ticketKey?.trim();
+  if (trimmedTicketKey) {
+    clauses.push(`LOWER(t.ticket_key) LIKE ? ESCAPE '\\'`);
+    params.push(`%${escapeLikePattern(trimmedTicketKey.toLowerCase())}%`);
+  }
+
+  const trimmedTitle = filters.title?.trim();
+  if (trimmedTitle) {
+    clauses.push(`LOWER(t.title) LIKE ? ESCAPE '\\'`);
+    params.push(`%${escapeLikePattern(trimmedTitle.toLowerCase())}%`);
+  }
+
+  if (trimmedRequester) {
+    const pattern = `%${escapeLikePattern(trimmedRequester.toLowerCase())}%`;
+    clauses.push(
+      `(LOWER(COALESCE(t.requester_name, '')) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(COALESCE(t.requester_email, '')) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(COALESCE(requester_u.display_name, '')) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(COALESCE(requester_u.email, '')) LIKE ? ESCAPE '\\')`,
+    );
+    params.push(pattern, pattern, pattern, pattern);
   }
 
   const trimmedSearch = filters.search?.trim();
   if (trimmedSearch) {
     const pattern = `%${escapeLikePattern(trimmedSearch.toLowerCase())}%`;
     clauses.push(
-      `(LOWER(ticket_key) LIKE ? ESCAPE '\\'` +
-        ` OR LOWER(title) LIKE ? ESCAPE '\\'` +
-        ` OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\'` +
-        ` OR LOWER(COALESCE(requester_email, '')) LIKE ? ESCAPE '\\'` +
-        ` OR LOWER(COALESCE(requester_name, '')) LIKE ? ESCAPE '\\')`,
+      `(LOWER(t.ticket_key) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(t.title) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(COALESCE(t.description, '')) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(COALESCE(t.requester_email, '')) LIKE ? ESCAPE '\\'` +
+        ` OR LOWER(COALESCE(t.requester_name, '')) LIKE ? ESCAPE '\\')`,
     );
     params.push(pattern, pattern, pattern, pattern, pattern);
   }
 
-  const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  if (filters.customFilters) {
+    for (const [fieldKey, rawVal] of Object.entries(filters.customFilters)) {
+      if (!SAFE_DETAIL_KEY_RE.test(fieldKey)) {
+        continue;
+      }
+      const kind = resolveDetailFieldKind(schema, fieldKey, filters.ticketType);
+      if (!kind) {
+        continue;
+      }
+      const jsonPath = `$.${fieldKey}`;
+      if (kind === 'multi_select') {
+        const selected = Array.isArray(rawVal)
+          ? rawVal.map((v) => v.trim()).filter(Boolean)
+          : [];
+        for (const optionKey of selected) {
+          clauses.push(
+            `EXISTS (SELECT 1 FROM json_each(t.details, ?) WHERE value = ?)`,
+          );
+          params.push(jsonPath, optionKey);
+        }
+      } else if (kind === 'boolean') {
+        const val = typeof rawVal === 'string' ? rawVal.trim() : '';
+        if (val === 'true') {
+          clauses.push(
+            `(json_extract(t.details, ?) = 1 OR LOWER(CAST(json_extract(t.details, ?) AS TEXT)) = 'true')`,
+          );
+          params.push(jsonPath, jsonPath);
+        } else if (val === 'false') {
+          clauses.push(
+            `(json_extract(t.details, ?) = 0 OR LOWER(CAST(json_extract(t.details, ?) AS TEXT)) = 'false')`,
+          );
+          params.push(jsonPath, jsonPath);
+        }
+      } else if (kind === 'select') {
+        const val = typeof rawVal === 'string' ? rawVal.trim() : '';
+        if (val) {
+          clauses.push(`json_extract(t.details, ?) = ?`);
+          params.push(jsonPath, val);
+        }
+      } else {
+        const val = typeof rawVal === 'string' ? rawVal.trim() : '';
+        if (val) {
+          clauses.push(
+            `LOWER(CAST(COALESCE(json_extract(t.details, ?), '') AS TEXT)) LIKE ? ESCAPE '\\'`,
+          );
+          params.push(jsonPath, `%${escapeLikePattern(val.toLowerCase())}%`);
+        }
+      }
+    }
+  }
+
+  const joins: string[] = [];
+  if (needsAssigneeJoin) {
+    joins.push('LEFT JOIN users assignee_u ON assignee_u.id = t.assignee_id');
+  }
+  if (needsRequesterJoin) {
+    joins.push('LEFT JOIN users requester_u ON requester_u.id = t.requester_id');
+  }
+
+  let orderExpr = `t.updated_at DESC, t.id DESC`;
+  if (sortField) {
+    if (sortField.startsWith('detail:')) {
+      const detailKey = sortField.slice('detail:'.length);
+      const detailKind = SAFE_DETAIL_KEY_RE.test(detailKey)
+        ? resolveDetailFieldKind(schema, detailKey, filters.ticketType)
+        : null;
+      if (detailKind && detailKind !== 'multi_select') {
+        const jsonPath = `$.${detailKey}`;
+        if (detailKind === 'number') {
+          orderExpr =
+            `CASE WHEN json_extract(t.details, ?) IS NULL OR CAST(json_extract(t.details, ?) AS TEXT) = '' THEN 1 ELSE 0 END ASC, ` +
+            `CAST(json_extract(t.details, ?) AS REAL) ${sortDir}, t.id ${sortDir}`;
+          params.push(jsonPath, jsonPath, jsonPath);
+        } else if (detailKind === 'boolean') {
+          orderExpr =
+            `CASE WHEN json_extract(t.details, ?) IS NULL OR CAST(json_extract(t.details, ?) AS TEXT) = '' THEN 1 ELSE 0 END ASC, ` +
+            `CASE WHEN json_extract(t.details, ?) IN (1, 'true') THEN 1 WHEN json_extract(t.details, ?) IN (0, 'false') THEN 0 ELSE NULL END ${sortDir}, t.id ${sortDir}`;
+          params.push(jsonPath, jsonPath, jsonPath, jsonPath);
+        } else {
+          orderExpr =
+            `CASE WHEN json_extract(t.details, ?) IS NULL OR CAST(json_extract(t.details, ?) AS TEXT) = '' THEN 1 ELSE 0 END ASC, ` +
+            `LOWER(CAST(json_extract(t.details, ?) AS TEXT)) ${sortDir}, t.id ${sortDir}`;
+          params.push(jsonPath, jsonPath, jsonPath);
+        }
+      }
+    } else {
+      switch (sortField) {
+        case 'ticket_key':
+          orderExpr =
+            `SUBSTR(t.ticket_key, 1, INSTR(t.ticket_key, '-')) ${sortDir}, ` +
+            `CAST(SUBSTR(t.ticket_key, INSTR(t.ticket_key, '-') + 1) AS INTEGER) ${sortDir}, ` +
+            `t.ticket_key ${sortDir}, t.id ${sortDir}`;
+          break;
+        case 'ticket_type':
+          orderExpr = `t.ticket_type ${sortDir}, t.id ${sortDir}`;
+          break;
+        case 'title':
+          orderExpr = `LOWER(t.title) ${sortDir}, t.id ${sortDir}`;
+          break;
+        case 'status': {
+          const statusKeys =
+            filters.ticketType && filters.ticketType !== 'all'
+              ? getStatusOptions(schema, filters.ticketType).map((o) => o.option_key)
+              : getAllStatusOptions(schema).map((o) => o.option_key);
+          const caseExpr = buildOrderedCaseExpr('t.status', statusKeys, params);
+          orderExpr = `${caseExpr} ${sortDir}, LOWER(t.status) ${sortDir}, t.id ${sortDir}`;
+          break;
+        }
+        case 'priority': {
+          const priorityKeys = getPriorityOptions(schema).map((o) => o.option_key);
+          const caseExpr = buildOrderedCaseExpr('t.priority', priorityKeys, params);
+          orderExpr = `${caseExpr} ${sortDir}, LOWER(t.priority) ${sortDir}, t.id ${sortDir}`;
+          break;
+        }
+        case 'assignee':
+          orderExpr =
+            `CASE WHEN t.assignee_id IS NULL THEN 1 ELSE 0 END ASC, ` +
+            `LOWER(COALESCE(assignee_u.display_name, '')) ${sortDir}, t.id ${sortDir}`;
+          break;
+        case 'requester':
+          orderExpr =
+            `CASE WHEN COALESCE(NULLIF(t.requester_name, ''), NULLIF(requester_u.display_name, ''), NULLIF(t.requester_email, ''), NULLIF(requester_u.email, '')) IS NULL THEN 1 ELSE 0 END ASC, ` +
+            `LOWER(COALESCE(NULLIF(t.requester_name, ''), NULLIF(requester_u.display_name, ''), NULLIF(t.requester_email, ''), NULLIF(requester_u.email, ''), '')) ${sortDir}, t.id ${sortDir}`;
+          break;
+        case 'created_at':
+          orderExpr = `t.created_at ${sortDir}, t.id ${sortDir}`;
+          break;
+        case 'updated_at':
+          orderExpr = `t.updated_at ${sortDir}, t.id ${sortDir}`;
+          break;
+        default:
+          orderExpr = `t.updated_at DESC, t.id DESC`;
+          break;
+      }
+    }
+  }
+
+  const joinClause = joins.length > 0 ? ` ${joins.join(' ')}` : '';
+  const whereClause = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
   return {
-    sql: `SELECT ${TICKET_SELECT_COLUMNS} FROM tickets ${whereClause} ORDER BY updated_at DESC, id DESC`,
+    sql: `SELECT ${QUALIFIED_TICKET_SELECT_COLUMNS} FROM tickets t${joinClause}${whereClause} ORDER BY ${orderExpr}`,
     params,
   };
 }
 
-export function useActiveTickets(filters: TicketListFilters = {}): ActiveTicketsResult {
+/**
+ * Subscribes reactively to local SQLite active tickets matching `filters` and `schema`.
+ */
+export function useActiveTickets(
+  filters: TicketListFilters = {},
+  schema: TicketSchemaBundle = DEFAULT_TICKET_SCHEMA,
+): ActiveTicketsResult {
+  const customFiltersKey = JSON.stringify(filters.customFilters ?? null);
+  const sortKey = filters.sort ? `${filters.sort.field}:${filters.sort.direction}` : '';
+
   const { sql, params } = useMemo(
-    () => buildActiveTicketsQuery(filters),
+    () => buildActiveTicketsQuery(filters, schema),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       filters.ticketType,
       filters.status,
       filters.priority,
       filters.assigneeId,
       filters.search,
+      filters.ticketKey,
+      filters.title,
+      filters.requester,
+      customFiltersKey,
+      sortKey,
+      schema,
     ],
   );
 

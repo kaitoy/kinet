@@ -11,31 +11,22 @@ import {
   Search,
   UserPlus,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ColumnPicker } from '@/components/ui/column-picker';
+import {
+  DataTable,
+  type DataTableColumnDef,
+  type DataTableFilterValues,
+  type DataTableSort,
+} from '@/components/ui/data-table';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
+import { useColumnVisibility } from '@/lib/useColumnVisibility';
+import { cn } from '@/lib/utils';
 import { RoleBadge, UserStatusBadge, useDelayedPending } from '@/shared/DesignPrimitives';
 import { apiFetch } from '@/shared/api';
 import {
@@ -57,14 +48,20 @@ const PAGE_SIZE = 25;
 
 interface UserFilterState {
   q: string;
+  displayName: string;
+  email: string;
   role: UserRole | '';
   isActive: '' | 'true' | 'false';
+  sort: DataTableSort | null;
 }
 
 const INITIAL_FILTERS: UserFilterState = {
   q: '',
+  displayName: '',
+  email: '',
   role: '',
   isActive: '',
+  sort: null,
 };
 
 function isAbortError(error: unknown): boolean {
@@ -72,7 +69,14 @@ function isAbortError(error: unknown): boolean {
 }
 
 function hasFilterValues(filters: UserFilterState): boolean {
-  return Boolean(filters.q.trim() || filters.role || filters.isActive !== '');
+  return Boolean(
+    filters.q.trim() ||
+      filters.displayName.trim() ||
+      filters.email.trim() ||
+      filters.role ||
+      filters.isActive !== '' ||
+      filters.sort,
+  );
 }
 
 /** Props for {@link UserManagementView}. */
@@ -86,8 +90,9 @@ export interface UserManagementViewProps {
 }
 
 /**
- * Admin-only Operator Workbench view for searching, filtering, paginating,
- * creating, editing, activating/deactivating, and resetting passwords for local users.
+ * Admin-only Operator Workbench view for searching, sorting, column-filtering,
+ * paginating, creating, editing, activating/deactivating, and resetting passwords
+ * for local user accounts.
  */
 export function UserManagementView({
   currentUserId,
@@ -95,9 +100,8 @@ export function UserManagementView({
   onSelfSessionRevoked,
 }: UserManagementViewProps) {
   const idPrefix = useId();
-  const tableCaptionId = useId();
 
-  const [draftFilters, setDraftFilters] = useState<UserFilterState>(INITIAL_FILTERS);
+  const [draftQ, setDraftQ] = useState('');
   const [submittedFilters, setSubmittedFilters] = useState<UserFilterState>(INITIAL_FILTERS);
   const [offset, setOffset] = useState(0);
 
@@ -130,17 +134,27 @@ export function UserManagementView({
     try {
       const params = new URLSearchParams();
       const trimmedQuery = filters.q.trim();
-      const role = fromSelectValue(filters.role);
-      const isActive = fromSelectValue(filters.isActive);
+      const trimmedName = filters.displayName.trim();
+      const trimmedEmail = filters.email.trim();
 
       if (trimmedQuery) {
         params.set('q', trimmedQuery);
       }
-      if (role) {
-        params.set('role', role);
+      if (trimmedName) {
+        params.set('display_name', trimmedName);
       }
-      if (isActive !== '') {
-        params.set('is_active', isActive);
+      if (trimmedEmail) {
+        params.set('email', trimmedEmail);
+      }
+      if (filters.role) {
+        params.set('role', filters.role);
+      }
+      if (filters.isActive !== '') {
+        params.set('is_active', filters.isActive);
+      }
+      if (filters.sort) {
+        params.set('sort_by', filters.sort.field);
+        params.set('sort_dir', filters.sort.direction);
       }
       params.set('limit', String(PAGE_SIZE));
       params.set('offset', String(targetOffset));
@@ -165,7 +179,11 @@ export function UserManagementView({
       setTotal(data.total);
       setOffset(data.offset);
     } catch (error) {
-      if (controller.signal.aborted || requestSeq !== requestSeqRef.current || isAbortError(error)) {
+      if (
+        controller.signal.aborted ||
+        requestSeq !== requestSeqRef.current ||
+        isAbortError(error)
+      ) {
         return;
       }
       setLoadError(error instanceof Error ? error.message : 'Failed to load user accounts.');
@@ -185,18 +203,218 @@ export function UserManagementView({
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const nextSubmitted = { ...draftFilters };
+    const nextSubmitted: UserFilterState = { ...submittedFilters, q: draftQ };
     setSubmittedFilters(nextSubmitted);
     void fetchUsers(nextSubmitted, 0);
   }
 
   function handleResetFilters() {
-    setDraftFilters(INITIAL_FILTERS);
+    setDraftQ('');
     setSubmittedFilters(INITIAL_FILTERS);
     void fetchUsers(INITIAL_FILTERS, 0);
   }
 
-  const canReset = hasFilterValues(draftFilters) || hasFilterValues(submittedFilters);
+  const applyImmediateFilters = useCallback(
+    (updater: (prev: UserFilterState) => UserFilterState) => {
+      setSubmittedFilters((prev) => {
+        const next = updater({ ...prev, q: draftQ });
+        void fetchUsers(next, 0);
+        return next;
+      });
+    },
+    [draftQ, fetchUsers],
+  );
+
+  const handleTableFilterChange = useCallback(
+    (filterKey: string, value: string | string[] | undefined) => {
+      const scalar = typeof value === 'string' ? value : '';
+      applyImmediateFilters((prev) => {
+        switch (filterKey) {
+          case 'display_name':
+            return { ...prev, displayName: scalar };
+          case 'email':
+            return { ...prev, email: scalar };
+          case 'role':
+            return { ...prev, role: scalar as UserRole | '' };
+          case 'is_active':
+            return { ...prev, isActive: scalar as '' | 'true' | 'false' };
+          default:
+            return prev;
+        }
+      });
+    },
+    [applyImmediateFilters],
+  );
+
+  const handleSortChange = useCallback(
+    (nextSort: DataTableSort | null) => {
+      applyImmediateFilters((prev) => ({ ...prev, sort: nextSort }));
+    },
+    [applyImmediateFilters],
+  );
+
+  const allColumns = useMemo<DataTableColumnDef<ManagedUserRecord>[]>(
+    () => [
+      {
+        id: 'display_name',
+        header: 'Display Name',
+        visibility: 'always',
+        sortKey: 'display_name',
+        filterKey: 'display_name',
+        filter: { kind: 'text', placeholder: 'Filter display name...' },
+        className: 'font-semibold text-foreground',
+        cell: (entry) => {
+          const isSelf = entry.id === currentUserId;
+          return (
+            <span className="inline-flex items-center gap-1.5">
+              <span>{entry.display_name}</span>
+              {isSelf && (
+                <Badge
+                  variant="outline"
+                  className="border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.71875rem] text-[var(--color-on-accent-soft)]"
+                >
+                  (You)
+                </Badge>
+              )}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'email',
+        header: 'Email',
+        visibility: 'default',
+        sortKey: 'email',
+        filterKey: 'email',
+        filter: { kind: 'text', placeholder: 'Filter email...' },
+        className: 'font-mono text-[0.8125rem]',
+        cell: (entry) => entry.email,
+      },
+      {
+        id: 'role',
+        header: 'Role',
+        visibility: 'default',
+        noTruncate: true,
+        sortKey: 'role',
+        filterKey: 'role',
+        filter: {
+          kind: 'select',
+          allLabel: 'All roles',
+          options: USER_ROLES.map((role) => ({ value: role, label: USER_ROLE_LABELS[role] })),
+        },
+        cell: (entry) => <RoleBadge role={entry.role} variant="table" />,
+      },
+      {
+        id: 'is_active',
+        header: 'Status',
+        visibility: 'default',
+        noTruncate: true,
+        sortKey: 'is_active',
+        filterKey: 'is_active',
+        filter: {
+          kind: 'select',
+          allLabel: 'All statuses',
+          options: [
+            { value: 'true', label: 'Active' },
+            { value: 'false', label: 'Inactive' },
+          ],
+        },
+        cell: (entry) => <UserStatusBadge isActive={entry.is_active} />,
+      },
+      {
+        id: 'created_at',
+        header: 'Created',
+        visibility: 'default',
+        noTruncate: true,
+        sortKey: 'created_at',
+        cell: (entry) => (
+          <time
+            dateTime={entry.created_at}
+            title={formatTimestamp(entry.created_at)}
+            className="font-mono text-xs text-[var(--color-ink-secondary)] tabular-nums"
+          >
+            {formatTimestamp(entry.created_at)}
+          </time>
+        ),
+      },
+      {
+        id: 'updated_at',
+        header: 'Updated',
+        visibility: 'default',
+        noTruncate: true,
+        sortKey: 'updated_at',
+        cell: (entry) => (
+          <time
+            dateTime={entry.updated_at}
+            title={formatTimestamp(entry.updated_at)}
+            className="font-mono text-xs text-[var(--color-ink-secondary)] tabular-nums"
+          >
+            {formatTimestamp(entry.updated_at)}
+          </time>
+        ),
+      },
+      {
+        id: 'actions',
+        header: 'Actions',
+        visibility: 'always',
+        noTruncate: true,
+        cell: (entry) => (
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              aria-label={`Edit ${entry.display_name}`}
+              onClick={() => setEditingUser(entry)}
+            >
+              <Pencil className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              <span>Edit</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              aria-label={`Reset Password for ${entry.display_name}`}
+              onClick={() => setResettingUser(entry)}
+            >
+              <KeyRound className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              <span>Reset Password</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              className={cn(
+                entry.is_active &&
+                  'border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]',
+              )}
+              aria-label={`${entry.is_active ? 'Deactivate' : 'Activate'} ${entry.display_name}`}
+              onClick={() => setTogglingUser(entry)}
+            >
+              <Power className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              <span>{entry.is_active ? 'Deactivate' : 'Activate'}</span>
+            </Button>
+          </div>
+        ),
+      },
+    ],
+    [currentUserId],
+  );
+
+  const { visibleColumns, options, selected, setSelected, reset, customized } =
+    useColumnVisibility('ops-users', allColumns);
+
+  const tableFilters = useMemo<DataTableFilterValues>(
+    () => ({
+      display_name: submittedFilters.displayName,
+      email: submittedFilters.email,
+      role: submittedFilters.role,
+      is_active: submittedFilters.isActive,
+    }),
+    [submittedFilters],
+  );
+
+  const canReset = Boolean(draftQ.trim()) || hasFilterValues(submittedFilters);
   const startNum = users.length === 0 ? 0 : offset + 1;
   const endNum = users.length === 0 ? 0 : Math.min(total, offset + users.length);
   const hasPrev = offset > 0;
@@ -232,97 +450,33 @@ export function UserManagementView({
         <form
           role="search"
           aria-label="Filter users"
-          className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,1.5fr)_minmax(10rem,1fr)_minmax(10rem,1fr)_auto]"
+          className="flex flex-wrap items-center gap-2"
           onSubmit={handleSearchSubmit}
         >
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor={`${idPrefix}-q`}
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
-            >
+          <div className="relative min-w-[14rem] flex-1">
+            <Label htmlFor={`${idPrefix}-q`} className="sr-only">
               Search
             </Label>
-            <div className="relative min-w-0">
-              <Search
-                className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-                focusable="false"
-              />
-              <Input
-                id={`${idPrefix}-q`}
-                name="q"
-                type="search"
-                placeholder="Search by name or email..."
-                spellCheck={false}
-                autoCorrect="off"
-                autoCapitalize="none"
-                value={draftFilters.q}
-                onChange={(event) =>
-                  setDraftFilters((prev) => ({ ...prev, q: event.target.value }))
-                }
-                className="ps-8"
-              />
-            </div>
+            <Search
+              className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+              focusable="false"
+            />
+            <Input
+              id={`${idPrefix}-q`}
+              name="q"
+              type="search"
+              placeholder="Search by name or email..."
+              spellCheck={false}
+              autoCorrect="off"
+              autoCapitalize="none"
+              value={draftQ}
+              onChange={(event) => setDraftQ(event.target.value)}
+              className="h-8 ps-7.5 text-[0.8125rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
+            />
           </div>
 
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor={`${idPrefix}-role`}
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
-            >
-              Role
-            </Label>
-            <Select
-              value={toSelectValue(draftFilters.role)}
-              onValueChange={(nextValue) =>
-                setDraftFilters((prev) => ({
-                  ...prev,
-                  role: fromSelectValue(nextValue) as UserRole | '',
-                }))
-              }
-            >
-              <SelectTrigger id={`${idPrefix}-role`} className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={toSelectValue('')}>All roles</SelectItem>
-                {USER_ROLES.map((role) => (
-                  <SelectItem key={role} value={role}>
-                    {USER_ROLE_LABELS[role]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor={`${idPrefix}-status`}
-              className="text-[0.78125rem] leading-[1.28] font-semibold text-muted-foreground"
-            >
-              Status
-            </Label>
-            <Select
-              value={toSelectValue(draftFilters.isActive)}
-              onValueChange={(nextValue) =>
-                setDraftFilters((prev) => ({
-                  ...prev,
-                  isActive: fromSelectValue(nextValue) as '' | 'true' | 'false',
-                }))
-              }
-            >
-              <SelectTrigger id={`${idPrefix}-status`} className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={toSelectValue('')}>All statuses</SelectItem>
-                <SelectItem value="true">Active</SelectItem>
-                <SelectItem value="false">Inactive</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button type="submit" size="compact" aria-busy={loading}>
               <Search className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
               <span>Search</span>
@@ -337,6 +491,13 @@ export function UserManagementView({
               <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
               <span>Reset filters</span>
             </Button>
+            <ColumnPicker
+              options={options}
+              value={selected}
+              onChange={setSelected}
+              onReset={reset}
+              customized={customized}
+            />
           </div>
         </form>
       </Card>
@@ -381,176 +542,20 @@ export function UserManagementView({
       )}
 
       <Card className="flex flex-col gap-0 overflow-hidden py-0">
-        {showUsersLoading ? (
-          <div
-            role="status"
-            aria-busy="true"
-            aria-label="Loading users"
-            className="space-y-2.5 p-4"
-          >
-            <span className="sr-only">Loading user accounts...</span>
-            {[0, 1, 2, 3, 4].map((index) => (
-              <div
-                key={index}
-                aria-hidden="true"
-                className="grid grid-cols-[1.2fr_1.5fr_auto_auto_1fr_auto] items-center gap-3 rounded-[var(--radius-control)] border border-border px-3 py-2.5"
-              >
-                <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-4 w-44" />
-                <Skeleton className="h-5 w-20 rounded-full" />
-                <Skeleton className="h-5 w-16 rounded-full" />
-                <Skeleton className="h-4 w-28" />
-                <Skeleton className="h-7 w-40" />
-              </div>
-            ))}
-          </div>
-        ) : !loading && users.length === 0 ? (
-          <div className="grid place-content-center justify-items-center gap-2 p-8 text-center text-muted-foreground">
-            <p className="text-sm">No users match the current filters.</p>
-          </div>
-        ) : users.length > 0 ? (
-          <div
-            tabIndex={0}
-            role="region"
-            aria-labelledby={tableCaptionId}
-            className="max-h-[min(65dvh,42rem)] max-w-full overflow-auto overscroll-contain focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring [&>[data-slot=table-container]]:overflow-visible"
-          >
-            <Table className="border-separate border-spacing-0 text-[0.8125rem] leading-[1.3846]">
-              <TableCaption id={tableCaptionId} className="sr-only">
-                User accounts
-              </TableCaption>
-              <TableHeader className="sticky top-0 z-10 bg-muted">
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
-                    Display Name
-                  </TableHead>
-                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
-                    Email
-                  </TableHead>
-                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
-                    Role
-                  </TableHead>
-                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
-                    Status
-                  </TableHead>
-                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
-                    Created
-                  </TableHead>
-                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
-                    Updated
-                  </TableHead>
-                  <TableHead className="h-9 border-b border-border bg-muted px-3.5 text-[0.78125rem]">
-                    Actions
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody className="[&_tr:not(:last-child)>td]:border-b [&_tr:not(:last-child)>th]:border-b [&_tr>*]:border-border">
-                {users.map((entry) => {
-                  const isSelf = entry.id === currentUserId;
-                  return (
-                    <TableRow key={entry.id}>
-                      <TableHead
-                        scope="row"
-                        className="px-3.5 py-2.5 font-semibold whitespace-normal text-foreground"
-                      >
-                        <span className="inline-flex flex-wrap items-center gap-1.5">
-                          <span>{entry.display_name}</span>
-                          {isSelf && (
-                            <Badge
-                              variant="outline"
-                              className="border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.71875rem] text-[var(--color-on-accent-soft)]"
-                            >
-                              (You)
-                            </Badge>
-                          )}
-                        </span>
-                      </TableHead>
-                      <TableCell className="px-3.5 py-2.5 font-mono text-[0.8125rem] break-words whitespace-normal">
-                        {entry.email}
-                      </TableCell>
-                      <TableCell className="px-3.5 py-2.5">
-                        <RoleBadge role={entry.role} variant="table" />
-                      </TableCell>
-                      <TableCell className="px-3.5 py-2.5">
-                        <UserStatusBadge isActive={entry.is_active} />
-                      </TableCell>
-                      <TableCell className="px-3.5 py-2.5">
-                        <time
-                          dateTime={entry.created_at}
-                          title={formatTimestamp(entry.created_at)}
-                          className="font-mono text-xs text-[var(--color-ink-secondary)] tabular-nums"
-                        >
-                          {formatTimestamp(entry.created_at)}
-                        </time>
-                      </TableCell>
-                      <TableCell className="px-3.5 py-2.5">
-                        <time
-                          dateTime={entry.updated_at}
-                          title={formatTimestamp(entry.updated_at)}
-                          className="font-mono text-xs text-[var(--color-ink-secondary)] tabular-nums"
-                        >
-                          {formatTimestamp(entry.updated_at)}
-                        </time>
-                      </TableCell>
-                      <TableCell className="px-3.5 py-2.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="compact"
-                            aria-label={`Edit ${entry.display_name}`}
-                            onClick={() => setEditingUser(entry)}
-                          >
-                            <Pencil
-                              className="size-3.5 shrink-0"
-                              aria-hidden="true"
-                              focusable="false"
-                            />
-                            <span>Edit</span>
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="compact"
-                            aria-label={`Reset Password for ${entry.display_name}`}
-                            onClick={() => setResettingUser(entry)}
-                          >
-                            <KeyRound
-                              className="size-3.5 shrink-0"
-                              aria-hidden="true"
-                              focusable="false"
-                            />
-                            <span>Reset Password</span>
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="compact"
-                            className={cn(
-                              entry.is_active &&
-                                'border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]',
-                            )}
-                            aria-label={`${
-                              entry.is_active ? 'Deactivate' : 'Activate'
-                            } ${entry.display_name}`}
-                            onClick={() => setTogglingUser(entry)}
-                          >
-                            <Power
-                              className="size-3.5 shrink-0"
-                              aria-hidden="true"
-                              focusable="false"
-                            />
-                            <span>{entry.is_active ? 'Deactivate' : 'Activate'}</span>
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        ) : null}
+        <DataTable
+          columns={visibleColumns}
+          rows={users}
+          caption="User accounts"
+          getRowKey={(entry) => entry.id}
+          loading={showUsersLoading}
+          loadingLabel="Loading users"
+          emptyMessage="No users match the current filters."
+          sort={submittedFilters.sort}
+          onSortChange={handleSortChange}
+          filters={tableFilters}
+          onFilterChange={handleTableFilterChange}
+          containerClassName="max-h-[min(65dvh,42rem)]"
+        />
 
         {(users.length > 0 || total > 0) && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3.5 py-2.5 font-mono text-xs text-muted-foreground tabular-nums">

@@ -59,12 +59,24 @@ pub struct ListUsersQuery {
     /// Optional case-insensitive search substring matched against `display_name` and `email`.
     #[serde(default)]
     pub q: Option<String>,
+    /// Optional case-insensitive substring filter for `display_name`.
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// Optional case-insensitive substring filter for `email`.
+    #[serde(default)]
+    pub email: Option<String>,
     /// Optional role filter (`"admin"`, `"operator"`, or `"requester"`).
     #[serde(default)]
     pub role: Option<String>,
     /// Optional active status filter (`true` or `false`).
     #[serde(default)]
     pub is_active: Option<bool>,
+    /// Optional sort column (`"display_name"`, `"email"`, `"role"`, `"is_active"`, `"created_at"`, `"updated_at"`).
+    #[serde(default)]
+    pub sort_by: Option<String>,
+    /// Optional sort direction (`"asc"` or `"desc"`).
+    #[serde(default)]
+    pub sort_dir: Option<String>,
     /// Maximum number of records to return (`1..=100`, defaults to `25`).
     #[serde(default)]
     pub limit: Option<i64>,
@@ -149,10 +161,49 @@ impl UserRow {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UserSortBy {
+    DisplayName,
+    Email,
+    Role,
+    IsActive,
+    CreatedAt,
+    UpdatedAt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UserSortDir {
+    Asc,
+    Desc,
+}
+
+impl UserSortDir {
+    fn parse(raw: &str) -> Result<Self, ApiError> {
+        match raw.to_ascii_lowercase().as_str() {
+            "asc" => Ok(Self::Asc),
+            "desc" => Ok(Self::Desc),
+            _ => Err(ApiError::Validation(format!(
+                "invalid sort_dir '{raw}'; expected 'asc' or 'desc'"
+            ))),
+        }
+    }
+
+    const fn as_sql(&self) -> &'static str {
+        match self {
+            Self::Asc => "ASC",
+            Self::Desc => "DESC",
+        }
+    }
+}
+
 struct ParsedListFilters {
     q_pattern: Option<String>,
+    display_name_pattern: Option<String>,
+    email_pattern: Option<String>,
     role: Option<Role>,
     is_active: Option<bool>,
+    sort_by: UserSortBy,
+    sort_dir: UserSortDir,
     limit: i64,
     offset: i64,
 }
@@ -185,7 +236,8 @@ pub async fn list_users(
 
     let mut select_qb = QueryBuilder::<Postgres>::new(format!("SELECT {USER_COLUMNS} FROM users"));
     apply_list_filters(&mut select_qb, &filters);
-    select_qb.push(" ORDER BY created_at DESC, id DESC LIMIT ");
+    apply_list_order(&mut select_qb, &filters);
+    select_qb.push(" LIMIT ");
     select_qb.push_bind(filters.limit);
     select_qb.push(" OFFSET ");
     select_qb.push_bind(filters.offset);
@@ -550,6 +602,18 @@ fn parse_list_filters(params: &ListUsersQuery) -> Result<ParsedListFilters, ApiE
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(escape_ilike_pattern);
+    let display_name_pattern = params
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(escape_ilike_pattern);
+    let email_pattern = params
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(escape_ilike_pattern);
     let role = params
         .role
         .as_deref()
@@ -557,6 +621,37 @@ fn parse_list_filters(params: &ListUsersQuery) -> Result<ParsedListFilters, ApiE
         .filter(|s| !s.is_empty())
         .map(Role::parse)
         .transpose()?;
+    let parsed_sort_by = params
+        .sort_by
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|raw| match raw {
+            "display_name" => Ok(UserSortBy::DisplayName),
+            "email" => Ok(UserSortBy::Email),
+            "role" => Ok(UserSortBy::Role),
+            "is_active" => Ok(UserSortBy::IsActive),
+            "created_at" => Ok(UserSortBy::CreatedAt),
+            "updated_at" => Ok(UserSortBy::UpdatedAt),
+            other => Err(ApiError::Validation(format!(
+                "invalid sort_by column '{other}'"
+            ))),
+        })
+        .transpose()?;
+    let parsed_sort_dir = params
+        .sort_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(UserSortDir::parse)
+        .transpose()?;
+    let (sort_by, sort_dir) = match parsed_sort_by {
+        Some(col) => (col, parsed_sort_dir.unwrap_or(UserSortDir::Asc)),
+        None => (
+            UserSortBy::CreatedAt,
+            parsed_sort_dir.unwrap_or(UserSortDir::Desc),
+        ),
+    };
     let limit = params.limit.unwrap_or(DEFAULT_LIST_LIMIT);
     if !(1..=MAX_LIST_LIMIT).contains(&limit) {
         return Err(ApiError::Validation(format!(
@@ -572,8 +667,12 @@ fn parse_list_filters(params: &ListUsersQuery) -> Result<ParsedListFilters, ApiE
 
     Ok(ParsedListFilters {
         q_pattern,
+        display_name_pattern,
+        email_pattern,
         role,
         is_active: params.is_active,
+        sort_by,
+        sort_dir,
         limit,
         offset,
     })
@@ -589,6 +688,16 @@ fn apply_list_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filters: &'a Pars
         qb.push(" AND is_active = ");
         qb.push_bind(is_active);
     }
+    if let Some(ref pattern) = filters.display_name_pattern {
+        qb.push(" AND display_name ILIKE ");
+        qb.push_bind(pattern.as_str());
+        qb.push(r" ESCAPE '\'");
+    }
+    if let Some(ref pattern) = filters.email_pattern {
+        qb.push(" AND email ILIKE ");
+        qb.push_bind(pattern.as_str());
+        qb.push(r" ESCAPE '\'");
+    }
     if let Some(ref pattern) = filters.q_pattern {
         qb.push(" AND (display_name ILIKE ");
         qb.push_bind(pattern.as_str());
@@ -596,4 +705,37 @@ fn apply_list_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filters: &'a Pars
         qb.push_bind(pattern.as_str());
         qb.push(r" ESCAPE '\')");
     }
+}
+
+fn apply_list_order(qb: &mut QueryBuilder<'_, Postgres>, filters: &ParsedListFilters) {
+    let dir = filters.sort_dir.as_sql();
+    qb.push(" ORDER BY ");
+    match filters.sort_by {
+        UserSortBy::DisplayName => {
+            qb.push("LOWER(display_name) ");
+            qb.push(dir);
+        }
+        UserSortBy::Email => {
+            qb.push("LOWER(email) ");
+            qb.push(dir);
+        }
+        UserSortBy::Role => {
+            qb.push("role ");
+            qb.push(dir);
+        }
+        UserSortBy::IsActive => {
+            qb.push("is_active ");
+            qb.push(dir);
+        }
+        UserSortBy::CreatedAt => {
+            qb.push("created_at ");
+            qb.push(dir);
+        }
+        UserSortBy::UpdatedAt => {
+            qb.push("updated_at ");
+            qb.push(dir);
+        }
+    }
+    qb.push(", id ");
+    qb.push(dir);
 }

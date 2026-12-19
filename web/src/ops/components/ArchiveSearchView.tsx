@@ -1,54 +1,47 @@
 import {
   AlertCircle,
-  Archive,
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
   RotateCcw,
   Search,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ColumnPicker } from '@/components/ui/column-picker';
+import {
+  DataTable,
+  type DataTableFilterValues,
+  type DataTableSort,
+} from '@/components/ui/data-table';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Skeleton } from '@/components/ui/skeleton';
-import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
-import {
-  PriorityBadge,
-  StatusPill,
-  TicketTypeBadge,
-  useDelayedPending,
-} from '@/shared/DesignPrimitives';
+import { useColumnVisibility } from '@/lib/useColumnVisibility';
+import { useDelayedPending } from '@/shared/DesignPrimitives';
 import { apiFetch } from '@/shared/api';
-import {
-  getAllStatusOptions,
-  getPriorityOptions,
-  getStatusOptions,
-} from '@/shared/ticketSchema';
-import {
-  TICKET_TYPES,
-  TICKET_TYPE_LABELS,
-  type Priority,
-  type TicketCommentRecord,
-  type TicketLinkRecord,
-  type TicketRecord,
-  type TicketType,
-  type UserRecord,
+import { getDetailFields, getStatusOptions } from '@/shared/ticketSchema';
+import type {
+  Priority,
+  TicketCommentRecord,
+  TicketLinkRecord,
+  TicketRecord,
+  TicketType,
+  UserRecord,
 } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
-import { formatRelativeTime, formatTimestamp } from '../ticketFieldMeta';
 import { TicketDetail } from './TicketDetail';
+import { buildTicketColumns } from './ticketColumns';
 
 /** Paginated response returned by `GET /api/v1/tickets/search`. */
 export interface TicketSearchResponse {
@@ -81,20 +74,30 @@ export interface ArchiveSearchViewProps {
 
 interface ArchiveSearchFilters {
   q: string;
+  ticketKey: string;
+  title: string;
+  requester: string;
   ticketType: TicketType | '';
   status: string;
   priority: Priority | '';
   assigneeId: string;
+  customFilters: Record<string, string | string[]>;
   includeArchived: boolean;
+  sort: DataTableSort | null;
 }
 
 const INITIAL_FILTERS: ArchiveSearchFilters = {
   q: '',
+  ticketKey: '',
+  title: '',
+  requester: '',
   ticketType: '',
   status: '',
   priority: '',
   assigneeId: '',
+  customFilters: {},
   includeArchived: true,
+  sort: null,
 };
 
 const PAGE_SIZE = 25;
@@ -104,19 +107,28 @@ function isAbortError(error: unknown): boolean {
 }
 
 function hasCustomFilters(filters: ArchiveSearchFilters): boolean {
+  const hasDetailFilters = Object.values(filters.customFilters).some((v) =>
+    Array.isArray(v) ? v.length > 0 : Boolean(v.trim()),
+  );
   return Boolean(
     filters.q.trim() ||
+      filters.ticketKey.trim() ||
+      filters.title.trim() ||
+      filters.requester.trim() ||
       filters.ticketType ||
       filters.status ||
       filters.priority ||
       filters.assigneeId ||
-      !filters.includeArchived,
+      hasDetailFilters ||
+      !filters.includeArchived ||
+      filters.sort,
   );
 }
 
 /**
- * Server-backed archive and full history search workspace with multi-faceted filters,
- * pagination, delayed skeleton placeholders, and a read-only {@link TicketDetail} preview pane.
+ * Server-backed archive and full history search workspace featuring a full-width
+ * sortable, filterable, resizable {@link DataTable} with dynamic custom-field
+ * columns above a read-only {@link TicketDetail} preview pane.
  */
 export function ArchiveSearchView({
   operators,
@@ -127,8 +139,10 @@ export function ArchiveSearchView({
 }: ArchiveSearchViewProps) {
   const idPrefix = useId();
   const schema = useOpsTicketSchema();
-  const [draftFilters, setDraftFilters] = useState<ArchiveSearchFilters>(INITIAL_FILTERS);
-  const [submittedFilters, setSubmittedFilters] = useState<ArchiveSearchFilters>(INITIAL_FILTERS);
+  const [draftQ, setDraftQ] = useState('');
+  const [draftIncludeArchived, setDraftIncludeArchived] = useState(true);
+  const [submittedFilters, setSubmittedFilters] =
+    useState<ArchiveSearchFilters>(INITIAL_FILTERS);
   const [offset, setOffset] = useState(0);
 
   const [results, setResults] = useState<TicketRecord[]>([]);
@@ -159,27 +173,45 @@ export function ArchiveSearchView({
       try {
         const params = new URLSearchParams();
         const trimmedQ = filters.q.trim();
-        const ticketType = fromSelectValue(filters.ticketType);
-        const status = fromSelectValue(filters.status);
-        const priority = fromSelectValue(filters.priority);
-        const assigneeId = fromSelectValue(filters.assigneeId);
+        const trimmedKey = filters.ticketKey.trim();
+        const trimmedTitle = filters.title.trim();
+        const trimmedRequester = filters.requester.trim();
 
         if (trimmedQ) {
           params.set('q', trimmedQ);
         }
-        if (ticketType) {
-          params.set('ticket_type', ticketType);
+        if (trimmedKey) {
+          params.set('ticket_key', trimmedKey);
         }
-        if (status) {
-          params.set('status', status);
+        if (trimmedTitle) {
+          params.set('title', trimmedTitle);
         }
-        if (priority) {
-          params.set('priority', priority);
+        if (trimmedRequester) {
+          params.set('requester', trimmedRequester);
         }
-        if (assigneeId) {
-          params.set('assignee_id', assigneeId);
+        if (filters.ticketType) {
+          params.set('ticket_type', filters.ticketType);
+        }
+        if (filters.status) {
+          params.set('status', filters.status);
+        }
+        if (filters.priority) {
+          params.set('priority', filters.priority);
+        }
+        if (filters.assigneeId) {
+          params.set('assignee_id', filters.assigneeId);
+        }
+        const activeCustomEntries = Object.entries(filters.customFilters).filter(([, val]) =>
+          Array.isArray(val) ? val.length > 0 : Boolean(val.trim()),
+        );
+        if (activeCustomEntries.length > 0) {
+          params.set('detail_filters', JSON.stringify(Object.fromEntries(activeCustomEntries)));
         }
         params.set('include_archived', filters.includeArchived ? 'true' : 'false');
+        if (filters.sort) {
+          params.set('sort_by', filters.sort.field);
+          params.set('sort_dir', filters.sort.direction);
+        }
         params.set('limit', String(PAGE_SIZE));
         params.set('offset', String(targetOffset));
 
@@ -194,7 +226,11 @@ export function ArchiveSearchView({
         setTotal(data.total);
         setOffset(data.offset);
       } catch (error) {
-        if (controller.signal.aborted || requestSeq !== searchSeqRef.current || isAbortError(error)) {
+        if (
+          controller.signal.aborted ||
+          requestSeq !== searchSeqRef.current ||
+          isAbortError(error)
+        ) {
           return;
         }
         setSearchError(error instanceof Error ? error.message : 'Archive search failed.');
@@ -215,7 +251,7 @@ export function ArchiveSearchView({
     };
   }, [runSearch]);
 
-  async function handleSelectRow(ticketId: string) {
+  const handleSelectRow = useCallback(async (ticketId: string) => {
     detailAbortRef.current?.abort();
     const controller = new AbortController();
     detailAbortRef.current = controller;
@@ -235,7 +271,11 @@ export function ArchiveSearchView({
       }
       setSelectedDetail(detail);
     } catch (error) {
-      if (controller.signal.aborted || requestSeq !== detailSeqRef.current || isAbortError(error)) {
+      if (
+        controller.signal.aborted ||
+        requestSeq !== detailSeqRef.current ||
+        isAbortError(error)
+      ) {
         return;
       }
       setDetailError(error instanceof Error ? error.message : 'Unable to load ticket details.');
@@ -244,7 +284,7 @@ export function ArchiveSearchView({
         setDetailLoading(false);
       }
     }
-  }
+  }, []);
 
   async function handleReopenSelected() {
     if (!selectedDetail) {
@@ -259,18 +299,152 @@ export function ArchiveSearchView({
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const nextSubmitted = { ...draftFilters };
+    const nextSubmitted: ArchiveSearchFilters = {
+      ...submittedFilters,
+      q: draftQ,
+      includeArchived: draftIncludeArchived,
+    };
     setSubmittedFilters(nextSubmitted);
     void runSearch(nextSubmitted, 0);
   }
 
   function handleResetFilters() {
-    setDraftFilters(INITIAL_FILTERS);
+    setDraftQ('');
+    setDraftIncludeArchived(true);
     setSubmittedFilters(INITIAL_FILTERS);
     void runSearch(INITIAL_FILTERS, 0);
   }
 
-  const canReset = hasCustomFilters(draftFilters) || hasCustomFilters(submittedFilters);
+  const applyImmediateFilters = useCallback(
+    (updater: (prev: ArchiveSearchFilters) => ArchiveSearchFilters) => {
+      setSubmittedFilters((prev) => {
+        const next = updater({
+          ...prev,
+          q: draftQ,
+          includeArchived: draftIncludeArchived,
+        });
+        void runSearch(next, 0);
+        return next;
+      });
+    },
+    [draftIncludeArchived, draftQ, runSearch],
+  );
+
+  const handleTableFilterChange = useCallback(
+    (filterKey: string, value: string | string[] | undefined) => {
+      const scalar = typeof value === 'string' ? value : '';
+      applyImmediateFilters((prev) => {
+        switch (filterKey) {
+          case 'ticket_key':
+            return { ...prev, ticketKey: scalar };
+          case 'title':
+            return { ...prev, title: scalar };
+          case 'requester':
+            return { ...prev, requester: scalar };
+          case 'ticket_type': {
+            const nextType = scalar as TicketType | '';
+            const compatibleStatus =
+              !nextType ||
+              !prev.status ||
+              getStatusOptions(schema, nextType, { includeInactive: true }).some(
+                (o) => o.option_key === prev.status,
+              )
+                ? prev.status
+                : '';
+            const validDetailKeys = nextType
+              ? new Set(getDetailFields(schema, nextType).map((f) => f.field_key))
+              : null;
+            const nextCustomFilters = validDetailKeys
+              ? Object.fromEntries(
+                  Object.entries(prev.customFilters).filter(([k]) => validDetailKeys.has(k)),
+                )
+              : prev.customFilters;
+            const nextSort =
+              validDetailKeys &&
+              prev.sort?.field.startsWith('detail:') &&
+              !validDetailKeys.has(prev.sort.field.slice('detail:'.length))
+                ? null
+                : prev.sort;
+            return {
+              ...prev,
+              ticketType: nextType,
+              status: compatibleStatus,
+              customFilters: nextCustomFilters,
+              sort: nextSort,
+            };
+          }
+          case 'status':
+            return { ...prev, status: scalar };
+          case 'priority':
+            return { ...prev, priority: scalar as Priority | '' };
+          case 'assignee':
+            return { ...prev, assigneeId: scalar };
+          default: {
+            if (!filterKey.startsWith('detail:')) {
+              return prev;
+            }
+            const detailKey = filterKey.slice('detail:'.length);
+            const nextCustom = { ...prev.customFilters };
+            const hasValue = Array.isArray(value)
+              ? value.length > 0
+              : typeof value === 'string' && value.length > 0;
+            if (hasValue && value !== undefined) {
+              nextCustom[detailKey] = value;
+            } else {
+              delete nextCustom[detailKey];
+            }
+            return { ...prev, customFilters: nextCustom };
+          }
+        }
+      });
+    },
+    [applyImmediateFilters, schema],
+  );
+
+  const handleSortChange = useCallback(
+    (nextSort: DataTableSort | null) => {
+      applyImmediateFilters((prev) => ({ ...prev, sort: nextSort }));
+    },
+    [applyImmediateFilters],
+  );
+
+  const allColumns = useMemo(
+    () =>
+      buildTicketColumns({
+        schema,
+        operators,
+        usersById,
+        selectedTicketType: submittedFilters.ticketType || null,
+        hideTypeFilter: false,
+        hideTypeColumn: false,
+        includeInactiveOptions: true,
+        showArchivedColumn: true,
+        onActivateTicket: (ticket) => void handleSelectRow(ticket.id),
+      }),
+    [handleSelectRow, operators, schema, submittedFilters.ticketType, usersById],
+  );
+
+  const { visibleColumns, options, selected, setSelected, reset, customized } =
+    useColumnVisibility('ops-archive', allColumns);
+
+  const tableFilters = useMemo<DataTableFilterValues>(() => {
+    const map: DataTableFilterValues = {
+      ticket_key: submittedFilters.ticketKey,
+      ticket_type: submittedFilters.ticketType,
+      title: submittedFilters.title,
+      priority: submittedFilters.priority,
+      status: submittedFilters.status,
+      assignee: submittedFilters.assigneeId,
+      requester: submittedFilters.requester,
+    };
+    for (const [key, value] of Object.entries(submittedFilters.customFilters)) {
+      map[`detail:${key}`] = value;
+    }
+    return map;
+  }, [submittedFilters]);
+
+  const canReset =
+    Boolean(draftQ.trim()) || !draftIncludeArchived || hasCustomFilters(submittedFilters);
   const startNum = total === 0 ? 0 : offset + 1;
   const endNum = Math.min(total, offset + results.length);
   const hasPrev = offset > 0;
@@ -293,179 +467,35 @@ export function ArchiveSearchView({
 
         <form
           onSubmit={handleSearchSubmit}
-          className="grid grid-cols-1 items-end gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(14rem,1.4fr)_repeat(4,minmax(8.5rem,1fr))_auto_auto]"
+          className="flex flex-wrap items-center gap-2"
         >
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor={`${idPrefix}-q`}
-              className="text-xs leading-4 font-semibold text-muted-foreground"
-            >
+          <div className="relative min-w-[14rem] flex-1">
+            <Label htmlFor={`${idPrefix}-q`} className="sr-only">
               Keyword
             </Label>
-            <div className="relative min-w-0">
-              <Search
-                className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-                focusable="false"
-              />
-              <Input
-                id={`${idPrefix}-q`}
-                type="search"
-                spellCheck={false}
-                autoCorrect="off"
-                autoCapitalize="none"
-                placeholder="Ticket key, title, or description..."
-                value={draftFilters.q}
-                onChange={(event) =>
-                  setDraftFilters((prev) => ({ ...prev, q: event.target.value }))
-                }
-                className="h-8 ps-7.5 text-[0.8125rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
-              />
-            </div>
+            <Search
+              className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+              focusable="false"
+            />
+            <Input
+              id={`${idPrefix}-q`}
+              type="search"
+              spellCheck={false}
+              autoCorrect="off"
+              autoCapitalize="none"
+              placeholder="Search ticket key, title, or description..."
+              value={draftQ}
+              onChange={(event) => setDraftQ(event.target.value)}
+              className="h-8 ps-7.5 text-[0.8125rem] [@media(pointer:coarse)]:h-[var(--control-height)]"
+            />
           </div>
 
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor={`${idPrefix}-type`}
-              className="text-xs leading-4 font-semibold text-muted-foreground"
-            >
-              Type
-            </Label>
-            <Select
-              value={toSelectValue(draftFilters.ticketType)}
-              onValueChange={(nextValue) => {
-                const nextType = fromSelectValue(nextValue) as TicketType | '';
-                setDraftFilters((prev) => {
-                  const compatibleStatus =
-                    !nextType ||
-                    !prev.status ||
-                    getStatusOptions(schema, nextType, { includeInactive: true }).some(
-                      (o) => o.option_key === prev.status,
-                    )
-                      ? prev.status
-                      : '';
-                  return {
-                    ...prev,
-                    ticketType: nextType,
-                    status: compatibleStatus,
-                  };
-                });
-              }}
-            >
-              <SelectTrigger id={`${idPrefix}-type`} size="compact" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={toSelectValue('')}>All types</SelectItem>
-                {TICKET_TYPES.map((type) => (
-                  <SelectItem key={type} value={type}>
-                    {TICKET_TYPE_LABELS[type]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor={`${idPrefix}-status`}
-              className="text-xs leading-4 font-semibold text-muted-foreground"
-            >
-              Status
-            </Label>
-            <Select
-              value={toSelectValue(draftFilters.status)}
-              onValueChange={(nextValue) =>
-                setDraftFilters((prev) => ({ ...prev, status: fromSelectValue(nextValue) }))
-              }
-            >
-              <SelectTrigger id={`${idPrefix}-status`} size="compact" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={toSelectValue('')}>All statuses</SelectItem>
-                {(draftFilters.ticketType
-                  ? getStatusOptions(schema, draftFilters.ticketType, { includeInactive: true })
-                  : getAllStatusOptions(schema, { includeInactive: true })
-                ).map((s) => (
-                  <SelectItem key={s.option_key} value={toSelectValue(s.option_key)}>
-                    {s.is_active ? s.label : `${s.label} (Inactive)`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor={`${idPrefix}-priority`}
-              className="text-xs leading-4 font-semibold text-muted-foreground"
-            >
-              Priority
-            </Label>
-            <Select
-              value={toSelectValue(draftFilters.priority)}
-              onValueChange={(nextValue) =>
-                setDraftFilters((prev) => ({
-                  ...prev,
-                  priority: fromSelectValue(nextValue) as Priority | '',
-                }))
-              }
-            >
-              <SelectTrigger id={`${idPrefix}-priority`} size="compact" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={toSelectValue('')}>All priorities</SelectItem>
-                {getPriorityOptions(schema, { includeInactive: true }).map((p) => (
-                  <SelectItem key={p.id} value={toSelectValue(p.option_key)}>
-                    {p.is_active ? p.label : `${p.label} (Inactive)`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex min-w-0 flex-col gap-1">
-            <Label
-              htmlFor={`${idPrefix}-assignee`}
-              className="text-xs leading-4 font-semibold text-muted-foreground"
-            >
-              Assignee
-            </Label>
-            <Select
-              value={toSelectValue(draftFilters.assigneeId)}
-              onValueChange={(nextValue) =>
-                setDraftFilters((prev) => ({
-                  ...prev,
-                  assigneeId: fromSelectValue(nextValue),
-                }))
-              }
-            >
-              <SelectTrigger id={`${idPrefix}-assignee`} size="compact" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={toSelectValue('')}>Anyone</SelectItem>
-                {operators.map((op) => (
-                  <SelectItem key={op.id} value={toSelectValue(op.id)}>
-                    {op.display_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex h-8 items-center gap-2 [@media(pointer:coarse)]:h-[var(--control-height)]">
+          <div className="flex h-8 items-center gap-2 px-1 [@media(pointer:coarse)]:h-[var(--control-height)]">
             <Checkbox
               id={`${idPrefix}-include-archived`}
-              checked={draftFilters.includeArchived}
-              onCheckedChange={(checked) =>
-                setDraftFilters((prev) => ({
-                  ...prev,
-                  includeArchived: checked === true,
-                }))
-              }
+              checked={draftIncludeArchived}
+              onCheckedChange={(checked) => setDraftIncludeArchived(checked === true)}
             />
             <Label
               htmlFor={`${idPrefix}-include-archived`}
@@ -496,6 +526,13 @@ export function ArchiveSearchView({
               <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
               <span>Reset</span>
             </Button>
+            <ColumnPicker
+              options={options}
+              value={selected}
+              onChange={setSelected}
+              onReset={reset}
+              customized={customized}
+            />
           </div>
         </form>
       </Card>
@@ -507,152 +544,71 @@ export function ArchiveSearchView({
         </Alert>
       )}
 
-      <div className="grid grid-cols-1 gap-2.5 min-[901px]:grid-cols-[minmax(21rem,27rem)_minmax(0,1fr)]">
-        <Card className="flex min-w-0 flex-col gap-0 overflow-hidden py-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
-            <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
-              Showing {startNum}–{endNum} of {total}
-            </span>
-            <div className="inline-flex items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="compact"
-                disabled={!hasPrev || searchLoading}
-                onClick={() => void runSearch(submittedFilters, Math.max(0, offset - PAGE_SIZE))}
-              >
-                <ChevronLeft className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                <span>Previous</span>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="compact"
-                disabled={!hasNext || searchLoading}
-                onClick={() => void runSearch(submittedFilters, offset + PAGE_SIZE)}
-              >
-                <span>Next</span>
-                <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-              </Button>
-            </div>
+      <Card className="flex min-w-0 flex-col gap-0 overflow-hidden py-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
+          <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
+            Showing {startNum}–{endNum} of {total}
+          </span>
+          <div className="inline-flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              disabled={!hasPrev || searchLoading}
+              onClick={() => void runSearch(submittedFilters, Math.max(0, offset - PAGE_SIZE))}
+            >
+              <ChevronLeft className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              <span>Previous</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              disabled={!hasNext || searchLoading}
+              onClick={() => void runSearch(submittedFilters, offset + PAGE_SIZE)}
+            >
+              <span>Next</span>
+              <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+            </Button>
           </div>
-
-          <div className="min-h-48 max-h-[72dvh] overflow-y-auto overscroll-contain">
-            {showSearchLoading ? (
-              <div
-                role="status"
-                aria-busy="true"
-                aria-label="Searching archive"
-                className="space-y-1.5 p-2.5"
-              >
-                <span className="sr-only">Searching server history...</span>
-                {[0, 1, 2, 3, 4].map((index) => (
-                  <div
-                    key={index}
-                    aria-hidden="true"
-                    className="space-y-1.5 rounded-[var(--radius-control)] border border-border px-2.5 py-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <Skeleton className="h-3.5 w-3/4" />
-                      <Skeleton className="h-3.5 w-10" />
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <Skeleton className="h-4 w-16 rounded-full" />
-                      <Skeleton className="h-4 w-14 rounded-full" />
-                      <Skeleton className="h-4 w-18 rounded-full" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : !searchLoading && results.length === 0 ? (
-              <div className="grid place-content-center justify-items-center gap-2 p-8 text-center text-muted-foreground">
-                <p className="text-sm">No tickets matched your archive query.</p>
-              </div>
-            ) : results.length > 0 ? (
-              <ul className="divide-y divide-border">
-                {results.map((item) => {
-                  const isSelected = selectedDetail?.ticket.id === item.id;
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        aria-pressed={isSelected}
-                        onClick={() => void handleSelectRow(item.id)}
-                        className={cn(
-                          'flex w-full cursor-pointer flex-col gap-1 border-0 border-s-[3px] px-3 py-1.5 text-start transition-colors duration-[var(--motion-duration-fast)] focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2 [@media(pointer:coarse)]:min-h-11',
-                          isSelected
-                            ? 'border-s-primary bg-accent/50 forced-colors:border-s-[Highlight]'
-                            : 'border-s-transparent bg-card hover:bg-muted/70',
-                        )}
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="shrink-0 font-mono text-xs leading-4 font-semibold whitespace-nowrap text-primary tabular-nums">
-                            {item.ticket_key}
-                          </span>
-                          <span
-                            title={item.title}
-                            className="min-w-0 flex-1 truncate text-[0.8125rem] leading-[1.35] font-semibold text-foreground"
-                          >
-                            {item.title}
-                          </span>
-                          <time
-                            className="shrink-0 font-mono text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums"
-                            dateTime={item.updated_at}
-                            title={formatTimestamp(item.updated_at)}
-                          >
-                            {formatRelativeTime(item.updated_at)}
-                          </time>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <TicketTypeBadge ticketType={item.ticket_type} />
-                          <PriorityBadge schema={schema} priority={item.priority} />
-                          <StatusPill
-                            schema={schema}
-                            ticketType={item.ticket_type}
-                            status={item.status}
-                          />
-                          {item.is_archived && (
-                            <Badge
-                              variant="outline"
-                              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] font-mono text-[0.71875rem] text-[var(--color-waiting-fg)]"
-                            >
-                              <Archive
-                                className="size-3 shrink-0"
-                                aria-hidden="true"
-                                focusable="false"
-                              />
-                              <span>Archived</span>
-                            </Badge>
-                          )}
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-          </div>
-        </Card>
-
-        <div className="flex min-w-0 flex-col gap-3">
-          {detailError && (
-            <Alert variant="destructive">
-              <AlertCircle aria-hidden="true" focusable="false" />
-              <AlertDescription>{detailError}</AlertDescription>
-            </Alert>
-          )}
-          <TicketDetail
-            ticket={selectedDetail?.ticket ?? null}
-            comments={selectedDetail?.comments ?? []}
-            links={selectedDetail?.links ?? []}
-            currentUserId={currentUserId}
-            operators={operators}
-            usersById={usersById}
-            readOnly={true}
-            isLoading={showDetailLoading}
-            onReopen={handleReopenSelected}
-          />
         </div>
+
+        <DataTable
+          columns={visibleColumns}
+          rows={results}
+          caption="Archive search results"
+          getRowKey={(ticket) => ticket.id}
+          loading={showSearchLoading}
+          loadingLabel="Searching archive"
+          emptyMessage="No tickets matched your archive query."
+          sort={submittedFilters.sort}
+          onSortChange={handleSortChange}
+          filters={tableFilters}
+          onFilterChange={handleTableFilterChange}
+          selectedRowKey={selectedDetail?.ticket.id ?? null}
+          onRowClick={(ticket) => void handleSelectRow(ticket.id)}
+          containerClassName="min-h-48 max-h-[48dvh]"
+        />
+      </Card>
+
+      <div className="flex min-w-0 flex-col gap-3">
+        {detailError && (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" focusable="false" />
+            <AlertDescription>{detailError}</AlertDescription>
+          </Alert>
+        )}
+        <TicketDetail
+          ticket={selectedDetail?.ticket ?? null}
+          comments={selectedDetail?.comments ?? []}
+          links={selectedDetail?.links ?? []}
+          currentUserId={currentUserId}
+          operators={operators}
+          usersById={usersById}
+          readOnly={true}
+          isLoading={showDetailLoading}
+          onReopen={handleReopenSelected}
+        />
       </div>
     </section>
   );

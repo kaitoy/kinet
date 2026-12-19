@@ -1141,13 +1141,43 @@ export type SchemaListAuditLogsData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * Optional case-insensitive substring filter for `action`.
+         */
+        action?: string;
+        /**
+         * Optional exact entity type filter (`"field_definition"` or `"field_option"`).
+         */
+        entity_type?: string;
+        /**
+         * Optional case-insensitive substring filter for actor display name.
+         */
+        actor?: string;
+        /**
+         * Optional sort column (`"action"`, `"entity_type"`, `"actor"`, or `"created_at"`).
+         */
+        sort_by?: string;
+        /**
+         * Optional sort direction (`"asc"` or `"desc"`).
+         */
+        sort_dir?: string;
+        /**
+         * Maximum number of records to return (`1..=100`, defaults to `50`).
+         */
         limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
         offset?: number;
     };
     url: '/api/v1/schema/audit-logs';
 };
 
 export type SchemaListAuditLogsErrors = {
+    /**
+     * Invalid filter or sort parameter
+     */
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -1556,13 +1586,61 @@ export type TicketsSearchData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * Global case-insensitive substring matched against `ticket_key`, `title`, and `description`.
+         */
         q?: string;
+        /**
+         * Case-insensitive substring filter for `ticket_key`.
+         */
+        ticket_key?: string;
+        /**
+         * Case-insensitive substring filter for `title`.
+         */
+        title?: string;
+        /**
+         * Case-insensitive substring filter matched against requester display name or email.
+         */
+        requester?: string;
+        /**
+         * Optional ticket type filter.
+         */
         ticket_type?: string;
+        /**
+         * Optional status option key filter.
+         */
         status?: string;
+        /**
+         * Optional priority option key filter.
+         */
         priority?: string;
+        /**
+         * Optional assignee UUID filter, or `"unassigned"` to match tickets with no assignee.
+         */
         assignee_id?: string;
+        /**
+         * Optional JSON-encoded object mapping custom `details` field keys to filter values.
+         */
+        detail_filters?: string;
+        /**
+         * Whether to include archived tickets (`true`/`false`, defaults to `true`).
+         */
         include_archived?: string;
+        /**
+         * Optional sort column (`ticket_key`, `ticket_type`, `title`, `status`, `priority`, `assignee`, `requester`, `is_archived`, `created_at`, `updated_at`, or `detail:<field_key>`).
+         */
+        sort_by?: string;
+        /**
+         * Optional sort direction (`"asc"` or `"desc"`).
+         */
+        sort_dir?: string;
+        /**
+         * Maximum number of records to return (`1..=100`, defaults to `50`).
+         */
         limit?: string;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
         offset?: string;
     };
     url: '/api/v1/tickets/search';
@@ -1570,7 +1648,7 @@ export type TicketsSearchData = {
 
 export type TicketsSearchErrors = {
     /**
-     * Invalid filter parameter
+     * Invalid filter or sort parameter
      */
     400: ErrorResponse;
     /**
@@ -1767,6 +1845,14 @@ export type UsersListData = {
          */
         q?: string;
         /**
+         * Optional case-insensitive substring filter for `display_name`.
+         */
+        display_name?: string;
+        /**
+         * Optional case-insensitive substring filter for `email`.
+         */
+        email?: string;
+        /**
          * Optional role filter (`"admin"`, `"operator"`, or `"requester"`).
          */
         role?: string;
@@ -1774,6 +1860,14 @@ export type UsersListData = {
          * Optional active status filter (`true` or `false`).
          */
         is_active?: boolean;
+        /**
+         * Optional sort column (`"display_name"`, `"email"`, `"role"`, `"is_active"`, `"created_at"`, `"updated_at"`).
+         */
+        sort_by?: string;
+        /**
+         * Optional sort direction (`"asc"` or `"desc"`).
+         */
+        sort_dir?: string;
         /**
          * Maximum number of records to return (`1..=100`, defaults to `25`).
          */

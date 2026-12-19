@@ -48,15 +48,21 @@ The main canvas uses a multi-tab layout so you can triage several tickets side b
 - Close a detail tab by clicking `×`, middle-clicking the tab, or pressing `Alt+W` while the tab is active.
 - When focus is on the tab bar, use `ArrowLeft`, `ArrowRight`, `Home`, and `End` to move between tabs, and `Delete` or `Backspace` to close a focused detail tab.
 
-## Searching and filtering active queues
+## Searching, filtering, sorting, and customizing columns
 
 At the top of the **Ticket List** tab:
 
-- **Search bar** (shortcut: `/`): Instantly matches ticket keys, titles, and requester names or emails in local SQLite.
-- **Dropdown filters**: Narrow the virtualized list by **Status**, **Priority**, and **Assignee**.
-- **Clear**: Resets all active search and filter criteria in one click.
+- **Search bar** (shortcut: `/`): Instantly matches ticket keys, titles, descriptions, and requester names or emails in local SQLite.
+- **Clear**: Appears whenever a search term, column filter, or custom sort is active and resets all criteria in one click (preserving the active sidebar queue).
+- **Columns**: Opens the column visibility picker to toggle optional built-in columns (**Requester**, **Created**) and any active custom detail fields configured in **Administration → Ticket Fields**. Column preferences are remembered per queue in your browser, and hiding a column automatically clears any active sort or filter tied to it.
 
-The list is virtualized so scrolling through thousands of active tickets stays smooth.
+Each table column header provides interactive controls:
+
+- **Sort & column filter menu**: Click any column header (**Key**, **Type**, **Title**, **Priority**, **Status**, **Assignee**, **Updated**, or enabled optional/custom columns) to sort ascending or descending (click the active direction again to return to default `Updated` descending order) or filter that column directly using text search, option dropdowns, `Yes`/`No` toggles, or multi-select checkboxes.
+- **Status indicator**: The right edge of each column header displays an arrow when sorted, a funnel when filtered, or an arrow with a dot when both sorted and filtered.
+- **Resizable columns & overflow tooltips**: Drag the divider on the right edge of any column header to resize it. Single-line cells clipped with an ellipsis reveal their full text in a tooltip on hover or focus.
+
+The table body is virtualized so scrolling through thousands of active tickets stays smooth at `0ms` local SQLite latency.
 
 ## AI triage suggestions (optional)
 

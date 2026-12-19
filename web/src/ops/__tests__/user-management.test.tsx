@@ -225,14 +225,21 @@ describe('UserManagementView and accessible dialogs', () => {
     await screen.findByText('Ada Lovelace');
     expect(screen.getByText(/showing 1–2 of 30/i)).toBeTruthy();
 
-    // Filter with q, role, and is_active.
+    // Filter with q (top bar), plus Role and Status via column header menus, and sort by Email.
     const searchForm = screen.getByRole('search', { name: /filter users/i });
     fireEvent.change(within(searchForm).getByLabelText(/search/i), {
       target: { value: '  alice  ' },
     });
-    selectRadixOption(searchForm, /^role$/i, 'Operator');
-    selectRadixOption(searchForm, /^status$/i, 'Inactive');
-    fireEvent.click(within(searchForm).getByRole('button', { name: /^search$/i }));
+
+    // Role column header filter
+    fireEvent.click(screen.getByTestId('data-table-header-role'));
+    selectRadixOption(null, 'Filter Role', 'Operator');
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // Status column header filter
+    fireEvent.click(screen.getByTestId('data-table-header-is_active'));
+    selectRadixOption(null, 'Filter Status', 'Inactive');
+    fireEvent.keyDown(window, { key: 'Escape' });
 
     await waitFor(() => {
       expect(seenRequests.at(-1)?.url).toBe(
@@ -261,26 +268,36 @@ describe('UserManagementView and accessible dialogs', () => {
       );
     });
 
-    // Manually round-trip Role and Status back to empty sentinel without leaking __empty__.
-    selectRadixOption(searchForm, /^role$/i, 'All roles');
-    selectRadixOption(searchForm, /^status$/i, 'All statuses');
-    fireEvent.click(within(searchForm).getByRole('button', { name: /^search$/i }));
+    // Sort by Email ascending via column header menu
+    fireEvent.click(screen.getByTestId('data-table-header-email'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sort ascending' }));
     await waitFor(() => {
-      expect(seenRequests.at(-1)?.url).toBe('/api/v1/users?q=alice&limit=25&offset=0');
+      expect(seenRequests.at(-1)?.url).toBe(
+        '/api/v1/users?q=alice&role=operator&is_active=false&sort_by=email&sort_dir=asc&limit=25&offset=0',
+      );
     });
 
-    // Reset filters clears inputs and fetches base query.
+    // Manually round-trip Role and Status back to empty sentinel without leaking __empty__.
+    fireEvent.click(screen.getByTestId('data-table-header-role'));
+    selectRadixOption(null, 'Filter Role', 'All roles');
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(screen.getByTestId('data-table-header-is_active'));
+    selectRadixOption(null, 'Filter Status', 'All statuses');
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(seenRequests.at(-1)?.url).toBe(
+        '/api/v1/users?q=alice&sort_by=email&sort_dir=asc&limit=25&offset=0',
+      );
+    });
+
+    // Reset filters clears inputs, column filters, and sort, and fetches base query.
     fireEvent.click(within(searchForm).getByRole('button', { name: /reset filters/i }));
     await waitFor(() => {
       expect(seenRequests.at(-1)?.url).toBe('/api/v1/users?limit=25&offset=0');
     });
     expect((within(searchForm).getByLabelText(/search/i) as HTMLInputElement).value).toBe('');
-    expect(within(searchForm).getByRole('combobox', { name: /^role$/i }).textContent).toContain(
-      'All roles',
-    );
-    expect(within(searchForm).getByRole('combobox', { name: /^status$/i }).textContent).toContain(
-      'All statuses',
-    );
     for (const req of seenRequests) {
       expect(req.url).not.toContain('__empty__');
     }

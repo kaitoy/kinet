@@ -348,10 +348,12 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(within(sidebar).getByRole('button', { name: /PRB-.*Problem.*1/i })).toBeTruthy();
     expect(within(sidebar).getByRole('button', { name: /CHG-.*Change Request.*1/i })).toBeTruthy();
 
-    // Select Incident in sidebar and filter to an Incident-only status ("mitigated").
+    // Select Incident in sidebar and filter to an Incident-only status ("mitigated") via Status column header menu.
     fireEvent.click(within(sidebar).getByRole('button', { name: /INC-.*Incident/i }));
-    selectRadixOption(/^status$/i, 'Mitigated');
-    expect(screen.getByRole('combobox', { name: /^status$/i }).textContent).toContain('Mitigated');
+    fireEvent.click(screen.getByTestId('data-table-header-status'));
+    selectRadixOption('Filter Status', 'Mitigated');
+    expect(screen.getByRole('combobox', { name: 'Filter Status' }).textContent).toContain('Mitigated');
+    fireEvent.keyDown(window, { key: 'Escape' });
 
     // Open INC-101 detail tab from the list.
     fireEvent.click(screen.getByRole('button', { name: /INC-101/i }));
@@ -365,9 +367,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     fireEvent.click(within(sidebar).getByRole('button', { name: /PRB-.*Problem/i }));
     expect(within(tablist).getByRole('tab', { name: /ticket list/i }).getAttribute('aria-selected')).toBe('true');
     expect(within(tablist).getByRole('tab', { name: /INC-101/i })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: /^status$/i }).textContent).toContain(
+    fireEvent.click(screen.getByTestId('data-table-header-status'));
+    expect(screen.getByRole('combobox', { name: 'Filter Status' }).textContent).toContain(
       'All statuses',
     );
+    fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.getByRole('button', { name: /PRB-202/i })).toBeTruthy();
 
     // Live SQLite update to INC-101 title reflects immediately in the open tab even while Problem queue is active.
@@ -570,12 +574,14 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
 
     const opSidebar = screen.getByRole('navigation', { name: /ticket types/i });
     expect(within(opSidebar).queryByRole('button', { name: /users/i })).toBeNull();
-    // Active admin is still included in assignable operators in TicketList Assignee filter.
-    const assigneeTrigger = screen.getByRole('combobox', { name: /^assignee$/i });
+    // Active admin is still included in assignable operators in TicketList Assignee column header filter.
+    fireEvent.click(screen.getByTestId('data-table-header-assignee'));
+    const assigneeTrigger = screen.getByRole('combobox', { name: 'Filter Assignee' });
     fireEvent.click(assigneeTrigger);
     const assigneeListbox = screen.getByRole('listbox');
     expect(within(assigneeListbox).getByRole('option', { name: 'Sys Admin' })).toBeTruthy();
     fireEvent.keyDown(assigneeListbox, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape' });
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     expect(screen.queryByRole('option', { name: /open user management/i })).toBeNull();
@@ -687,10 +693,10 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
 
     expect(document.documentElement.dataset.workspace).toBe('ops');
 
-    const incRow = screen.getByRole('button', { name: /INC-101/i });
-    const prbRow = screen.getByRole('button', { name: /PRB-202/i });
-    expect(incRow.getAttribute('aria-pressed')).toBe('true');
-    expect(prbRow.getAttribute('aria-pressed')).toBe('false');
+    const incRow = screen.getByRole('button', { name: /INC-101/i }).closest('tr')!;
+    const prbRow = screen.getByRole('button', { name: /PRB-202/i }).closest('tr')!;
+    expect(incRow.getAttribute('data-state')).toBe('selected');
+    expect(prbRow.getAttribute('data-state')).toBeNull();
 
     const modal = document.createElement('div');
     modal.setAttribute('role', 'dialog');
@@ -707,8 +713,8 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       expect(document.activeElement).not.toBe(screen.getByLabelText(/search tickets/i));
 
       fireEvent.keyDown(document.body, { key: 'j' });
-      expect(incRow.getAttribute('aria-pressed')).toBe('true');
-      expect(prbRow.getAttribute('aria-pressed')).toBe('false');
+      expect(incRow.getAttribute('data-state')).toBe('selected');
+      expect(prbRow.getAttribute('data-state')).toBeNull();
 
       fireEvent.keyDown(document.body, { key: 'Enter' });
       const tablist = screen.getByRole('tablist', { name: /open workspace views/i });

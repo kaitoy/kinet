@@ -242,12 +242,20 @@ describe('Admin FieldCustomizationView', () => {
     await waitFor(() => expect(screen.getByText('option_created')).toBeTruthy());
     expect(screen.getByText(/Admin User/)).toBeTruthy();
 
-    // Non-sticky audit table must use collapsed borders so TableRow border-b hairlines render.
+    // Sticky DataTable audit log uses border-separate with 1px cell hairlines and header menus.
     const auditTable = screen.getByRole('table', { name: /schema audit log entries/i });
-    expect(auditTable.className).not.toContain('border-separate');
-    const auditRows = within(auditTable).getAllByRole('row');
-    expect(auditRows[1].className).toContain('border-b');
-    expect(auditRows[1].className).toContain('border-border');
+    expect(auditTable.className).toContain('border-separate');
+    const tbody = auditTable.querySelector('tbody')!;
+    expect(tbody.className).toContain('[&_tr:not(:last-child)>td]:border-b');
+    expect(screen.getByTestId('data-table-header-action')).toBeTruthy();
+    expect(screen.getByTestId('data-table-header-entity_type')).toBeTruthy();
+
+    // Sorting by Action issues server sort params
+    fireEvent.click(screen.getByTestId('data-table-header-action'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sort ascending' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.includes('sort_by=action&sort_dir=asc'))).toBe(true),
+    );
   });
 
   it('TicketSidebar shows Ticket Fields navigation only when admin navigation is enabled', () => {
