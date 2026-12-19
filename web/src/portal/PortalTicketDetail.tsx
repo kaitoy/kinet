@@ -30,9 +30,10 @@ import {
 import {
   AttachmentDropzone,
   AttachmentList,
+  AttachmentUploadList,
   pasteFilesHandler,
-  uploadAttachments,
   useAttachmentSettings,
+  useAttachmentUploadQueue,
 } from '@/shared/Attachments';
 import { apiFetch } from '@/shared/api';
 import {
@@ -97,10 +98,13 @@ export function PortalTicketDetail({
   const [ticket, setTicket] = useState<TicketRecord | null>(null);
   const [comments, setComments] = useState<TicketCommentRecord[]>([]);
   const [attachments, setAttachments] = useState<TicketAttachmentRecord[]>([]);
-  const [isUploading, setIsUploading] = useState(false);
   const attachmentSettings = useAttachmentSettings();
-  const currentTicketIdRef = useRef(ticketId);
-  currentTicketIdRef.current = ticketId;
+  const uploadQueue = useAttachmentUploadQueue({
+    workspace: 'portal',
+    ticketId: ticket?.id ?? null,
+    settings: attachmentSettings,
+    onUploaded: (record) => setAttachments((prev) => [...prev, record]),
+  });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -150,7 +154,6 @@ export function PortalTicketDetail({
     setTicket(null);
     setComments([]);
     setAttachments([]);
-    setIsUploading(false);
     setReplyBody('');
     setActionError(null);
     setStatusNotice(null);
@@ -203,27 +206,12 @@ export function PortalTicketDetail({
     }
   };
 
-  const handleUploadFiles = async (files: File[]) => {
+  const handleUploadFiles = (files: File[]) => {
     if (!ticket || !attachmentSettings?.enabled) {
       return;
     }
-    setActionError(null);
     setStatusNotice(null);
-    setIsUploading(true);
-    const error = await uploadAttachments(
-      `/api/v1/portal/tickets/${encodeURIComponent(ticket.id)}/attachments`,
-      files,
-      attachmentSettings.max_bytes,
-      {},
-      // Ignore uploads that finish after the requester switched to another ticket.
-      (record) =>
-        record.ticket_id === currentTicketIdRef.current &&
-        setAttachments((prev) => [...prev, record]),
-    );
-    if (ticket.id === currentTicketIdRef.current) {
-      setActionError(error);
-      setIsUploading(false);
-    }
+    setActionError(uploadQueue.enqueue(files));
   };
 
   const handleReplySubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -497,7 +485,9 @@ export function PortalTicketDetail({
             ))}
           </dl>
 
-          {attachments.length > 0 || (attachmentSettings?.enabled && !closed) ? (
+          {attachments.length > 0 ||
+          uploadQueue.tasks.length > 0 ||
+          (attachmentSettings?.enabled && !closed) ? (
             <section aria-labelledby="portal-attachments-heading" className="space-y-2">
               <h3
                 id="portal-attachments-heading"
@@ -514,12 +504,17 @@ export function PortalTicketDetail({
               />
               {attachmentSettings?.enabled && !closed ? (
                 <AttachmentDropzone
-                  busy={isUploading}
+                  busy={uploadQueue.isUploading}
                   disabled={isCancelling}
                   hint="Drop files here, or paste a screenshot into the reply box. Files are shared with the support team."
-                  onFiles={(files) => void handleUploadFiles(files)}
+                  onFiles={handleUploadFiles}
                 />
               ) : null}
+              <AttachmentUploadList
+                tasks={uploadQueue.tasks}
+                onResume={uploadQueue.resume}
+                onCancel={uploadQueue.cancel}
+              />
             </section>
           ) : null}
         </CardContent>
@@ -607,9 +602,7 @@ export function PortalTicketDetail({
                 rows={3}
                 value={replyBody}
                 onChange={(e) => setReplyBody(e.target.value)}
-                onPaste={pasteFilesHandler(Boolean(attachmentSettings?.enabled), (files) =>
-                  void handleUploadFiles(files),
-                )}
+                onPaste={pasteFilesHandler(Boolean(attachmentSettings?.enabled), handleUploadFiles)}
                 placeholder="Write a public reply..."
                 disabled={isSendingReply || isCancelling}
               />

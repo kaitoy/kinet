@@ -415,6 +415,150 @@ describe('PortalTicketDetail attachments', () => {
     expect(await screen.findByText('big.zip exceeds the 1.0 KB limit.')).toBeTruthy();
     expect(uploads).toHaveLength(1);
   });
+
+  it('uploads large files via portal multipart endpoints, shows progress, and appends on completion', async () => {
+    applyAuthSession({
+      access_token: 'test-token',
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: { id: 'r1', display_name: 'Alice', email: 'alice@example.com', role: 'requester' },
+      attachments: {
+        enabled: true,
+        max_bytes: 500,
+        part_bytes: 100,
+        single_upload_max_bytes: 100,
+      },
+    });
+    const ticket: TicketRecord = {
+      id: 't1',
+      ticket_key: 'INQ-1',
+      ticket_type: 'inquiry',
+      title: 'VPN down',
+      description: 'Cannot connect',
+      status: 'new',
+      priority: 'medium',
+      requester_id: 'r1',
+      requester_email: 'alice@example.com',
+      requester_name: 'Alice',
+      assignee_id: null,
+      details: {},
+      version: 1,
+      is_archived: false,
+      created_at: '2026-12-05T08:00:00Z',
+      updated_at: '2026-12-05T08:00:00Z',
+      closed_at: null,
+    } as TicketRecord;
+    const calls: string[] = [];
+    const partDeferreds: Array<() => void> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'GET' && url === '/api/v1/portal/tickets/t1') {
+        return jsonResponse({ ticket, comments: [], attachments: [] });
+      }
+      if (method === 'POST' && url === '/api/v1/portal/tickets/t1/attachments/uploads') {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          filename: 'bundle.tar.gz',
+          content_type: 'application/gzip',
+          size_bytes: 250,
+        });
+        return jsonResponse(
+          makeUploadSession({
+            upload_id: 'portal-upload-1',
+            ticket_id: 't1',
+            filename: 'bundle.tar.gz',
+            content_type: 'application/gzip',
+            size_bytes: 250,
+            part_size_bytes: 100,
+            total_parts: 3,
+            next_part_number: 1,
+            uploaded_bytes: 0,
+          }),
+          201,
+        );
+      }
+      const partMatch = url.match(/\/api\/v1\/portal\/attachments\/uploads\/portal-upload-1\/parts\/(\d+)$/);
+      if (method === 'PUT' && partMatch) {
+        const partNumber = Number(partMatch[1]);
+        await new Promise<void>((resolve) => {
+          partDeferreds.push(resolve);
+        });
+        return jsonResponse(
+          makeUploadSession({
+            upload_id: 'portal-upload-1',
+            ticket_id: 't1',
+            filename: 'bundle.tar.gz',
+            content_type: 'application/gzip',
+            size_bytes: 250,
+            part_size_bytes: 100,
+            total_parts: 3,
+            next_part_number: partNumber + 1,
+            uploaded_bytes: Math.min(partNumber * 100, 250),
+          }),
+        );
+      }
+      if (method === 'POST' && url === '/api/v1/portal/attachments/uploads/portal-upload-1/complete') {
+        return jsonResponse(
+          makeAttachment({
+            id: 'portal-att-1',
+            ticket_id: 't1',
+            filename: 'bundle.tar.gz',
+            content_type: 'application/gzip',
+            size_bytes: 250,
+          }),
+          201,
+        );
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    render(<PortalTicketDetail ticketId="t1" onBack={vi.fn()} />);
+
+    const picker = await screen.findByLabelText('Attach files');
+    fireEvent.change(picker, {
+      target: {
+        files: [new File([new Uint8Array(250)], 'bundle.tar.gz', { type: 'application/gzip' })],
+      },
+    });
+
+    await waitFor(() => expect(partDeferreds).toHaveLength(1));
+    const queueList = screen.getByRole('list', { name: 'Attachment uploads' });
+    expect(within(queueList).getByText('bundle.tar.gz')).toBeTruthy();
+    expect(within(queueList).getByText('0 B / 250 B')).toBeTruthy();
+
+    await act(async () => {
+      partDeferreds[0]();
+    });
+    await waitFor(() => expect(partDeferreds).toHaveLength(2));
+    expect(within(queueList).getByText('100 B / 250 B')).toBeTruthy();
+    expect(within(queueList).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40');
+
+    await act(async () => {
+      partDeferreds[1]();
+    });
+    await waitFor(() => expect(partDeferreds).toHaveLength(3));
+    expect(within(queueList).getByText('200 B / 250 B')).toBeTruthy();
+    expect(within(queueList).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('80');
+
+    await act(async () => {
+      partDeferreds[2]();
+    });
+
+    const attachmentsList = await screen.findByRole('list', { name: 'Attachments' });
+    expect(within(attachmentsList).getByText('bundle.tar.gz')).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Attachment uploads' })).toBeNull();
+    expect(calls).toEqual([
+      'GET /api/v1/portal/tickets/t1',
+      'POST /api/v1/portal/tickets/t1/attachments/uploads',
+      'PUT /api/v1/portal/attachments/uploads/portal-upload-1/parts/1',
+      'PUT /api/v1/portal/attachments/uploads/portal-upload-1/parts/2',
+      'PUT /api/v1/portal/attachments/uploads/portal-upload-1/parts/3',
+      'POST /api/v1/portal/attachments/uploads/portal-upload-1/complete',
+    ]);
+  });
 });
 
 function makeUploadSession(overrides: Partial<UploadSessionResponse> = {}): UploadSessionResponse {
