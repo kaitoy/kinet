@@ -7,6 +7,8 @@ pub mod domain;
 pub mod error;
 pub mod openapi;
 pub mod portal;
+/// Reusable `a2flow`-style collection query parsing (`limit`, `offset`, `s`, `q`, `field`).
+pub mod query;
 /// Per-request correlation middleware and `{ meta, data, error }` response envelopes.
 pub mod response;
 /// Runtime-customizable ticket field and selectable option metadata, validation, and admin routes.
