@@ -1,5 +1,11 @@
 //! Reusable `a2flow`-style collection query parameter parsing (`limit`, `offset`, `s`, `q`, `field`).
 
+use std::collections::HashSet;
+
+use serde::Deserialize;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
 use crate::error::ApiError;
 
 /// Default page size for list endpoints following `a2flow` conventions.
@@ -10,6 +16,33 @@ pub const MAX_LIST_LIMIT: i64 = 1000;
 
 /// Maximum number of distinct `field` JSONB key filters allowed per request.
 pub const MAX_FIELD_FILTERS: usize = 20;
+
+/// Maximum number of UUIDs accepted in a single batch `resolve-names` request.
+pub const MAX_RESOLVE_NAME_IDS: usize = 1000;
+
+/// Request body for batch ID-to-label resolution endpoints (`POST /api/v1/*/resolve-names`).
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ResolveIdsRequest {
+    /// Entity UUIDs to resolve (at most 1000; duplicates are ignored).
+    pub ids: Vec<Uuid>,
+}
+
+/// Validate and deduplicate a batch of UUIDs for `resolve-names` endpoints.
+pub fn validate_resolve_ids(ids: &[Uuid]) -> Result<Vec<Uuid>, ApiError> {
+    if ids.len() > MAX_RESOLVE_NAME_IDS {
+        return Err(ApiError::Validation(format!(
+            "at most {MAX_RESOLVE_NAME_IDS} ids may be resolved per request"
+        )));
+    }
+    let mut seen = HashSet::with_capacity(ids.len());
+    let mut unique = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if seen.insert(id) {
+            unique.push(id);
+        }
+    }
+    Ok(unique)
+}
 
 /// Supported comparison operators in repeatable `q=field:op:value` filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

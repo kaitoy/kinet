@@ -14,7 +14,9 @@ use uuid::Uuid;
 use crate::auth::OperatorUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
-use crate::query::{parse_list_query, FilterOp, FilterSpec, SortSpec};
+use crate::query::{
+    parse_list_query, validate_resolve_ids, FilterOp, FilterSpec, ResolveIdsRequest, SortSpec,
+};
 use crate::response::{enveloped_result, ApiEnvelopeError, ApiMeta, RequestContext};
 use crate::schema::{FieldKind, TicketSchemaSnapshot};
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
@@ -165,6 +167,28 @@ pub struct AuditLogsResponse {
     pub meta: ApiMeta,
     /// Ordered page of audit log entries when the request succeeded.
     pub data: Option<Vec<AuditLogItem>>,
+    /// Structured error payload when the request failed.
+    pub error: Option<ApiEnvelopeError>,
+}
+
+/// Resolved ticket summary returned by `POST /api/v1/tickets/resolve-names`.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
+pub struct ResolvedTicketName {
+    /// Ticket UUID.
+    pub id: Uuid,
+    /// Human-readable ticket key (e.g. `INC-42`).
+    pub ticket_key: String,
+    /// Ticket title.
+    pub title: String,
+}
+
+/// Enveloped response returned by `POST /api/v1/tickets/resolve-names`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ResolvedTicketNamesResponse {
+    /// Request correlation and timing metadata.
+    pub meta: ApiMeta,
+    /// Resolved ticket keys and titles (unknown IDs are silently omitted).
+    pub data: Option<Vec<ResolvedTicketName>>,
     /// Structured error payload when the request failed.
     pub error: Option<ApiEnvelopeError>,
 }
@@ -421,6 +445,49 @@ pub async fn get_ticket_audit_logs(
     RawQuery(raw_query): RawQuery,
 ) -> Response {
     let result = query_ticket_audit_logs(&state, ticket_id, raw_query.as_deref()).await;
+    enveloped_result(&ctx, StatusCode::OK, result)
+}
+
+/// Resolve a batch of ticket UUIDs to their `ticket_key` and `title` (operator/admin only).
+///
+/// Includes archived tickets so audit log link references remain readable even after archival.
+/// Unknown IDs are silently omitted so callers can fall back to rendering the raw UUID.
+#[utoipa::path(
+    post,
+    path = "/api/v1/tickets/resolve-names",
+    operation_id = "tickets_resolve_names",
+    tag = "tickets",
+    security(("bearer_auth" = [])),
+    request_body = ResolveIdsRequest,
+    responses(
+        (status = 200, description = "Resolved ticket keys and titles", body = ResolvedTicketNamesResponse),
+        (status = 400, description = "Validation error (e.g. more than 1000 IDs)", body = ResolvedTicketNamesResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+    )
+)]
+pub async fn resolve_ticket_names(
+    State(state): State<AppState>,
+    _operator: OperatorUser,
+    Extension(ctx): Extension<RequestContext>,
+    Json(req): Json<ResolveIdsRequest>,
+) -> Response {
+    let result = async {
+        let unique_ids = validate_resolve_ids(&req.ids)?;
+        if unique_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<ResolvedTicketName> = sqlx::query_as(
+            "SELECT id, ticket_key, title
+             FROM tickets
+             WHERE id = ANY($1)",
+        )
+        .bind(&unique_ids)
+        .fetch_all(&state.pool)
+        .await?;
+        Ok::<Vec<ResolvedTicketName>, ApiError>(rows)
+    }
+    .await;
     enveloped_result(&ctx, StatusCode::OK, result)
 }
 

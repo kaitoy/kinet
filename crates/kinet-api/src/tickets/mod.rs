@@ -75,6 +75,10 @@ pub(crate) async fn unarchive_ticket_relations(
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/tickets/search", get(search::search_tickets))
+        .route(
+            "/api/v1/tickets/resolve-names",
+            post(search::resolve_ticket_names),
+        )
         .route("/api/v1/tickets/{id}", get(search::get_ticket_detail))
         .route(
             "/api/v1/tickets/{id}/audit-logs",

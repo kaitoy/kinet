@@ -1,6 +1,6 @@
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -12,8 +12,12 @@ use uuid::Uuid;
 use crate::auth::routes::{
     duplicate_email_conflict, is_unique_violation, revoke_all_active_tokens,
 };
-use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AdminUser, Role};
+use crate::auth::{
+    link_shadow_tickets_tx, normalize_email, password, AdminUser, OperatorUser, Role,
+};
 use crate::error::{ApiError, ConflictErrorResponse, ErrorResponse};
+use crate::query::{validate_resolve_ids, ResolveIdsRequest};
+use crate::response::{enveloped_result, ApiEnvelopeError, ApiMeta, RequestContext};
 use crate::tickets::search::escape_ilike_pattern;
 use crate::AppState;
 
@@ -22,15 +26,36 @@ const MAX_LIST_LIMIT: i64 = 100;
 const MAX_DISPLAY_NAME_CHARS: usize = 200;
 const USER_COLUMNS: &str = "id, display_name, email, role, is_active, created_at, updated_at";
 
-/// Build the router for admin user management endpoints (`/api/v1/users*`).
+/// Build the router for user management and operator name-resolution endpoints (`/api/v1/users*`).
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/users", get(list_users).post(create_user))
+        .route("/api/v1/users/resolve-names", post(resolve_user_names))
         .route("/api/v1/users/{id}", patch(update_user))
         .route(
             "/api/v1/users/{id}/reset-password",
             post(reset_user_password),
         )
+}
+
+/// Resolved user ID and display name returned by `POST /api/v1/users/resolve-names`.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
+pub struct ResolvedUserName {
+    /// User UUID.
+    pub id: Uuid,
+    /// User display name (includes inactive accounts so historical references stay readable).
+    pub display_name: String,
+}
+
+/// Enveloped response returned by `POST /api/v1/users/resolve-names`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ResolvedUserNamesResponse {
+    /// Request correlation and timing metadata.
+    pub meta: ApiMeta,
+    /// Resolved user display names (unknown IDs are silently omitted).
+    pub data: Option<Vec<ResolvedUserName>>,
+    /// Structured error payload when the request failed.
+    pub error: Option<ApiEnvelopeError>,
 }
 
 /// User record returned by admin user management endpoints.
@@ -738,4 +763,47 @@ fn apply_list_order(qb: &mut QueryBuilder<'_, Postgres>, filters: &ParsedListFil
     }
     qb.push(", id ");
     qb.push(dir);
+}
+
+/// Resolve a batch of user UUIDs to their display names (operator/admin only).
+///
+/// Includes inactive accounts so historical audit references remain readable.
+/// Unknown IDs are silently omitted so callers can fall back to rendering the raw ID.
+#[utoipa::path(
+    post,
+    path = "/api/v1/users/resolve-names",
+    operation_id = "users_resolve_names",
+    tag = "users",
+    security(("bearer_auth" = [])),
+    request_body = ResolveIdsRequest,
+    responses(
+        (status = 200, description = "Resolved user display names", body = ResolvedUserNamesResponse),
+        (status = 400, description = "Validation error (e.g. more than 1000 IDs)", body = ResolvedUserNamesResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+    )
+)]
+pub async fn resolve_user_names(
+    State(state): State<AppState>,
+    _operator: OperatorUser,
+    Extension(ctx): Extension<RequestContext>,
+    Json(req): Json<ResolveIdsRequest>,
+) -> Response {
+    let result = async {
+        let unique_ids = validate_resolve_ids(&req.ids)?;
+        if unique_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<ResolvedUserName> = sqlx::query_as(
+            "SELECT id, display_name
+             FROM users
+             WHERE id = ANY($1)",
+        )
+        .bind(&unique_ids)
+        .fetch_all(&state.pool)
+        .await?;
+        Ok::<Vec<ResolvedUserName>, ApiError>(rows)
+    }
+    .await;
+    enveloped_result(&ctx, StatusCode::OK, result)
 }

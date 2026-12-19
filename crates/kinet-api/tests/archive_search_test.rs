@@ -1635,3 +1635,207 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     .await;
     assert_eq!(req_resp.status(), StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let active_ops = common::create_local_user(
+        &pool,
+        "resolve-active@example.com",
+        "Active Operator",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let inactive_user = common::create_local_user(
+        &pool,
+        "resolve-inactive@example.com",
+        "Former Colleague",
+        "OpsPassword123!",
+        Role::Operator,
+        false,
+    )
+    .await;
+    let req_user = common::create_local_user(
+        &pool,
+        "resolve-req@example.com",
+        "Portal Requester",
+        "ReqPassword123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let ops_auth = common::bearer_for(&state, active_ops, Role::Operator);
+    let req_auth = common::bearer_for(&state, req_user, Role::Requester);
+
+    let active_ticket = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "INC-801",
+            ticket_type: "incident",
+            title: "Active incident",
+            description: "desc",
+            status: "in_progress",
+            priority: "high",
+            requester_id: req_user,
+            assignee_id: Some(active_ops),
+            closed_days_ago: None,
+            is_archived: false,
+        },
+    )
+    .await;
+    let archived_ticket = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "PRB-802",
+            ticket_type: "problem",
+            title: "Archived root cause",
+            description: "desc",
+            status: "closed",
+            priority: "medium",
+            requester_id: req_user,
+            assignee_id: Some(inactive_user),
+            closed_days_ago: Some(120),
+            is_archived: true,
+        },
+    )
+    .await;
+    let unknown_id = Uuid::now_v7();
+
+    // 1. POST /api/v1/users/resolve-names resolves active & inactive users, deduplicates, omits unknown
+    let (st, headers, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/users/resolve-names",
+            Some(json!({ "ids": [active_ops, inactive_user, active_ops, unknown_id] })),
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "resolve users: {body}");
+    assert!(body["error"].is_null());
+    assert_eq!(
+        headers.get("x-request-id").and_then(|v| v.to_str().ok()),
+        body["meta"]["request_id"].as_str()
+    );
+    let resolved_users = body["data"].as_array().expect("resolved users array");
+    assert_eq!(resolved_users.len(), 2);
+    assert!(resolved_users
+        .iter()
+        .any(|u| u["id"] == active_ops.to_string() && u["display_name"] == "Active Operator"));
+    assert!(resolved_users
+        .iter()
+        .any(|u| u["id"] == inactive_user.to_string() && u["display_name"] == "Former Colleague"));
+
+    // Empty ids -> 200 with empty data array
+    let (st, _, empty_users) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/users/resolve-names",
+            Some(json!({ "ids": [] })),
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(empty_users["data"].as_array().unwrap().len(), 0);
+
+    // > 1000 ids -> 400 envelope
+    let too_many: Vec<Uuid> = (0..1001).map(|_| Uuid::now_v7()).collect();
+    let (st, _, err_users) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/users/resolve-names",
+            Some(json!({ "ids": too_many })),
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "too many users: {err_users}");
+    assert!(err_users["data"].is_null());
+    assert_eq!(err_users["error"]["code"], "validation_error");
+
+    // Requester -> 403
+    let req_users = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/users/resolve-names",
+        Some(json!({ "ids": [active_ops] })),
+        Some(&req_auth),
+        None,
+    )
+    .await;
+    assert_eq!(req_users.status(), StatusCode::FORBIDDEN);
+
+    // 2. POST /api/v1/tickets/resolve-names resolves active & archived tickets, deduplicates, omits unknown
+    let (st, _, body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/tickets/resolve-names",
+            Some(json!({ "ids": [active_ticket, archived_ticket, archived_ticket, unknown_id] })),
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "resolve tickets: {body}");
+    assert!(body["error"].is_null());
+    let resolved_tickets = body["data"].as_array().expect("resolved tickets array");
+    assert_eq!(resolved_tickets.len(), 2);
+    assert!(resolved_tickets.iter().any(|t| {
+        t["id"] == active_ticket.to_string()
+            && t["ticket_key"] == "INC-801"
+            && t["title"] == "Active incident"
+    }));
+    assert!(resolved_tickets.iter().any(|t| {
+        t["id"] == archived_ticket.to_string()
+            && t["ticket_key"] == "PRB-802"
+            && t["title"] == "Archived root cause"
+    }));
+
+    // > 1000 ids -> 400 envelope
+    let (st, _, err_tickets) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/tickets/resolve-names",
+            Some(json!({ "ids": too_many })),
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::BAD_REQUEST,
+        "too many tickets: {err_tickets}"
+    );
+    assert!(err_tickets["data"].is_null());
+    assert_eq!(err_tickets["error"]["code"], "validation_error");
+
+    // Requester -> 403
+    let req_tickets = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/tickets/resolve-names",
+        Some(json!({ "ids": [active_ticket] })),
+        Some(&req_auth),
+        None,
+    )
+    .await;
+    assert_eq!(req_tickets.status(), StatusCode::FORBIDDEN);
+}

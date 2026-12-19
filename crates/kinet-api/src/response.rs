@@ -85,7 +85,9 @@ pub async fn request_context_middleware(mut req: Request<Body>, next: Next) -> R
 
     let mut response = next.run(req).await;
     if let Ok(header_value) = HeaderValue::from_str(&request_id) {
-        response.headers_mut().insert(REQUEST_ID_HEADER, header_value);
+        response
+            .headers_mut()
+            .insert(REQUEST_ID_HEADER, header_value);
     }
     response
 }
@@ -142,9 +144,12 @@ pub fn enveloped_result<T: Serialize>(
                 ApiError::Validation(msg) => {
                     (StatusCode::BAD_REQUEST, "validation_error", msg, None)
                 }
-                ApiError::MethodNotAllowed(msg) => {
-                    (StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", msg, None)
-                }
+                ApiError::MethodNotAllowed(msg) => (
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    "method_not_allowed",
+                    msg,
+                    None,
+                ),
                 ApiError::Conflict { fields } => (
                     StatusCode::CONFLICT,
                     "conflict",
@@ -237,7 +242,8 @@ mod tests {
         assert_eq!(bad_body["error"]["code"], "validation_error");
         assert_eq!(bad_body["error"]["message"], "invalid limit");
 
-        let not_found = enveloped_result::<Vec<String>>(&ctx, StatusCode::OK, Err(ApiError::NotFound));
+        let not_found =
+            enveloped_result::<Vec<String>>(&ctx, StatusCode::OK, Err(ApiError::NotFound));
         assert_eq!(not_found.status(), StatusCode::NOT_FOUND);
         let nf_body = read_json(not_found).await;
         assert!(nf_body["data"].is_null());
