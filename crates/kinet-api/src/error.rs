@@ -68,109 +68,74 @@ impl From<sqlx::Error> for ApiError {
     }
 }
 
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
+impl ApiError {
+    /// Split the error into `(status, code, message, details)`, logging `Internal` causes.
+    ///
+    /// This is the single status/code table shared by the legacy `{ error, message }` body
+    /// ([`IntoResponse`]) and the `{ meta, data, error }` envelope
+    /// ([`crate::response::enveloped_result`]).
+    pub fn into_parts(self) -> (StatusCode, &'static str, String, Option<serde_json::Value>) {
         match self {
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
-                Json(json!({
-                    "error": "unauthorized",
-                    "message": "Unauthorized"
-                })),
-            )
-                .into_response(),
-            Self::Forbidden => (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error": "forbidden",
-                    "message": "Forbidden"
-                })),
-            )
-                .into_response(),
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                Json(json!({
-                    "error": "not_found",
-                    "message": "Not found"
-                })),
-            )
-                .into_response(),
-            Self::Validation(message) => (
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "error": "validation_error",
-                    "message": message
-                })),
-            )
-                .into_response(),
-            Self::MethodNotAllowed(message) => (
+                "unauthorized",
+                "Unauthorized".into(),
+                None,
+            ),
+            Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Forbidden".into(), None),
+            Self::NotFound => (StatusCode::NOT_FOUND, "not_found", "Not found".into(), None),
+            Self::Validation(msg) => (StatusCode::BAD_REQUEST, "validation_error", msg, None),
+            Self::MethodNotAllowed(msg) => (
                 StatusCode::METHOD_NOT_ALLOWED,
-                Json(json!({
-                    "error": "method_not_allowed",
-                    "message": message
-                })),
-            )
-                .into_response(),
+                "method_not_allowed",
+                msg,
+                None,
+            ),
             Self::Conflict { fields } => (
                 StatusCode::CONFLICT,
-                Json(json!({
-                    "error": "conflict",
-                    "message": "Conflict",
-                    "conflicts": fields
-                })),
-            )
-                .into_response(),
-            Self::BusinessConflict(message) => (
-                StatusCode::CONFLICT,
-                Json(json!({
-                    "error": "conflict",
-                    "message": message
-                })),
-            )
-                .into_response(),
-            Self::BadGateway(message) => (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({
-                    "error": "bad_gateway",
-                    "message": message
-                })),
-            )
-                .into_response(),
-            Self::GatewayTimeout(message) => (
-                StatusCode::GATEWAY_TIMEOUT,
-                Json(json!({
-                    "error": "gateway_timeout",
-                    "message": message
-                })),
-            )
-                .into_response(),
-            Self::PayloadTooLarge(message) => (
+                "conflict",
+                "Conflict".into(),
+                Some(json!({ "conflicts": fields })),
+            ),
+            Self::BusinessConflict(msg) => (StatusCode::CONFLICT, "conflict", msg, None),
+            Self::BadGateway(msg) => (StatusCode::BAD_GATEWAY, "bad_gateway", msg, None),
+            Self::GatewayTimeout(msg) => {
+                (StatusCode::GATEWAY_TIMEOUT, "gateway_timeout", msg, None)
+            }
+            Self::PayloadTooLarge(msg) => (
                 StatusCode::PAYLOAD_TOO_LARGE,
-                Json(json!({
-                    "error": "payload_too_large",
-                    "message": message
-                })),
-            )
-                .into_response(),
-            Self::ServiceUnavailable(message) => (
+                "payload_too_large",
+                msg,
+                None,
+            ),
+            Self::ServiceUnavailable(msg) => (
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({
-                    "error": "service_unavailable",
-                    "message": message
-                })),
-            )
-                .into_response(),
+                "service_unavailable",
+                msg,
+                None,
+            ),
             Self::Internal(err) => {
                 tracing::error!(error = ?err, "internal server error");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({
-                        "error": "internal_error",
-                        "message": "Internal server error"
-                    })),
+                    "internal_error",
+                    "Internal server error".into(),
+                    None,
                 )
-                    .into_response()
             }
         }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, code, message, details) = self.into_parts();
+        let mut body = json!({ "error": code, "message": message });
+        // Legacy body keeps details (e.g. `conflicts`) at the top level.
+        if let (Some(serde_json::Value::Object(extra)), Some(obj)) = (details, body.as_object_mut())
+        {
+            obj.extend(extra);
+        }
+        (status, Json(body)).into_response()
     }
 }

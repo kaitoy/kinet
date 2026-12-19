@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -122,67 +122,7 @@ pub fn enveloped_result<T: Serialize>(
     match result {
         Ok(data) => enveloped_ok(ctx, status, data),
         Err(err) => {
-            let (err_status, code, message, details) = match err {
-                ApiError::Unauthorized => (
-                    StatusCode::UNAUTHORIZED,
-                    "unauthorized",
-                    "Unauthorized".to_string(),
-                    None,
-                ),
-                ApiError::Forbidden => (
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "Forbidden".to_string(),
-                    None,
-                ),
-                ApiError::NotFound => (
-                    StatusCode::NOT_FOUND,
-                    "not_found",
-                    "Not found".to_string(),
-                    None,
-                ),
-                ApiError::Validation(msg) => {
-                    (StatusCode::BAD_REQUEST, "validation_error", msg, None)
-                }
-                ApiError::MethodNotAllowed(msg) => (
-                    StatusCode::METHOD_NOT_ALLOWED,
-                    "method_not_allowed",
-                    msg,
-                    None,
-                ),
-                ApiError::Conflict { fields } => (
-                    StatusCode::CONFLICT,
-                    "conflict",
-                    "Conflict".to_string(),
-                    Some(json!({ "conflicts": fields })),
-                ),
-                ApiError::BusinessConflict(msg) => (StatusCode::CONFLICT, "conflict", msg, None),
-                ApiError::BadGateway(msg) => (StatusCode::BAD_GATEWAY, "bad_gateway", msg, None),
-                ApiError::GatewayTimeout(msg) => {
-                    (StatusCode::GATEWAY_TIMEOUT, "gateway_timeout", msg, None)
-                }
-                ApiError::PayloadTooLarge(msg) => (
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "payload_too_large",
-                    msg,
-                    None,
-                ),
-                ApiError::ServiceUnavailable(msg) => (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "service_unavailable",
-                    msg,
-                    None,
-                ),
-                ApiError::Internal(inner) => {
-                    tracing::error!(error = ?inner, "internal server error");
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "internal_error",
-                        "Internal server error".to_string(),
-                        None,
-                    )
-                }
-            };
+            let (err_status, code, message, details) = err.into_parts();
             let body = ApiResponse::<Value> {
                 meta: ctx.build_meta(),
                 data: None,

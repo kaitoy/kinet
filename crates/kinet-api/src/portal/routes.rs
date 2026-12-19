@@ -5,7 +5,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use sqlx::{Postgres, Transaction};
+use sqlx::PgExecutor;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -78,11 +78,16 @@ struct RequesterProfileRow {
     is_active: bool,
 }
 
+/// SQL predicate limiting portal access to the ticket types requesters own. It binds no
+/// parameters, so it can be spliced into any query regardless of its `$N` numbering.
+const PORTAL_TICKET_TYPES: &str = "ticket_type IN ('inquiry', 'request')";
+
+/// Ownership-checked ticket state returned by [`lock_own_portal_ticket`].
 #[derive(Debug, sqlx::FromRow)]
-struct PortalTicketLockRow {
-    ticket_type: String,
-    status: String,
-    is_archived: bool,
+pub(crate) struct PortalTicketLockRow {
+    pub(crate) ticket_type: String,
+    pub(crate) status: String,
+    pub(crate) is_archived: bool,
 }
 
 /// List the authenticated requester's own `inquiry` and `request` tickets newest-first.
@@ -107,7 +112,7 @@ pub async fn list_tickets(
         "SELECT {TICKET_COLUMNS}
          FROM tickets
          WHERE requester_id = $1
-           AND ticket_type IN ('inquiry', 'request')
+           AND {PORTAL_TICKET_TYPES}
          ORDER BY created_at DESC, id DESC"
     );
     let mut items: Vec<TicketRecord> = sqlx::query_as(&sql)
@@ -259,16 +264,10 @@ pub async fn get_ticket_detail(
     Path(ticket_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
     let schema = TicketSchemaSnapshot::load(&state.pool).await?;
-    let ticket_sql = format!(
-        "SELECT {TICKET_COLUMNS}
-         FROM tickets
-         WHERE id = $1
-           AND requester_id = $2
-           AND ticket_type IN ('inquiry', 'request')"
-    );
+    lock_own_portal_ticket(&state.pool, ticket_id, requester.user_id).await?;
+    let ticket_sql = format!("SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1");
     let mut ticket: TicketRecord = sqlx::query_as(&ticket_sql)
         .bind(ticket_id)
-        .bind(requester.user_id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -344,7 +343,7 @@ pub async fn add_comment(
 
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
-    let row = lock_own_portal_ticket(&mut tx, ticket_id, requester.user_id).await?;
+    let row = lock_own_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
     let ticket_type = TicketType::parse(&row.ticket_type)?;
     if schema.is_closed_status(ticket_type, &row.status) {
         return Err(ApiError::Validation(format!(
@@ -469,7 +468,7 @@ pub async fn cancel_ticket(
 
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
-    let row = lock_own_portal_ticket(&mut tx, ticket_id, requester.user_id).await?;
+    let row = lock_own_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
     let ticket_type = TicketType::parse(&row.ticket_type)?;
     if !schema.is_initial_status(ticket_type, &row.status) {
         let initial = schema.default_initial_status(ticket_type).unwrap_or("new");
@@ -555,24 +554,30 @@ fn normalize_and_validate_details(
     Ok(Value::Object(normalized))
 }
 
-async fn lock_own_portal_ticket(
-    tx: &mut Transaction<'_, Postgres>,
+/// Fetch a ticket only if it is the requester's own `inquiry`/`request`, else
+/// [`ApiError::NotFound`]. This is the single portal ownership check.
+///
+/// The row is locked `FOR UPDATE` when `executor` is a transaction; on a pool the lock is
+/// released immediately, so it doubles as a plain ownership check.
+pub(crate) async fn lock_own_portal_ticket<'e>(
+    executor: impl PgExecutor<'e>,
     ticket_id: Uuid,
     requester_id: Uuid,
 ) -> Result<PortalTicketLockRow, ApiError> {
-    sqlx::query_as(
+    let sql = format!(
         "SELECT ticket_type, status, is_archived
          FROM tickets
          WHERE id = $1
            AND requester_id = $2
-           AND ticket_type IN ('inquiry', 'request')
-         FOR UPDATE",
-    )
-    .bind(ticket_id)
-    .bind(requester_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(ApiError::NotFound)
+           AND {PORTAL_TICKET_TYPES}
+         FOR UPDATE"
+    );
+    sqlx::query_as(&sql)
+        .bind(ticket_id)
+        .bind(requester_id)
+        .fetch_optional(executor)
+        .await?
+        .ok_or(ApiError::NotFound)
 }
 
 fn extract_request_id(headers: &HeaderMap) -> Option<String> {

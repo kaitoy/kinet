@@ -28,6 +28,7 @@ use crate::config::StorageConfig;
 use crate::domain::comment::CommentVisibility;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
+use crate::portal::routes::{lock_own_portal_ticket, PortalTicketLockRow};
 use crate::response::RequestContext;
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::insert_ticket_audit_log;
@@ -317,18 +318,11 @@ pub async fn portal_upload_attachment(
     // Requesters can only attach public, ticket-level files.
     form.comment_id = None;
 
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT ticket_type, status
-         FROM tickets
-         WHERE id = $1
-           AND requester_id = $2
-           AND ticket_type IN ('inquiry', 'request')",
-    )
-    .bind(ticket_id)
-    .bind(requester.user_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    let (ticket_type, status) = row.ok_or(ApiError::NotFound)?;
+    let PortalTicketLockRow {
+        ticket_type,
+        status,
+        ..
+    } = lock_own_portal_ticket(&state.pool, ticket_id, requester.user_id).await?;
     let schema = TicketSchemaSnapshot::load(&state.pool).await?;
     if schema.is_closed_status(TicketType::parse(&ticket_type)?, &status) {
         return Err(ApiError::Validation(format!(
@@ -406,21 +400,17 @@ pub async fn portal_download_attachment(
     Path((ticket_id, attachment_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, ApiError> {
     let store = storage(&state)?;
+    lock_own_portal_ticket(&state.pool, ticket_id, requester.user_id).await?;
     let sql = format!(
         "SELECT {ATTACHMENT_COLUMNS}, storage_key
          FROM ticket_attachments
          WHERE id = $1
            AND ticket_id = $2
-           AND {REQUESTER_VISIBLE_FILTER}
-           AND ticket_id IN (
-               SELECT id FROM tickets
-               WHERE requester_id = $3 AND ticket_type IN ('inquiry', 'request')
-           )"
+           AND {REQUESTER_VISIBLE_FILTER}"
     );
     let stored: StoredAttachment = sqlx::query_as(&sql)
         .bind(attachment_id)
         .bind(ticket_id)
-        .bind(requester.user_id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
