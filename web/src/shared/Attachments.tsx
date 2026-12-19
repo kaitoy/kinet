@@ -315,7 +315,6 @@ export function useAttachmentUploadQueue({
   const onUploadedRef = useRef(onUploaded);
   const retryDelaysRef = useRef<number[]>(retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS);
 
-  onUploadedRef.current = onUploaded;
   retryDelaysRef.current = retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
 
   const syncTasks = useCallback(() => {
@@ -594,6 +593,12 @@ export function useAttachmentUploadQueue({
       setTasks([]);
     };
   }, [ticketId, workspace]);
+
+  // Keep this effect after the [ticketId, workspace] effect so the departing ticket's tasks are
+  // cancelled and currentTicketIdRef advances before onUploadedRef swaps to the next callback.
+  useEffect(() => {
+    onUploadedRef.current = onUploaded;
+  }, [onUploaded]);
 
   const enqueue = useCallback(
     (files: File[], fields: Record<string, string> = {}): string | null => {

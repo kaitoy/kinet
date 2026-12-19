@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Progress } from '@/components/ui/progress';
 import { PortalTicketDetail } from '../../portal/PortalTicketDetail';
@@ -927,5 +928,122 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
     expect(partSignal?.aborted).toBe(true);
     await waitFor(() => expect(deleted).toEqual(['/api/v1/attachments/uploads/upload-1']));
     expect(screen.queryByRole('list', { name: 'Attachment uploads' })).toBeNull();
+  });
+
+  it('does not deliver a t1 upload completion to t2 onUploaded during a ticketId switch', async () => {
+    let resolveSingle!: (res: Response) => void;
+    let resolveComplete!: (res: Response) => void;
+
+    const fastJsonResponse = (body: unknown, status = 200): Response =>
+      ({
+        ok: status >= 200 && status < 300,
+        status,
+        statusText: '',
+        headers: new Headers({ 'Content-Type': 'application/json' }),
+        text: () => Promise.resolve(JSON.stringify(body)),
+        json: () => Promise.resolve(body),
+      }) as unknown as Response;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments') {
+        return new Promise<Response>((resolve) => {
+          resolveSingle = resolve;
+        });
+      }
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        return fastJsonResponse(makeUploadSession(), 201);
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/1') {
+        return fastJsonResponse(makeUploadSession({ total_parts: 1, next_part_number: 2, uploaded_bytes: 250 }));
+      }
+      if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
+        return new Promise<Response>((resolve) => {
+          resolveComplete = resolve;
+        });
+      }
+      if (method === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+      return fastJsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const drainMicrotasks = async () => {
+      for (let i = 0; i < 30; i += 1) {
+        await Promise.resolve();
+      }
+    };
+
+    const runSwitchRace = async (
+      settings: AttachmentSettings,
+      waitReady: () => boolean,
+      resolvePending: () => void,
+    ) => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      const onUploadedT1 = vi.fn();
+      const onUploadedT2 = vi.fn();
+      try {
+        await act(async () => {
+          root.render(<UploadQueueHarness ticketId="t1" settings={settings} onUploaded={onUploadedT1} />);
+        });
+        const enqueueButton = within(container).getByRole('button', { name: 'Enqueue large' });
+        await act(async () => {
+          fireEvent.click(enqueueButton);
+        });
+        await waitFor(() => expect(waitReady()).toBe(true));
+
+        // Trigger a normal (non-flushSync) t2 render so t2 commits on React's render turn and
+        // schedules passive useEffect cleanup for a later macrotask turn. Wait for t2's render
+        // function to run, then resolve t1's fetch in microtasks before passive effects flush.
+        const prevActEnv = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+        (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = false;
+        try {
+          let t2RenderedResolve!: () => void;
+          const t2Rendered = new Promise<void>((resolve) => {
+            t2RenderedResolve = resolve;
+          });
+          function RenderSignal() {
+            t2RenderedResolve();
+            return null;
+          }
+          root.render(
+            <>
+              <UploadQueueHarness ticketId="t2" settings={settings} onUploaded={onUploadedT2} />
+              <RenderSignal />
+            </>,
+          );
+          await t2Rendered;
+          resolvePending();
+          await drainMicrotasks();
+          expect(onUploadedT2).not.toHaveBeenCalled();
+          expect(onUploadedT1).toHaveBeenCalledTimes(1);
+        } finally {
+          (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+        }
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    };
+
+    // 1. Single-POST completion racing a ticket switch.
+    await runSwitchRace(
+      { enabled: true, max_bytes: 500, part_bytes: 500, single_upload_max_bytes: 500 },
+      () => resolveSingle !== undefined,
+      () => resolveSingle(fastJsonResponse(makeAttachment({ id: 'single-1', ticket_id: 't1' }), 201)),
+    );
+
+    // 2. Multipart /complete resolution racing a ticket switch.
+    await runSwitchRace(
+      { enabled: true, max_bytes: 500, part_bytes: 100, single_upload_max_bytes: 100 },
+      () => resolveComplete !== undefined,
+      () => resolveComplete(fastJsonResponse(makeAttachment({ id: 'upload-1', ticket_id: 't1' }), 201)),
+    );
   });
 });
