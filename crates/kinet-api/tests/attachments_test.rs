@@ -839,3 +839,163 @@ async fn single_upload_caps_at_part_bytes_even_when_max_bytes_is_larger(pool: Pg
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["size_bytes"], 128);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn upload_gc_sweep_aborts_and_deletes_only_expired_unleased_sessions(pool: PgPool) {
+    use kinet_api::attachments::gc::run_upload_gc_sweep;
+    use object_store::path::Path as StorePath;
+
+    let (_app, state) = common::test_app(pool.clone());
+    let store = state.storage.as_ref().expect("test app configures storage");
+    let ops_id = common::create_local_user(
+        &pool,
+        "gc-ops@example.com",
+        "GC Ops",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ticket_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email)
+         VALUES ($1, 'INQ-9001', 'inquiry', 'GC test ticket', 'new', 'req@example.com')",
+    )
+    .bind(ticket_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let id_expired = Uuid::now_v7();
+    let id_active = Uuid::now_v7();
+    let id_leased = Uuid::now_v7();
+    let id_missing = Uuid::now_v7();
+
+    let key_expired = format!("tickets/{ticket_id}/{id_expired}");
+    let key_active = format!("tickets/{ticket_id}/{id_active}");
+    let key_leased = format!("tickets/{ticket_id}/{id_leased}");
+    let key_missing = format!("tickets/{ticket_id}/{id_missing}");
+
+    let upload_expired = store
+        .create_multipart(&StorePath::from(key_expired.as_str()))
+        .await
+        .unwrap();
+    let upload_active = store
+        .create_multipart(&StorePath::from(key_active.as_str()))
+        .await
+        .unwrap();
+    let upload_leased = store
+        .create_multipart(&StorePath::from(key_leased.as_str()))
+        .await
+        .unwrap();
+
+    let sha_state = [0u8; 32];
+    let insert_session = |id: Uuid,
+                          storage_key: &str,
+                          multipart_upload_id: &str,
+                          expires_expr: &str,
+                          lease_expr: &str| {
+        let sql = format!(
+            "INSERT INTO attachment_upload_sessions (
+                 id, ticket_id, uploaded_by, workspace, visibility, filename, content_type,
+                 expected_size_bytes, part_size_bytes, total_parts, storage_key,
+                 multipart_upload_id, sha256_state, expires_at, gc_claimed_until
+             ) VALUES (
+                 $1, $2, $3, 'ops', 'internal', 'blob.bin', 'application/octet-stream',
+                 1024, 512, 2, $4, $5, $6, {expires_expr}, {lease_expr}
+             )"
+        );
+        let pool = pool.clone();
+        let storage_key = storage_key.to_string();
+        let multipart_upload_id = multipart_upload_id.to_string();
+        async move {
+            sqlx::query(&sql)
+                .bind(id)
+                .bind(ticket_id)
+                .bind(ops_id)
+                .bind(storage_key)
+                .bind(multipart_upload_id)
+                .bind(&sha_state[..])
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+
+    insert_session(
+        id_expired,
+        &key_expired,
+        &upload_expired,
+        "NOW() - INTERVAL '1 minute'",
+        "NULL",
+    )
+    .await;
+    insert_session(
+        id_active,
+        &key_active,
+        &upload_active,
+        "NOW() + INTERVAL '30 minutes'",
+        "NULL",
+    )
+    .await;
+    insert_session(
+        id_leased,
+        &key_leased,
+        &upload_leased,
+        "NOW() - INTERVAL '1 minute'",
+        "NOW() + INTERVAL '4 minutes'",
+    )
+    .await;
+    insert_session(
+        id_missing,
+        &key_missing,
+        "nonexistent-multipart-upload-id",
+        "NOW() - INTERVAL '1 minute'",
+        "NULL",
+    )
+    .await;
+
+    let stats = run_upload_gc_sweep(&pool, store).await.unwrap();
+    assert_eq!(stats.claimed, 2);
+    assert_eq!(stats.cleaned, 2);
+    assert_eq!(stats.failed, 0);
+
+    let remaining: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM attachment_upload_sessions ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let mut expected_remaining = vec![id_active, id_leased];
+    expected_remaining.sort();
+    assert_eq!(remaining, expected_remaining);
+
+    // Row 2 and row 3 must keep their original gc_claimed_until state untouched.
+    let active_lease: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT gc_claimed_until FROM attachment_upload_sessions WHERE id = $1")
+            .bind(id_active)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(active_lease.is_none());
+
+    let leased_until: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT gc_claimed_until FROM attachment_upload_sessions WHERE id = $1")
+            .bind(id_leased)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(leased_until.is_some());
+
+    // Row 1's multipart upload was aborted in object storage so completing it must fail.
+    let complete_err = store
+        .complete_multipart(
+            &StorePath::from(key_expired.as_str()),
+            &upload_expired,
+            Vec::new(),
+        )
+        .await;
+    assert!(
+        complete_err.is_err(),
+        "expected complete_multipart to fail for aborted upload"
+    );
+}

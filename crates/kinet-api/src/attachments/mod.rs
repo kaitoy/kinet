@@ -3,6 +3,7 @@
 //! Binary payloads are streamed through `kinet-api` (no presigned URLs) so every download is
 //! RBAC-checked on a single origin; only metadata lives in PostgreSQL and syncs via PowerSync.
 
+pub mod gc;
 pub mod hash;
 
 use std::sync::Arc;
