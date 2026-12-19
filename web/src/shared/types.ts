@@ -240,6 +240,34 @@ export interface AttachmentSettings {
   enabled: boolean;
   /** Maximum accepted file size in bytes. */
   max_bytes: number;
+  /** Fixed part size in bytes used for chunked multipart uploads. */
+  part_bytes: number;
+  /** Maximum file size in bytes accepted by the legacy single-POST upload endpoints. */
+  single_upload_max_bytes: number;
+}
+
+/** Progress snapshot returned by the multipart attachment upload session endpoints. */
+export interface UploadSessionResponse {
+  /** Upload session UUID (reused as the final attachment ID on completion). */
+  upload_id: string;
+  /** Target ticket UUID. */
+  ticket_id: string;
+  /** Sanitized filename stored for the attachment. */
+  filename: string;
+  /** Normalized MIME content type. */
+  content_type: string;
+  /** Total expected file size in bytes. */
+  size_bytes: number;
+  /** Fixed byte size required for every non-final part. */
+  part_size_bytes: number;
+  /** Total number of parts required to complete the upload. */
+  total_parts: number;
+  /** Next 1-based part number expected by the server. */
+  next_part_number: number;
+  /** Total bytes accepted across parts `1..next_part_number`. */
+  uploaded_bytes: number;
+  /** Session idle expiration timestamp (extended on every accepted part). */
+  expires_at: string;
 }
 
 export interface TicketLinkRecord {

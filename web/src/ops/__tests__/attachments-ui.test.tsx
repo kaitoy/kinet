@@ -69,7 +69,12 @@ beforeEach(() => {
     token_type: 'Bearer',
     expires_in: 900,
     user: { ...operator, role: 'operator' },
-    attachments: { enabled: true, max_bytes: 1024 * 1024 },
+    attachments: {
+      enabled: true,
+      max_bytes: 1024 * 1024,
+      part_bytes: 5 * 1024 * 1024,
+      single_upload_max_bytes: 1024 * 1024,
+    },
   });
   URL.createObjectURL = vi.fn(() => 'blob:mock-url');
   URL.revokeObjectURL = vi.fn();
@@ -143,7 +148,7 @@ describe('TicketDetail attachments', () => {
       token_type: 'Bearer',
       expires_in: 900,
       user: { ...operator, role: 'operator' },
-      attachments: { enabled: false, max_bytes: 0 },
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
     });
     renderDetail();
     expect(screen.queryByLabelText('Attach files')).toBeNull();
