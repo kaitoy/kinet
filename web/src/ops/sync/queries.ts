@@ -16,6 +16,7 @@ import {
   type LinkType,
   type Priority,
   type StorageKind,
+  type TicketAttachmentRecord,
   type TicketCommentRecord,
   type TicketDetailsByType,
   type TicketFieldDefinition,
@@ -75,6 +76,8 @@ export interface TicketDetailResult {
   ticket: TicketRecord | null;
   comments: TicketCommentRecord[];
   links: TicketLinkWithPeer[];
+  /** Synced attachment metadata for the ticket and its comments. */
+  attachments: TicketAttachmentRecord[];
   isLoading: boolean;
   error?: Error;
 }
@@ -116,6 +119,20 @@ export interface SqliteCommentRow {
   body: string;
   created_at: string;
   updated_at: string;
+}
+
+/** Raw `ticket_attachments` row read from local SQLite. */
+export interface SqliteAttachmentRow {
+  id: string;
+  ticket_id: string;
+  comment_id: string | null;
+  uploaded_by: string;
+  visibility: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number | null;
+  sha256: string;
+  created_at: string;
 }
 
 export interface SqliteLinkRow {
@@ -219,6 +236,23 @@ export function mapCommentRow(row: SqliteCommentRow): TicketCommentRecord {
     is_archived: false,
     created_at: row.created_at,
     updated_at: row.updated_at,
+  };
+}
+
+/** Map a local SQLite attachment row into a {@link TicketAttachmentRecord}. */
+export function mapAttachmentRow(row: SqliteAttachmentRow): TicketAttachmentRecord {
+  return {
+    id: row.id,
+    ticket_id: row.ticket_id,
+    comment_id: row.comment_id,
+    uploaded_by: row.uploaded_by,
+    visibility: row.visibility as CommentVisibility,
+    filename: row.filename,
+    content_type: row.content_type,
+    size_bytes: Number(row.size_bytes ?? 0),
+    sha256: row.sha256,
+    is_archived: false,
+    created_at: row.created_at,
   };
 }
 
@@ -634,6 +668,14 @@ const TICKET_COMMENTS_SQL = `
   ORDER BY c.created_at ASC, c.id ASC
 `;
 
+const TICKET_ATTACHMENTS_SQL = `
+  SELECT id, ticket_id, comment_id, uploaded_by, visibility, filename,
+         content_type, size_bytes, sha256, created_at
+  FROM ticket_attachments
+  WHERE ticket_id = ?
+  ORDER BY created_at ASC, id ASC
+`;
+
 const TICKET_LINKS_SQL = `
   SELECT
     l.id,
@@ -666,6 +708,9 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
   const ticketResult = useQuery<SqliteTicketRow>(SINGLE_TICKET_SQL, singleParams, { active });
   const commentsResult = useQuery<SqliteCommentRow>(TICKET_COMMENTS_SQL, singleParams, { active });
   const linksResult = useQuery<SqliteLinkRow>(TICKET_LINKS_SQL, linkParams, { active });
+  const attachmentsResult = useQuery<SqliteAttachmentRow>(TICKET_ATTACHMENTS_SQL, singleParams, {
+    active,
+  });
 
   const ticket = useMemo(
     () => (active && ticketResult.data.length > 0 ? mapTicketRow(ticketResult.data[0]) : null),
@@ -679,11 +724,16 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
     () => (active ? linksResult.data.map(mapLinkRow) : []),
     [active, linksResult.data],
   );
+  const attachments = useMemo(
+    () => (active ? attachmentsResult.data.map(mapAttachmentRow) : []),
+    [active, attachmentsResult.data],
+  );
 
   return {
     ticket,
     comments,
     links,
+    attachments,
     isLoading:
       active && (ticketResult.isLoading || commentsResult.isLoading || linksResult.isLoading),
     error: ticketResult.error ?? commentsResult.error ?? linksResult.error,

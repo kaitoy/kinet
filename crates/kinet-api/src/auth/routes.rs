@@ -72,6 +72,8 @@ pub struct AuthTokenResponse {
     pub token_type: &'static str,
     pub expires_in: u64,
     pub user: AuthUserSummary,
+    /// Attachment availability and size limit for the signed-in client.
+    pub attachments: crate::attachments::AttachmentSettings,
 }
 
 /// User profile returned by `GET /api/v1/auth/me`.
@@ -402,6 +404,7 @@ fn issue_session_response(
             token_type: "Bearer",
             expires_in: state.config.jwt_access_ttl_secs,
             user,
+            attachments: crate::attachments::AttachmentSettings::from_state(state),
         }),
     )
         .into_response())

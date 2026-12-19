@@ -3,15 +3,22 @@ import type { CommonPowerSyncDatabase } from '@powersync/web';
 import {
   AlertTriangle,
   Archive,
-  Globe,
   Link2,
   Lock,
   Pencil,
   RotateCcw,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,10 +36,19 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
 import {
-  InternalLockIcon,
+  AttachmentDropzone,
+  AttachmentList,
+  pasteFilesHandler,
+  uploadAttachments,
+  useAttachmentSettings,
+} from '@/shared/Attachments';
+import { apiFetch } from '@/shared/api';
+import {
   PriorityBadge,
   StatusPill,
   TicketTypeBadge,
+  VisibilityBadge,
+  VisibilityLabel,
 } from '@/shared/DesignPrimitives';
 import {
   DEFAULT_TICKET_SCHEMA,
@@ -55,6 +71,7 @@ import {
   type LinkType,
   type LinkedTicketSuggestion,
   type Priority,
+  type TicketAttachmentRecord,
   type TicketCommentRecord,
   type TicketLinkRecord,
   type TicketRecord,
@@ -86,6 +103,8 @@ export interface TicketDetailProps {
   comments: TicketCommentRecord[];
   /** Existing ticket links associated with the active ticket. */
   links: TicketLinkRecord[];
+  /** Attachment metadata for the ticket and its comments (defaults to none). */
+  attachments?: TicketAttachmentRecord[];
   /** Authenticated operator user ID used for new comments and links. */
   currentUserId: string;
   /** Assignable operator directory records. */
@@ -127,6 +146,7 @@ export function TicketDetail({
   ticket,
   comments,
   links,
+  attachments = [],
   currentUserId,
   operators,
   usersById,
@@ -205,6 +225,17 @@ export function TicketDetail({
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentBody, setEditingCommentBody] = useState('');
 
+  // Attachments state: REST uploads not yet synced back, removed IDs, and staged comment files.
+  const attachmentSettings = useAttachmentSettings();
+  const [uploadedAttachments, setUploadedAttachments] = useState<TicketAttachmentRecord[]>([]);
+  const [removedAttachmentIds, setRemovedAttachmentIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [ticketUploadVisibility, setTicketUploadVisibility] =
+    useState<CommentVisibility>('internal');
+  const [stagedCommentFiles, setStagedCommentFiles] = useState<File[]>([]);
+
   const serializedTicketDetails = ticket ? JSON.stringify(ticket.details ?? {}) : '';
   const detailFieldsForTicket = useMemo(
     () =>
@@ -273,6 +304,11 @@ export function TicketDetail({
     setNewCommentBody('');
     setLinkSearch('');
     setNewLinkTargetId('');
+    setUploadedAttachments([]);
+    setRemovedAttachmentIds(new Set());
+    setStagedCommentFiles([]);
+    // Never carry a `public` upload choice over to another ticket's requester.
+    setTicketUploadVisibility('internal');
   }, [ticket?.id]);
 
   useEffect(() => {
@@ -512,6 +548,63 @@ export function TicketDetail({
     !operators.some((op) => op.id === currentTicket.assignee_id)
       ? (usersById.get(currentTicket.assignee_id)?.display_name ?? currentTicket.assignee_id)
       : null;
+
+  const canAttach = !readOnly && attachmentSettings?.enabled === true;
+  const syncedAttachmentIds = new Set(attachments.map((item) => item.id));
+  const commentIds = new Set(comments.map((comment) => comment.id));
+  // Unsynced REST uploads show immediately; attachments of unknown comments fall back to ticket level.
+  const ticketAttachments: TicketAttachmentRecord[] = [];
+  const attachmentsByComment = new Map<string, TicketAttachmentRecord[]>();
+  for (const item of [
+    ...attachments,
+    ...uploadedAttachments.filter(
+      (upload) => upload.ticket_id === currentTicket.id && !syncedAttachmentIds.has(upload.id),
+    ),
+  ]) {
+    if (removedAttachmentIds.has(item.id)) {
+      continue;
+    }
+    if (item.comment_id && commentIds.has(item.comment_id)) {
+      const list = attachmentsByComment.get(item.comment_id);
+      if (list) {
+        list.push(item);
+      } else {
+        attachmentsByComment.set(item.comment_id, [item]);
+      }
+    } else {
+      ticketAttachments.push(item);
+    }
+  }
+  const attachmentDownloadUrl = (item: TicketAttachmentRecord) =>
+    `/api/v1/attachments/${encodeURIComponent(item.id)}/download`;
+
+  async function uploadFiles(files: File[], fields: Record<string, string>) {
+    if (!attachmentSettings?.enabled) {
+      return;
+    }
+    const url = `/api/v1/tickets/${encodeURIComponent(currentTicket.id)}/attachments`;
+    setUploadingCount((count) => count + 1);
+    const error = await uploadAttachments(
+      url,
+      files,
+      attachmentSettings.max_bytes,
+      fields,
+      (record) => isMountedRef.current && setUploadedAttachments((prev) => [...prev, record]),
+    );
+    if (isMountedRef.current) {
+      setUploadingCount((count) => count - 1);
+      if (error) {
+        setActionError(error);
+      }
+    }
+  }
+
+  async function handleRemoveAttachment(item: TicketAttachmentRecord) {
+    await apiFetch<void>(`/api/v1/attachments/${encodeURIComponent(item.id)}`, {
+      method: 'DELETE',
+    });
+    setRemovedAttachmentIds((prev) => new Set(prev).add(item.id));
+  }
 
   async function requireDbAndRun(
     fn: (database: CommonPowerSyncDatabase) => Promise<void>,
@@ -770,13 +863,20 @@ export function TicketDetail({
       return;
     }
     await requireDbAndRun(async (database) => {
-      await addCommentOptimistic(database, {
+      const visibility = newCommentVisibility;
+      const commentId = await addCommentOptimistic(database, {
         ticket_id: currentTicket.id,
         author_id: currentUserId,
-        visibility: newCommentVisibility,
+        visibility,
         body: newCommentBody,
       });
       setNewCommentBody('');
+      const files = stagedCommentFiles;
+      setStagedCommentFiles([]);
+      if (files.length > 0) {
+        // The comment may still be queued for PowerSync upload; the API accepts the soft reference.
+        void uploadFiles(files, { visibility, comment_id: commentId });
+      }
     });
   }
 
@@ -1147,6 +1247,9 @@ export function TicketDetail({
                     rows={4}
                     value={effectiveDescriptionDraft}
                     onChange={(event) => setDescriptionDraft(event.target.value)}
+                    onPaste={pasteFilesHandler(canAttach, (files) =>
+                      void uploadFiles(files, { visibility: ticketUploadVisibility }),
+                    )}
                   />
                   {descriptionDirty && (
                     <div>
@@ -1157,6 +1260,46 @@ export function TicketDetail({
                   )}
                 </form>
               )}
+              <div className="mt-3 flex flex-col gap-2">
+                <AttachmentList
+                  attachments={ticketAttachments}
+                  downloadUrl={attachmentDownloadUrl}
+                  showVisibility={true}
+                  onRemove={readOnly ? undefined : handleRemoveAttachment}
+                  onError={setActionError}
+                />
+                {canAttach && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select
+                      value={ticketUploadVisibility}
+                      onValueChange={(nextValue) =>
+                        setTicketUploadVisibility(nextValue as CommentVisibility)
+                      }
+                    >
+                      <SelectTrigger
+                        aria-label="Attachment visibility"
+                        size="sm"
+                        className="w-32"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {COMMENT_VISIBILITIES.map((vis) => (
+                          <SelectItem key={vis} value={vis}>
+                            <VisibilityLabel visibility={vis} />
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <AttachmentDropzone
+                      busy={uploadingCount > 0}
+                      onFiles={(files) =>
+                        void uploadFiles(files, { visibility: ticketUploadVisibility })
+                      }
+                    />
+                  </div>
+                )}
+              </div>
             </CardContent>
           </Card>
 
@@ -1497,23 +1640,10 @@ export function TicketDetail({
                             <strong className="text-sm font-semibold text-foreground">
                               {authorName}
                             </strong>
-                            <Badge
-                              variant="outline"
+                            <VisibilityBadge
+                              visibility={comment.visibility}
                               data-comment-visibility={comment.visibility}
-                              className={cn(
-                                'font-mono text-[0.71875rem]',
-                                isInternal
-                                  ? 'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]'
-                                  : 'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
-                              )}
-                            >
-                              {isInternal ? (
-                                <InternalLockIcon />
-                              ) : (
-                                <Globe className="size-3 shrink-0" aria-hidden="true" focusable="false" />
-                              )}
-                              <span>{isInternal ? 'Internal' : 'Public'}</span>
-                            </Badge>
+                            />
                             <time
                               dateTime={comment.created_at}
                               className="font-mono text-xs font-medium text-muted-foreground tabular-nums"
@@ -1580,6 +1710,13 @@ export function TicketDetail({
                             {comment.body}
                           </p>
                         )}
+                        <AttachmentList
+                          attachments={attachmentsByComment.get(comment.id) ?? []}
+                          downloadUrl={attachmentDownloadUrl}
+                          showVisibility={true}
+                          onRemove={readOnly ? undefined : handleRemoveAttachment}
+                          onError={setActionError}
+                        />
                       </li>
                     );
                   })}
@@ -1615,17 +1752,7 @@ export function TicketDetail({
                       <SelectContent>
                         {COMMENT_VISIBILITIES.map((vis) => (
                           <SelectItem key={vis} value={vis}>
-                            {vis === 'internal' ? (
-                              <>
-                                <InternalLockIcon />
-                                <span>Internal</span>
-                              </>
-                            ) : (
-                              <>
-                                <Globe className="size-3 shrink-0" aria-hidden="true" focusable="false" />
-                                <span>Public</span>
-                              </>
-                            )}
+                            <VisibilityLabel visibility={vis} />
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -1654,8 +1781,44 @@ export function TicketDetail({
                       }
                       value={newCommentBody}
                       onChange={(event) => setNewCommentBody(event.target.value)}
+                      onPaste={pasteFilesHandler(canAttach, (files) =>
+                        setStagedCommentFiles((prev) => [...prev, ...files]),
+                      )}
                     />
                   </div>
+
+                  {canAttach && (
+                    <div className="flex flex-col gap-2">
+                      {stagedCommentFiles.length > 0 && (
+                        <ul aria-label="Files to attach" className="flex flex-wrap gap-1.5">
+                          {stagedCommentFiles.map((file, index) => (
+                            <li key={`${file.name}-${index}`}>
+                              <Badge variant="outline" className="gap-1 font-normal">
+                                <span className="max-w-48 truncate">{file.name}</span>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${file.name}`}
+                                  className="cursor-pointer text-muted-foreground hover:text-foreground"
+                                  onClick={() =>
+                                    setStagedCommentFiles((prev) =>
+                                      prev.filter((_, i) => i !== index),
+                                    )
+                                  }
+                                >
+                                  <X className="size-3" aria-hidden="true" focusable="false" />
+                                </button>
+                              </Badge>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <AttachmentDropzone
+                        busy={uploadingCount > 0}
+                        hint="Files upload with the comment's visibility when you post it."
+                        onFiles={(files) => setStagedCommentFiles((prev) => [...prev, ...files])}
+                      />
+                    </div>
+                  )}
 
                   <div>
                     <Button type="submit" size="compact">

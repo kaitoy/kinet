@@ -428,6 +428,7 @@ describe('KinetPowerSyncConnector', () => {
       access_token: tokenA,
       token_type: 'Bearer',
       expires_in: 900,
+      attachments: { enabled: false, max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000010',
         display_name: 'Ops A',
@@ -464,6 +465,7 @@ describe('KinetPowerSyncConnector', () => {
       access_token: tokenB,
       token_type: 'Bearer',
       expires_in: 900,
+      attachments: { enabled: false, max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000011',
         display_name: 'Ops B',
@@ -500,6 +502,7 @@ describe('KinetPowerSyncConnector', () => {
       access_token: tokenA,
       token_type: 'Bearer',
       expires_in: 900,
+      attachments: { enabled: false, max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000010',
         display_name: 'Ops A',
@@ -539,6 +542,7 @@ describe('KinetPowerSyncConnector', () => {
         access_token: tokenB,
         token_type: 'Bearer',
         expires_in: 900,
+        attachments: { enabled: false, max_bytes: 0 },
         user: {
           id: '01950000-0000-7000-8000-000000000011',
           display_name: 'Ops B',
@@ -553,6 +557,7 @@ describe('KinetPowerSyncConnector', () => {
             access_token: makeToken('ops-a-refreshed'),
             token_type: 'Bearer',
             expires_in: 900,
+            attachments: { enabled: false, max_bytes: 0 },
             user: {
               id: '01950000-0000-7000-8000-000000000010',
               display_name: 'Ops A',
@@ -579,12 +584,13 @@ describe('KinetPowerSyncConnector', () => {
 });
 
 describe('AppSchema', () => {
-  it('defines all six synced tables matching sync-rules.yaml, tracks previous values, and includes local-only ops_meta', () => {
+  it('defines all seven synced tables matching sync-rules.yaml, tracks previous values, and includes local-only ops_meta', () => {
     expect(() => AppSchema.validate()).not.toThrow();
 
     const tableByName = new Map(AppSchema.tables.map((t) => [t.name, t]));
     expect(Array.from(tableByName.keys()).sort()).toEqual([
       'ops_meta',
+      'ticket_attachments',
       'ticket_comments',
       'ticket_field_definitions',
       'ticket_field_options',
@@ -961,6 +967,7 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
             access_token: 'ops-token',
             token_type: 'Bearer',
             expires_in: 900,
+            attachments: { enabled: false, max_bytes: 0 },
             user: {
               id: '01950000-0000-7000-8000-000000000010',
               display_name: 'Ops Admin',
@@ -1104,6 +1111,7 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
             access_token: 'ops-b-token',
             token_type: 'Bearer',
             expires_in: 900,
+            attachments: { enabled: false, max_bytes: 0 },
             user: {
               id: '01950000-0000-7000-8000-000000000020',
               display_name: 'Operator B',

@@ -48,6 +48,8 @@ export const AUDIT_ACTION_OPTIONS: readonly { value: string; label: string }[] =
   { value: 'comment_edited', label: 'Comment Edited' },
   { value: 'link_added', label: 'Link Added' },
   { value: 'link_removed', label: 'Link Removed' },
+  { value: 'attachment_added', label: 'Attachment Added' },
+  { value: 'attachment_removed', label: 'Attachment Removed' },
 ];
 
 const ACTION_LABELS: Readonly<Record<string, string>> = Object.fromEntries(
@@ -73,6 +75,11 @@ const CORE_FIELD_LABELS: Readonly<Record<string, string>> = {
   link_id: 'Link ID',
   target_ticket_id: 'Target Ticket',
   link_type: 'Link Type',
+  attachment_id: 'Attachment ID',
+  filename: 'File Name',
+  content_type: 'Content Type',
+  size_bytes: 'Size (bytes)',
+  sha256: 'SHA-256',
 };
 
 const USER_REFERENCE_FIELDS = new Set(['assignee_id', 'requester_id']);

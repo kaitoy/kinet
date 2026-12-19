@@ -1,4 +1,6 @@
 pub mod api_doc;
+/// Ticket and comment file attachments backed by S3-compatible object storage.
+pub mod attachments;
 pub mod auth;
 pub mod config;
 /// Jev-compatible Decision API client and wire types.
@@ -25,6 +27,7 @@ use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
+use object_store::ObjectStore;
 use serde::Serialize;
 use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
@@ -49,6 +52,8 @@ pub struct AppState {
     pub jwt: Arc<JwtService>,
     /// Optional Jev-compatible Decision API client (`None` when disabled).
     pub decision: Option<Arc<DecisionClient>>,
+    /// Optional S3-compatible attachment object store (`None` when attachments are disabled).
+    pub storage: Option<Arc<dyn ObjectStore>>,
 }
 
 /// Build the primary HTTP router for the kinet API.
@@ -59,6 +64,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .merge(api_doc::router())
+        .merge(attachments::router(state.config.attachment_max_bytes))
         .merge(auth::routes::router())
         .merge(portal::router())
         .merge(schema::router())

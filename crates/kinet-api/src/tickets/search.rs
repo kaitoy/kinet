@@ -117,12 +117,14 @@ pub struct TicketLinkItem {
     pub peer_status: String,
 }
 
-/// Full operator ticket detail response including archived records, comments, and links.
+/// Full operator ticket detail response including archived records, comments, links, and attachments.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct TicketDetailResponse {
     pub ticket: TicketRecord,
     pub comments: Vec<TicketCommentItem>,
     pub links: Vec<TicketLinkItem>,
+    /// All attachment metadata (public and internal) for the ticket and its comments.
+    pub attachments: Vec<crate::attachments::TicketAttachmentRecord>,
 }
 
 /// Audit log entry enriched with actor display name for `GET /api/v1/tickets/{id}/audit-logs`.
@@ -331,7 +333,7 @@ pub async fn search_tickets(
     ))
 }
 
-/// Fetch full ticket detail (including archived tickets), ordered comments, and bidirectional links.
+/// Fetch full ticket detail (including archived tickets), ordered comments, bidirectional links, and attachments.
 #[utoipa::path(
     get,
     path = "/api/v1/tickets/{id}",
@@ -408,12 +410,16 @@ pub async fn get_ticket_detail(
     .fetch_all(&state.pool)
     .await?;
 
+    let attachments =
+        crate::attachments::list_ticket_attachments(&state.pool, ticket_id, false).await?;
+
     Ok((
         StatusCode::OK,
         Json(TicketDetailResponse {
             ticket,
             comments,
             links,
+            attachments,
         }),
     ))
 }

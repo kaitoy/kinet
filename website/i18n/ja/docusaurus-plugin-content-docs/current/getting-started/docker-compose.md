@@ -5,7 +5,7 @@ description: docker-compose.yml に含まれるサービス構成、ホストポ
 
 # Docker Compose
 
-リポジトリルートの `docker-compose.yml` は、ローカルでの評価・検証・開発向けに完結した 5 サービス構成を起動します。
+リポジトリルートの `docker-compose.yml` は、ローカルでの評価・検証・開発向けに完結した 6 サービス構成を起動します。
 
 ## サービス構成 {#services}
 
@@ -14,6 +14,7 @@ description: docker-compose.yml に含まれるサービス構成、ホストポ
 | `postgres` | `postgres:17` | `5432` | `wal_level=logical`、`max_replication_slots=10`、`max_wal_senders=10` で構成されたプライマリアプリケーションデータベース。 |
 | `postgres-powersync-storage` | `postgres:17` | *(内部通信のみ)* | PowerSync の同期バケット状態を保持する専用 PostgreSQL データベース（プライマリ DB から分離）。 |
 | `kinet-api` | `crates/kinet-api` からビルド | `8080` | 認証、JWKS、同期アップロード、アーカイブ検索、ポータル REST API、日次アーカイブスケジューラーを担う Rust API サーバー。 |
+| `object-storage` | `adobe/s3mock:latest` | *(内部のみ)* | チケットの添付ファイルを `kinet-attachments` バケットに保存するローカル S3 互換ストレージ。開発専用です。本番環境では AWS S3、Cloudflare R2、MinIO を使用してください（[設定リファレンス](../operations/configuration.md#attachment-storage-optional)を参照）。 |
 | `powersync` | `journeyapps/powersync-service:latest` | `8081` | `postgres` の論理レプリケーションからアクティブな行を接続中の Operator Workbench ブラウザへ配信。 |
 | `kinet-web` | `web/`（Nginx）からビルド | `3000` | SPA を配信し、`/api/*`、`/.well-known/*`、`/powersync/*` をプロキシする単一オリジン Nginx リバースプロキシ。 |
 
@@ -41,7 +42,7 @@ Compose はデータベース状態を Docker ボリュームに保存するた�
 docker compose down
 ```
 
-- サービスを停止し、ローカルデータベースおよび PowerSync バケット状態をすべて初期化してやり直す:
+- サービスを停止し、ローカルデータベース、添付ファイル、PowerSync バケット状態をすべて初期化してやり直す:
 
 ```bash
 docker compose down -v

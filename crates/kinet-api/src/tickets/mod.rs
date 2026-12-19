@@ -45,13 +45,22 @@ pub struct TicketRecord {
     pub closed_at: Option<DateTime<Utc>>,
 }
 
-/// Un-archive a ticket's comments and connected links inside an active transaction.
+/// Un-archive a ticket's comments, attachments, and connected links inside an active transaction.
 pub(crate) async fn unarchive_ticket_relations(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ticket_id: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE ticket_comments
+         SET is_archived = FALSE
+         WHERE ticket_id = $1 AND is_archived = TRUE",
+    )
+    .bind(ticket_id)
+    .execute(&mut **tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE ticket_attachments
          SET is_archived = FALSE
          WHERE ticket_id = $1 AND is_archived = TRUE",
     )
@@ -68,6 +77,30 @@ pub(crate) async fn unarchive_ticket_relations(
     .execute(&mut **tx)
     .await?;
 
+    Ok(())
+}
+
+/// Append one immutable `ticket_audit_logs` row inside an active transaction.
+pub(crate) async fn insert_ticket_audit_log(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ticket_id: Uuid,
+    actor_id: Uuid,
+    action: &str,
+    diffs: &Value,
+    request_id: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(ticket_id)
+    .bind(actor_id)
+    .bind(action)
+    .bind(diffs)
+    .bind(request_id)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 

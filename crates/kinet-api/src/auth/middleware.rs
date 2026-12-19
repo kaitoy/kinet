@@ -126,6 +126,7 @@ mod tests {
             config: Arc::new(config),
             jwt,
             decision: None,
+            storage: None,
         }
     }
 

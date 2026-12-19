@@ -1,8 +1,14 @@
 import type {
+  AttachmentSettings,
   AuthSessionResponse,
   CurrentUser,
   FieldConflict,
 } from './types';
+
+/** Returns a user-facing message for an unknown thrown value, or `fallback` when it has none. */
+export function getErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -28,6 +34,7 @@ type SessionListener = (session: AuthSessionResponse | null) => void;
 // Strictly in-memory token storage (never localStorage or sessionStorage).
 let inMemoryAccessToken: string | null = null;
 let inMemoryCurrentUser: CurrentUser | null = null;
+let inMemoryAttachmentSettings: AttachmentSettings | null = null;
 let sessionEpoch = 0;
 let refreshInFlight: Promise<AuthSessionResponse | null> | null = null;
 const sessionListeners = new Set<SessionListener>();
@@ -46,6 +53,11 @@ export function getCurrentUser(): CurrentUser | null {
   return inMemoryCurrentUser;
 }
 
+/** Attachment settings from the current session, or `null` when signed out. */
+export function getAttachmentSettings(): AttachmentSettings | null {
+  return inMemoryAttachmentSettings;
+}
+
 export function getSessionEpoch(): number {
   return sessionEpoch;
 }
@@ -53,6 +65,7 @@ export function getSessionEpoch(): number {
 function commitSessionState(session: AuthSessionResponse): void {
   inMemoryAccessToken = session.access_token;
   inMemoryCurrentUser = session.user;
+  inMemoryAttachmentSettings = session.attachments ?? null;
   refreshInFlight = null;
   for (const listener of sessionListeners) {
     listener(session);
@@ -74,6 +87,7 @@ export function clearAuthSession(): void {
   sessionEpoch += 1;
   inMemoryAccessToken = null;
   inMemoryCurrentUser = null;
+  inMemoryAttachmentSettings = null;
   refreshInFlight = null;
   for (const listener of sessionListeners) {
     listener(null);
@@ -255,7 +269,11 @@ function buildRequestInit(init: RequestInit | undefined, token: string | null): 
   };
 }
 
-export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * Performs an authenticated request (with single-flight refresh-and-retry on `401`) and
+ * returns the successful `Response`, throwing {@link ApiClientError} on non-2xx statuses.
+ */
+async function apiFetchResponse(path: string, init?: RequestInit): Promise<Response> {
   const startEpoch = sessionEpoch;
   const tokenUsed = inMemoryAccessToken;
   const response = await fetch(path, buildRequestInit(init, tokenUsed));
@@ -301,12 +319,22 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     if (!retryResponse.ok) {
       throw await parseErrorEnvelope(retryResponse);
     }
-    return parseSuccessBody<T>(retryResponse);
+    return retryResponse;
   }
 
   if (!response.ok) {
     throw await parseErrorEnvelope(response);
   }
 
-  return parseSuccessBody<T>(response);
+  return response;
+}
+
+/** Performs an authenticated request and parses the successful JSON body as `T`. */
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  return parseSuccessBody<T>(await apiFetchResponse(path, init));
+}
+
+/** Downloads an authenticated binary payload (e.g. an attachment) as a `Blob`. */
+export async function apiFetchBlob(path: string, init?: RequestInit): Promise<Blob> {
+  return (await apiFetchResponse(path, init)).blob();
 }

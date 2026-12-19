@@ -76,7 +76,7 @@ async function requestJson(url, options = {}) {
     headers.set('Authorization', `Bearer ${options.token}`);
   }
   let body = options.body;
-  if (body !== undefined && typeof body !== 'string') {
+  if (body !== undefined && typeof body !== 'string' && !(body instanceof FormData)) {
     body = JSON.stringify(body);
     if (!headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
@@ -268,6 +268,11 @@ async function run() {
   const adminToken = adminLogin.json?.access_token;
   assert.ok(typeof adminToken === 'string' && adminToken.length > 0);
   assert.equal(adminLogin.json?.user?.role, 'admin');
+  assert.equal(
+    adminLogin.json?.attachments?.enabled,
+    true,
+    'Login session must report attachments enabled with the bundled object storage',
+  );
   assert.ok(extractRefreshCookie(adminLogin.headers), 'Login must set HttpOnly kinet_refresh cookie');
 
   const decodedAdmin = decodeJwt(adminToken);
@@ -758,7 +763,76 @@ async function run() {
     token: aliceToken,
   });
   assert.equal(hiddenIncident.status, 404, 'Requester must not access operator incident via portal');
-  console.log('[PASS 6/8] Requester isolation (public-only comments & 403/404 boundaries) verified');
+
+  // Attachments: S3-compatible storage round trip through Nginx (bodies > 1 MB) and visibility isolation.
+  const uploadFile = async (url, token, filename, bytes, fields = {}) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) {
+      form.append(name, value);
+    }
+    form.append('file', new Blob([bytes], { type: 'text/plain' }), filename);
+    return requestJson(url, { method: 'POST', token, body: form });
+  };
+  const downloadBytes = async (url, token) => {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    return { status: res.status, headers: res.headers, bytes: Buffer.from(await res.arrayBuffer()) };
+  };
+  const internalBytes = Buffer.alloc(2 * 1024 * 1024, 'i');
+  const publicBytes = Buffer.from(`public evidence ${runId}`);
+  const internalUpload = await uploadFile(
+    `${WEB_URL}/api/v1/tickets/${inquiryId}/attachments`,
+    operatorToken,
+    'internal-heap.txt',
+    internalBytes,
+    { visibility: 'internal' },
+  );
+  assert.equal(internalUpload.status, 201, `Internal attachment upload failed: ${internalUpload.text}`);
+  const publicUpload = await uploadFile(
+    `${WEB_URL}/api/v1/tickets/${inquiryId}/attachments`,
+    operatorToken,
+    'public-evidence.txt',
+    publicBytes,
+    { visibility: 'public' },
+  );
+  assert.equal(publicUpload.status, 201, `Public attachment upload failed: ${publicUpload.text}`);
+
+  const opsDownload = await downloadBytes(
+    `${WEB_URL}/api/v1/attachments/${internalUpload.json.id}/download`,
+    operatorToken,
+  );
+  assert.equal(opsDownload.status, 200, 'Operator must download internal attachment');
+  assert.ok(opsDownload.bytes.equals(internalBytes), 'Downloaded bytes must match uploaded bytes');
+  assert.equal(opsDownload.headers.get('x-content-type-options'), 'nosniff');
+
+  const aliceAttachments = await requestJson(`${WEB_URL}/api/v1/portal/tickets/${inquiryId}`, {
+    token: aliceToken,
+  });
+  assert.deepEqual(
+    aliceAttachments.json?.attachments?.map((a) => a.id),
+    [publicUpload.json.id],
+    'Portal must list only public attachments',
+  );
+  const portalDl = (id) => `${WEB_URL}/api/v1/portal/tickets/${inquiryId}/attachments/${id}/download`;
+  const alicePublic = await downloadBytes(portalDl(publicUpload.json.id), aliceToken);
+  assert.equal(alicePublic.status, 200, 'Requester must download public attachment');
+  assert.ok(alicePublic.bytes.equals(publicBytes), 'Portal download bytes must match');
+  const aliceInternal = await downloadBytes(portalDl(internalUpload.json.id), aliceToken);
+  assert.equal(aliceInternal.status, 404, 'Requester must never download internal attachments');
+  const aliceUpload = await uploadFile(
+    `${WEB_URL}/api/v1/portal/tickets/${inquiryId}/attachments`,
+    aliceToken,
+    'alice-screenshot.txt',
+    Buffer.from('from alice'),
+  );
+  assert.equal(aliceUpload.status, 201, `Portal attachment upload failed: ${aliceUpload.text}`);
+  assert.equal(aliceUpload.json.visibility, 'public');
+
+  console.log(
+    '[PASS 6/8] Requester isolation (public-only comments & attachments, 403/404 boundaries) verified',
+  );
 
   // ---------------------------------------------------------------------------
   // 7. Search (include_archived=true), Close & Reopen + Audit Log
@@ -813,7 +887,7 @@ async function run() {
   });
   assert.equal(auditRes.status, 200, `Audit logs fetch failed: ${auditRes.text}`);
   assert.ok(
-    auditRes.json?.items?.some((entry) => entry.action === 'reopened'),
+    auditRes.json?.data?.some((entry) => entry.action === 'reopened'),
     'Audit logs must contain an entry with action "reopened"',
   );
 

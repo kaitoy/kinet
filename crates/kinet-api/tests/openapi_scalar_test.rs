@@ -29,6 +29,7 @@ fn stateless_app() -> (axum::Router, AppState) {
         config: Arc::new(config),
         jwt,
         decision: None,
+        storage: None,
     };
     let app = build_router(state.clone());
     (app, state)
@@ -69,8 +70,8 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         }
     }
     assert_eq!(
-        op_count, 35,
-        "expected all 35 REST operations in OpenAPI spec"
+        op_count, 40,
+        "expected all 40 REST operations in OpenAPI spec"
     );
 
     // Sanity check ApiDoc::openapi() directly too.

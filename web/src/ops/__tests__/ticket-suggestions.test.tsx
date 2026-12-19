@@ -107,6 +107,7 @@ function makeAuthSession(userId: string): AuthSessionResponse {
     access_token: `token-${userId}`,
     token_type: 'Bearer',
     expires_in: 900,
+    attachments: { enabled: false, max_bytes: 0 },
     user: {
       id: userId,
       display_name: 'Operator User',

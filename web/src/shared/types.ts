@@ -217,6 +217,31 @@ export interface TicketCommentRecord {
   updated_at: string;
 }
 
+/** Attachment metadata (never the binary payload) for a ticket or one of its comments. */
+export interface TicketAttachmentRecord {
+  id: string;
+  ticket_id: string;
+  /** Owning comment ID, or `null` for ticket-level attachments. */
+  comment_id: string | null;
+  uploaded_by: string;
+  /** `public` attachments are visible to the requester; `internal` ones never are. */
+  visibility: CommentVisibility;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  is_archived: boolean;
+  created_at: string;
+}
+
+/** Attachment feature availability included in login and refresh session responses. */
+export interface AttachmentSettings {
+  /** Whether object storage is configured on the server. */
+  enabled: boolean;
+  /** Maximum accepted file size in bytes. */
+  max_bytes: number;
+}
+
 export interface TicketLinkRecord {
   id: string;
   source_ticket_id: string;
@@ -329,6 +354,8 @@ export interface AuthSessionResponse {
   token_type: 'Bearer';
   expires_in: number;
   user: CurrentUser;
+  /** Attachment availability and size limit configured on the server. */
+  attachments: AttachmentSettings;
 }
 
 export interface FieldConflict {

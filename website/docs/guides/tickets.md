@@ -56,6 +56,18 @@ Under **Comments** in the **Overview** tab:
 
 You can click **Edit** on your own comments to update the text (edited comments display an `(edited)` indicator). Comment visibility (`Public` vs. `Internal`) cannot be changed after posting.
 
+## Attaching files
+
+Screenshots, error logs, runbooks, and other evidence can be attached to a ticket or to a comment when your administrator has configured attachment storage. Without it, the attachment controls are hidden.
+
+- **Ticket attachments**: Under **Description**, choose the attachment visibility (**Internal** by default, or **Public**), then click **Attach files**, drop files onto the dashed area, or paste a screenshot (`Ctrl+V` / `Cmd+V`) into the description box. Files upload right away.
+- **Comment attachments**: In the new comment form, click **Attach files**, drop files, or paste a screenshot into the comment box. The files are listed under **Files to attach** (click **×** to drop one) and are uploaded with the comment's visibility when you click **Post Comment**.
+- Every attachment shows its file name, size, and a **Public** or **Internal** badge. Image files (PNG, JPEG, GIF, WebP) show a thumbnail; click it to open a larger preview. Click the download icon to save any file.
+- **Public** attachments are visible to the requester in the Requester Portal; **Internal** attachments never are. Visibility cannot be changed after upload.
+- Click the trash icon and confirm to remove an attachment permanently.
+- Uploads and removals are recorded in the ticket's audit history as **Attachment Added** and **Attachment Removed**.
+- Files larger than the configured limit (25 MB by default) and active content such as HTML, SVG, JavaScript, or executables are rejected.
+
 ## Inspecting audit history
 
 Switch to the **Audit History** tab inside any Ticket Detail view (including read-only previews in [Archive Search](archive-search.md)) to inspect every recorded change fetched on demand from PostgreSQL:

@@ -36,6 +36,7 @@ pub fn test_app_with_config(pool: PgPool, config: Config) -> (Router, AppState) 
         config: Arc::new(config),
         jwt,
         decision,
+        storage: Some(Arc::new(object_store::memory::InMemory::new())),
     };
     let app = build_router(state.clone());
     (app, state)

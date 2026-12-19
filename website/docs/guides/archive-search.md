@@ -24,11 +24,11 @@ Results are paginated at **25 tickets per page** with **Previous** and **Next** 
 
 ## Previewing and reopening an archived ticket
 
-1. Click any row (or ticket key) in the full-width results table to load its read-only detail pane below the table (including description, detail fields, links, comments, and the **Audit History** tab with filtering, pagination, and resolved user/ticket references).
+1. Click any row (or ticket key) in the full-width results table to load its read-only detail pane below the table (including description, detail fields, links, comments, downloadable attachments, and the **Audit History** tab with filtering, pagination, and resolved user/ticket references).
 2. If the ticket is closed or archived and needs further work, click **Reopen Ticket**.
 3. kinet performs the following atomically on PostgreSQL:
    - Clears `is_archived` and `closed_at` on the ticket.
    - Moves the ticket to the ticket type's configured **Reopen Target** status (for example, `In Progress` for an Incident, `Investigating` for a Problem, or `Draft` for a Change Request).
-   - Restores the ticket's comments and eligible links into active sync.
+   - Restores the ticket's comments, attachments, and eligible links into active sync.
    - Records a reopen entry in the ticket's audit history.
 4. PowerSync streams the reopened ticket to connected operators, and the workbench opens it directly in an active **Ticket Detail** tab so you can edit it immediately.

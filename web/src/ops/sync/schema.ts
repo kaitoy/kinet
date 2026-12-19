@@ -47,6 +47,26 @@ const ticket_comments = new Table(
   },
 );
 
+// Attachment metadata only (binary payloads stay in object storage); read-only on the client.
+const ticket_attachments = new Table(
+  {
+    ticket_id: column.text,
+    comment_id: column.text,
+    uploaded_by: column.text,
+    visibility: column.text,
+    filename: column.text,
+    content_type: column.text,
+    size_bytes: column.integer,
+    sha256: column.text,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      idx_attachments_ticket_id: ['ticket_id', 'created_at'],
+    },
+  },
+);
+
 const ticket_links = new Table(
   {
     source_ticket_id: column.text,
@@ -131,6 +151,7 @@ export const AppSchema = new Schema({
   tickets,
   ticket_comments,
   ticket_links,
+  ticket_attachments,
   users,
   ticket_field_definitions,
   ticket_field_options,
@@ -141,6 +162,7 @@ export type Database = (typeof AppSchema)['types'];
 export type TicketsRow = Database['tickets'];
 export type TicketCommentsRow = Database['ticket_comments'];
 export type TicketLinksRow = Database['ticket_links'];
+export type TicketAttachmentsRow = Database['ticket_attachments'];
 export type UsersRow = Database['users'];
 export type TicketFieldDefinitionsRow = Database['ticket_field_definitions'];
 export type TicketFieldOptionsRow = Database['ticket_field_options'];

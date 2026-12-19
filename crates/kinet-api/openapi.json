@@ -27,6 +27,155 @@
         }
       }
     },
+    "/api/v1/attachments/{id}": {
+      "delete": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Remove an attachment as an operator, recording `attachment_removed` in the audit log.",
+        "operationId": "attachments_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attachment UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Attachment removed"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Attachment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/attachments/{id}/download": {
+      "get": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Download any attachment (active or archived) as an operator.",
+        "operationId": "attachments_download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Attachment UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File bytes",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Attachment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "tags": [
@@ -377,6 +526,202 @@
           },
           "404": {
             "description": "Ticket not found or not owned by requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/portal/tickets/{id}/attachments": {
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Upload a `public` file to the authenticated requester's own open `inquiry` / `request` ticket.",
+        "operationId": "portal_upload_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentUploadForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Stored public attachment metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAttachmentRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, blocked file type, or closed ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found or not owned by requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File exceeds the size limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/portal/tickets/{id}/attachments/{attachment_id}/download": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Download a `public` attachment of the authenticated requester's own ticket.",
+        "operationId": "portal_download_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "attachment_id",
+            "in": "path",
+            "description": "Attachment UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File bytes",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Attachment not found, internal, or not owned by requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
             "content": {
               "application/json": {
                 "schema": {
@@ -1752,7 +2097,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Fetch full ticket detail (including archived tickets), ordered comments, and bidirectional links.",
+        "summary": "Fetch full ticket detail (including archived tickets), ordered comments, bidirectional links, and attachments.",
         "operationId": "tickets_get_detail",
         "parameters": [
           {
@@ -1799,6 +2144,114 @@
           },
           "404": {
             "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tickets/{id}/attachments": {
+      "post": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Upload a `public` or `internal` file to a ticket (or one of its comments) as an operator.",
+        "operationId": "attachments_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentUploadForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Stored attachment metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAttachmentRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error or blocked file type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File exceeds the size limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
             "content": {
               "application/json": {
                 "schema": {
@@ -2684,6 +3137,55 @@
           }
         }
       },
+      "AttachmentSettings": {
+        "type": "object",
+        "description": "Attachment feature availability included in every login and refresh session response.",
+        "required": [
+          "enabled",
+          "max_bytes"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether object storage is configured and attachments can be uploaded."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Maximum accepted file size in bytes.",
+            "minimum": 0
+          }
+        }
+      },
+      "AttachmentUploadForm": {
+        "type": "object",
+        "description": "`multipart/form-data` fields accepted by the attachment upload endpoints (OpenAPI only).",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "comment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Optional comment UUID the file belongs to (operator endpoint only)."
+          },
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "The file to upload."
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`public` or `internal` (operator endpoint only; portal uploads are always `public`)."
+          }
+        }
+      },
       "AuditLogItem": {
         "type": "object",
         "description": "Audit log entry enriched with actor display name for `GET /api/v1/tickets/{id}/audit-logs`.",
@@ -2771,11 +3273,16 @@
           "access_token",
           "token_type",
           "expires_in",
-          "user"
+          "user",
+          "attachments"
         ],
         "properties": {
           "access_token": {
             "type": "string"
+          },
+          "attachments": {
+            "$ref": "#/components/schemas/AttachmentSettings",
+            "description": "Attachment availability and size limit for the signed-in client."
           },
           "expires_in": {
             "type": "integer",
@@ -3542,12 +4049,20 @@
       },
       "PortalTicketDetailResponse": {
         "type": "object",
-        "description": "Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments only.",
+        "description": "Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.",
         "required": [
           "ticket",
-          "comments"
+          "comments",
+          "attachments"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketAttachmentRecord"
+            },
+            "description": "Public attachment metadata only; internal attachments are never exposed to requesters."
+          },
           "comments": {
             "type": "array",
             "items": {
@@ -3909,6 +4424,69 @@
           }
         }
       },
+      "TicketAttachmentRecord": {
+        "type": "object",
+        "description": "Attachment metadata record returned by upload, detail, and portal endpoints.",
+        "required": [
+          "id",
+          "ticket_id",
+          "uploaded_by",
+          "visibility",
+          "filename",
+          "content_type",
+          "size_bytes",
+          "sha256",
+          "is_archived",
+          "created_at"
+        ],
+        "properties": {
+          "comment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Comment this file belongs to (`None` for ticket-level attachments)."
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_archived": {
+            "type": "boolean"
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Lowercase hex SHA-256 digest of the stored bytes."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "uploaded_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "`public` (visible to the requester) or `internal`; immutable after upload."
+          }
+        }
+      },
       "TicketCommentItem": {
         "type": "object",
         "description": "Comment record returned inside `GET /api/v1/tickets/{id}`.",
@@ -3960,13 +4538,21 @@
       },
       "TicketDetailResponse": {
         "type": "object",
-        "description": "Full operator ticket detail response including archived records, comments, and links.",
+        "description": "Full operator ticket detail response including archived records, comments, links, and attachments.",
         "required": [
           "ticket",
           "comments",
-          "links"
+          "links",
+          "attachments"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketAttachmentRecord"
+            },
+            "description": "All attachment metadata (public and internal) for the ticket and its comments."
+          },
           "comments": {
             "type": "array",
             "items": {
@@ -4470,6 +5056,10 @@
     {
       "name": "portal",
       "description": "Requester self-service portal endpoints"
+    },
+    {
+      "name": "attachments",
+      "description": "Operator ticket and comment file attachments"
     },
     {
       "name": "schema",

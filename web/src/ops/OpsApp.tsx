@@ -700,6 +700,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                         ticket={activeTicket}
                         comments={detail.comments}
                         links={detail.links}
+                        attachments={detail.attachments}
                         currentUserId={user?.id ?? ''}
                         operators={operators}
                         usersById={usersById}

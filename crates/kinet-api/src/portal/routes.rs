@@ -55,11 +55,13 @@ pub struct PortalTicketListResponse {
     pub items: Vec<TicketRecord>,
 }
 
-/// Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments only.
+/// Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PortalTicketDetailResponse {
     pub ticket: TicketRecord,
     pub comments: Vec<TicketCommentItem>,
+    /// Public attachment metadata only; internal attachments are never exposed to requesters.
+    pub attachments: Vec<crate::attachments::TicketAttachmentRecord>,
 }
 
 /// Response returned by `POST /api/v1/portal/tickets/{id}/comments`.
@@ -218,7 +220,7 @@ pub async fn create_ticket(
         "requester_name": { "before": null, "after": ticket.requester_name },
         "details": { "before": null, "after": ticket.details },
     });
-    insert_audit_log(
+    crate::tickets::insert_ticket_audit_log(
         &mut tx,
         ticket.id,
         requester.user_id,
@@ -295,10 +297,16 @@ pub async fn get_ticket_detail(
     .bind(ticket.id)
     .fetch_all(&state.pool)
     .await?;
+    let attachments =
+        crate::attachments::list_ticket_attachments(&state.pool, ticket.id, true).await?;
 
     Ok((
         StatusCode::OK,
-        Json(PortalTicketDetailResponse { ticket, comments }),
+        Json(PortalTicketDetailResponse {
+            ticket,
+            comments,
+            attachments,
+        }),
     ))
 }
 
@@ -378,7 +386,7 @@ pub async fn add_comment(
         "visibility": { "before": null, "after": "public" },
         "body": { "before": null, "after": comment.body }
     });
-    insert_audit_log(
+    crate::tickets::insert_ticket_audit_log(
         &mut tx,
         ticket_id,
         requester.user_id,
@@ -407,7 +415,7 @@ pub async fn add_comment(
         let status_diffs = json!({
             "status": { "before": row.status, "after": next_status }
         });
-        insert_audit_log(
+        crate::tickets::insert_ticket_audit_log(
             &mut tx,
             ticket_id,
             requester.user_id,
@@ -490,7 +498,7 @@ pub async fn cancel_ticket(
     let diffs = json!({
         "status": { "before": row.status, "after": cancel_status }
     });
-    insert_audit_log(
+    crate::tickets::insert_ticket_audit_log(
         &mut tx,
         ticket_id,
         requester.user_id,
@@ -565,29 +573,6 @@ async fn lock_own_portal_ticket(
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ApiError::NotFound)
-}
-
-async fn insert_audit_log(
-    tx: &mut Transaction<'_, Postgres>,
-    ticket_id: Uuid,
-    actor_id: Uuid,
-    action: &str,
-    diffs: &Value,
-    request_id: Option<&str>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
-         VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(ticket_id)
-    .bind(actor_id)
-    .bind(action)
-    .bind(diffs)
-    .bind(request_id)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
 }
 
 fn extract_request_id(headers: &HeaderMap) -> Option<String> {

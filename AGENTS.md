@@ -44,6 +44,7 @@ Current pinned toolchains and container base images across the repository:
 | Nginx | `nginx:alpine` runtime | `web/Dockerfile`, `infra/nginx/default.conf` |
 | PostgreSQL | `postgres:17` (`wal_level=logical` on primary) | `docker-compose.yml` (`postgres`, `postgres-powersync-storage`), `infra/aws/docker-compose.yml` (`postgres`, `db-init`) |
 | PowerSync | `journeyapps/powersync-service:latest` (`@powersync/web ^2.7.1`, `@powersync/react ^2.3.0`, `@journeyapps/wa-sqlite ^2.0.10`) | `docker-compose.yml`, `infra/aws/docker-compose.yml`, `web/package.json` |
+| Attachment object storage | `object_store` crate (`aws` feature) in `kinet-api`; `adobe/s3mock:latest` as the local S3-compatible dev service (MinIO no longer publishes public images) | `crates/kinet-api/Cargo.toml`, `docker-compose.yml` (`object-storage`) |
 
 If a root `mise.toml` is adopted to pin local development toolchains (Rust, Node.js, etc.), treat `mise.toml` as the single source of truth for local development and run `mise install` after cloning or modifying it.
 

@@ -41,6 +41,38 @@ export type ApiMeta = {
 };
 
 /**
+ * Attachment feature availability included in every login and refresh session response.
+ */
+export type AttachmentSettings = {
+    /**
+     * Whether object storage is configured and attachments can be uploaded.
+     */
+    enabled: boolean;
+    /**
+     * Maximum accepted file size in bytes.
+     */
+    max_bytes: number;
+};
+
+/**
+ * `multipart/form-data` fields accepted by the attachment upload endpoints (OpenAPI only).
+ */
+export type AttachmentUploadForm = {
+    /**
+     * Optional comment UUID the file belongs to (operator endpoint only).
+     */
+    comment_id?: string | null;
+    /**
+     * The file to upload.
+     */
+    file: Blob | File;
+    /**
+     * `public` or `internal` (operator endpoint only; portal uploads are always `public`).
+     */
+    visibility?: string | null;
+};
+
+/**
  * Audit log entry enriched with actor display name for `GET /api/v1/tickets/{id}/audit-logs`.
  */
 export type AuditLogItem = {
@@ -76,6 +108,10 @@ export type AuditLogsResponse = {
  */
 export type AuthTokenResponse = {
     access_token: string;
+    /**
+     * Attachment availability and size limit for the signed-in client.
+     */
+    attachments: AttachmentSettings;
     expires_in: number;
     token_type: string;
     user: AuthUserSummary;
@@ -484,9 +520,13 @@ export type PortalCommentResponse = {
 };
 
 /**
- * Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments only.
+ * Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
  */
 export type PortalTicketDetailResponse = {
+    /**
+     * Public attachment metadata only; internal attachments are never exposed to requesters.
+     */
+    attachments: Array<TicketAttachmentRecord>;
     comments: Array<TicketCommentItem>;
     ticket: TicketRecord;
 };
@@ -685,6 +725,32 @@ export type SyncUploadResponse = {
 };
 
 /**
+ * Attachment metadata record returned by upload, detail, and portal endpoints.
+ */
+export type TicketAttachmentRecord = {
+    /**
+     * Comment this file belongs to (`None` for ticket-level attachments).
+     */
+    comment_id?: string | null;
+    content_type: string;
+    created_at: string;
+    filename: string;
+    id: string;
+    is_archived: boolean;
+    /**
+     * Lowercase hex SHA-256 digest of the stored bytes.
+     */
+    sha256: string;
+    size_bytes: number;
+    ticket_id: string;
+    uploaded_by: string;
+    /**
+     * `public` (visible to the requester) or `internal`; immutable after upload.
+     */
+    visibility: string;
+};
+
+/**
  * Comment record returned inside `GET /api/v1/tickets/{id}`.
  */
 export type TicketCommentItem = {
@@ -700,9 +766,13 @@ export type TicketCommentItem = {
 };
 
 /**
- * Full operator ticket detail response including archived records, comments, and links.
+ * Full operator ticket detail response including archived records, comments, links, and attachments.
  */
 export type TicketDetailResponse = {
+    /**
+     * All attachment metadata (public and internal) for the ticket and its comments.
+     */
+    attachments: Array<TicketAttachmentRecord>;
     comments: Array<TicketCommentItem>;
     links: Array<TicketLinkItem>;
     ticket: TicketRecord;
@@ -911,6 +981,90 @@ export type AuthJwksResponses = {
 };
 
 export type AuthJwksResponse = AuthJwksResponses[keyof AuthJwksResponses];
+
+export type AttachmentsDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Attachment UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/attachments/{id}';
+};
+
+export type AttachmentsDeleteErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Attachment not found
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsDeleteError = AttachmentsDeleteErrors[keyof AttachmentsDeleteErrors];
+
+export type AttachmentsDeleteResponses = {
+    /**
+     * Attachment removed
+     */
+    204: void;
+};
+
+export type AttachmentsDeleteResponse = AttachmentsDeleteResponses[keyof AttachmentsDeleteResponses];
+
+export type AttachmentsDownloadData = {
+    body?: never;
+    path: {
+        /**
+         * Attachment UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/attachments/{id}/download';
+};
+
+export type AttachmentsDownloadErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Attachment not found
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsDownloadError = AttachmentsDownloadErrors[keyof AttachmentsDownloadErrors];
+
+export type AttachmentsDownloadResponses = {
+    /**
+     * File bytes
+     */
+    200: Blob | File;
+};
+
+export type AttachmentsDownloadResponse = AttachmentsDownloadResponses[keyof AttachmentsDownloadResponses];
 
 export type AuthLoginData = {
     body: LoginRequest;
@@ -1139,6 +1293,102 @@ export type PortalGetTicketDetailResponses = {
 };
 
 export type PortalGetTicketDetailResponse = PortalGetTicketDetailResponses[keyof PortalGetTicketDetailResponses];
+
+export type PortalUploadAttachmentData = {
+    body: AttachmentUploadForm;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/tickets/{id}/attachments';
+};
+
+export type PortalUploadAttachmentErrors = {
+    /**
+     * Validation error, blocked file type, or closed ticket
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found or not owned by requester
+     */
+    404: ErrorResponse;
+    /**
+     * File exceeds the size limit
+     */
+    413: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type PortalUploadAttachmentError = PortalUploadAttachmentErrors[keyof PortalUploadAttachmentErrors];
+
+export type PortalUploadAttachmentResponses = {
+    /**
+     * Stored public attachment metadata
+     */
+    201: TicketAttachmentRecord;
+};
+
+export type PortalUploadAttachmentResponse = PortalUploadAttachmentResponses[keyof PortalUploadAttachmentResponses];
+
+export type PortalDownloadAttachmentData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+        /**
+         * Attachment UUID
+         */
+        attachment_id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/tickets/{id}/attachments/{attachment_id}/download';
+};
+
+export type PortalDownloadAttachmentErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Attachment not found, internal, or not owned by requester
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type PortalDownloadAttachmentError = PortalDownloadAttachmentErrors[keyof PortalDownloadAttachmentErrors];
+
+export type PortalDownloadAttachmentResponses = {
+    /**
+     * File bytes
+     */
+    200: Blob | File;
+};
+
+export type PortalDownloadAttachmentResponse = PortalDownloadAttachmentResponses[keyof PortalDownloadAttachmentResponses];
 
 export type PortalCancelTicketData = {
     body?: never;
@@ -1858,6 +2108,56 @@ export type TicketsGetDetailResponses = {
 };
 
 export type TicketsGetDetailResponse = TicketsGetDetailResponses[keyof TicketsGetDetailResponses];
+
+export type AttachmentsUploadData = {
+    body: AttachmentUploadForm;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/tickets/{id}/attachments';
+};
+
+export type AttachmentsUploadErrors = {
+    /**
+     * Validation error or blocked file type
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+    /**
+     * File exceeds the size limit
+     */
+    413: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsUploadError = AttachmentsUploadErrors[keyof AttachmentsUploadErrors];
+
+export type AttachmentsUploadResponses = {
+    /**
+     * Stored attachment metadata
+     */
+    201: TicketAttachmentRecord;
+};
+
+export type AttachmentsUploadResponse = AttachmentsUploadResponses[keyof AttachmentsUploadResponses];
 
 export type TicketsGetAuditLogsData = {
     body?: never;

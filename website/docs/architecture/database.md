@@ -26,7 +26,7 @@ The primary PostgreSQL 17 instance must enable logical replication:
 | `max_replication_slots` | `10` (or higher) | Holds the replication slot used by PowerSync (plus headroom for failover/maintenance). |
 | `max_wal_senders` | `10` (or higher) | Serves WAL sender connections to PowerSync and any read replicas. |
 
-On initialization, kinet requires the `pg_trgm` extension and a publication named `powersync`. Automatic database migrations run on `kinet-api` startup and ensure the active tables (`users`, `tickets`, `ticket_comments`, `ticket_links`, `ticket_field_definitions`, and `ticket_field_options`) are attached to the `powersync` publication.
+On initialization, kinet requires the `pg_trgm` extension and a publication named `powersync`. Automatic database migrations run on `kinet-api` startup and ensure the active tables (`users`, `tickets`, `ticket_comments`, `ticket_links`, `ticket_attachments`, `ticket_field_definitions`, and `ticket_field_options`) are attached to the `powersync` publication.
 
 ## Full-history search indexing
 
@@ -38,6 +38,6 @@ While active operator queues run on local SQLite, **Archive Search** (`GET /api/
 
 1. Acquires a non-blocking PostgreSQL transaction advisory lock (`pg_try_advisory_xact_lock`) so that even when multiple `kinet-api` replicas are running, only one replica executes the archive pass per cycle.
 2. Marks tickets with `closed_at < NOW() - ARCHIVE_AFTER_DAYS` (default 90 days) as `is_archived = TRUE`.
-3. Marks comments belonging to newly archived tickets as `is_archived = TRUE`.
+3. Marks comments and attachments belonging to newly archived tickets as `is_archived = TRUE` (attachment files stay in object storage and remain downloadable from Archive Search).
 4. Marks ticket links where **both** endpoint tickets are archived as `is_archived = TRUE` (links connecting an active ticket to an archived ticket remain visible).
 5. Because `is_archived` changes are committed in PostgreSQL, logical replication notifies PowerSync to evict those rows from operator local caches automatically.
