@@ -249,6 +249,40 @@ export interface TicketAuditLogRecord {
   created_at: string;
 }
 
+/** Per-request correlation and timing metadata in `{ meta, data, error }` responses. */
+export interface ApiMeta {
+  request_id: string;
+  received_at: string;
+  responded_at: string;
+}
+
+/** Structured error body in `{ meta, data, error }` responses. */
+export interface ApiEnvelopeError {
+  code: string;
+  message: string;
+  details?: unknown;
+}
+
+/** Generic `{ meta, data, error }` API response envelope modeled after `a2flow`. */
+export interface ApiEnvelope<T> {
+  meta: ApiMeta;
+  data: T | null;
+  error: ApiEnvelopeError | null;
+}
+
+/** Resolved user ID and display name returned by `POST /api/v1/users/resolve-names`. */
+export interface ResolvedUserName {
+  id: string;
+  display_name: string;
+}
+
+/** Resolved ticket key and title returned by `POST /api/v1/tickets/resolve-names`. */
+export interface ResolvedTicketName {
+  id: string;
+  ticket_key: string;
+  title: string;
+}
+
 export interface UserRecord {
   id: string;
   display_name: string;

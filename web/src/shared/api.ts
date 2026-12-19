@@ -1,5 +1,4 @@
 import type {
-  ApiErrorEnvelope,
   AuthSessionResponse,
   CurrentUser,
   FieldConflict,
@@ -109,23 +108,51 @@ function isJwtExpiringSoon(token: string, bufferMs: number): boolean {
 }
 
 async function parseErrorEnvelope(response: Response): Promise<ApiClientError> {
-  let payload: Partial<ApiErrorEnvelope> & { code?: string } = {};
+  let payload: Record<string, unknown> = {};
   if (typeof response.json === 'function') {
     try {
       const parsed = (await response.json()) as unknown;
       if (parsed && typeof parsed === 'object') {
-        payload = parsed as Partial<ApiErrorEnvelope> & { code?: string };
+        payload = parsed as Record<string, unknown>;
       }
     } catch {
       // Non-JSON error body; fall back to HTTP status message.
     }
   }
 
+  // Support both `{ meta, data: null, error: { code, message, details } }`
+  // and legacy `{ error: string, message: string, conflicts? }` shapes.
+  const nestedError =
+    payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
+      ? (payload.error as Record<string, unknown>)
+      : null;
+
+  const code =
+    (typeof nestedError?.code === 'string' && nestedError.code) ||
+    (typeof payload.error === 'string' && payload.error) ||
+    (typeof payload.code === 'string' && payload.code) ||
+    `http_${response.status}`;
+
+  const message =
+    (typeof nestedError?.message === 'string' && nestedError.message) ||
+    (typeof payload.message === 'string' && payload.message) ||
+    (response.statusText || `HTTP ${response.status}`);
+
+  const nestedDetails =
+    nestedError?.details && typeof nestedError.details === 'object'
+      ? (nestedError.details as Record<string, unknown>)
+      : null;
+  const conflicts = Array.isArray(payload.conflicts)
+    ? (payload.conflicts as FieldConflict[])
+    : Array.isArray(nestedDetails?.conflicts)
+      ? (nestedDetails.conflicts as FieldConflict[])
+      : undefined;
+
   return new ApiClientError({
     status: response.status,
-    code: payload.error ?? payload.code ?? `http_${response.status}`,
-    message: payload.message ?? (response.statusText || `HTTP ${response.status}`),
-    conflicts: Array.isArray(payload.conflicts) ? payload.conflicts : undefined,
+    code,
+    message,
+    conflicts,
   });
 }
 
