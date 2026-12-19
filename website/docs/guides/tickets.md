@@ -58,7 +58,9 @@ You can click **Edit** on your own comments to update the text (edited comments 
 
 ## Inspecting audit history
 
-Switch to the **Audit History** tab inside any Ticket Detail view to see every recorded change fetched directly from PostgreSQL:
+Switch to the **Audit History** tab inside any Ticket Detail view (including read-only previews in [Archive Search](archive-search.md)) to inspect every recorded change fetched on demand from PostgreSQL:
 
-- Each entry shows the action badge, the actor who performed it, the timestamp, and field-level `before → after` diffs (including individual detail-field changes).
+- **Readable diffs**: Each entry displays a formatted action badge, actor name, timestamp, and field-level `before → after` diffs. Field labels follow your configured ticket schema, status and priority values show display labels, and referenced users (including deactivated accounts) and linked tickets (including archived tickets) resolve automatically to display names and ticket keys.
+- **Filtering & ordering**: Narrow long histories using the **Action** dropdown, filter by changed **Field** (such as `status`, `assignee_id`, or `details.severity`), switch **Order** between **Newest first** and **Oldest first**, click **Refresh** to reload the latest entries, or click **Reset** to clear active filters.
+- **Incremental loading**: Entries load 20 at a time—click **Load more** at the bottom of the timeline to append older entries without blocking ticket opening.
 - Audit entries are append-only and never modified or deleted.
