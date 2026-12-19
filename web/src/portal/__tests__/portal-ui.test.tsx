@@ -554,7 +554,7 @@ describe('Requester Portal UI', () => {
       expect(requestedUrls).toContain(`POST /api/v1/portal/tickets/${encodedId}/cancel`);
     });
 
-    expect(requestedUrls.filter((url) => !url.endsWith('/api/v1/attachments/settings'))).toEqual([
+    expect(requestedUrls).toEqual([
       `GET /api/v1/portal/tickets/${encodedId}`,
       `POST /api/v1/portal/tickets/${encodedId}/comments`,
       `POST /api/v1/portal/tickets/${encodedId}/cancel`,

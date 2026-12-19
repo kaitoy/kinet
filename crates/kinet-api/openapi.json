@@ -27,42 +27,6 @@
         }
       }
     },
-    "/api/v1/attachments/settings": {
-      "get": {
-        "tags": [
-          "attachments"
-        ],
-        "summary": "Report whether attachment storage is configured and the maximum upload size.",
-        "operationId": "attachments_get_settings",
-        "responses": {
-          "200": {
-            "description": "Attachment feature availability",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AttachmentSettingsResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer_auth": []
-          }
-        ]
-      }
-    },
     "/api/v1/attachments/{id}": {
       "delete": {
         "tags": [
@@ -3173,9 +3137,9 @@
           }
         }
       },
-      "AttachmentSettingsResponse": {
+      "AttachmentSettings": {
         "type": "object",
-        "description": "Attachment feature availability returned by `GET /api/v1/attachments/settings`.",
+        "description": "Attachment feature availability included in every login and refresh session response.",
         "required": [
           "enabled",
           "max_bytes"
@@ -3309,11 +3273,16 @@
           "access_token",
           "token_type",
           "expires_in",
-          "user"
+          "user",
+          "attachments"
         ],
         "properties": {
           "access_token": {
             "type": "string"
+          },
+          "attachments": {
+            "$ref": "#/components/schemas/AttachmentSettings",
+            "description": "Attachment availability and size limit for the signed-in client."
           },
           "expires_in": {
             "type": "integer",

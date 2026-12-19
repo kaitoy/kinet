@@ -1,11 +1,3 @@
-import { afterEach } from 'vitest';
-import { resetAttachmentSettingsCache } from './shared/Attachments';
-
-// Attachment settings are cached per page session; isolate each test's fetch mocks.
-afterEach(() => {
-  resetAttachmentSettingsCache();
-});
-
 if (typeof globalThis.ResizeObserver === 'undefined') {
   class ResizeObserverStub implements ResizeObserver {
     observe(): void {}

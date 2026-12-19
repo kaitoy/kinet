@@ -1,4 +1,5 @@
 import type {
+  AttachmentSettings,
   AuthSessionResponse,
   CurrentUser,
   FieldConflict,
@@ -33,6 +34,7 @@ type SessionListener = (session: AuthSessionResponse | null) => void;
 // Strictly in-memory token storage (never localStorage or sessionStorage).
 let inMemoryAccessToken: string | null = null;
 let inMemoryCurrentUser: CurrentUser | null = null;
+let inMemoryAttachmentSettings: AttachmentSettings | null = null;
 let sessionEpoch = 0;
 let refreshInFlight: Promise<AuthSessionResponse | null> | null = null;
 const sessionListeners = new Set<SessionListener>();
@@ -51,6 +53,11 @@ export function getCurrentUser(): CurrentUser | null {
   return inMemoryCurrentUser;
 }
 
+/** Attachment settings from the current session, or `null` when signed out. */
+export function getAttachmentSettings(): AttachmentSettings | null {
+  return inMemoryAttachmentSettings;
+}
+
 export function getSessionEpoch(): number {
   return sessionEpoch;
 }
@@ -58,6 +65,7 @@ export function getSessionEpoch(): number {
 function commitSessionState(session: AuthSessionResponse): void {
   inMemoryAccessToken = session.access_token;
   inMemoryCurrentUser = session.user;
+  inMemoryAttachmentSettings = session.attachments ?? null;
   refreshInFlight = null;
   for (const listener of sessionListeners) {
     listener(session);
@@ -79,6 +87,7 @@ export function clearAuthSession(): void {
   sessionEpoch += 1;
   inMemoryAccessToken = null;
   inMemoryCurrentUser = null;
+  inMemoryAttachmentSettings = null;
   refreshInFlight = null;
   for (const listener of sessionListeners) {
     listener(null);

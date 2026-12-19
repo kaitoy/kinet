@@ -268,6 +268,11 @@ async function run() {
   const adminToken = adminLogin.json?.access_token;
   assert.ok(typeof adminToken === 'string' && adminToken.length > 0);
   assert.equal(adminLogin.json?.user?.role, 'admin');
+  assert.equal(
+    adminLogin.json?.attachments?.enabled,
+    true,
+    'Login session must report attachments enabled with the bundled object storage',
+  );
   assert.ok(extractRefreshCookie(adminLogin.headers), 'Login must set HttpOnly kinet_refresh cookie');
 
   const decodedAdmin = decodeJwt(adminToken);

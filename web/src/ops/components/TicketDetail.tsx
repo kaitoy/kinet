@@ -226,7 +226,7 @@ export function TicketDetail({
   const [editingCommentBody, setEditingCommentBody] = useState('');
 
   // Attachments state: REST uploads not yet synced back, removed IDs, and staged comment files.
-  const attachmentSettings = useAttachmentSettings(!readOnly && ticket !== null);
+  const attachmentSettings = useAttachmentSettings();
   const [uploadedAttachments, setUploadedAttachments] = useState<TicketAttachmentRecord[]>([]);
   const [removedAttachmentIds, setRemovedAttachmentIds] = useState<ReadonlySet<string>>(
     () => new Set(),

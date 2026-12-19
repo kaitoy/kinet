@@ -107,6 +107,7 @@ function makeAuthSession(userId: string): AuthSessionResponse {
     access_token: `token-${userId}`,
     token_type: 'Bearer',
     expires_in: 900,
+    attachments: { enabled: false, max_bytes: 0 },
     user: {
       id: userId,
       display_name: 'Operator User',
@@ -136,9 +137,6 @@ function createControlledFetch() {
   const calls: DeferredFetchCall[] = [];
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    if (url === '/api/v1/attachments/settings') {
-      return Promise.resolve(jsonResponse({ enabled: false, max_bytes: 0 }));
-    }
     const rawBody = typeof init?.body === 'string' ? init.body : '{}';
     const body = JSON.parse(rawBody) as TicketSuggestionsRequest;
     const signal = init?.signal ?? undefined;

@@ -2,7 +2,7 @@ import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { PowerSyncContext } from '@powersync/react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearAuthSession, setAccessToken } from '../../shared/api';
+import { applyAuthSession, clearAuthSession } from '../../shared/api';
 import type { TicketAttachmentRecord, TicketRecord, UserRecord } from '../../shared/types';
 import { TicketDetail } from '../components/TicketDetail';
 
@@ -64,14 +64,17 @@ let uploads: FormData[];
 
 beforeEach(() => {
   uploads = [];
-  setAccessToken('ops-token');
+  applyAuthSession({
+    access_token: 'ops-token',
+    token_type: 'Bearer',
+    expires_in: 900,
+    user: { ...operator, role: 'operator' },
+    attachments: { enabled: true, max_bytes: 1024 * 1024 },
+  });
   URL.createObjectURL = vi.fn(() => 'blob:mock-url');
   URL.revokeObjectURL = vi.fn();
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    if (url === '/api/v1/attachments/settings') {
-      return jsonResponse({ enabled: true, max_bytes: 1024 * 1024 });
-    }
     if (url === `/api/v1/tickets/${TICKET_ID}/attachments` && init?.method === 'POST') {
       const form = init.body as FormData;
       uploads.push(form);
@@ -132,6 +135,18 @@ describe('TicketDetail attachments', () => {
     expect(name).toMatch(/^screenshot-.*\.png$/);
     // The REST result shows immediately, before PowerSync syncs the metadata row back.
     expect(await screen.findByText(name)).toBeTruthy();
+  });
+
+  it('hides upload controls when the session reports attachments disabled', () => {
+    applyAuthSession({
+      access_token: 'ops-token',
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: { ...operator, role: 'operator' },
+      attachments: { enabled: false, max_bytes: 0 },
+    });
+    renderDetail();
+    expect(screen.queryByLabelText('Attach files')).toBeNull();
   });
 
   it('pastes rich clipboard content (text plus a rendered image) as text', async () => {
@@ -225,6 +240,5 @@ describe('TicketDetail attachments', () => {
     expect(within(item).getByText('heap.dump')).toBeTruthy();
     expect(within(item).queryByRole('button', { name: 'Remove heap.dump' })).toBeNull();
     expect(screen.queryByLabelText('Attach files')).toBeNull();
-    expect(globalThis.fetch).not.toHaveBeenCalledWith('/api/v1/attachments/settings', expect.anything());
   });
 });

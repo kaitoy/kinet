@@ -464,9 +464,27 @@ async fn storage_disabled_returns_503(pool: PgPool) {
     let app_disabled = kinet_api::build_router(state.clone());
     let ops_auth = common::bearer_for(&state, f.ops_id, Role::Operator);
 
-    let resp = get_raw(&app_disabled, "/api/v1/attachments/settings", &ops_auth).await;
-    let (_, _, settings) = common::read_response_json(resp).await;
-    assert_eq!(settings["enabled"], false);
+    // Login (and refresh) sessions tell clients whether attachments are available.
+    let login = |app: axum::Router, email: &'static str, password: &'static str| async move {
+        let resp = common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(json!({ "email": email, "password": password })),
+            None,
+            None,
+        )
+        .await;
+        common::read_response_json(resp).await.2
+    };
+    let disabled = login(app_disabled.clone(), "ops@example.com", "OpsPassword123!").await;
+    assert_eq!(disabled["attachments"]["enabled"], false);
+    let enabled = login(f.app.clone(), "alice@example.com", "AlicePassword123!").await;
+    assert_eq!(enabled["attachments"]["enabled"], true);
+    assert_eq!(
+        enabled["attachments"]["max_bytes"],
+        kinet_api::config::DEFAULT_ATTACHMENT_MAX_BYTES
+    );
 
     let uri = format!("/api/v1/tickets/{}/attachments", f.ticket_id);
     let (status, _) = upload(
@@ -480,10 +498,6 @@ async fn storage_disabled_returns_503(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-
-    let resp = get_raw(&f.app, "/api/v1/attachments/settings", &f.alice_auth).await;
-    let (_, _, settings) = common::read_response_json(resp).await;
-    assert_eq!(settings["enabled"], true);
 }
 
 #[sqlx::test(migrations = "./migrations")]

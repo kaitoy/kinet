@@ -1,5 +1,5 @@
 import { Download, FileText, Paperclip, Trash2 } from 'lucide-react';
-import { type ClipboardEvent, useEffect, useRef, useState } from 'react';
+import { type ClipboardEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,7 +15,13 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { VisibilityBadge } from './DesignPrimitives';
-import { apiFetch, apiFetchBlob, getErrorMessage } from './api';
+import {
+  apiFetch,
+  apiFetchBlob,
+  getAttachmentSettings,
+  getErrorMessage,
+  subscribeAuthSession,
+} from './api';
 import type { AttachmentSettings, TicketAttachmentRecord } from './types';
 
 const PREVIEWABLE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -38,45 +44,16 @@ export function formatFileSize(bytes: number): string {
   return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
 }
 
-let settingsPromise: Promise<AttachmentSettings> | null = null;
-
-/** Clears the per-page cached attachment settings (test isolation only). */
-export function resetAttachmentSettingsCache(): void {
-  settingsPromise = null;
+/**
+ * Attachment availability from the current login/refresh session (`null` when signed out),
+ * re-rendering whenever the session changes. Attachment controls stay hidden unless enabled.
+ */
+export function useAttachmentSettings(): AttachmentSettings | null {
+  return useSyncExternalStore(subscribeToSession, getAttachmentSettings);
 }
 
-/**
- * Loads attachment availability once per page session. Returns `null` while loading or
- * inactive, and a disabled setting when the request fails, so attachment controls stay hidden.
- *
- * @param active - Skip the request (e.g. read-only views) when `false`.
- */
-export function useAttachmentSettings(active = true): AttachmentSettings | null {
-  const [settings, setSettings] = useState<AttachmentSettings | null>(null);
-
-  useEffect(() => {
-    if (!active) {
-      return;
-    }
-    let alive = true;
-    if (!settingsPromise) {
-      settingsPromise = apiFetch<AttachmentSettings>('/api/v1/attachments/settings').catch(
-        (err: unknown) => {
-          settingsPromise = null;
-          throw err;
-        },
-      );
-    }
-    settingsPromise.then(
-      (value) => alive && setSettings(value),
-      () => alive && setSettings({ enabled: false, max_bytes: 0 }),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [active]);
-
-  return active ? settings : null;
+function subscribeToSession(onChange: () => void): () => void {
+  return subscribeAuthSession(() => onChange());
 }
 
 /** Uploads one file as `multipart/form-data` and returns the stored attachment metadata. */

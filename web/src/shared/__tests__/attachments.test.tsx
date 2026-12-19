@@ -8,7 +8,7 @@ import {
   formatFileSize,
   uploadAttachments,
 } from '../Attachments';
-import { clearAuthSession, setAccessToken } from '../api';
+import { applyAuthSession, clearAuthSession } from '../api';
 import type { TicketAttachmentRecord, TicketRecord } from '../types';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -40,7 +40,13 @@ function headerOf(init: RequestInit | undefined, name: string): string | null {
 }
 
 beforeEach(() => {
-  setAccessToken('test-token');
+  applyAuthSession({
+    access_token: 'test-token',
+    token_type: 'Bearer',
+    expires_in: 900,
+    user: { id: 'r1', display_name: 'Alice', email: 'alice@example.com', role: 'requester' },
+    attachments: { enabled: true, max_bytes: 1024 },
+  });
   URL.createObjectURL = vi.fn(() => 'blob:mock-url');
   URL.revokeObjectURL = vi.fn();
 });
@@ -206,9 +212,6 @@ describe('PortalTicketDetail attachments', () => {
     let finishUpload: ((res: Response) => void) | null = null;
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/attachments/settings') {
-        return Promise.resolve(jsonResponse({ enabled: true, max_bytes: 1024 }));
-      }
       if (init?.method === 'POST') {
         return new Promise<Response>((resolve) => {
           finishUpload = resolve;
@@ -257,9 +260,6 @@ describe('PortalTicketDetail attachments', () => {
     const uploads: FormData[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/attachments/settings') {
-        return jsonResponse({ enabled: true, max_bytes: 1024 });
-      }
       if (url === '/api/v1/portal/tickets/t1') {
         return jsonResponse({
           ticket,

@@ -234,7 +234,7 @@ export interface TicketAttachmentRecord {
   created_at: string;
 }
 
-/** Attachment feature availability returned by `GET /api/v1/attachments/settings`. */
+/** Attachment feature availability included in login and refresh session responses. */
 export interface AttachmentSettings {
   /** Whether object storage is configured on the server. */
   enabled: boolean;
@@ -354,6 +354,8 @@ export interface AuthSessionResponse {
   token_type: 'Bearer';
   expires_in: number;
   user: CurrentUser;
+  /** Attachment availability and size limit configured on the server. */
+  attachments: AttachmentSettings;
 }
 
 export interface FieldConflict {

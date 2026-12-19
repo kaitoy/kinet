@@ -41,9 +41,9 @@ export type ApiMeta = {
 };
 
 /**
- * Attachment feature availability returned by `GET /api/v1/attachments/settings`.
+ * Attachment feature availability included in every login and refresh session response.
  */
-export type AttachmentSettingsResponse = {
+export type AttachmentSettings = {
     /**
      * Whether object storage is configured and attachments can be uploaded.
      */
@@ -108,6 +108,10 @@ export type AuditLogsResponse = {
  */
 export type AuthTokenResponse = {
     access_token: string;
+    /**
+     * Attachment availability and size limit for the signed-in client.
+     */
+    attachments: AttachmentSettings;
     expires_in: number;
     token_type: string;
     user: AuthUserSummary;
@@ -977,31 +981,6 @@ export type AuthJwksResponses = {
 };
 
 export type AuthJwksResponse = AuthJwksResponses[keyof AuthJwksResponses];
-
-export type AttachmentsGetSettingsData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/v1/attachments/settings';
-};
-
-export type AttachmentsGetSettingsErrors = {
-    /**
-     * Unauthorized
-     */
-    401: ErrorResponse;
-};
-
-export type AttachmentsGetSettingsError = AttachmentsGetSettingsErrors[keyof AttachmentsGetSettingsErrors];
-
-export type AttachmentsGetSettingsResponses = {
-    /**
-     * Attachment feature availability
-     */
-    200: AttachmentSettingsResponse;
-};
-
-export type AttachmentsGetSettingsResponse = AttachmentsGetSettingsResponses[keyof AttachmentsGetSettingsResponses];
 
 export type AttachmentsDeleteData = {
     body?: never;

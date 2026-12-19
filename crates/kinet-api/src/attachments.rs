@@ -23,7 +23,7 @@ use sqlx::PgPool;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{AuthUser, OperatorUser, RequesterUser};
+use crate::auth::{OperatorUser, RequesterUser};
 use crate::config::StorageConfig;
 use crate::domain::comment::CommentVisibility;
 use crate::domain::TicketType;
@@ -95,13 +95,23 @@ pub struct TicketAttachmentRecord {
     pub created_at: DateTime<Utc>,
 }
 
-/// Attachment feature availability returned by `GET /api/v1/attachments/settings`.
+/// Attachment feature availability included in every login and refresh session response.
 #[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct AttachmentSettingsResponse {
+pub struct AttachmentSettings {
     /// Whether object storage is configured and attachments can be uploaded.
     pub enabled: bool,
     /// Maximum accepted file size in bytes.
     pub max_bytes: u64,
+}
+
+impl AttachmentSettings {
+    /// Derive the client-facing attachment settings from the running server state.
+    pub fn from_state(state: &AppState) -> Self {
+        Self {
+            enabled: state.storage.is_some(),
+            max_bytes: state.config.attachment_max_bytes,
+        }
+    }
 }
 
 /// `multipart/form-data` fields accepted by the attachment upload endpoints (OpenAPI only).
@@ -137,7 +147,6 @@ pub fn router(max_bytes: u64) -> Router<AppState> {
     let body_limit =
         usize::try_from(max_bytes.saturating_add(MULTIPART_OVERHEAD_BYTES)).unwrap_or(usize::MAX);
     Router::new()
-        .route("/api/v1/attachments/settings", get(get_settings))
         .route(
             "/api/v1/tickets/{id}/attachments",
             post(upload_ticket_attachment),
@@ -198,25 +207,6 @@ pub(crate) async fn list_ticket_attachments(
         .bind(public_only)
         .fetch_all(pool)
         .await
-}
-
-/// Report whether attachment storage is configured and the maximum upload size.
-#[utoipa::path(
-    get,
-    path = "/api/v1/attachments/settings",
-    operation_id = "attachments_get_settings",
-    tag = "attachments",
-    security(("bearer_auth" = [])),
-    responses(
-        (status = 200, description = "Attachment feature availability", body = AttachmentSettingsResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-    )
-)]
-pub async fn get_settings(State(state): State<AppState>, _user: AuthUser) -> impl IntoResponse {
-    Json(AttachmentSettingsResponse {
-        enabled: state.storage.is_some(),
-        max_bytes: state.config.attachment_max_bytes,
-    })
 }
 
 /// Upload a `public` or `internal` file to a ticket (or one of its comments) as an operator.
