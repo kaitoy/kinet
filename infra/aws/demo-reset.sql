@@ -15,6 +15,9 @@ BEGIN;
 -- 1. Delete ticket-scoped rows in FK-safe order
 DELETE FROM ticket_audit_logs;
 DELETE FROM ticket_links;
+-- Attachment metadata only; when STORAGE_BUCKET is configured, the stored objects stay in
+-- the bucket (use a bucket lifecycle rule to expire them).
+DELETE FROM ticket_attachments;
 DELETE FROM ticket_comments;
 DELETE FROM tickets;
 

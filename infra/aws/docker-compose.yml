@@ -110,6 +110,14 @@ services:
       DECISION_API_TIMEOUT_MS: "${DECISION_API_TIMEOUT_MS:-}"
       DECISION_API_AUTH_HEADER: "${DECISION_API_AUTH_HEADER:-}"
       DECISION_API_CONTEXT_FIELD: "${DECISION_API_CONTEXT_FIELD:-}"
+      # Optional S3-compatible attachment storage (leave STORAGE_BUCKET empty to disable attachments).
+      # Credentials fall back to the instance role when STORAGE_ACCESS_KEY_ID is empty.
+      STORAGE_ENDPOINT: "${STORAGE_ENDPOINT:-}"
+      STORAGE_BUCKET: "${STORAGE_BUCKET:-}"
+      STORAGE_REGION: "${STORAGE_REGION:-}"
+      STORAGE_ACCESS_KEY_ID: "${STORAGE_ACCESS_KEY_ID:-}"
+      STORAGE_SECRET_ACCESS_KEY: "${STORAGE_SECRET_ACCESS_KEY:-}"
+      ATTACHMENT_MAX_BYTES: "${ATTACHMENT_MAX_BYTES:-}"
       RUST_LOG: "${RUST_LOG:-kinet_api=info,tower_http=info}"
     depends_on:
       postgres:

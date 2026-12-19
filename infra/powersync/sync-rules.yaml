@@ -14,6 +14,11 @@ bucket_definitions:
       - SELECT id, source_ticket_id, target_ticket_id, link_type, created_by, created_at
         FROM ticket_links
         WHERE is_archived = false
+      # Attachment metadata only; binary payloads stay in S3-compatible object storage.
+      - SELECT id, ticket_id, comment_id, uploaded_by, visibility, filename,
+               content_type, size_bytes, sha256, created_at
+        FROM ticket_attachments
+        WHERE is_archived = false
       - SELECT id, display_name, email, role, is_active, updated_at
         FROM users
       - SELECT id, field_key, label, scope, field_kind, storage_kind, is_system,
