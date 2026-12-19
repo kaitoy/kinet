@@ -22,9 +22,10 @@ import {
   Sun,
   User,
   UserCog,
+  Globe,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ComponentProps, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -48,6 +49,7 @@ import {
 import {
   TICKET_TYPE_LABELS,
   USER_ROLE_LABELS,
+  type CommentVisibility,
   type TicketSchemaBundle,
   type TicketType,
   type UserRole,
@@ -244,6 +246,46 @@ export function WaitingPauseIcon() {
 /** Monochrome `currentColor` padlock icon for internal operator notes (never color emoji). */
 export function InternalLockIcon() {
   return <Lock className="size-3 shrink-0" aria-hidden="true" focusable="false" />;
+}
+
+/** Icon + label content for a `public` / `internal` visibility (badges and select items). */
+export function VisibilityLabel({ visibility }: { visibility: CommentVisibility }) {
+  return visibility === 'internal' ? (
+    <>
+      <InternalLockIcon />
+      <span>Internal</span>
+    </>
+  ) : (
+    <>
+      <Globe className="size-3 shrink-0" aria-hidden="true" focusable="false" />
+      <span>Public</span>
+    </>
+  );
+}
+
+/** Props for {@link VisibilityBadge}; extra props (e.g. `data-*`) pass through to the badge. */
+export interface VisibilityBadgeProps extends ComponentProps<typeof Badge> {
+  /** Comment or attachment visibility. */
+  visibility: CommentVisibility;
+}
+
+/** Amber `Internal` (padlock) or green `Public` (globe) visibility badge. */
+export function VisibilityBadge({ visibility, className, ...props }: VisibilityBadgeProps) {
+  return (
+    <Badge
+      variant="outline"
+      className={cn(
+        'font-mono text-[0.71875rem]',
+        visibility === 'internal'
+          ? 'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]'
+          : 'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+        className,
+      )}
+      {...props}
+    >
+      <VisibilityLabel visibility={visibility} />
+    </Badge>
+  );
 }
 
 /** Props for {@link ThemeToggle}. */

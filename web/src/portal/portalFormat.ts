@@ -1,4 +1,4 @@
-import { ApiClientError } from '../shared/api';
+import { getErrorMessage } from '../shared/api';
 
 export const PORTAL_TICKET_TYPES = ['inquiry', 'request'] as const;
 
@@ -49,11 +49,5 @@ export function isAbortError(err: unknown): boolean {
 }
 
 export function getPortalErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof ApiClientError) {
-    return err.message;
-  }
-  if (err instanceof Error && err.message) {
-    return err.message;
-  }
-  return fallback;
+  return getErrorMessage(err, fallback);
 }

@@ -33,6 +33,7 @@ import { apiFetch } from '@/shared/api';
 import { getDetailFields, getStatusOptions } from '@/shared/ticketSchema';
 import type {
   Priority,
+  TicketAttachmentRecord,
   TicketCommentRecord,
   TicketLinkRecord,
   TicketRecord,
@@ -56,6 +57,8 @@ export interface TicketDetailResponse {
   ticket: TicketRecord;
   comments: TicketCommentRecord[];
   links: TicketLinkRecord[];
+  /** All attachment metadata (public and internal), including archived files. */
+  attachments: TicketAttachmentRecord[];
 }
 
 /** Props for {@link ArchiveSearchView}. */
@@ -602,6 +605,7 @@ export function ArchiveSearchView({
           ticket={selectedDetail?.ticket ?? null}
           comments={selectedDetail?.comments ?? []}
           links={selectedDetail?.links ?? []}
+          attachments={selectedDetail?.attachments ?? []}
           currentUserId={currentUserId}
           operators={operators}
           usersById={usersById}

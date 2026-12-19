@@ -136,6 +136,9 @@ function createControlledFetch() {
   const calls: DeferredFetchCall[] = [];
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    if (url === '/api/v1/attachments/settings') {
+      return Promise.resolve(jsonResponse({ enabled: false, max_bytes: 0 }));
+    }
     const rawBody = typeof init?.body === 'string' ? init.body : '{}';
     const body = JSON.parse(rawBody) as TicketSuggestionsRequest;
     const signal = init?.signal ?? undefined;

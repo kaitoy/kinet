@@ -1,5 +1,12 @@
 import { AlertCircle, ArrowLeft, CheckCircle2, Info, RotateCcw, Send } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -20,6 +27,13 @@ import {
   TicketTypeBadge,
   useDelayedPending,
 } from '@/shared/DesignPrimitives';
+import {
+  AttachmentDropzone,
+  AttachmentList,
+  pasteFilesHandler,
+  uploadAttachments,
+  useAttachmentSettings,
+} from '@/shared/Attachments';
 import { apiFetch } from '@/shared/api';
 import {
   DEFAULT_TICKET_SCHEMA,
@@ -31,6 +45,7 @@ import {
   isInitialStatusFromSchema,
 } from '@/shared/ticketSchema';
 import type {
+  TicketAttachmentRecord,
   TicketCommentRecord,
   TicketRecord,
   TicketSchemaBundle,
@@ -45,6 +60,7 @@ import {
 interface PortalTicketDetailResponse {
   ticket: TicketRecord;
   comments: TicketCommentRecord[];
+  attachments: TicketAttachmentRecord[];
 }
 
 interface PortalCommentResponse {
@@ -80,6 +96,11 @@ export function PortalTicketDetail({
 
   const [ticket, setTicket] = useState<TicketRecord | null>(null);
   const [comments, setComments] = useState<TicketCommentRecord[]>([]);
+  const [attachments, setAttachments] = useState<TicketAttachmentRecord[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const attachmentSettings = useAttachmentSettings();
+  const currentTicketIdRef = useRef(ticketId);
+  currentTicketIdRef.current = ticketId;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -110,6 +131,7 @@ export function PortalTicketDetail({
         }
         setTicket(data.ticket);
         setComments(data.comments.filter((c) => c.visibility === 'public'));
+        setAttachments(data.attachments ?? []);
       })
       .catch((err) => {
         if (isAbortError(err) || controller.signal.aborted) {
@@ -127,6 +149,8 @@ export function PortalTicketDetail({
   useEffect(() => {
     setTicket(null);
     setComments([]);
+    setAttachments([]);
+    setIsUploading(false);
     setReplyBody('');
     setActionError(null);
     setStatusNotice(null);
@@ -176,6 +200,29 @@ export function PortalTicketDetail({
       if (!controller.signal.aborted) {
         setIsCancelling(false);
       }
+    }
+  };
+
+  const handleUploadFiles = async (files: File[]) => {
+    if (!ticket || !attachmentSettings?.enabled) {
+      return;
+    }
+    setActionError(null);
+    setStatusNotice(null);
+    setIsUploading(true);
+    const error = await uploadAttachments(
+      `/api/v1/portal/tickets/${encodeURIComponent(ticket.id)}/attachments`,
+      files,
+      attachmentSettings.max_bytes,
+      {},
+      // Ignore uploads that finish after the requester switched to another ticket.
+      (record) =>
+        record.ticket_id === currentTicketIdRef.current &&
+        setAttachments((prev) => [...prev, record]),
+    );
+    if (ticket.id === currentTicketIdRef.current) {
+      setActionError(error);
+      setIsUploading(false);
     }
   };
 
@@ -449,6 +496,32 @@ export function PortalTicketDetail({
               </div>
             ))}
           </dl>
+
+          {attachments.length > 0 || (attachmentSettings?.enabled && !closed) ? (
+            <section aria-labelledby="portal-attachments-heading" className="space-y-2">
+              <h3
+                id="portal-attachments-heading"
+                className="text-sm font-semibold text-foreground"
+              >
+                Attachments ({attachments.length})
+              </h3>
+              <AttachmentList
+                attachments={attachments}
+                downloadUrl={(item) =>
+                  `/api/v1/portal/tickets/${encodeURIComponent(ticket.id)}/attachments/${encodeURIComponent(item.id)}/download`
+                }
+                onError={setActionError}
+              />
+              {attachmentSettings?.enabled && !closed ? (
+                <AttachmentDropzone
+                  busy={isUploading}
+                  disabled={isCancelling}
+                  hint="Drop files here, or paste a screenshot into the reply box. Files are shared with the support team."
+                  onFiles={(files) => void handleUploadFiles(files)}
+                />
+              ) : null}
+            </section>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -534,6 +607,9 @@ export function PortalTicketDetail({
                 rows={3}
                 value={replyBody}
                 onChange={(e) => setReplyBody(e.target.value)}
+                onPaste={pasteFilesHandler(Boolean(attachmentSettings?.enabled), (files) =>
+                  void handleUploadFiles(files),
+                )}
                 placeholder="Write a public reply..."
                 disabled={isSendingReply || isCancelling}
               />
