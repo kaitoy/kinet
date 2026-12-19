@@ -486,4 +486,68 @@ describe('TicketDetail attachments', () => {
     expect(alert.textContent).toContain('too-big.bin');
     expect(uploads).toHaveLength(0);
   });
+
+  it('does not enqueue staged comment files or clear the next ticket draft when switching tickets while posting a comment', async () => {
+    let resolveExecute!: () => void;
+    const execute = vi.fn(
+      () =>
+        new Promise<{
+          rowsAffected: number;
+          insertId: undefined;
+          rows: { _array: unknown[]; length: number; item: () => undefined };
+        }>((resolve) => {
+          resolveExecute = () =>
+            resolve({
+              rowsAffected: 1,
+              insertId: undefined,
+              rows: { _array: [], length: 0, item: () => undefined },
+            });
+        }),
+    );
+    const db = { execute } as unknown as CommonPowerSyncDatabase;
+    const view = (current: TicketRecord) => (
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={current}
+          comments={[]}
+          links={[]}
+          currentUserId={operator.id}
+          operators={[operator]}
+          usersById={new Map([[operator.id, operator]])}
+        />
+      </PowerSyncContext.Provider>
+    );
+
+    const { rerender } = render(view(ticket));
+    const pickers = await screen.findAllByLabelText('Attach files');
+    fireEvent.change(pickers[1], {
+      target: { files: [new File(['secret'], 'secret.log', { type: 'text/plain' })] },
+    });
+    fireEvent.change(screen.getByLabelText('New Comment'), { target: { value: 'Ticket A note' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Post Comment' }));
+
+    await waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+
+    rerender(view({ ...ticket, id: 'other-ticket', ticket_key: 'INC-43' } as TicketRecord));
+    const nextPickers = await screen.findAllByLabelText('Attach files');
+    fireEvent.change(nextPickers[1], {
+      target: { files: [new File(['other'], 'other.log', { type: 'text/plain' })] },
+    });
+    fireEvent.change(screen.getByLabelText('New Comment'), { target: { value: 'Ticket B draft' } });
+
+    await act(async () => {
+      resolveExecute();
+      await Promise.resolve();
+    });
+
+    expect(uploads).toHaveLength(0);
+    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.some(([input]) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      return url.includes('/attachments');
+    })).toBe(false);
+    expect((screen.getByLabelText('New Comment') as HTMLTextAreaElement).value).toBe('Ticket B draft');
+    const stagedList = screen.getByRole('list', { name: 'Files to attach' });
+    expect(within(stagedList).getByText('other.log')).toBeTruthy();
+    expect(within(stagedList).queryByText('secret.log')).toBeNull();
+  });
 });

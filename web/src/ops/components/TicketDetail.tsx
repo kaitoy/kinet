@@ -854,16 +854,20 @@ export function TicketDetail({
       setActionError('Comment body cannot be empty.');
       return;
     }
+    const targetTicketId = currentTicket.id;
+    const visibility = newCommentVisibility;
+    const files = stagedCommentFiles;
     await requireDbAndRun(async (database) => {
-      const visibility = newCommentVisibility;
       const commentId = await addCommentOptimistic(database, {
-        ticket_id: currentTicket.id,
+        ticket_id: targetTicketId,
         author_id: currentUserId,
         visibility,
         body: newCommentBody,
       });
+      if (!isMountedRef.current || activeTicketContextRef.current?.ticketId !== targetTicketId) {
+        return;
+      }
       setNewCommentBody('');
-      const files = stagedCommentFiles;
       setStagedCommentFiles([]);
       if (files.length > 0) {
         // The comment may still be queued for PowerSync upload; the API accepts the soft reference.
