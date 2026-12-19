@@ -45,6 +45,9 @@ const DEFAULT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
 /** HTTP status codes treated as transient and eligible for automatic retry. */
 const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
+/** Maximum automatic session restarts allowed within a single multipart upload run. */
+const MAX_SESSION_RESTARTS = 2;
+
 let nextUploadTaskSeq = 0;
 
 /** Lifecycle status for an individual attachment upload task in the client queue. */
@@ -163,6 +166,14 @@ function isAbortError(err: unknown): boolean {
   return (
     (err instanceof Error || (typeof DOMException !== 'undefined' && err instanceof DOMException)) &&
     err.name === 'AbortError'
+  );
+}
+
+function isCompletePhase(task: InternalUploadTask): boolean {
+  return (
+    task.uploadId !== null &&
+    task.session !== null &&
+    task.session.next_part_number > task.session.total_parts
   );
 }
 
@@ -383,9 +394,33 @@ export function useAttachmentUploadQueue({
         task.cancelled || controller.signal.aborted || currentTicketIdRef.current !== task.ticketId;
 
       let retryIndex = 0;
-      let needSync = task.shouldSyncBeforeNextPart && task.uploadId !== null;
+      let restartCount = 0;
+      let needSync = task.shouldSyncBeforeNextPart && task.uploadId !== null && !isCompletePhase(task);
       let lastFailedPartNumber: number | null = null;
       task.shouldSyncBeforeNextPart = false;
+
+      const handleExpiredSession = (): boolean => {
+        if (isStale()) {
+          return false;
+        }
+        task.uploadId = null;
+        task.session = null;
+        task.uploadedBytes = 0;
+        retryIndex = 0;
+        lastFailedPartNumber = null;
+        needSync = false;
+        if (restartCount >= MAX_SESSION_RESTARTS) {
+          task.status = 'paused';
+          task.resumable = true;
+          task.controller = null;
+          task.error = `Upload paused for ${task.file.name}: upload session expired repeatedly.`;
+          syncTasks();
+          return false;
+        }
+        restartCount += 1;
+        syncTasks();
+        return true;
+      };
 
       const createSession = async (): Promise<boolean> => {
         const session = await apiFetch<UploadSessionResponse>(
@@ -432,13 +467,7 @@ export function useAttachmentUploadQueue({
           return true;
         } catch (err) {
           if (err instanceof ApiClientError && err.status === 404) {
-            task.uploadId = null;
-            task.session = null;
-            task.uploadedBytes = 0;
-            retryIndex = 0;
-            lastFailedPartNumber = null;
-            syncTasks();
-            return createSession();
+            return handleExpiredSession();
           }
           throw err;
         }
@@ -446,6 +475,7 @@ export function useAttachmentUploadQueue({
 
       while (!isStale()) {
         let activePartNumber: number | null = null;
+        let attemptingComplete = false;
         try {
           if (!task.session || !task.uploadId) {
             if (!(await createSession())) {
@@ -496,6 +526,7 @@ export function useAttachmentUploadQueue({
             continue;
           }
 
+          attemptingComplete = true;
           const record = await apiFetch<TicketAttachmentRecord>(
             `${uploadSessionUrl(task.workspace, session.upload_id)}/complete`,
             {
@@ -516,6 +547,13 @@ export function useAttachmentUploadQueue({
             return;
           }
 
+          if (attemptingComplete && err instanceof ApiClientError && err.status === 404) {
+            if (!handleExpiredSession()) {
+              return;
+            }
+            continue;
+          }
+
           if (isRetryableUploadError(err)) {
             const retryDelays = retryDelaysRef.current;
             if (retryIndex < retryDelays.length) {
@@ -524,7 +562,7 @@ export function useAttachmentUploadQueue({
               if (activePartNumber !== null) {
                 lastFailedPartNumber = activePartNumber;
               }
-              needSync = task.uploadId !== null;
+              needSync = task.uploadId !== null && !isCompletePhase(task);
               try {
                 await sleepWithAbort(delayMs, controller.signal);
               } catch {
@@ -662,7 +700,7 @@ export function useAttachmentUploadQueue({
       }
       task.status = 'queued';
       task.error = null;
-      task.shouldSyncBeforeNextPart = task.uploadId !== null;
+      task.shouldSyncBeforeNextPart = task.uploadId !== null && !isCompletePhase(task);
       syncTasks();
       pumpQueue();
     },

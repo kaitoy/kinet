@@ -1256,16 +1256,16 @@ export function TicketDetail({
                   )}
                 </form>
               )}
-              <div className="mt-3 flex flex-col gap-2">
-                <AttachmentList
-                  attachments={ticketAttachments}
-                  downloadUrl={attachmentDownloadUrl}
-                  showVisibility={true}
-                  onRemove={readOnly ? undefined : handleRemoveAttachment}
-                  onError={setActionError}
-                />
-                {canAttach && (
-                  <>
+              {(canAttach || ticketAttachments.length > 0 || uploadQueue.tasks.length > 0) && (
+                <div className="mt-3 flex flex-col gap-2">
+                  <AttachmentList
+                    attachments={ticketAttachments}
+                    downloadUrl={attachmentDownloadUrl}
+                    showVisibility={true}
+                    onRemove={readOnly ? undefined : handleRemoveAttachment}
+                    onError={setActionError}
+                  />
+                  {canAttach && (
                     <div className="flex flex-wrap items-center gap-2">
                       <Select
                         value={ticketUploadVisibility}
@@ -1295,14 +1295,14 @@ export function TicketDetail({
                         }
                       />
                     </div>
-                    <AttachmentUploadList
-                      tasks={uploadQueue.tasks}
-                      onResume={uploadQueue.resume}
-                      onCancel={uploadQueue.cancel}
-                    />
-                  </>
-                )}
-              </div>
+                  )}
+                  <AttachmentUploadList
+                    tasks={uploadQueue.tasks}
+                    onResume={uploadQueue.resume}
+                    onCancel={uploadQueue.cancel}
+                  />
+                </div>
+              )}
             </CardContent>
           </Card>
 

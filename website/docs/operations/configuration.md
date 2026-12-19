@@ -56,7 +56,11 @@ Files are always uploaded and downloaded through `kinet-api`, so the bucket neve
 | `ATTACHMENT_MAX_BYTES` | `1073741824` (1 GiB) | `1`–`52428800000` (up to 10,000 × 5 MiB parts) | Maximum accepted file size in bytes. Files larger than 5 MiB are uploaded in 5 MiB chunks, keeping Nginx `client_max_body_size` small (`10m` for standard uploads and `6m` with request buffering disabled for streaming part uploads in the bundled `kinet-web`). |
 | `ATTACHMENT_UPLOAD_CONCURRENCY` | `4` | Integer `1`–`32` | Maximum number of simultaneous upload parts held in memory across `kinet-api`. |
 
-The credentials need `s3:PutObject`, `s3:GetObject`, and `s3:DeleteObject` on the bucket. HTML, SVG, JavaScript, and executable files are always rejected, and downloads are served with `Content-Disposition`, `X-Content-Type-Options: nosniff`, and a sandboxing `Content-Security-Policy`.
+The credentials need `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, and `s3:AbortMultipartUpload` on the bucket. HTML, SVG, JavaScript, and executable files are always rejected, and downloads are served with `Content-Disposition`, `X-Content-Type-Options: nosniff`, and a sandboxing `Content-Security-Policy`.
+
+:::tip
+Configure an `AbortIncompleteMultipartUpload` lifecycle rule on the bucket (for example, expiring incomplete multipart uploads after 1 day) as defense-in-depth to clean up any abandoned upload parts.
+:::
 
 ## Docker Compose variables
 

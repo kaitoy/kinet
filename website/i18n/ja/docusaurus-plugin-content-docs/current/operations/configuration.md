@@ -56,7 +56,11 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `ATTACHMENT_MAX_BYTES` | `1073741824`（1 GiB） | `1`–`52428800000`（最大 10,000 × 5 MiB パート） | 受け付けるファイルの最大サイズ（バイト）。5 MiB を超えるファイルは 5 MiB チャンクに分割してアップロードされるため、Nginx の `client_max_body_size` を小さく保てます（同梱の `kinet-web` では通常アップロードが `10m`、パートアップロードはリクエストバッファリング無効の `6m`）。 |
 | `ATTACHMENT_UPLOAD_CONCURRENCY` | `4` | 整数 `1`–`32` | 同時にメモリ上に保持して処理するアップロードパート数の上限。 |
 
-認証情報には、対象バケットに対する `s3:PutObject`、`s3:GetObject`、`s3:DeleteObject` の権限が必要です。HTML、SVG、JavaScript、実行ファイルは常に拒否されます。ダウンロード時には `Content-Disposition`、`X-Content-Type-Options: nosniff`、およびサンドボックス化する `Content-Security-Policy` ヘッダーが付与されます。
+認証情報には、対象バケットに対する `s3:PutObject`、`s3:GetObject`、`s3:DeleteObject`、`s3:AbortMultipartUpload` の権限が必要です。HTML、SVG、JavaScript、実行ファイルは常に拒否されます。ダウンロード時には `Content-Disposition`、`X-Content-Type-Options: nosniff`、およびサンドボックス化する `Content-Security-Policy` ヘッダーが付与されます。
+
+:::tip
+放棄されたアップロードパートを確実に削除するための多層防御として、バケットに `AbortIncompleteMultipartUpload` ライフサイクルルール（例: 1 日後に未完了のマルチパートアップロードを破棄）を設定することを推奨します。
+:::
 
 ## Docker Compose 環境変数 {#docker-compose-variables}
 
