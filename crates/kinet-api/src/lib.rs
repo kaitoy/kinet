@@ -7,6 +7,8 @@ pub mod domain;
 pub mod error;
 pub mod openapi;
 pub mod portal;
+/// Per-request correlation middleware and `{ meta, data, error }` response envelopes.
+pub mod response;
 /// Runtime-customizable ticket field and selectable option metadata, validation, and admin routes.
 pub mod schema;
 pub mod sync;
@@ -62,6 +64,9 @@ pub fn build_router(state: AppState) -> Router {
         .merge(tickets::router())
         .merge(users::router())
         .with_state(state)
+        .layer(axum::middleware::from_fn(
+            response::request_context_middleware,
+        ))
         .layer(TraceLayer::new_for_http());
 
     if let Some(cors_layer) = cors {
