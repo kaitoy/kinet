@@ -625,8 +625,20 @@ async fn upload_part_inner(
         )));
     }
 
+    if part_number > session.next_part_number {
+        return Err(ApiError::BusinessConflict(format!(
+            "expected part {}, got {part_number}",
+            session.next_part_number
+        )));
+    }
+    if part_number < session.next_part_number - 1 {
+        return Err(ApiError::BusinessConflict(format!(
+            "part {part_number} is no longer the last uploaded part"
+        )));
+    }
+
     let expected_len = expected_part_len(&session, part_number)?;
-    let bytes = read_part_body(body, state.config.attachment_part_bytes).await?;
+    let bytes = read_part_body(body, expected_len, state.config.attachment_part_bytes).await?;
     if bytes.len() != expected_len {
         return Err(ApiError::Validation(format!(
             "part {part_number} must be exactly {expected_len} bytes, got {}",
@@ -635,20 +647,12 @@ async fn upload_part_inner(
     }
 
     let part_sha256 = hex::encode(Sha256::digest(&bytes));
-    if part_number > session.next_part_number {
-        return Err(ApiError::BusinessConflict(format!(
-            "expected part {}, got {part_number}",
-            session.next_part_number
-        )));
-    }
-    if part_number < session.next_part_number {
-        if part_number == session.next_part_number - 1
-            && session.last_part_sha256.as_deref() == Some(part_sha256.as_str())
-        {
+    if part_number == session.next_part_number - 1 {
+        if session.last_part_sha256.as_deref() == Some(part_sha256.as_str()) {
             return Ok(session.into_response());
         }
         return Err(ApiError::BusinessConflict(format!(
-            "part {part_number} was already uploaded with different data or is no longer the last part"
+            "part {part_number} was already uploaded with different data"
         )));
     }
 
@@ -845,6 +849,14 @@ async fn finalize_completed_attachment(
         {
             return Ok(existing);
         }
+        let exists_any: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ticket_attachments WHERE id = $1)")
+                .bind(session.id)
+                .fetch_one(pool)
+                .await?;
+        if !exists_any {
+            delete_object_best_effort(store, &session.storage_key).await;
+        }
         return Err(ApiError::NotFound);
     }
 
@@ -1038,10 +1050,14 @@ fn expected_part_len(session: &UploadSessionRow, part_number: i32) -> Result<usi
         .map_err(|_| ApiError::Internal(anyhow::anyhow!("part length does not fit usize")))
 }
 
-async fn read_part_body(body: Body, max_bytes: u64) -> Result<Bytes, ApiError> {
+async fn read_part_body(
+    body: Body,
+    expected_len: usize,
+    max_bytes: u64,
+) -> Result<Bytes, ApiError> {
     let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
     let mut body = std::pin::pin!(body);
-    let mut buf = BytesMut::new();
+    let mut buf = BytesMut::with_capacity(expected_len.min(limit));
     while let Some(frame_result) = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
         let frame = frame_result.map_err(|err| ApiError::Validation(err.to_string()))?;
         if let Ok(chunk) = frame.into_data() {

@@ -983,6 +983,16 @@ async fn operator_multipart_upload_full_lifecycle_and_idempotent_retries(pool: P
     assert_eq!(body["next_part_number"], 3);
     assert_eq!(body["uploaded_bytes"], 256);
 
+    // Retrying stale part 1 (< next_part_number - 1) is rejected with 409 Conflict.
+    let (status, _) = put_part(
+        &f.app,
+        &format!("{session_uri}/parts/1"),
+        &f.ops_auth,
+        &payload[..128],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
     let (status, body) = put_part(
         &f.app,
         &format!("{session_uri}/parts/3"),
