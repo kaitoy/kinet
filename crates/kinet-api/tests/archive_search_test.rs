@@ -3,7 +3,7 @@ mod common;
 use axum::http::{Method, StatusCode};
 use kinet_api::auth::Role;
 use kinet_api::tickets::{run_archive_sweep, spawn_archive_scheduler, ArchiveStats};
-use serde_json::Value;
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 struct SeedTicket<'a> {
@@ -305,9 +305,16 @@ async fn archive_sweep_keeps_link_active_while_one_endpoint_open_and_reopen_rest
         None,
     )
     .await;
-    let (audit_status, _, audit_body) = common::read_response_json(audit_resp).await;
+    let (audit_status, audit_headers, audit_body) = common::read_response_json(audit_resp).await;
     assert_eq!(audit_status, StatusCode::OK, "audit body: {audit_body}");
-    let items = audit_body["items"].as_array().expect("audit items array");
+    assert!(audit_body["error"].is_null(), "audit body: {audit_body}");
+    assert_eq!(
+        audit_headers
+            .get("x-request-id")
+            .and_then(|v| v.to_str().ok()),
+        audit_body["meta"]["request_id"].as_str()
+    );
+    let items = audit_body["data"].as_array().expect("audit data array");
     assert!(!items.is_empty());
     let reopened_entry = items
         .iter()
@@ -1044,7 +1051,8 @@ async fn archive_sweep_respects_advisory_lock_retention_and_reopen_targets_all_t
     .await;
     let (audit_status, _, audit_body) = common::read_response_json(audit_resp).await;
     assert_eq!(audit_status, StatusCode::OK);
-    let logs = audit_body["items"].as_array().unwrap();
+    assert!(audit_body["error"].is_null());
+    let logs = audit_body["data"].as_array().unwrap();
     assert_eq!(logs.len(), 2);
     assert_eq!(logs[0]["action"], "reopened");
     assert_eq!(logs[1]["action"], "created");
@@ -1350,4 +1358,280 @@ async fn search_supports_column_filters_sorting_unassigned_and_custom_detail_fie
             "expected 400 for {bad_url}"
         );
     }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let ops_a = common::create_local_user(
+        &pool,
+        "audit-alice@example.com",
+        "Alice Auditor",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ops_b = common::create_local_user(
+        &pool,
+        "audit-bob@example.com",
+        "Bob Operator",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let req_user = common::create_local_user(
+        &pool,
+        "audit-req@example.com",
+        "Req User",
+        "ReqPassword123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let ops_auth = common::bearer_for(&state, ops_a, Role::Operator);
+    let req_auth = common::bearer_for(&state, req_user, Role::Requester);
+
+    let ticket_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO tickets (
+             id, ticket_key, ticket_type, title, description, status, priority,
+             requester_id, requester_email, details, version, is_archived, closed_at
+         )
+         VALUES (
+             $1, 'INC-700', 'incident', 'Archived audit test', 'desc', 'closed', 'high',
+             $2, 'audit-req@example.com', '{\"severity\":\"sev1\"}'::jsonb, 4, TRUE,
+             NOW() - INTERVAL '120 days'
+         )",
+    )
+    .bind(ticket_id)
+    .bind(req_user)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Seed 4 audit entries with distinct timestamps, actors, actions, and diffs
+    let entries = [
+        (
+            ops_a,
+            "created",
+            json!({ "title": { "before": null, "after": "Archived audit test" }, "status": { "before": null, "after": "new" } }),
+            "2026-10-01T10:00:00Z",
+        ),
+        (
+            ops_b,
+            "updated",
+            json!({ "details.severity": { "before": "sev2", "after": "sev1" } }),
+            "2026-10-02T10:00:00Z",
+        ),
+        (
+            ops_a,
+            "status_changed",
+            json!({ "status": { "before": "new", "after": "closed" } }),
+            "2026-10-03T10:00:00Z",
+        ),
+        (
+            ops_b,
+            "reopened",
+            json!({ "status": { "before": "closed", "after": "in_progress" }, "is_archived": { "before": true, "after": false } }),
+            "2026-10-04T10:00:00Z",
+        ),
+    ];
+    for (actor, action, diffs, ts) in entries {
+        sqlx::query(
+            "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6::timestamptz)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(ticket_id)
+        .bind(actor)
+        .bind(action)
+        .bind(diffs)
+        .bind(ts)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    // 1. Paginate default newest-first (limit=2, offset=0 -> page 1; offset=2 -> page 2)
+    let (st, headers, page1) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!("/api/v1/tickets/{ticket_id}/audit-logs?limit=2&offset=0"),
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "page1: {page1}");
+    assert!(page1["error"].is_null());
+    assert!(page1["meta"]["received_at"].is_string());
+    assert!(page1["meta"]["responded_at"].is_string());
+    assert_eq!(
+        headers.get("x-request-id").and_then(|v| v.to_str().ok()),
+        page1["meta"]["request_id"].as_str()
+    );
+    let p1 = page1["data"].as_array().expect("page1 data");
+    assert_eq!(p1.len(), 2);
+    assert_eq!(p1[0]["action"], "reopened");
+    assert_eq!(p1[1]["action"], "status_changed");
+
+    let (st, _, page2) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!("/api/v1/tickets/{ticket_id}/audit-logs?limit=2&offset=2"),
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "page2: {page2}");
+    let p2 = page2["data"].as_array().expect("page2 data");
+    assert_eq!(p2.len(), 2);
+    assert_eq!(p2[0]["action"], "updated");
+    assert_eq!(p2[1]["action"], "created");
+
+    // 2. Sort ascending by created_at
+    let (st, _, asc_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!("/api/v1/tickets/{ticket_id}/audit-logs?s=created_at"),
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "asc: {asc_body}");
+    let asc_items = asc_body["data"].as_array().unwrap();
+    assert_eq!(asc_items[0]["action"], "created");
+    assert_eq!(asc_items[3]["action"], "reopened");
+
+    // 3. Filter with repeatable q (action:in, actor_display_name:like, created_at:gte with encoded colons)
+    let (st, _, filtered) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!(
+                "/api/v1/tickets/{ticket_id}/audit-logs?q=action:in:created,status_changed&q=actor_display_name:like:alice&q=created_at:gte:2026-10-02T00%3A00%3A00Z"
+            ),
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "filtered: {filtered}");
+    let f_items = filtered["data"].as_array().unwrap();
+    assert_eq!(f_items.len(), 1);
+    assert_eq!(f_items[0]["action"], "status_changed");
+
+    // 4. Filter with repeatable field (JSONB diffs key presence, conjunctive)
+    let (st, _, field_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!("/api/v1/tickets/{ticket_id}/audit-logs?field=status&field=is_archived"),
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "field filter: {field_body}");
+    let field_items = field_body["data"].as_array().unwrap();
+    assert_eq!(field_items.len(), 1);
+    assert_eq!(field_items[0]["action"], "reopened");
+
+    let (st, _, nested_field_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!("/api/v1/tickets/{ticket_id}/audit-logs?field=details.severity"),
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let nested_items = nested_field_body["data"].as_array().unwrap();
+    assert_eq!(nested_items.len(), 1);
+    assert_eq!(nested_items[0]["action"], "updated");
+
+    // 5. Validation errors return 400 in { meta, data: null, error } envelope
+    for bad_query in [
+        "limit=0",
+        "limit=1001",
+        "offset=-1",
+        "q=ticket_id:eq:00000000-0000-0000-0000-000000000000",
+        "q=unknown_field:eq:foo",
+        "q=action:contains:foo",
+        "q=created_at:gte:not-a-timestamp",
+        "s=unknown_col",
+    ] {
+        let (st, _, err_body) = common::read_response_json(
+            common::send_request(
+                &app,
+                Method::GET,
+                &format!("/api/v1/tickets/{ticket_id}/audit-logs?{bad_query}"),
+                None,
+                Some(&ops_auth),
+                None,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(
+            st,
+            StatusCode::BAD_REQUEST,
+            "expected 400 for '{bad_query}', got {err_body}"
+        );
+        assert!(err_body["data"].is_null(), "bad query body: {err_body}");
+        assert_eq!(err_body["error"]["code"], "validation_error");
+        assert!(err_body["meta"]["request_id"].is_string());
+    }
+
+    // 6. Missing ticket returns 404 envelope
+    let missing_id = Uuid::now_v7();
+    let (st, _, nf_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!("/api/v1/tickets/{missing_id}/audit-logs"),
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "missing: {nf_body}");
+    assert!(nf_body["data"].is_null());
+    assert_eq!(nf_body["error"]["code"], "not_found");
+
+    // 7. Requester is forbidden (403)
+    let req_resp = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/tickets/{ticket_id}/audit-logs"),
+        None,
+        Some(&req_auth),
+        None,
+    )
+    .await;
+    assert_eq!(req_resp.status(), StatusCode::FORBIDDEN);
 }

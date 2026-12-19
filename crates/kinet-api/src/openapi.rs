@@ -85,6 +85,8 @@ impl Modify for SecurityAddon {
     components(
         schemas(
             crate::HealthStatusResponse,
+            crate::response::ApiMeta,
+            crate::response::ApiEnvelopeError,
             crate::error::ErrorResponse,
             crate::error::ConflictErrorResponse,
             crate::error::FieldConflict,

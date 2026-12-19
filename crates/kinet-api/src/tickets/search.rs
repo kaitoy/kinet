@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, RawQuery, State};
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ use uuid::Uuid;
 use crate::auth::OperatorUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
+use crate::query::{parse_list_query, FilterOp, FilterSpec, SortSpec};
+use crate::response::{enveloped_result, ApiEnvelopeError, ApiMeta, RequestContext};
 use crate::schema::{FieldKind, TicketSchemaSnapshot};
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
@@ -135,10 +137,36 @@ pub struct AuditLogItem {
     pub created_at: DateTime<Utc>,
 }
 
-/// Audit log list response for `GET /api/v1/tickets/{id}/audit-logs`.
+/// Query parameters for `GET /api/v1/tickets/{id}/audit-logs` modeled after `a2flow`.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct TicketAuditLogsQuery {
+    /// Page size (`1..=1000`, defaults to `20`).
+    #[serde(default)]
+    pub limit: Option<i64>,
+    /// Number of matching records to skip (`>= 0`, defaults to `0`).
+    #[serde(default)]
+    pub offset: Option<i64>,
+    /// Comma-separated sort fields (`id`, `actor_id`, `actor_display_name`, `action`, `request_id`, `created_at`); prefix `-` for descending (defaults to `-created_at`).
+    #[serde(default)]
+    pub s: Option<String>,
+    /// Repeatable `field:op:value` filters (`op` in `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `like`, `in`).
+    #[serde(default)]
+    pub q: Option<Vec<String>>,
+    /// Repeatable diff-field key presence filters (e.g. `status`, `details.severity`), combined with AND.
+    #[serde(default)]
+    pub field: Option<Vec<String>>,
+}
+
+/// Enveloped audit log list response for `GET /api/v1/tickets/{id}/audit-logs`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AuditLogsResponse {
-    pub items: Vec<AuditLogItem>,
+    /// Request correlation and timing metadata.
+    pub meta: ApiMeta,
+    /// Ordered page of audit log entries when the request succeeded.
+    pub data: Option<Vec<AuditLogItem>>,
+    /// Structured error payload when the request failed.
+    pub error: Option<ApiEnvelopeError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,7 +394,7 @@ pub async fn get_ticket_detail(
     ))
 }
 
-/// Fetch immutable audit history for a ticket ordered newest-first with actor display names.
+/// Fetch paginated, filterable, sortable immutable audit history for a ticket in `{ meta, data, error }` format.
 #[utoipa::path(
     get,
     path = "/api/v1/tickets/{id}/audit-logs",
@@ -374,20 +402,83 @@ pub async fn get_ticket_detail(
     tag = "tickets",
     security(("bearer_auth" = [])),
     params(
-        ("id" = Uuid, Path, description = "Ticket UUID")
+        ("id" = Uuid, Path, description = "Ticket UUID"),
+        TicketAuditLogsQuery,
     ),
     responses(
-        (status = 200, description = "Ordered ticket audit history", body = AuditLogsResponse),
+        (status = 200, description = "Enveloped ticket audit history page", body = AuditLogsResponse),
+        (status = 400, description = "Invalid query parameter", body = AuditLogsResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
-        (status = 404, description = "Ticket not found", body = ErrorResponse),
+        (status = 404, description = "Ticket not found", body = AuditLogsResponse),
     )
 )]
 pub async fn get_ticket_audit_logs(
     State(state): State<AppState>,
     _operator: OperatorUser,
+    Extension(ctx): Extension<RequestContext>,
     Path(ticket_id): Path<Uuid>,
-) -> Result<impl IntoResponse, ApiError> {
+    RawQuery(raw_query): RawQuery,
+) -> Response {
+    let result = query_ticket_audit_logs(&state, ticket_id, raw_query.as_deref()).await;
+    enveloped_result(&ctx, StatusCode::OK, result)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuditLogColumn {
+    Id,
+    ActorId,
+    ActorDisplayName,
+    Action,
+    RequestId,
+    CreatedAt,
+}
+
+impl AuditLogColumn {
+    fn parse(raw: &str) -> Result<Self, ApiError> {
+        match raw {
+            "id" => Ok(Self::Id),
+            "actor_id" | "actorId" => Ok(Self::ActorId),
+            "actor_display_name" | "actorDisplayName" => Ok(Self::ActorDisplayName),
+            "action" => Ok(Self::Action),
+            "request_id" | "requestId" => Ok(Self::RequestId),
+            "created_at" | "createdAt" => Ok(Self::CreatedAt),
+            other => Err(ApiError::Validation(format!("unknown field '{other}'"))),
+        }
+    }
+
+    const fn sql_expr(self) -> &'static str {
+        match self {
+            Self::Id => "a.id",
+            Self::ActorId => "a.actor_id",
+            Self::ActorDisplayName => "u.display_name",
+            Self::Action => "a.action",
+            Self::RequestId => "a.request_id",
+            Self::CreatedAt => "a.created_at",
+        }
+    }
+}
+
+async fn query_ticket_audit_logs(
+    state: &AppState,
+    ticket_id: Uuid,
+    raw_query: Option<&str>,
+) -> Result<Vec<AuditLogItem>, ApiError> {
+    let list_query = parse_list_query(raw_query)?;
+
+    // Validate all filter and sort fields upfront so invalid queries always fail with 400.
+    let parsed_filters: Vec<(AuditLogColumn, &FilterSpec)> = list_query
+        .filters
+        .iter()
+        .map(|spec| Ok((AuditLogColumn::parse(&spec.field)?, spec)))
+        .collect::<Result<_, ApiError>>()?;
+
+    let parsed_sort: Vec<(AuditLogColumn, &SortSpec)> = list_query
+        .sort
+        .iter()
+        .map(|spec| Ok((AuditLogColumn::parse(&spec.field)?, spec)))
+        .collect::<Result<_, ApiError>>()?;
+
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tickets WHERE id = $1)")
         .bind(ticket_id)
         .fetch_one(&state.pool)
@@ -396,7 +487,7 @@ pub async fn get_ticket_audit_logs(
         return Err(ApiError::NotFound);
     }
 
-    let items: Vec<AuditLogItem> = sqlx::query_as(
+    let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT
              a.id,
              a.ticket_id,
@@ -408,14 +499,178 @@ pub async fn get_ticket_audit_logs(
              a.created_at
          FROM ticket_audit_logs a
          JOIN users u ON u.id = a.actor_id
-         WHERE a.ticket_id = $1
-         ORDER BY a.created_at DESC, a.id DESC",
-    )
-    .bind(ticket_id)
-    .fetch_all(&state.pool)
-    .await?;
+         WHERE a.ticket_id = ",
+    );
+    qb.push_bind(ticket_id);
 
-    Ok((StatusCode::OK, Json(AuditLogsResponse { items })))
+    for (col, spec) in parsed_filters {
+        apply_audit_filter(&mut qb, col, spec)?;
+    }
+
+    for diff_key in &list_query.fields {
+        qb.push(" AND a.diffs ? ");
+        qb.push_bind(diff_key.clone());
+    }
+
+    if parsed_sort.is_empty() {
+        qb.push(" ORDER BY a.created_at DESC, a.id DESC");
+    } else {
+        qb.push(" ORDER BY ");
+        let mut has_id = false;
+        for (idx, (col, spec)) in parsed_sort.iter().enumerate() {
+            if idx > 0 {
+                qb.push(", ");
+            }
+            if *col == AuditLogColumn::Id {
+                has_id = true;
+            }
+            qb.push(col.sql_expr());
+            qb.push(if spec.descending { " DESC" } else { " ASC" });
+        }
+        if !has_id {
+            qb.push(", a.id DESC");
+        }
+    }
+
+    qb.push(" LIMIT ");
+    qb.push_bind(list_query.limit);
+    qb.push(" OFFSET ");
+    qb.push_bind(list_query.offset);
+
+    let items: Vec<AuditLogItem> = qb.build_query_as().fetch_all(&state.pool).await?;
+    Ok(items)
+}
+
+fn apply_audit_filter(
+    qb: &mut QueryBuilder<'_, Postgres>,
+    col: AuditLogColumn,
+    spec: &FilterSpec,
+) -> Result<(), ApiError> {
+    let expr = col.sql_expr();
+    match col {
+        AuditLogColumn::Id | AuditLogColumn::ActorId => match spec.op {
+            FilterOp::Like => {
+                qb.push(" AND CAST(");
+                qb.push(expr);
+                qb.push(" AS TEXT) ILIKE ");
+                qb.push_bind(escape_ilike_pattern(&spec.value));
+                qb.push(r" ESCAPE '\'");
+            }
+            FilterOp::In => {
+                let ids: Vec<Uuid> = spec
+                    .value
+                    .split(',')
+                    .map(|raw| {
+                        Uuid::parse_str(raw.trim()).map_err(|_| {
+                            ApiError::Validation(format!(
+                                "invalid UUID '{}' for field '{}'",
+                                raw.trim(),
+                                spec.field
+                            ))
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
+                qb.push(" AND ");
+                qb.push(expr);
+                qb.push(" = ANY(");
+                qb.push_bind(ids);
+                qb.push(")");
+            }
+            op => {
+                let parsed = Uuid::parse_str(spec.value.trim()).map_err(|_| {
+                    ApiError::Validation(format!(
+                        "invalid UUID '{}' for field '{}'",
+                        spec.value, spec.field
+                    ))
+                })?;
+                qb.push(" AND ");
+                qb.push(expr);
+                qb.push(sql_comparison_op(op));
+                qb.push_bind(parsed);
+            }
+        },
+        AuditLogColumn::CreatedAt => match spec.op {
+            FilterOp::Like => {
+                qb.push(" AND CAST(");
+                qb.push(expr);
+                qb.push(" AS TEXT) ILIKE ");
+                qb.push_bind(escape_ilike_pattern(&spec.value));
+                qb.push(r" ESCAPE '\'");
+            }
+            FilterOp::In => {
+                let timestamps: Vec<DateTime<Utc>> = spec
+                    .value
+                    .split(',')
+                    .map(|raw| parse_rfc3339_utc(raw.trim(), &spec.field))
+                    .collect::<Result<_, _>>()?;
+                qb.push(" AND ");
+                qb.push(expr);
+                qb.push(" = ANY(");
+                qb.push_bind(timestamps);
+                qb.push(")");
+            }
+            op => {
+                let ts = parse_rfc3339_utc(spec.value.trim(), &spec.field)?;
+                qb.push(" AND ");
+                qb.push(expr);
+                qb.push(sql_comparison_op(op));
+                qb.push_bind(ts);
+            }
+        },
+        AuditLogColumn::ActorDisplayName | AuditLogColumn::Action | AuditLogColumn::RequestId => {
+            match spec.op {
+                FilterOp::Like => {
+                    qb.push(" AND ");
+                    qb.push(expr);
+                    qb.push(" ILIKE ");
+                    qb.push_bind(escape_ilike_pattern(&spec.value));
+                    qb.push(r" ESCAPE '\'");
+                }
+                FilterOp::In => {
+                    let values: Vec<String> = spec
+                        .value
+                        .split(',')
+                        .map(|raw| raw.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    qb.push(" AND ");
+                    qb.push(expr);
+                    qb.push(" = ANY(");
+                    qb.push_bind(values);
+                    qb.push(")");
+                }
+                op => {
+                    qb.push(" AND ");
+                    qb.push(expr);
+                    qb.push(sql_comparison_op(op));
+                    qb.push_bind(spec.value.clone());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn sql_comparison_op(op: FilterOp) -> &'static str {
+    match op {
+        FilterOp::Eq => " = ",
+        FilterOp::Ne => " <> ",
+        FilterOp::Lt => " < ",
+        FilterOp::Lte => " <= ",
+        FilterOp::Gt => " > ",
+        FilterOp::Gte => " >= ",
+        FilterOp::Like | FilterOp::In => unreachable!("handled explicitly"),
+    }
+}
+
+fn parse_rfc3339_utc(raw: &str, field: &str) -> Result<DateTime<Utc>, ApiError> {
+    DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.with_timezone(&Utc))
+        .map_err(|_| {
+            ApiError::Validation(format!(
+                "invalid RFC 3339 timestamp '{raw}' for field '{field}'"
+            ))
+        })
 }
 
 /// Escape PostgreSQL `ILIKE` special characters (`\`, `%`, `_`) and wrap in `%...%`.
