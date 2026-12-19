@@ -356,62 +356,57 @@ pub async fn get_ticket_detail(
     Path(ticket_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
     let ticket_sql = format!("SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1");
-    let ticket: TicketRecord = sqlx::query_as(&ticket_sql)
+    let (ticket, comments, links, attachments) = tokio::try_join!(
+        sqlx::query_as::<_, TicketRecord>(&ticket_sql)
+            .bind(ticket_id)
+            .fetch_optional(&state.pool),
+        sqlx::query_as::<_, TicketCommentItem>(
+            "SELECT
+                 c.id,
+                 c.ticket_id,
+                 c.author_id,
+                 u.display_name AS author_display_name,
+                 c.visibility,
+                 c.body,
+                 c.is_archived,
+                 c.created_at,
+                 c.updated_at
+             FROM ticket_comments c
+             JOIN users u ON u.id = c.author_id
+             WHERE c.ticket_id = $1
+             ORDER BY c.created_at ASC, c.id ASC",
+        )
         .bind(ticket_id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-
-    let comments: Vec<TicketCommentItem> = sqlx::query_as(
-        "SELECT
-             c.id,
-             c.ticket_id,
-             c.author_id,
-             u.display_name AS author_display_name,
-             c.visibility,
-             c.body,
-             c.is_archived,
-             c.created_at,
-             c.updated_at
-         FROM ticket_comments c
-         JOIN users u ON u.id = c.author_id
-         WHERE c.ticket_id = $1
-         ORDER BY c.created_at ASC, c.id ASC",
-    )
-    .bind(ticket_id)
-    .fetch_all(&state.pool)
-    .await?;
-
-    let links: Vec<TicketLinkItem> = sqlx::query_as(
-        "SELECT
-             l.id,
-             l.source_ticket_id,
-             l.target_ticket_id,
-             l.link_type,
-             l.created_by,
-             l.is_archived,
-             l.created_at,
-             CASE WHEN l.source_ticket_id = $1 THEN 'outgoing' ELSE 'incoming' END AS direction,
-             peer.id AS peer_ticket_id,
-             peer.ticket_key AS peer_ticket_key,
-             peer.title AS peer_title,
-             peer.ticket_type AS peer_ticket_type,
-             peer.status AS peer_status
-         FROM ticket_links l
-         JOIN tickets peer
-           ON peer.id = CASE
-               WHEN l.source_ticket_id = $1 THEN l.target_ticket_id
-               ELSE l.source_ticket_id
-           END
-         WHERE l.source_ticket_id = $1 OR l.target_ticket_id = $1
-         ORDER BY l.created_at ASC, l.id ASC",
-    )
-    .bind(ticket_id)
-    .fetch_all(&state.pool)
-    .await?;
-
-    let attachments =
-        crate::attachments::list_ticket_attachments(&state.pool, ticket_id, false).await?;
+        .fetch_all(&state.pool),
+        sqlx::query_as::<_, TicketLinkItem>(
+            "SELECT
+                 l.id,
+                 l.source_ticket_id,
+                 l.target_ticket_id,
+                 l.link_type,
+                 l.created_by,
+                 l.is_archived,
+                 l.created_at,
+                 CASE WHEN l.source_ticket_id = $1 THEN 'outgoing' ELSE 'incoming' END AS direction,
+                 peer.id AS peer_ticket_id,
+                 peer.ticket_key AS peer_ticket_key,
+                 peer.title AS peer_title,
+                 peer.ticket_type AS peer_ticket_type,
+                 peer.status AS peer_status
+             FROM ticket_links l
+             JOIN tickets peer
+               ON peer.id = CASE
+                   WHEN l.source_ticket_id = $1 THEN l.target_ticket_id
+                   ELSE l.source_ticket_id
+               END
+             WHERE l.source_ticket_id = $1 OR l.target_ticket_id = $1
+             ORDER BY l.created_at ASC, l.id ASC",
+        )
+        .bind(ticket_id)
+        .fetch_all(&state.pool),
+        crate::attachments::list_ticket_attachments(&state.pool, ticket_id, false),
+    )?;
+    let ticket = ticket.ok_or(ApiError::NotFound)?;
 
     Ok((
         StatusCode::OK,

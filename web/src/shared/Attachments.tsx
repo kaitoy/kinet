@@ -160,6 +160,56 @@ async function saveAttachment(url: string, filename: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
+interface SharedVisibilityObserver {
+  ctor: typeof IntersectionObserver;
+  observer: IntersectionObserver;
+  callbacks: Map<Element, () => void>;
+}
+
+let sharedVisibilityObserver: SharedVisibilityObserver | null = null;
+
+function observeThumbnailVisibility(element: Element, onVisible: () => void): () => void {
+  if (typeof IntersectionObserver === 'undefined') {
+    onVisible();
+    return () => undefined;
+  }
+  if (!sharedVisibilityObserver || sharedVisibilityObserver.ctor !== IntersectionObserver) {
+    sharedVisibilityObserver?.observer.disconnect();
+    const callbacks = new Map<Element, () => void>();
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) {
+          continue;
+        }
+        const callback = callbacks.get(entry.target);
+        if (callback) {
+          callbacks.delete(entry.target);
+          observer.unobserve(entry.target);
+          callback();
+        }
+      }
+      if (callbacks.size === 0 && sharedVisibilityObserver?.observer === observer) {
+        observer.disconnect();
+        sharedVisibilityObserver = null;
+      }
+    });
+    sharedVisibilityObserver = { ctor: IntersectionObserver, observer, callbacks };
+  }
+
+  const current = sharedVisibilityObserver;
+  current.callbacks.set(element, onVisible);
+  current.observer.observe(element);
+
+  return () => {
+    current.callbacks.delete(element);
+    current.observer.unobserve(element);
+    if (current.callbacks.size === 0 && sharedVisibilityObserver === current) {
+      current.observer.disconnect();
+      sharedVisibilityObserver = null;
+    }
+  };
+}
+
 /** Fetches an authenticated image as an object URL (`<img src>` cannot send bearer tokens). */
 function useAuthedObjectUrl(url: string | null): string | null {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
@@ -168,11 +218,11 @@ function useAuthedObjectUrl(url: string | null): string | null {
     if (!url) {
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     let created: string | null = null;
-    apiFetchBlob(url).then(
+    apiFetchBlob(url, { signal: controller.signal }).then(
       (blob) => {
-        if (cancelled) {
+        if (controller.signal.aborted) {
           return;
         }
         created = URL.createObjectURL(blob);
@@ -181,7 +231,7 @@ function useAuthedObjectUrl(url: string | null): string | null {
       () => undefined,
     );
     return () => {
-      cancelled = true;
+      controller.abort();
       if (created) {
         URL.revokeObjectURL(created);
       }
@@ -201,7 +251,7 @@ interface AttachmentRowProps {
   onError?: (message: string) => void;
 }
 
-/** One attachment row; images are fetched once and reused for the lightbox and download. */
+/** One attachment row; visible images are fetched once and reused for the lightbox and download. */
 function AttachmentRow({
   attachment,
   url,
@@ -211,7 +261,21 @@ function AttachmentRow({
   onError,
 }: AttachmentRowProps) {
   const isImage = PREVIEWABLE_IMAGE_TYPES.has(attachment.content_type);
-  const imageSrc = useAuthedObjectUrl(isImage ? url : null);
+  const rowRef = useRef<HTMLLIElement | null>(null);
+  const [isVisible, setIsVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+
+  useEffect(() => {
+    if (!isImage || isVisible) {
+      return;
+    }
+    const element = rowRef.current;
+    if (!element) {
+      return;
+    }
+    return observeThumbnailVisibility(element, () => setIsVisible(true));
+  }, [isImage, isVisible]);
+
+  const imageSrc = useAuthedObjectUrl(isImage && isVisible ? url : null);
 
   const handleDownload = () => {
     if (imageSrc) {
@@ -227,6 +291,7 @@ function AttachmentRow({
 
   return (
     <li
+      ref={rowRef}
       data-attachment-id={attachment.id}
       className="flex items-center gap-2.5 rounded-[var(--radius-control)] border border-border bg-card px-2 py-1.5"
     >
@@ -242,6 +307,10 @@ function AttachmentRow({
             <img
               src={imageSrc}
               alt=""
+              width={40}
+              height={40}
+              loading="lazy"
+              decoding="async"
               className="size-10 rounded-[var(--radius-control)] object-cover"
             />
           ) : (

@@ -51,25 +51,17 @@ pub(crate) async fn unarchive_ticket_relations(
     ticket_id: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE ticket_comments
-         SET is_archived = FALSE
-         WHERE ticket_id = $1 AND is_archived = TRUE",
-    )
-    .bind(ticket_id)
-    .execute(&mut **tx)
-    .await?;
-
-    sqlx::query(
-        "UPDATE ticket_attachments
-         SET is_archived = FALSE
-         WHERE ticket_id = $1 AND is_archived = TRUE",
-    )
-    .bind(ticket_id)
-    .execute(&mut **tx)
-    .await?;
-
-    sqlx::query(
-        "UPDATE ticket_links
+        "WITH comments AS (
+             UPDATE ticket_comments
+             SET is_archived = FALSE
+             WHERE ticket_id = $1 AND is_archived = TRUE
+         ),
+         attachments AS (
+             UPDATE ticket_attachments
+             SET is_archived = FALSE
+             WHERE ticket_id = $1 AND is_archived = TRUE
+         )
+         UPDATE ticket_links
          SET is_archived = FALSE
          WHERE (source_ticket_id = $1 OR target_ticket_id = $1) AND is_archived = TRUE",
     )

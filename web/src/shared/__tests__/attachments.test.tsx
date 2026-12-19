@@ -161,6 +161,109 @@ describe('AttachmentList', () => {
     expect(onRemove).toHaveBeenCalledWith(attachments[0]);
   });
 
+  it('defers thumbnail fetches until an image attachment enters the viewport', async () => {
+    const observed = new Set<Element>();
+    let observerCallback: IntersectionObserverCallback | null = null;
+    const disconnect = vi.fn();
+    const originalIO = globalThis.IntersectionObserver;
+
+    class MockIntersectionObserver implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '0px';
+      readonly thresholds = [0];
+
+      constructor(cb: IntersectionObserverCallback) {
+        observerCallback = cb;
+      }
+
+      observe(target: Element) {
+        observed.add(target);
+      }
+
+      unobserve(target: Element) {
+        observed.delete(target);
+      }
+
+      disconnect() {
+        observed.clear();
+        disconnect();
+      }
+
+      takeRecords(): IntersectionObserverEntry[] {
+        return [];
+      }
+    }
+
+    globalThis.IntersectionObserver = MockIntersectionObserver;
+    try {
+      const fetchMock = vi.fn(async () => new Response(new Blob(['png-bytes'])));
+      globalThis.fetch = fetchMock as typeof fetch;
+      const attachments = [
+        makeAttachment({
+          id: '01950000-0000-7000-8000-00000000a010',
+          filename: 'visible.png',
+          content_type: 'image/png',
+        }),
+        makeAttachment({
+          id: '01950000-0000-7000-8000-00000000a011',
+          filename: 'offscreen.png',
+          content_type: 'image/png',
+        }),
+        makeAttachment({
+          id: '01950000-0000-7000-8000-00000000a012',
+          filename: 'notes.txt',
+          content_type: 'text/plain',
+        }),
+      ];
+
+      const { unmount } = render(
+        <AttachmentList
+          attachments={attachments}
+          downloadUrl={(item) => `/api/v1/attachments/${item.id}/download`}
+        />,
+      );
+
+      // Non-image rows are not observed, and neither off-screen image is fetched yet.
+      expect(observed.size).toBe(2);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const visibleRow = document.querySelector(
+        '[data-attachment-id="01950000-0000-7000-8000-00000000a010"]',
+      )!;
+      const offscreenRow = document.querySelector(
+        '[data-attachment-id="01950000-0000-7000-8000-00000000a011"]',
+      )!;
+
+      act(() => {
+        observerCallback!(
+          [
+            { target: visibleRow, isIntersecting: true } as IntersectionObserverEntry,
+            { target: offscreenRow, isIntersecting: false } as IntersectionObserverEntry,
+          ],
+          {} as IntersectionObserver,
+        );
+      });
+
+      await waitFor(() => expect(visibleRow.querySelector('img')?.getAttribute('src')).toBe('blob:mock-url'));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/attachments/01950000-0000-7000-8000-00000000a010/download',
+        expect.anything(),
+      );
+      expect(offscreenRow.querySelector('img')).toBeNull();
+      expect(observed.has(visibleRow)).toBe(false);
+      expect(observed.has(offscreenRow)).toBe(true);
+
+      // Unmounting cleans up the remaining observer entry without fetching the offscreen image.
+      unmount();
+      expect(observed.size).toBe(0);
+      expect(disconnect).toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.IntersectionObserver = originalIO;
+    }
+  });
+
   it('renders nothing for an empty list and hides visibility badges by default', () => {
     const { container } = render(
       <AttachmentList attachments={[]} downloadUrl={() => '/unused'} />,
