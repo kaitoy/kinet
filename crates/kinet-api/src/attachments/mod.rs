@@ -5,6 +5,8 @@
 
 pub mod gc;
 pub mod hash;
+/// Chunked multipart attachment upload endpoints for operators and requesters.
+pub mod multipart;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,7 +15,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
@@ -168,28 +170,73 @@ struct UploadForm {
 /// Build the router for operator and portal attachment upload, download, and removal endpoints.
 pub fn router(max_bytes: u64, part_bytes: u64) -> Router<AppState> {
     let single_upload_max_bytes = max_bytes.min(part_bytes);
-    let body_limit =
+    let single_body_limit =
         usize::try_from(single_upload_max_bytes.saturating_add(MULTIPART_OVERHEAD_BYTES))
             .unwrap_or(usize::MAX);
-    Router::new()
+    let part_body_limit = usize::try_from(part_bytes).unwrap_or(usize::MAX);
+
+    let single_upload_routes = Router::new()
         .route(
             "/api/v1/tickets/{id}/attachments",
             post(upload_ticket_attachment),
         )
+        .route(
+            "/api/v1/portal/tickets/{id}/attachments",
+            post(portal_upload_attachment),
+        )
+        .layer(DefaultBodyLimit::max(single_body_limit));
+
+    let part_upload_routes = Router::new()
+        .route(
+            "/api/v1/attachments/uploads/{upload_id}/parts/{part_number}",
+            put(multipart::upload_part),
+        )
+        .route(
+            "/api/v1/portal/attachments/uploads/{upload_id}/parts/{part_number}",
+            put(multipart::portal_upload_part),
+        )
+        .layer(DefaultBodyLimit::max(part_body_limit));
+
+    let standard_routes = Router::new()
         .route("/api/v1/attachments/{id}", delete(delete_attachment))
         .route(
             "/api/v1/attachments/{id}/download",
             get(download_attachment),
         )
         .route(
-            "/api/v1/portal/tickets/{id}/attachments",
-            post(portal_upload_attachment),
-        )
-        .route(
             "/api/v1/portal/tickets/{id}/attachments/{attachment_id}/download",
             get(portal_download_attachment),
         )
-        .layer(DefaultBodyLimit::max(body_limit))
+        .route(
+            "/api/v1/tickets/{id}/attachments/uploads",
+            post(multipart::create_upload_session),
+        )
+        .route(
+            "/api/v1/attachments/uploads/{upload_id}",
+            get(multipart::get_upload_session).delete(multipart::abort_upload_session),
+        )
+        .route(
+            "/api/v1/attachments/uploads/{upload_id}/complete",
+            post(multipart::complete_upload_session),
+        )
+        .route(
+            "/api/v1/portal/tickets/{id}/attachments/uploads",
+            post(multipart::portal_create_upload_session),
+        )
+        .route(
+            "/api/v1/portal/attachments/uploads/{upload_id}",
+            get(multipart::portal_get_upload_session)
+                .delete(multipart::portal_abort_upload_session),
+        )
+        .route(
+            "/api/v1/portal/attachments/uploads/{upload_id}/complete",
+            post(multipart::portal_complete_upload_session),
+        );
+
+    Router::new()
+        .merge(single_upload_routes)
+        .merge(part_upload_routes)
+        .merge(standard_routes)
 }
 
 /// Build an S3-compatible object store (AWS S3, MinIO, Cloudflare R2, ...) from configuration.
@@ -289,30 +336,7 @@ pub async fn upload_ticket_attachment(
             .ok_or_else(|| ApiError::Validation("'visibility' is required".to_string()))?,
     )?;
 
-    // Validate the ticket and (if already synced server-side) the optional comment in one query.
-    let ticket_comment: Option<(Option<Uuid>, Option<String>)> = sqlx::query_as(
-        "SELECT c.ticket_id, c.visibility
-         FROM tickets t
-         LEFT JOIN ticket_comments c ON c.id = $2
-         WHERE t.id = $1",
-    )
-    .bind(ticket_id)
-    .bind(form.comment_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    let (comment_owner, comment_visibility) = ticket_comment.ok_or(ApiError::NotFound)?;
-    if let (Some(owner), Some(comment_visibility)) = (comment_owner, comment_visibility) {
-        if owner != ticket_id {
-            return Err(ApiError::Validation(
-                "'comment_id' belongs to a different ticket".to_string(),
-            ));
-        }
-        if comment_visibility == "internal" && visibility == CommentVisibility::Public {
-            return Err(ApiError::Validation(
-                "attachments on internal comments must be internal".to_string(),
-            ));
-        }
-    }
+    validate_operator_target(&state.pool, ticket_id, form.comment_id, visibility).await?;
 
     let record = store_attachment(
         &state.pool,
@@ -363,31 +387,7 @@ pub async fn portal_upload_attachment(
     // Requesters can only attach public, ticket-level files.
     form.comment_id = None;
 
-    let sql = format!(
-        "SELECT t.status, COALESCE(o.is_closed, FALSE)
-         FROM tickets t
-         LEFT JOIN ticket_field_definitions f
-           ON f.scope = t.ticket_type
-          AND f.field_key = 'status'
-          AND f.storage_kind = 'status'
-         LEFT JOIN ticket_field_options o
-           ON o.field_definition_id = f.id
-          AND o.option_key = t.status
-         WHERE t.id = $1
-           AND t.requester_id = $2
-           AND t.{PORTAL_TICKET_TYPES}"
-    );
-    let row: Option<(String, bool)> = sqlx::query_as(&sql)
-        .bind(ticket_id)
-        .bind(requester.user_id)
-        .fetch_optional(&state.pool)
-        .await?;
-    let (status, is_closed) = row.ok_or(ApiError::NotFound)?;
-    if is_closed {
-        return Err(ApiError::Validation(format!(
-            "cannot attach files to ticket in closed status '{status}'"
-        )));
-    }
+    validate_portal_target(&state.pool, ticket_id, requester.user_id).await?;
 
     let record = store_attachment(
         &state.pool,
@@ -550,6 +550,74 @@ pub async fn delete_attachment(
     // ponytail: best-effort object delete; a failure leaves an orphan object (add a GC sweep if it matters).
     delete_object_best_effort(store, &stored.storage_key).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Validate that the operator target ticket exists and that any already-synced comment belongs
+/// to the ticket without exposing an attachment on an internal comment as `public`.
+pub(super) async fn validate_operator_target(
+    pool: &PgPool,
+    ticket_id: Uuid,
+    comment_id: Option<Uuid>,
+    visibility: CommentVisibility,
+) -> Result<(), ApiError> {
+    let ticket_comment: Option<(Option<Uuid>, Option<String>)> = sqlx::query_as(
+        "SELECT c.ticket_id, c.visibility
+         FROM tickets t
+         LEFT JOIN ticket_comments c ON c.id = $2
+         WHERE t.id = $1",
+    )
+    .bind(ticket_id)
+    .bind(comment_id)
+    .fetch_optional(pool)
+    .await?;
+    let (comment_owner, comment_visibility) = ticket_comment.ok_or(ApiError::NotFound)?;
+    if let (Some(owner), Some(comment_visibility)) = (comment_owner, comment_visibility) {
+        if owner != ticket_id {
+            return Err(ApiError::Validation(
+                "'comment_id' belongs to a different ticket".to_string(),
+            ));
+        }
+        if comment_visibility == "internal" && visibility == CommentVisibility::Public {
+            return Err(ApiError::Validation(
+                "attachments on internal comments must be internal".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validate that a requester owns the target portal ticket and that the ticket is still open.
+pub(super) async fn validate_portal_target(
+    pool: &PgPool,
+    ticket_id: Uuid,
+    requester_id: Uuid,
+) -> Result<(), ApiError> {
+    let sql = format!(
+        "SELECT t.status, COALESCE(o.is_closed, FALSE)
+         FROM tickets t
+         LEFT JOIN ticket_field_definitions f
+           ON f.scope = t.ticket_type
+          AND f.field_key = 'status'
+          AND f.storage_kind = 'status'
+         LEFT JOIN ticket_field_options o
+           ON o.field_definition_id = f.id
+          AND o.option_key = t.status
+         WHERE t.id = $1
+           AND t.requester_id = $2
+           AND t.{PORTAL_TICKET_TYPES}"
+    );
+    let row: Option<(String, bool)> = sqlx::query_as(&sql)
+        .bind(ticket_id)
+        .bind(requester_id)
+        .fetch_optional(pool)
+        .await?;
+    let (status, is_closed) = row.ok_or(ApiError::NotFound)?;
+    if is_closed {
+        return Err(ApiError::Validation(format!(
+            "cannot attach files to ticket in closed status '{status}'"
+        )));
+    }
+    Ok(())
 }
 
 fn storage(state: &AppState) -> Result<&Arc<dyn AttachmentStore>, ApiError> {

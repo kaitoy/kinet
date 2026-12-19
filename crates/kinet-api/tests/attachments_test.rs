@@ -840,6 +840,695 @@ async fn single_upload_caps_at_part_bytes_even_when_max_bytes_is_larger(pool: Pg
     assert_eq!(body["size_bytes"], 128);
 }
 
+async fn put_part(app: &axum::Router, uri: &str, auth: &str, data: &[u8]) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method(Method::PUT)
+        .uri(uri)
+        .header(header::AUTHORIZATION, auth)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(data.to_vec()))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let (status, _, body) = common::read_response_json(resp).await;
+    (status, body)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn operator_multipart_upload_full_lifecycle_and_idempotent_retries(pool: PgPool) {
+    let default_cfg = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    assert_eq!(default_cfg.attachment_part_bytes, 5 * 1024 * 1024);
+
+    let mut config = default_cfg;
+    config.attachment_part_bytes = 128;
+    config.attachment_max_bytes = 1024;
+    let f = fixture(&pool, Some(config)).await;
+
+    let payload: Vec<u8> = (0..300u32).map(|i| ((i * 29 + 7) % 256) as u8).collect();
+    let expected_sha256 = hex::encode(Sha256::digest(&payload));
+
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &format!("/api/v1/tickets/{}/attachments/uploads", f.ticket_id),
+        Some(json!({
+            "filename": "C:\\logs\\trace.bin",
+            "content_type": "application/octet-stream; charset=binary",
+            "size_bytes": payload.len(),
+            "visibility": "internal",
+            "comment_id": null
+        })),
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    let (status, _, session) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{session}");
+    let upload_id = session["upload_id"].as_str().unwrap().to_string();
+    assert_eq!(session["ticket_id"], f.ticket_id.to_string());
+    assert_eq!(session["filename"], "trace.bin");
+    assert_eq!(session["content_type"], "application/octet-stream");
+    assert_eq!(session["size_bytes"], 300);
+    assert_eq!(session["part_size_bytes"], 128);
+    assert_eq!(session["total_parts"], 3);
+    assert_eq!(session["next_part_number"], 1);
+    assert_eq!(session["uploaded_bytes"], 0);
+    assert!(session["expires_at"].as_str().is_some());
+
+    let session_uri = format!("/api/v1/attachments/uploads/{upload_id}");
+
+    // Out-of-order part 2 is rejected.
+    let (status, _) = put_part(
+        &f.app,
+        &format!("{session_uri}/parts/2"),
+        &f.ops_auth,
+        &payload[128..256],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Wrong part length on part 1 is rejected.
+    let (status, _) = put_part(
+        &f.app,
+        &format!("{session_uri}/parts/1"),
+        &f.ops_auth,
+        &payload[..100],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Upload part 1.
+    let (status, body) = put_part(
+        &f.app,
+        &format!("{session_uri}/parts/1"),
+        &f.ops_auth,
+        &payload[..128],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["next_part_number"], 2);
+    assert_eq!(body["uploaded_bytes"], 128);
+
+    // Re-upload part 1 with identical bytes -> idempotent 200.
+    let (status, body) = put_part(
+        &f.app,
+        &format!("{session_uri}/parts/1"),
+        &f.ops_auth,
+        &payload[..128],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["next_part_number"], 2);
+    assert_eq!(body["uploaded_bytes"], 128);
+
+    // Re-upload part 1 with different bytes -> 409 Conflict.
+    let mut different_part_1 = payload[..128].to_vec();
+    different_part_1[0] ^= 0xff;
+    let (status, _) = put_part(
+        &f.app,
+        &format!("{session_uri}/parts/1"),
+        &f.ops_auth,
+        &different_part_1,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // GET reflects persisted progress.
+    let resp = get_raw(&f.app, &session_uri, &f.ops_auth).await;
+    let (status, _, polled) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::OK, "{polled}");
+    assert_eq!(polled["next_part_number"], 2);
+    assert_eq!(polled["uploaded_bytes"], 128);
+
+    // Early complete is rejected with 400.
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &format!("{session_uri}/complete"),
+        None,
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Upload part 2 and final part 3 (44 bytes).
+    let (status, body) = put_part(
+        &f.app,
+        &format!("{session_uri}/parts/2"),
+        &f.ops_auth,
+        &payload[128..256],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["next_part_number"], 3);
+    assert_eq!(body["uploaded_bytes"], 256);
+
+    let (status, body) = put_part(
+        &f.app,
+        &format!("{session_uri}/parts/3"),
+        &f.ops_auth,
+        &payload[256..],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["next_part_number"], 4);
+    assert_eq!(body["uploaded_bytes"], 300);
+
+    // Complete finalizes the attachment, writes audit log, and deletes the session row.
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &format!("{session_uri}/complete"),
+        None,
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    let (status, _, attachment) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{attachment}");
+    assert_eq!(attachment["id"], upload_id);
+    assert_eq!(attachment["size_bytes"], 300);
+    assert_eq!(attachment["sha256"], expected_sha256);
+    assert_eq!(attachment["visibility"], "internal");
+    assert_eq!(attachment["filename"], "trace.bin");
+
+    let session_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM attachment_upload_sessions WHERE id = $1")
+            .bind(Uuid::parse_str(&upload_id).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(session_count, 0);
+
+    let audit_diffs: Value = sqlx::query_scalar(
+        "SELECT diffs FROM ticket_audit_logs
+         WHERE ticket_id = $1 AND action = 'attachment_added'",
+    )
+    .bind(f.ticket_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audit_diffs["attachment_id"]["after"], upload_id);
+    assert_eq!(audit_diffs["sha256"]["after"], expected_sha256);
+    assert_eq!(audit_diffs["size_bytes"]["after"], 300);
+
+    // Downloaded bytes match the original 300-byte payload.
+    let dl = get_raw(
+        &f.app,
+        &format!("/api/v1/attachments/{upload_id}/download"),
+        &f.ops_auth,
+    )
+    .await;
+    assert_eq!(dl.status(), StatusCode::OK);
+    assert_eq!(body_bytes(dl).await, payload);
+
+    // Retrying complete returns the same finalized record idempotently.
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &format!("{session_uri}/complete"),
+        None,
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    let (status, _, retry_attachment) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{retry_attachment}");
+    assert_eq!(retry_attachment["id"], attachment["id"]);
+    assert_eq!(retry_attachment["sha256"], attachment["sha256"]);
+    assert_eq!(retry_attachment["size_bytes"], attachment["size_bytes"]);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn multipart_upload_validation_and_rbac_boundaries(pool: PgPool) {
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.attachment_part_bytes = 128;
+    config.attachment_max_bytes = 1024;
+    let f = fixture(&pool, Some(config)).await;
+
+    let ops_create = format!("/api/v1/tickets/{}/attachments/uploads", f.ticket_id);
+    let portal_create = format!("/api/v1/portal/tickets/{}/attachments/uploads", f.ticket_id);
+
+    // Zero-byte file -> 400.
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &ops_create,
+        Some(json!({
+            "filename": "empty.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 0,
+            "visibility": "public"
+        })),
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Oversized file -> 413.
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &ops_create,
+        Some(json!({
+            "filename": "huge.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 1025,
+            "visibility": "public"
+        })),
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // Blocked extension and MIME -> 400.
+    for (filename, content_type) in [("icon.svg", "image/svg+xml"), ("page.bin", "text/html")] {
+        let resp = common::send_request(
+            &f.app,
+            Method::POST,
+            &ops_create,
+            Some(json!({
+                "filename": filename,
+                "content_type": content_type,
+                "size_bytes": 64,
+                "visibility": "public"
+            })),
+            Some(&f.ops_auth),
+            None,
+        )
+        .await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "expected 400 for {filename} ({content_type})"
+        );
+    }
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM attachment_upload_sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    // Alice creates a portal session.
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &portal_create,
+        Some(json!({
+            "filename": "alice.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 200
+        })),
+        Some(&f.alice_auth),
+        None,
+    )
+    .await;
+    let (status, _, alice_session) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{alice_session}");
+    let alice_upload_id = alice_session["upload_id"].as_str().unwrap().to_string();
+    let alice_portal_uri = format!("/api/v1/portal/attachments/uploads/{alice_upload_id}");
+    let alice_ops_uri = format!("/api/v1/attachments/uploads/{alice_upload_id}");
+
+    // Bob cannot GET / PUT / complete / DELETE Alice's portal session (404).
+    assert_eq!(
+        get_raw(&f.app, &alice_portal_uri, &f.bob_auth)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let (status, _) = put_part(
+        &f.app,
+        &format!("{alice_portal_uri}/parts/1"),
+        &f.bob_auth,
+        &[1u8; 128],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        common::send_request(
+            &f.app,
+            Method::POST,
+            &format!("{alice_portal_uri}/complete"),
+            None,
+            Some(&f.bob_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        common::send_request(
+            &f.app,
+            Method::DELETE,
+            &alice_portal_uri,
+            None,
+            Some(&f.bob_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // Alice cannot access Operator upload routes (403).
+    assert_eq!(
+        common::send_request(
+            &f.app,
+            Method::POST,
+            &ops_create,
+            Some(json!({
+                "filename": "nope.bin",
+                "content_type": "application/octet-stream",
+                "size_bytes": 64,
+                "visibility": "public"
+            })),
+            Some(&f.alice_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        get_raw(&f.app, &alice_ops_uri, &f.alice_auth)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // Operator cannot access a portal upload session via Ops routes (404).
+    assert_eq!(
+        get_raw(&f.app, &alice_ops_uri, &f.ops_auth).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let (status, _) = put_part(
+        &f.app,
+        &format!("{alice_ops_uri}/parts/1"),
+        &f.ops_auth,
+        &[1u8; 128],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        common::send_request(
+            &f.app,
+            Method::POST,
+            &format!("{alice_ops_uri}/complete"),
+            None,
+            Some(&f.ops_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        common::send_request(
+            &f.app,
+            Method::DELETE,
+            &alice_ops_uri,
+            None,
+            Some(&f.ops_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // Expire Alice's session -> GET, PUT, and complete all return 404.
+    sqlx::query(
+        "UPDATE attachment_upload_sessions
+         SET expires_at = NOW() - INTERVAL '1 second'
+         WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(&alice_upload_id).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        get_raw(&f.app, &alice_portal_uri, &f.alice_auth)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let (status, _) = put_part(
+        &f.app,
+        &format!("{alice_portal_uri}/parts/1"),
+        &f.alice_auth,
+        &[1u8; 128],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        common::send_request(
+            &f.app,
+            Method::POST,
+            &format!("{alice_portal_uri}/complete"),
+            None,
+            Some(&f.alice_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // Explicit DELETE aborts an active session (204) and subsequent GET returns 404.
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &ops_create,
+        Some(json!({
+            "filename": "abort.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 256,
+            "visibility": "internal"
+        })),
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    let (status, _, abort_session) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{abort_session}");
+    let abort_id = abort_session["upload_id"].as_str().unwrap();
+    let abort_uri = format!("/api/v1/attachments/uploads/{abort_id}");
+    assert_eq!(
+        common::send_request(
+            &f.app,
+            Method::DELETE,
+            &abort_uri,
+            None,
+            Some(&f.ops_auth),
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        get_raw(&f.app, &abort_uri, &f.ops_auth).await.status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn portal_multipart_upload_and_ticket_closed_mid_upload(pool: PgPool) {
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.attachment_part_bytes = 128;
+    config.attachment_max_bytes = 1024;
+    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let store = state
+        .storage
+        .as_ref()
+        .expect("test app configures storage")
+        .clone();
+
+    let alice_id = common::create_local_user(
+        &pool,
+        "alice-portal@example.com",
+        "Alice",
+        "AlicePassword123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+    let alice_auth = common::bearer_for(&state, alice_id, Role::Requester);
+
+    let resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/portal/tickets",
+        Some(json!({ "ticket_type": "inquiry", "title": "Portal multipart upload" })),
+        Some(&alice_auth),
+        None,
+    )
+    .await;
+    let (status, _, ticket) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{ticket}");
+    let ticket_id = Uuid::parse_str(ticket["id"].as_str().unwrap()).unwrap();
+
+    let payload: Vec<u8> = (0..200u32).map(|i| ((i * 17 + 3) % 256) as u8).collect();
+    let expected_sha256 = hex::encode(Sha256::digest(&payload));
+
+    let portal_create = format!("/api/v1/portal/tickets/{ticket_id}/attachments/uploads");
+    let resp = common::send_request(
+        &app,
+        Method::POST,
+        &portal_create,
+        Some(json!({
+            "filename": "diag.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": payload.len()
+        })),
+        Some(&alice_auth),
+        None,
+    )
+    .await;
+    let (status, _, session1) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{session1}");
+    let upload1_id = session1["upload_id"].as_str().unwrap().to_string();
+    assert_eq!(session1["total_parts"], 2);
+    let session1_uri = format!("/api/v1/portal/attachments/uploads/{upload1_id}");
+
+    let (status, _) = put_part(
+        &app,
+        &format!("{session1_uri}/parts/1"),
+        &alice_auth,
+        &payload[..128],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = put_part(
+        &app,
+        &format!("{session1_uri}/parts/2"),
+        &alice_auth,
+        &payload[128..],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let resp = common::send_request(
+        &app,
+        Method::POST,
+        &format!("{session1_uri}/complete"),
+        None,
+        Some(&alice_auth),
+        None,
+    )
+    .await;
+    let (status, _, attachment) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{attachment}");
+    assert_eq!(attachment["visibility"], "public");
+    assert_eq!(attachment["comment_id"], Value::Null);
+    assert_eq!(attachment["size_bytes"], 200);
+    assert_eq!(attachment["sha256"], expected_sha256);
+
+    let dl = get_raw(
+        &app,
+        &format!("/api/v1/portal/tickets/{ticket_id}/attachments/{upload1_id}/download"),
+        &alice_auth,
+    )
+    .await;
+    assert_eq!(dl.status(), StatusCode::OK);
+    assert_eq!(body_bytes(dl).await, payload);
+
+    // Start a second upload, upload all parts, then close the ticket before calling complete.
+    let resp = common::send_request(
+        &app,
+        Method::POST,
+        &portal_create,
+        Some(json!({
+            "filename": "late.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": payload.len()
+        })),
+        Some(&alice_auth),
+        None,
+    )
+    .await;
+    let (status, _, session2) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{session2}");
+    let upload2_id = session2["upload_id"].as_str().unwrap().to_string();
+    let session2_uri = format!("/api/v1/portal/attachments/uploads/{upload2_id}");
+
+    let (status, _) = put_part(
+        &app,
+        &format!("{session2_uri}/parts/1"),
+        &alice_auth,
+        &payload[..128],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = put_part(
+        &app,
+        &format!("{session2_uri}/parts/2"),
+        &alice_auth,
+        &payload[128..],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (storage_key, multipart_upload_id): (String, String) = sqlx::query_as(
+        "SELECT storage_key, multipart_upload_id
+         FROM attachment_upload_sessions
+         WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(&upload2_id).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query("UPDATE tickets SET status = 'closed', closed_at = NOW() WHERE id = $1")
+        .bind(ticket_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let resp = common::send_request(
+        &app,
+        Method::POST,
+        &format!("{session2_uri}/complete"),
+        None,
+        Some(&alice_auth),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    let remaining_sessions: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM attachment_upload_sessions WHERE id = $1")
+            .bind(Uuid::parse_str(&upload2_id).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining_sessions, 0);
+
+    let attachment_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM ticket_attachments WHERE ticket_id = $1")
+            .bind(ticket_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(attachment_count, 1);
+
+    let complete_err = store
+        .complete_multipart(
+            &object_store::path::Path::from(storage_key.as_str()),
+            &multipart_upload_id,
+            Vec::new(),
+        )
+        .await;
+    assert!(
+        complete_err.is_err(),
+        "expected S3 multipart upload to be aborted when ticket closed mid-upload"
+    );
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn upload_gc_sweep_aborts_and_deletes_only_expired_unleased_sessions(pool: PgPool) {
     use kinet_api::attachments::gc::run_upload_gc_sweep;
