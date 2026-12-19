@@ -27,6 +27,372 @@
         }
       }
     },
+    "/api/v1/attachments/uploads/{upload_id}": {
+      "get": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Retrieve progress for an active operator multipart attachment upload session.",
+        "operationId": "attachments_get_upload",
+        "parameters": [
+          {
+            "name": "upload_id",
+            "in": "path",
+            "description": "Upload session UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active upload session progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Upload session not found or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Abort an operator multipart upload session and discard uploaded parts on a best-effort basis.",
+        "operationId": "attachments_abort_upload",
+        "parameters": [
+          {
+            "name": "upload_id",
+            "in": "path",
+            "description": "Upload session UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Upload session aborted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Upload session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/attachments/uploads/{upload_id}/complete": {
+      "post": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Finalize an operator multipart upload session into a stored ticket attachment.",
+        "operationId": "attachments_complete_upload",
+        "parameters": [
+          {
+            "name": "upload_id",
+            "in": "path",
+            "description": "Upload session UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Stored attachment metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAttachmentRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Upload incomplete or target validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Upload session not found or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/attachments/uploads/{upload_id}/parts/{part_number}": {
+      "put": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Upload the next sequential raw binary part of an operator multipart upload session.",
+        "operationId": "attachments_upload_part",
+        "parameters": [
+          {
+            "name": "upload_id",
+            "in": "path",
+            "description": "Upload session UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "part_number",
+            "in": "path",
+            "description": "1-based sequential part number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Raw binary bytes for this part",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "Raw binary payload schema for multipart part uploads (OpenAPI only)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated upload session progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid part number or unexpected part length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Upload session not found or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Out-of-order part or conflicting retry payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Part exceeds the configured part size limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured or upload capacity is temporarily exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/attachments/{id}": {
       "delete": {
         "tags": [
@@ -316,6 +682,372 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/portal/attachments/uploads/{upload_id}": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Retrieve progress for an active requester portal multipart attachment upload session.",
+        "operationId": "portal_get_attachment_upload",
+        "parameters": [
+          {
+            "name": "upload_id",
+            "in": "path",
+            "description": "Upload session UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active upload session progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Upload session not found or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Abort a requester portal multipart upload session and discard uploaded parts on a best-effort basis.",
+        "operationId": "portal_abort_attachment_upload",
+        "parameters": [
+          {
+            "name": "upload_id",
+            "in": "path",
+            "description": "Upload session UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Upload session aborted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Upload session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/portal/attachments/uploads/{upload_id}/complete": {
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Finalize a requester portal multipart upload session into a stored `public` attachment.",
+        "operationId": "portal_complete_attachment_upload",
+        "parameters": [
+          {
+            "name": "upload_id",
+            "in": "path",
+            "description": "Upload session UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Stored public attachment metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAttachmentRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Upload incomplete or ticket closed before completion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Upload session not found or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/portal/attachments/uploads/{upload_id}/parts/{part_number}": {
+      "put": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Upload the next sequential raw binary part of a requester portal multipart upload session.",
+        "operationId": "portal_upload_attachment_part",
+        "parameters": [
+          {
+            "name": "upload_id",
+            "in": "path",
+            "description": "Upload session UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "part_number",
+            "in": "path",
+            "description": "1-based sequential part number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Raw binary bytes for this part",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "Raw binary payload schema for multipart part uploads (OpenAPI only)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated upload session progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid part number or unexpected part length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Upload session not found or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Out-of-order part or conflicting retry payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Part exceeds the configured part size limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured or upload capacity is temporarily exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
       }
     },
     "/api/v1/portal/schema": {
@@ -624,6 +1356,114 @@
           },
           "413": {
             "description": "File exceeds the size limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/portal/tickets/{id}/attachments/uploads": {
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Start a chunked multipart `public` attachment upload session on the requester's open ticket.",
+        "operationId": "portal_create_attachment_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalCreateUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created multipart upload session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, blocked file type, or closed ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found or not owned by requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File exceeds the size or part-count limit",
             "content": {
               "application/json": {
                 "schema": {
@@ -2268,6 +3108,114 @@
         ]
       }
     },
+    "/api/v1/tickets/{id}/attachments/uploads": {
+      "post": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Start a chunked multipart attachment upload session for a ticket (or comment) as an operator.",
+        "operationId": "attachments_create_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created multipart upload session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error or blocked file type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File exceeds the size or part-count limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/tickets/{id}/audit-logs": {
       "get": {
         "tags": [
@@ -3142,7 +4090,9 @@
         "description": "Attachment feature availability included in every login and refresh session response.",
         "required": [
           "enabled",
-          "max_bytes"
+          "max_bytes",
+          "part_bytes",
+          "single_upload_max_bytes"
         ],
         "properties": {
           "enabled": {
@@ -3153,6 +4103,18 @@
             "type": "integer",
             "format": "int64",
             "description": "Maximum accepted file size in bytes.",
+            "minimum": 0
+          },
+          "part_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Fixed part size in bytes used for chunked multipart uploads.",
+            "minimum": 0
+          },
+          "single_upload_max_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Maximum file size in bytes accepted by the legacy single-POST upload endpoints.",
             "minimum": 0
           }
         }
@@ -3520,6 +4482,46 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "CreateUploadRequest": {
+        "type": "object",
+        "description": "Request payload to initiate an operator multipart attachment upload session.",
+        "required": [
+          "filename",
+          "size_bytes",
+          "visibility"
+        ],
+        "properties": {
+          "comment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Optional comment UUID this attachment belongs to."
+          },
+          "content_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional declared MIME type (normalized server-side)."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Original filename supplied by the client (sanitized server-side)."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total file size in bytes (`1..=attachment_max_bytes`).",
+            "minimum": 0
+          },
+          "visibility": {
+            "type": "string",
+            "description": "Attachment visibility (`public` or `internal`)."
           }
         }
       },
@@ -4044,6 +5046,33 @@
           },
           "ticket_status": {
             "type": "string"
+          }
+        }
+      },
+      "PortalCreateUploadRequest": {
+        "type": "object",
+        "description": "Request payload to initiate a requester portal multipart attachment upload session.",
+        "required": [
+          "filename",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional declared MIME type (normalized server-side)."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Original filename supplied by the client (sanitized server-side)."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total file size in bytes (`1..=attachment_max_bytes`).",
+            "minimum": 0
           }
         }
       },
@@ -4994,6 +6023,72 @@
               "null"
             ],
             "description": "Updated authorization role (`\"admin\"`, `\"operator\"`, or `\"requester\"`)."
+          }
+        }
+      },
+      "UploadSessionResponse": {
+        "type": "object",
+        "description": "Progress snapshot of an active multipart attachment upload session.",
+        "required": [
+          "upload_id",
+          "ticket_id",
+          "filename",
+          "content_type",
+          "size_bytes",
+          "part_size_bytes",
+          "total_parts",
+          "next_part_number",
+          "uploaded_bytes",
+          "expires_at"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "Normalized MIME content type."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Session idle expiration timestamp (extended on every accepted part)."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Sanitized filename."
+          },
+          "next_part_number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Next 1-based part number expected by the server."
+          },
+          "part_size_bytes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Fixed byte size required for every non-final part."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total expected file size in bytes."
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Target ticket UUID."
+          },
+          "total_parts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total number of parts required to complete the upload."
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Upload session UUID (reused as the final attachment ID on completion)."
+          },
+          "uploaded_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total bytes accepted across parts `1..next_part_number`."
           }
         }
       },

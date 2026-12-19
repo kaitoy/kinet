@@ -76,6 +76,12 @@ pub struct PortalCreateUploadRequest {
     pub size_bytes: u64,
 }
 
+/// Raw binary payload schema for multipart part uploads (OpenAPI only).
+#[derive(Debug, ToSchema)]
+#[schema(value_type = String, format = Binary)]
+#[allow(dead_code)]
+struct BinaryPartPayload(String);
+
 /// Progress snapshot of an active multipart attachment upload session.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct UploadSessionResponse {
@@ -228,7 +234,7 @@ pub async fn get_upload_session(
         ("part_number" = i32, Path, description = "1-based sequential part number"),
     ),
     request_body(
-        content = String,
+        content = inline(BinaryPartPayload),
         content_type = "application/octet-stream",
         description = "Raw binary bytes for this part"
     ),
@@ -402,7 +408,7 @@ pub async fn portal_get_upload_session(
         ("part_number" = i32, Path, description = "1-based sequential part number"),
     ),
     request_body(
-        content = String,
+        content = inline(BinaryPartPayload),
         content_type = "application/octet-stream",
         description = "Raw binary bytes for this part"
     ),
