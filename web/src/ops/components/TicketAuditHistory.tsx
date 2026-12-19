@@ -77,11 +77,11 @@ export function TicketAuditHistory({
   const schema = useOpsTicketSchema();
 
   const [entries, setEntries] = useState<TicketAuditLogRecord[]>([]);
+  const [nextOffset, setNextOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
-  const [loadedKey, setLoadedKey] = useState<string | null>(null);
 
   const [actionFilter, setActionFilter] = useState('');
   const [fieldDraft, setFieldDraft] = useState('');
@@ -91,25 +91,12 @@ export function TicketAuditHistory({
 
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
+  const loadedKeyRef = useRef<string | null>(null);
 
   const showInitialLoading = useDelayedPending(loading && entries.length === 0);
   const hasCustomQuery = Boolean(
     actionFilter || fieldFilter || fieldDraft.trim() || sortOrder !== '-created_at',
   );
-
-  // Reset state whenever the inspected ticket changes.
-  useEffect(() => {
-    abortRef.current?.abort();
-    setEntries([]);
-    setError(null);
-    setHasMore(false);
-    setLoadedKey(null);
-    setActionFilter('');
-    setFieldDraft('');
-    setFieldFilter('');
-    setSortOrder('-created_at');
-    setRefreshTick(0);
-  }, [ticket.id]);
 
   const queryKey = `${ticket.id}|${actionFilter}|${fieldFilter}|${sortOrder}|${refreshTick}`;
 
@@ -127,6 +114,7 @@ export function TicketAuditHistory({
 
       if (mode === 'replace') {
         setLoading(true);
+        setLoadingMore(false);
       } else {
         setLoadingMore(true);
       }
@@ -161,8 +149,9 @@ export function TicketAuditHistory({
           }
           return merged;
         });
+        setNextOffset(mode === 'replace' ? page.length : targetOffset + page.length);
         setHasMore(page.length === AUDIT_PAGE_SIZE);
-        setLoadedKey(opts.key);
+        loadedKeyRef.current = opts.key;
       } catch (err) {
         if (controller.signal.aborted || reqSeq !== requestSeqRef.current || isAbortError(err)) {
           return;
@@ -179,7 +168,14 @@ export function TicketAuditHistory({
   );
 
   useEffect(() => {
-    if (!active || loadedKey === queryKey) {
+    if (!active) {
+      abortRef.current?.abort();
+      requestSeqRef.current += 1;
+      setLoading(false);
+      setLoadingMore(false);
+      return;
+    }
+    if (loadedKeyRef.current === queryKey) {
       return;
     }
     void fetchPage(ticket.id, 0, 'replace', {
@@ -191,7 +187,7 @@ export function TicketAuditHistory({
     return () => {
       abortRef.current?.abort();
     };
-  }, [active, loadedKey, queryKey, ticket.id, actionFilter, fieldFilter, sortOrder, fetchPage]);
+  }, [active, queryKey, ticket.id, actionFilter, fieldFilter, sortOrder, fetchPage]);
 
   const { userIds, ticketIds } = useMemo(() => extractAuditReferenceIds(entries), [entries]);
   const userNames = useResolvedUserNames(userIds, usersById);
@@ -232,7 +228,7 @@ export function TicketAuditHistory({
     if (loading || loadingMore || !hasMore) {
       return;
     }
-    void fetchPage(ticket.id, entries.length, 'append', {
+    void fetchPage(ticket.id, nextOffset, 'append', {
       action: actionFilter,
       field: fieldFilter,
       sort: sortOrder,

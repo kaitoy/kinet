@@ -2265,6 +2265,8 @@ describe('Operator Workspace UI components', () => {
 
     // Batch resolution displays user name, clickable ticket key, schema field label, and raw UUID fallback
     expect(await within(auditPanel).findByText('Former Ops')).toBeTruthy();
+    // Omitted/unresolved user IDs must not trigger a second redundant resolve-names POST
+    expect(seenUrls.filter((u) => u === 'POST /api/v1/users/resolve-names')).toHaveLength(1);
     const timeline = auditPanel.querySelector('ol')!;
     expect(within(timeline).getByText(unresolvedUserId)).toBeTruthy();
     const peerBtn = await within(timeline).findByRole('button', {
@@ -2392,5 +2394,179 @@ describe('Operator Workspace UI components', () => {
     const timeline = auditPanel.querySelector('ol')!;
     expect(within(timeline).getByText('Link Added')).toBeTruthy();
     expect(await within(timeline).findByText('CHG-12 — Firewall upgrade')).toBeTruthy();
+  });
+
+  it('resets filters cleanly on ticket switch without double fetch, ignores stale aborted responses, and advances nextOffset despite overlapping rows', async () => {
+    const { db } = makeMockDb();
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const ticketA = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000a01',
+      ticket_key: 'INC-A1',
+      title: 'First ticket',
+    });
+    const ticketB = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000b02',
+      ticket_key: 'INC-B2',
+      title: 'Second ticket',
+    });
+
+    const page1 = Array.from({ length: 20 }, (_, i): TicketAuditLogRecord => ({
+      id: `01950000-0000-7000-8000-000000010${String(i).padStart(3, '0')}`,
+      ticket_id: ticketA.id,
+      actor_id: currentUser.id,
+      actor_display_name: currentUser.display_name,
+      action: 'updated',
+      diffs: { title: { before: `A${i}`, after: `B${i}` } },
+      request_id: null,
+      created_at: `2026-12-05T09:${String(59 - i).padStart(2, '0')}:00Z`,
+    }));
+    // Page 2 has 3 overlapping rows with Page 1 (simulating 3 newly inserted rows between page clicks)
+    const page2 = [
+      ...page1.slice(17, 20),
+      ...Array.from({ length: 17 }, (_, i): TicketAuditLogRecord => ({
+        id: `01950000-0000-7000-8000-000000020${String(i).padStart(3, '0')}`,
+        ticket_id: ticketA.id,
+        actor_id: currentUser.id,
+        actor_display_name: currentUser.display_name,
+        action: 'updated',
+        diffs: { title: { before: `P2-${i}`, after: `P2N-${i}` } },
+        request_id: null,
+        created_at: `2026-12-05T08:${String(59 - i).padStart(2, '0')}:00Z`,
+      })),
+    ];
+
+    let resolveSlowCreated!: (res: Response) => void;
+    const seenUrls: string[] = [];
+    setAccessToken('ops-token');
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      seenUrls.push(url);
+      if (url.includes(`/api/v1/tickets/${ticketA.id}/audit-logs`)) {
+        const parsed = new URL(url, 'http://localhost');
+        const offset = Number(parsed.searchParams.get('offset') ?? '0');
+        const q = parsed.searchParams.getAll('q');
+        if (q.includes('action:eq:created')) {
+          return new Promise<Response>((resolve) => {
+            resolveSlowCreated = resolve;
+          });
+        }
+        if (q.includes('action:eq:reopened')) {
+          return Promise.resolve(
+            jsonResponse({
+              meta: { request_id: 'r-reopen', received_at: '2026-12-19T00:00:00Z', responded_at: '2026-12-19T00:00:00Z' },
+              data: [
+                {
+                  id: '01950000-0000-7000-8000-000000099999',
+                  ticket_id: ticketA.id,
+                  actor_id: currentUser.id,
+                  actor_display_name: currentUser.display_name,
+                  action: 'reopened',
+                  diffs: { status: { before: 'closed', after: 'in_progress' } },
+                  request_id: null,
+                  created_at: '2026-12-05T10:00:00Z',
+                },
+              ],
+              error: null,
+            }),
+          );
+        }
+        const data = offset === 0 ? page1 : offset === 20 ? page2 : [];
+        return Promise.resolve(
+          jsonResponse({
+            meta: { request_id: `r-${offset}`, received_at: '2026-12-19T00:00:00Z', responded_at: '2026-12-19T00:00:00Z' },
+            data,
+            error: null,
+          }),
+        );
+      }
+      if (url.includes(`/api/v1/tickets/${ticketB.id}/audit-logs`)) {
+        return Promise.resolve(
+          jsonResponse({
+            meta: { request_id: 'r-b', received_at: '2026-12-19T00:00:00Z', responded_at: '2026-12-19T00:00:00Z' },
+            data: [],
+            error: null,
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ enabled: false, priority: null, detail_fields: [], linked_tickets: [] }));
+    }) as typeof fetch;
+
+    const { rerender } = render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticketA}
+          comments={[]}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /audit history/i }));
+    const auditPanel = screen.getByRole('tabpanel', { name: /audit history/i });
+    await waitFor(() => expect(auditPanel.querySelectorAll('ol > li')).toHaveLength(20));
+
+    // Load page 2 (3 overlapping rows -> 37 unique entries), then Load more again must request offset=40 (not 37)
+    fireEvent.click(within(auditPanel).getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(auditPanel.querySelectorAll('ol > li')).toHaveLength(37));
+    fireEvent.click(within(auditPanel).getByRole('button', { name: /load more/i }));
+    await waitFor(() =>
+      expect(seenUrls).toContain(`/api/v1/tickets/${ticketA.id}/audit-logs?limit=20&offset=40`),
+    );
+
+    // Rapid filter switch: start slow 'Created' fetch, then immediately switch to 'Reopened'
+    selectRadixOption(/^action$/i, 'Created');
+    await waitFor(() => expect(typeof resolveSlowCreated).toBe('function'));
+    selectRadixOption(/^action$/i, 'Reopened');
+    await waitFor(() => {
+      const tl = auditPanel.querySelector('ol');
+      expect(tl && within(tl).queryByText('Reopened')).toBeTruthy();
+    });
+
+    // Late resolution of stale 'Created' fetch must be ignored
+    await act(async () => {
+      resolveSlowCreated(
+        jsonResponse({
+          meta: { request_id: 'r-stale', received_at: '2026-12-19T00:00:00Z', responded_at: '2026-12-19T00:00:00Z' },
+          data: [
+            {
+              id: '01950000-0000-7000-8000-000000088888',
+              ticket_id: ticketA.id,
+              actor_id: currentUser.id,
+              actor_display_name: currentUser.display_name,
+              action: 'created',
+              diffs: { title: { before: null, after: 'Stale entry' } },
+              request_id: null,
+              created_at: '2026-12-05T06:00:00Z',
+            },
+          ],
+          error: null,
+        }),
+      );
+      await Promise.resolve();
+    });
+    const timelineAfterStale = auditPanel.querySelector('ol')!;
+    expect(within(timelineAfterStale).getByText('Reopened')).toBeTruthy();
+    expect(within(timelineAfterStale).queryByText('Stale entry')).toBeNull();
+
+    // Switching to Ticket B while on Audit History tab must fire exactly ONE clean fetch (no stale action filter)
+    rerender(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticketB}
+          comments={[]}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+    await screen.findByText(/no audit entries recorded/i);
+    const ticketBRequests = seenUrls.filter((u) => u.includes(`/api/v1/tickets/${ticketB.id}/audit-logs`));
+    expect(ticketBRequests).toEqual([`/api/v1/tickets/${ticketB.id}/audit-logs?limit=20&offset=0`]);
   });
 });

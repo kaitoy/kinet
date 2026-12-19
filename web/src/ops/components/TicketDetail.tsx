@@ -1677,6 +1677,7 @@ export function TicketDetail({
         >
           {activeTab === 'audit' && (
             <TicketAuditHistory
+              key={currentTicket.id}
               ticket={currentTicket}
               active={true}
               usersById={usersById}

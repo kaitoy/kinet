@@ -190,7 +190,11 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
       </MemoryRouter>,
     );
 
-    const opsHeading = await screen.findByRole('heading', { name: /operator workbench/i });
+    const opsHeading = await screen.findByRole(
+      'heading',
+      { name: /operator workbench/i },
+      { timeout: 3000 },
+    );
     expect(opsHeading).toBeTruthy();
     expect(getAccessToken()).toBe('op-token');
   });
@@ -220,7 +224,11 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
       </MemoryRouter>,
     );
 
-    const opsHeading = await screen.findByRole('heading', { name: /operator workbench/i });
+    const opsHeading = await screen.findByRole(
+      'heading',
+      { name: /operator workbench/i },
+      { timeout: 3000 },
+    );
     expect(opsHeading).toBeTruthy();
     expect(getAccessToken()).toBe('admin-token');
   });

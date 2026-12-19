@@ -60,7 +60,8 @@ export function useResolvedUserNames(
   ids: Iterable<string | null | undefined>,
   knownUsersById?: Map<string, UserRecord>,
 ): Map<string, string> {
-  const [fetched, setFetched] = useState<Map<string, string>>(() => new Map());
+  // Store `null` for IDs the server silently omitted so they are not re-fetched in a loop.
+  const [fetched, setFetched] = useState<Map<string, string | null>>(() => new Map());
 
   const missingKey = useMemo(() => {
     const missing: string[] = [];
@@ -80,16 +81,17 @@ export function useResolvedUserNames(
     if (!missingKey) {
       return;
     }
+    const requestedIds = missingKey.split(',');
     const controller = new AbortController();
-    void resolveUserNames(missingKey.split(','), controller.signal)
+    void resolveUserNames(requestedIds, controller.signal)
       .then((resolved) => {
-        if (controller.signal.aborted || resolved.size === 0) {
+        if (controller.signal.aborted) {
           return;
         }
         setFetched((prev) => {
           const next = new Map(prev);
-          for (const [id, name] of resolved) {
-            next.set(id, name);
+          for (const id of requestedIds) {
+            next.set(id, resolved.get(id) ?? null);
           }
           return next;
         });
@@ -103,7 +105,12 @@ export function useResolvedUserNames(
   }, [missingKey]);
 
   return useMemo(() => {
-    const merged = new Map<string, string>(fetched);
+    const merged = new Map<string, string>();
+    for (const [id, name] of fetched) {
+      if (name !== null) {
+        merged.set(id, name);
+      }
+    }
     if (knownUsersById) {
       for (const [id, user] of knownUsersById) {
         merged.set(id, user.display_name);
@@ -122,7 +129,8 @@ export function useResolvedTicketNames(
   ids: Iterable<string | null | undefined>,
   knownTickets?: readonly TicketRecord[],
 ): Map<string, ResolvedTicketName> {
-  const [fetched, setFetched] = useState<Map<string, ResolvedTicketName>>(() => new Map());
+  // Store `null` for IDs the server silently omitted so they are not re-fetched in a loop.
+  const [fetched, setFetched] = useState<Map<string, ResolvedTicketName | null>>(() => new Map());
 
   const knownMap = useMemo(() => {
     const map = new Map<string, ResolvedTicketName>();
@@ -156,16 +164,17 @@ export function useResolvedTicketNames(
     if (!missingKey) {
       return;
     }
+    const requestedIds = missingKey.split(',');
     const controller = new AbortController();
-    void resolveTicketNames(missingKey.split(','), controller.signal)
+    void resolveTicketNames(requestedIds, controller.signal)
       .then((resolved) => {
-        if (controller.signal.aborted || resolved.size === 0) {
+        if (controller.signal.aborted) {
           return;
         }
         setFetched((prev) => {
           const next = new Map(prev);
-          for (const [id, ticket] of resolved) {
-            next.set(id, ticket);
+          for (const id of requestedIds) {
+            next.set(id, resolved.get(id) ?? null);
           }
           return next;
         });
@@ -179,7 +188,12 @@ export function useResolvedTicketNames(
   }, [missingKey]);
 
   return useMemo(() => {
-    const merged = new Map<string, ResolvedTicketName>(fetched);
+    const merged = new Map<string, ResolvedTicketName>();
+    for (const [id, ticket] of fetched) {
+      if (ticket !== null) {
+        merged.set(id, ticket);
+      }
+    }
     for (const [id, ticket] of knownMap) {
       merged.set(id, ticket);
     }

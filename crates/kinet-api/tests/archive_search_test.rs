@@ -1499,7 +1499,25 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     assert_eq!(p2[0]["action"], "updated");
     assert_eq!(p2[1]["action"], "created");
 
-    // 2. Sort ascending by created_at
+    // 2. Sort ascending by created_at (including same-timestamp UUIDv7 tie-breaker ASC)
+    let same_ts = "2026-10-05T10:00:00Z";
+    let tie_first = Uuid::parse_str("01950000-0000-7000-8000-000000000001").unwrap();
+    let tie_second = Uuid::parse_str("01950000-0000-7000-8000-000000000002").unwrap();
+    for (id, action) in [(tie_first, "comment_added"), (tie_second, "comment_edited")] {
+        sqlx::query(
+            "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, created_at)
+             VALUES ($1, $2, $3, $4, '{}'::jsonb, $5::timestamptz)",
+        )
+        .bind(id)
+        .bind(ticket_id)
+        .bind(ops_a)
+        .bind(action)
+        .bind(same_ts)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
     let (st, _, asc_body) = common::read_response_json(
         common::send_request(
             &app,
@@ -1516,6 +1534,8 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     let asc_items = asc_body["data"].as_array().unwrap();
     assert_eq!(asc_items[0]["action"], "created");
     assert_eq!(asc_items[3]["action"], "reopened");
+    assert_eq!(asc_items[4]["id"], tie_first.to_string());
+    assert_eq!(asc_items[5]["id"], tie_second.to_string());
 
     // 3. Filter with repeatable q (action:in, actor_display_name:like, created_at:gte with encoded colons)
     let (st, _, filtered) = common::read_response_json(

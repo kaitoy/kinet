@@ -595,7 +595,13 @@ async fn query_ticket_audit_logs(
             qb.push(if spec.descending { " DESC" } else { " ASC" });
         }
         if !has_id {
-            qb.push(", a.id DESC");
+            let tie_dir = if parsed_sort[0].1.descending {
+                " DESC"
+            } else {
+                " ASC"
+            };
+            qb.push(", a.id");
+            qb.push(tie_dir);
         }
     }
 
