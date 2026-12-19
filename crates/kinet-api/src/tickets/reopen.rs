@@ -103,16 +103,14 @@ pub async fn handle_reopen(
         );
     }
 
-    sqlx::query(
-        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
-         VALUES ($1, $2, $3, 'reopened', $4, $5)",
+    crate::tickets::insert_ticket_audit_log(
+        &mut tx,
+        ticket_id,
+        operator.user_id,
+        "reopened",
+        &Value::Object(diffs),
+        request_id.as_deref(),
     )
-    .bind(Uuid::now_v7())
-    .bind(ticket_id)
-    .bind(operator.user_id)
-    .bind(Value::Object(diffs))
-    .bind(request_id.as_deref())
-    .execute(&mut *tx)
     .await?;
 
     tx.commit().await?;

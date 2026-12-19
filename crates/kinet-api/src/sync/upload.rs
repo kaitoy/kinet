@@ -278,7 +278,7 @@ async fn put_ticket(
             }
             record_created_diff(&mut diffs, "details", Value::Object(details));
 
-            insert_audit_log(
+            crate::tickets::insert_ticket_audit_log(
                 tx,
                 op.id,
                 operator_id,
@@ -460,7 +460,7 @@ async fn patch_ticket(
         crate::tickets::unarchive_ticket_relations(tx, op.id).await?;
     }
 
-    insert_audit_log(
+    crate::tickets::insert_ticket_audit_log(
         tx,
         op.id,
         operator_id,
@@ -645,7 +645,7 @@ async fn put_comment(
             "visibility": { "before": null, "after": visibility.as_str() },
             "body": { "before": null, "after": body }
         });
-        insert_audit_log(
+        crate::tickets::insert_ticket_audit_log(
             tx,
             ticket_id,
             operator_id,
@@ -730,7 +730,7 @@ async fn patch_comment(
     let diffs = json!({
         "body": { "before": row.body, "after": new_body }
     });
-    insert_audit_log(
+    crate::tickets::insert_ticket_audit_log(
         tx,
         row.ticket_id,
         operator_id,
@@ -812,7 +812,7 @@ async fn put_link(
             "target_ticket_id": { "before": null, "after": target_ticket_id },
             "link_type": { "before": null, "after": link_type.as_str() }
         });
-        insert_audit_log(
+        crate::tickets::insert_ticket_audit_log(
             tx,
             source_ticket_id,
             operator_id,
@@ -863,7 +863,7 @@ async fn delete_link(
         "target_ticket_id": { "before": link.target_ticket_id, "after": null },
         "link_type": { "before": link.link_type, "after": null }
     });
-    insert_audit_log(
+    crate::tickets::insert_ticket_audit_log(
         tx,
         link.source_ticket_id,
         operator_id,
@@ -873,29 +873,6 @@ async fn delete_link(
     )
     .await?;
 
-    Ok(())
-}
-
-async fn insert_audit_log(
-    tx: &mut Transaction<'_, Postgres>,
-    ticket_id: Uuid,
-    actor_id: Uuid,
-    action: &str,
-    diffs: &Value,
-    request_id: Option<&str>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
-         VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(ticket_id)
-    .bind(actor_id)
-    .bind(action)
-    .bind(diffs)
-    .bind(request_id)
-    .execute(&mut **tx)
-    .await?;
     Ok(())
 }
 
