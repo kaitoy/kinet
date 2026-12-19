@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Archive,
   Globe,
-  History,
   Link2,
   Lock,
   Pencil,
@@ -12,7 +11,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -34,9 +33,7 @@ import {
   PriorityBadge,
   StatusPill,
   TicketTypeBadge,
-  useDelayedPending,
 } from '@/shared/DesignPrimitives';
-import { apiFetch } from '@/shared/api';
 import {
   DEFAULT_TICKET_SCHEMA,
   buildDynamicDetailsDraft,
@@ -58,7 +55,6 @@ import {
   type LinkType,
   type LinkedTicketSuggestion,
   type Priority,
-  type TicketAuditLogRecord,
   type TicketCommentRecord,
   type TicketLinkRecord,
   type TicketRecord,
@@ -77,6 +73,7 @@ import {
 import { querySyncedTicketCandidates } from '../sync/queries';
 import { formatSnakeLabel, formatTimestamp } from '../ticketFieldMeta';
 import { SuggestionChip, formatConfidencePercent } from './SuggestionChip';
+import { TicketAuditHistory } from './TicketAuditHistory';
 import { TicketDetailsFields } from './TicketDetailsFields';
 
 /**
@@ -107,20 +104,6 @@ export interface TicketDetailProps {
   onReopen?: () => Promise<void> | void;
   /** Optional PowerSync database override (defaults to `usePowerSyncOrNull()`). */
   db?: CommonPowerSyncDatabase;
-}
-
-function formatDiffValue(value: unknown): string {
-  if (value === null || value === undefined) {
-    return 'null';
-  }
-  if (typeof value === 'string') {
-    return value;
-  }
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
 }
 
 function isSameDraftValue(a: DetailDraftValue | undefined, b: DetailDraftValue | undefined): boolean {
@@ -222,13 +205,6 @@ export function TicketDetail({
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentBody, setEditingCommentBody] = useState('');
 
-  // Audit logs state (on-demand when Audit History tab is active)
-  const [auditLogs, setAuditLogs] = useState<TicketAuditLogRecord[]>([]);
-  const [auditLoading, setAuditLoading] = useState(false);
-  const [auditError, setAuditError] = useState<string | null>(null);
-  const [auditLoadedTicketId, setAuditLoadedTicketId] = useState<string | null>(null);
-  const showAuditLoading = useDelayedPending(auditLoading);
-
   const serializedTicketDetails = ticket ? JSON.stringify(ticket.details ?? {}) : '';
   const detailFieldsForTicket = useMemo(
     () =>
@@ -297,9 +273,6 @@ export function TicketDetail({
     setNewCommentBody('');
     setLinkSearch('');
     setNewLinkTargetId('');
-    setAuditLogs([]);
-    setAuditError(null);
-    setAuditLoadedTicketId(null);
   }, [ticket?.id]);
 
   useEffect(() => {
@@ -409,42 +382,6 @@ export function TicketDetail({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticket?.id, ticket?.ticket_type, serializedTicketDetails, detailFieldsForTicket]);
-
-  const loadAuditLogs = useCallback(async (ticketId: string, signal?: AbortSignal) => {
-    setAuditLoading(true);
-    setAuditError(null);
-    try {
-      const response = await apiFetch<{ items: TicketAuditLogRecord[] }>(
-        `/api/v1/tickets/${encodeURIComponent(ticketId)}/audit-logs`,
-        signal ? { signal } : undefined,
-      );
-      if (signal?.aborted) {
-        return;
-      }
-      setAuditLogs(response.items);
-      setAuditLoadedTicketId(ticketId);
-    } catch (error) {
-      if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
-        return;
-      }
-      setAuditError(error instanceof Error ? error.message : 'Unable to load audit logs.');
-    } finally {
-      if (!signal?.aborted) {
-        setAuditLoading(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!ticket || activeTab !== 'audit' || auditLoadedTicketId === ticket.id) {
-      return;
-    }
-    const controller = new AbortController();
-    void loadAuditLogs(ticket.id, controller.signal);
-    return () => {
-      controller.abort();
-    };
-  }, [ticket, activeTab, auditLoadedTicketId, loadAuditLogs]);
 
   useEffect(() => {
     if (!ticket || readOnly || !db || typeof db.getAll !== 'function') {
@@ -1738,88 +1675,15 @@ export function TicketDetail({
           hidden={activeTab !== 'audit'}
           className={cn('flex-col gap-3 pt-4', activeTab === 'audit' ? 'flex' : 'hidden')}
         >
-          {showAuditLoading ? (
-            <div
-              role="status"
-              aria-busy="true"
-              aria-label="Loading audit history"
-              className="flex flex-col gap-3 py-2"
-            >
-              <span className="sr-only">Loading audit history...</span>
-              <div aria-hidden="true" className="space-y-2.5">
-                <Skeleton className="h-20 w-full" />
-                <Skeleton className="h-20 w-full" />
-              </div>
-            </div>
-          ) : auditError ? (
-            <Alert variant="destructive" className="items-center">
-              <AlertTriangle aria-hidden="true" focusable="false" />
-              <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
-                <span>{auditError}</span>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="compact"
-                  onClick={() => void loadAuditLogs(currentTicket.id)}
-                >
-                  Retry
-                </Button>
-              </AlertDescription>
-            </Alert>
-          ) : !auditLoading && auditLogs.length === 0 ? (
-            <p className="text-[0.8125rem] text-muted-foreground">
-              No audit entries recorded for this ticket yet.
-            </p>
-          ) : auditLogs.length > 0 ? (
-            <ol className="flex flex-col gap-2.5">
-              {auditLogs.map((entry) => {
-                const diffEntries = Object.entries(entry.diffs ?? {});
-                const actorName =
-                  entry.actor_display_name ??
-                  usersById.get(entry.actor_id)?.display_name ??
-                  entry.actor_id;
-                return (
-                  <li
-                    key={entry.id}
-                    className="flex flex-col gap-2 rounded-[var(--radius-control)] border border-border bg-[var(--color-surface-recessed)] p-3"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="outline" className="gap-1 font-mono text-[0.71875rem]">
-                        <History className="size-3 shrink-0" aria-hidden="true" focusable="false" />
-                        <span>{entry.action}</span>
-                      </Badge>
-                      <strong className="text-sm font-semibold text-foreground">{actorName}</strong>
-                      <time
-                        dateTime={entry.created_at}
-                        className="font-mono text-xs font-medium text-muted-foreground tabular-nums"
-                      >
-                        {formatTimestamp(entry.created_at)}
-                      </time>
-                    </div>
-                    {diffEntries.length > 0 && (
-                      <ul className="space-y-1 rounded-[var(--radius-xs)] border border-border bg-card px-3 py-2 font-mono text-xs leading-relaxed">
-                        {diffEntries.map(([field, change]) => (
-                          <li key={field}>
-                            <code className="rounded-[var(--radius-xs)] bg-muted px-1 py-0.5 text-foreground">
-                              {field}
-                            </code>
-                            {': '}
-                            <span className="text-muted-foreground">
-                              {formatDiffValue(change?.before)}
-                            </span>
-                            {' → '}
-                            <strong className="font-semibold text-foreground">
-                              {formatDiffValue(change?.after)}
-                            </strong>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-          ) : null}
+          {activeTab === 'audit' && (
+            <TicketAuditHistory
+              ticket={currentTicket}
+              active={true}
+              usersById={usersById}
+              activeTickets={activeTickets}
+              onSelectTicket={onSelectTicket}
+            />
+          )}
         </div>
       </div>
     </section>

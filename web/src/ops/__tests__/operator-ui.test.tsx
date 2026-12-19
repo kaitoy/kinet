@@ -273,8 +273,16 @@ describe('Operator Workspace UI components', () => {
     setAccessToken('ops-token');
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === `/api/v1/tickets/${ticket.id}/audit-logs`) {
-        return jsonResponse({ items: auditLogs });
+      if (url.startsWith(`/api/v1/tickets/${ticket.id}/audit-logs`)) {
+        return jsonResponse({
+          meta: {
+            request_id: 'req-audit-list',
+            received_at: '2026-12-05T08:06:00Z',
+            responded_at: '2026-12-05T08:06:00Z',
+          },
+          data: auditLogs,
+          error: null,
+        });
       }
       return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
@@ -337,11 +345,14 @@ describe('Operator Workspace UI components', () => {
       );
     });
 
-    // Audit History tab loads on demand
+    // Audit History tab loads on demand and formats action & status labels
     fireEvent.click(screen.getByRole('tab', { name: /audit history/i }));
-    expect(await screen.findByText(/status_changed/i)).toBeTruthy();
-    expect(screen.getByText(/triaged/)).toBeTruthy();
-    expect(screen.getByText(/in_progress/)).toBeTruthy();
+    const auditPanel = screen.getByRole('tabpanel', { name: /audit history/i });
+    await waitFor(() => expect(auditPanel.querySelector('ol')).toBeTruthy());
+    const timeline = auditPanel.querySelector('ol')!;
+    expect(within(timeline).getByText('Status Changed')).toBeTruthy();
+    expect(within(timeline).getByText('Triaged')).toBeTruthy();
+    expect(within(timeline).getByText('In Progress')).toBeTruthy();
   });
 
   it('allows creating a ticket with shadow requester email when user is not registered', async () => {
@@ -560,8 +571,16 @@ describe('Operator Workspace UI components', () => {
           links: [],
         });
       }
-      if (url === `/api/v1/tickets/${archivedTicket.id}/audit-logs`) {
-        return jsonResponse({ items: [] });
+      if (url.startsWith(`/api/v1/tickets/${archivedTicket.id}/audit-logs`)) {
+        return jsonResponse({
+          meta: {
+            request_id: 'req-arch-audit',
+            received_at: '2026-12-05T08:06:00Z',
+            responded_at: '2026-12-05T08:06:00Z',
+          },
+          data: [],
+          error: null,
+        });
       }
       if (url === `/api/v1/tickets/${archivedTicket.id}/reopen`) {
         expect(init?.method).toBe('POST');
@@ -1093,8 +1112,16 @@ describe('Operator Workspace UI components', () => {
       if (url === `/api/v1/tickets/${encodedId}`) {
         return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
       }
-      if (url === `/api/v1/tickets/${encodedId}/audit-logs`) {
-        return jsonResponse({ items: [] });
+      if (url.startsWith(`/api/v1/tickets/${encodedId}/audit-logs`)) {
+        return jsonResponse({
+          meta: {
+            request_id: 'req-enc-audit',
+            received_at: '2026-12-05T08:06:00Z',
+            responded_at: '2026-12-05T08:06:00Z',
+          },
+          data: [],
+          error: null,
+        });
       }
       if (url === `/api/v1/tickets/${encodedId}/reopen` && init?.method === 'POST') {
         return jsonResponse(reopenedTicket);
@@ -1123,7 +1150,11 @@ describe('Operator Workspace UI components', () => {
     });
 
     expect(seenRequests).toContain(`GET /api/v1/tickets/${encodedId}`);
-    expect(seenRequests).toContain(`GET /api/v1/tickets/${encodedId}/audit-logs`);
+    expect(
+      seenRequests.some((entry) =>
+        entry.startsWith(`GET /api/v1/tickets/${encodedId}/audit-logs?`),
+      ),
+    ).toBe(true);
     expect(seenRequests).toContain(`POST /api/v1/tickets/${encodedId}/reopen`);
   });
 
@@ -1702,7 +1733,7 @@ describe('Operator Workspace UI components', () => {
       setAccessToken('ops-token');
       globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
         const url = typeof input === 'string' ? input : input.toString();
-        if (url === `/api/v1/tickets/${ticket.id}/audit-logs`) {
+        if (url.startsWith(`/api/v1/tickets/${ticket.id}/audit-logs`)) {
           return new Promise<Response>((resolve) => {
             resolveAudit = resolve;
           });
@@ -1745,7 +1776,12 @@ describe('Operator Workspace UI components', () => {
       await act(async () => {
         resolveAudit(
           jsonResponse({
-            items: [
+            meta: {
+              request_id: 'req-audit-1',
+              received_at: '2026-12-05T08:15:00Z',
+              responded_at: '2026-12-05T08:15:00Z',
+            },
+            data: [
               {
                 id: '01950000-0000-7000-8000-000000000555',
                 ticket_id: ticket.id,
@@ -1757,14 +1793,16 @@ describe('Operator Workspace UI components', () => {
                 created_at: '2026-12-05T08:15:00Z',
               },
             ],
+            error: null,
           }),
         );
         await Promise.resolve();
       });
 
-      expect(screen.getByText('priority_changed')).toBeTruthy();
-      expect(screen.getByText('medium')).toBeTruthy();
-      expect(screen.getByText('urgent')).toBeTruthy();
+      const auditPanel = screen.getByRole('tabpanel', { name: /audit history/i });
+      expect(within(auditPanel).getByText('Priority Changed')).toBeTruthy();
+      expect(within(auditPanel).getByText('Medium')).toBeTruthy();
+      expect(within(auditPanel).getByText('Urgent')).toBeTruthy();
       expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -2106,5 +2144,253 @@ describe('Operator Workspace UI components', () => {
     // Results scroll container is bounded at max-h-[48dvh] above TicketDetail preview
     const scrollContainer = screen.getByRole('table', { name: 'Archive search results' }).parentElement!;
     expect(scrollContainer.className).toContain('max-h-[48dvh]');
+  });
+
+  it('supports Audit History filtering, sort order, incremental Load more pagination, Refresh, and batch user/ticket ID resolution with fallback', async () => {
+    const { db } = makeMockDb();
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const ticket = makeIncidentTicket();
+    const resolvedUserId = '01950000-0000-7000-8000-000000000077';
+    const unresolvedUserId = '01950000-0000-7000-8000-000000000088';
+    const archivedPeerId = '01950000-0000-7000-8000-000000000777';
+
+    const page1Entries: TicketAuditLogRecord[] = Array.from({ length: 20 }, (_, idx): TicketAuditLogRecord => {
+      const diffs: TicketAuditLogRecord['diffs'] =
+        idx === 0
+          ? {
+              target_ticket_id: { before: null, after: archivedPeerId },
+              link_type: { before: null, after: 'caused_by' },
+            }
+          : idx === 1
+            ? {
+                assignee_id: { before: unresolvedUserId, after: resolvedUserId },
+                'details.severity': { before: 'sev2', after: 'sev1' },
+              }
+            : { title: { before: `Old ${idx}`, after: `New ${idx}` } };
+      return {
+        id: `01950000-0000-7000-8000-000000001${String(idx).padStart(3, '0')}`,
+        ticket_id: ticket.id,
+        actor_id: currentUser.id,
+        actor_display_name: currentUser.display_name,
+        action: idx === 0 ? 'link_added' : 'updated',
+        diffs,
+        request_id: `req-${idx}`,
+        created_at: `2026-12-05T08:${String(59 - idx).padStart(2, '0')}:00Z`,
+      };
+    });
+
+    const page2Entries: TicketAuditLogRecord[] = [
+      {
+        id: '01950000-0000-7000-8000-000000002001',
+        ticket_id: ticket.id,
+        actor_id: currentUser.id,
+        actor_display_name: currentUser.display_name,
+        action: 'created',
+        diffs: { status: { before: null, after: 'new' } },
+        request_id: 'req-create',
+        created_at: '2026-12-05T07:00:00Z',
+      },
+    ];
+
+    const seenUrls: string[] = [];
+    setAccessToken('ops-token');
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      seenUrls.push(`${init?.method ?? 'GET'} ${url}`);
+
+      if (url.startsWith(`/api/v1/tickets/${ticket.id}/audit-logs`)) {
+        const parsed = new URL(url, 'http://localhost');
+        const offset = Number(parsed.searchParams.get('offset') ?? '0');
+        const qFilters = parsed.searchParams.getAll('q');
+        const fieldFilters = parsed.searchParams.getAll('field');
+        const items =
+          qFilters.includes('action:eq:created') || fieldFilters.includes('details.severity')
+            ? page2Entries
+            : offset === 0
+              ? page1Entries
+              : page2Entries;
+        return jsonResponse({
+          meta: {
+            request_id: 'req-page',
+            received_at: '2026-12-19T00:00:00Z',
+            responded_at: '2026-12-19T00:00:00Z',
+          },
+          data: items,
+          error: null,
+        });
+      }
+      if (url === '/api/v1/users/resolve-names' && init?.method === 'POST') {
+        return jsonResponse({
+          meta: {
+            request_id: 'req-users',
+            received_at: '2026-12-19T00:00:00Z',
+            responded_at: '2026-12-19T00:00:00Z',
+          },
+          data: [{ id: resolvedUserId, display_name: 'Former Ops' }],
+          error: null,
+        });
+      }
+      if (url === '/api/v1/tickets/resolve-names' && init?.method === 'POST') {
+        return jsonResponse({
+          meta: {
+            request_id: 'req-tickets',
+            received_at: '2026-12-19T00:00:00Z',
+            responded_at: '2026-12-19T00:00:00Z',
+          },
+          data: [{ id: archivedPeerId, ticket_key: 'PRB-404', title: 'Archived DB deadlock' }],
+          error: null,
+        });
+      }
+      return jsonResponse({ enabled: false, priority: null, detail_fields: [], linked_tickets: [] });
+    }) as typeof fetch;
+
+    const onSelectTicket = vi.fn();
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={ticket}
+          comments={[]}
+          links={[]}
+          currentUserId={currentUser.id}
+          operators={[currentUser]}
+          usersById={usersById}
+          onSelectTicket={onSelectTicket}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /audit history/i }));
+    const auditPanel = screen.getByRole('tabpanel', { name: /audit history/i });
+
+    // Batch resolution displays user name, clickable ticket key, schema field label, and raw UUID fallback
+    expect(await within(auditPanel).findByText('Former Ops')).toBeTruthy();
+    const timeline = auditPanel.querySelector('ol')!;
+    expect(within(timeline).getByText(unresolvedUserId)).toBeTruthy();
+    const peerBtn = await within(timeline).findByRole('button', {
+      name: /PRB-404 — Archived DB deadlock/i,
+    });
+    fireEvent.click(peerBtn);
+    expect(onSelectTicket).toHaveBeenCalledWith(archivedPeerId);
+    expect(within(timeline).getByText('Severity')).toBeTruthy();
+    expect(within(timeline).getByText('Link Added')).toBeTruthy();
+
+    // Load more button appears because page 1 returned 20 entries; clicking loads offset=20 and hides Load more
+    const loadMoreBtn = within(auditPanel).getByRole('button', { name: /load more/i });
+    fireEvent.click(loadMoreBtn);
+    expect(await within(timeline).findByText('Created')).toBeTruthy();
+    expect(within(auditPanel).queryByRole('button', { name: /load more/i })).toBeNull();
+    expect(
+      seenUrls.some((u) => u.includes('/audit-logs?limit=20&offset=20')),
+    ).toBe(true);
+
+    // Filter by Action and Order sends q=action:eq:created and s=created_at
+    selectRadixOption(/^action$/i, 'Created');
+    await waitFor(() => {
+      expect(
+        seenUrls.some((u) => u.includes('q=action%3Aeq%3Acreated')),
+      ).toBe(true);
+    });
+
+    selectRadixOption(/^order$/i, 'Oldest first');
+    await waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('s=created_at'))).toBe(true);
+    });
+
+    // Field filter input submits field=details.severity
+    const fieldInput = within(auditPanel).getByLabelText(/^field$/i);
+    fireEvent.change(fieldInput, { target: { value: 'details.severity' } });
+    fireEvent.submit(fieldInput.closest('form')!);
+    await waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('field=details.severity'))).toBe(true);
+    });
+
+    // Refresh refetches active query
+    const countBeforeRefresh = seenUrls.filter((u) => u.includes('/audit-logs')).length;
+    fireEvent.click(within(auditPanel).getByRole('button', { name: /refresh/i }));
+    await waitFor(() => {
+      expect(seenUrls.filter((u) => u.includes('/audit-logs')).length).toBeGreaterThan(
+        countBeforeRefresh,
+      );
+    });
+  });
+
+  it('inspects resolved Audit History inside ArchiveSearchView read-only preview', async () => {
+    const currentUser = makeOperator();
+    const usersById = new Map([[currentUser.id, currentUser]]);
+    const archivedTicket = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000901',
+      ticket_key: 'INC-901',
+      title: 'Legacy outage record',
+      status: 'closed',
+      is_archived: true,
+    });
+    const archivedPeerId = '01950000-0000-7000-8000-000000000902';
+
+    setAccessToken('ops-token');
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/v1/tickets/search')) {
+        return jsonResponse({ items: [archivedTicket], total: 1, limit: 25, offset: 0 });
+      }
+      if (url === `/api/v1/tickets/${archivedTicket.id}`) {
+        return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
+      }
+      if (url.startsWith(`/api/v1/tickets/${archivedTicket.id}/audit-logs`)) {
+        return jsonResponse({
+          meta: {
+            request_id: 'req-arch-hist',
+            received_at: '2026-12-19T00:00:00Z',
+            responded_at: '2026-12-19T00:00:00Z',
+          },
+          data: [
+            {
+              id: '01950000-0000-7000-8000-000000009999',
+              ticket_id: archivedTicket.id,
+              actor_id: currentUser.id,
+              actor_display_name: currentUser.display_name,
+              action: 'link_added',
+              diffs: {
+                target_ticket_id: { before: null, after: archivedPeerId },
+              },
+              request_id: 'req-arch-hist',
+              created_at: '2026-08-01T12:00:00Z',
+            },
+          ],
+          error: null,
+        });
+      }
+      if (url === '/api/v1/tickets/resolve-names' && init?.method === 'POST') {
+        return jsonResponse({
+          meta: {
+            request_id: 'req-peer',
+            received_at: '2026-12-19T00:00:00Z',
+            responded_at: '2026-12-19T00:00:00Z',
+          },
+          data: [{ id: archivedPeerId, ticket_key: 'CHG-12', title: 'Firewall upgrade' }],
+          error: null,
+        });
+      }
+      return jsonResponse({ error: 'not_found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <ArchiveSearchView
+        operators={[currentUser]}
+        usersById={usersById}
+        currentUserId={currentUser.id}
+        onTicketReopened={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /INC-901/i }));
+    await screen.findByRole('heading', { name: /Legacy outage record/i });
+
+    fireEvent.click(screen.getByRole('tab', { name: /audit history/i }));
+    const auditPanel = screen.getByRole('tabpanel', { name: /audit history/i });
+    await waitFor(() => expect(auditPanel.querySelector('ol')).toBeTruthy());
+    const timeline = auditPanel.querySelector('ol')!;
+    expect(within(timeline).getByText('Link Added')).toBeTruthy();
+    expect(await within(timeline).findByText('CHG-12 — Firewall upgrade')).toBeTruthy();
   });
 });
