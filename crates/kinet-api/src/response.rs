@@ -161,6 +161,18 @@ pub fn enveloped_result<T: Serialize>(
                 ApiError::GatewayTimeout(msg) => {
                     (StatusCode::GATEWAY_TIMEOUT, "gateway_timeout", msg, None)
                 }
+                ApiError::PayloadTooLarge(msg) => (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "payload_too_large",
+                    msg,
+                    None,
+                ),
+                ApiError::ServiceUnavailable(msg) => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "service_unavailable",
+                    msg,
+                    None,
+                ),
                 ApiError::Internal(inner) => {
                     tracing::error!(error = ?inner, "internal server error");
                     (

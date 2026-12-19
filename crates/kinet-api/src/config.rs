@@ -28,7 +28,44 @@ pub struct Config {
     pub cors_allowed_origins: Vec<String>,
     /// Optional Jev-compatible Decision API configuration (`None` when disabled).
     pub decision_api: Option<DecisionApiConfig>,
+    /// Optional S3-compatible attachment storage configuration (`None` disables attachments).
+    pub storage: Option<StorageConfig>,
+    /// Maximum accepted attachment size in bytes (`ATTACHMENT_MAX_BYTES`, default 25 MiB).
+    pub attachment_max_bytes: u64,
 }
+
+/// S3-compatible object storage settings (AWS S3, MinIO, Cloudflare R2, ...) for attachments.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StorageConfig {
+    /// Custom endpoint URL (`STORAGE_ENDPOINT`); `None` uses the AWS S3 regional endpoint.
+    pub endpoint: Option<String>,
+    /// Bucket name (`STORAGE_BUCKET`).
+    pub bucket: String,
+    /// Region (`STORAGE_REGION`, default `us-east-1`).
+    pub region: String,
+    /// Access key ID (`STORAGE_ACCESS_KEY_ID`); `None` falls back to the AWS credential chain.
+    pub access_key_id: Option<String>,
+    /// Secret access key (`STORAGE_SECRET_ACCESS_KEY`, redacted in `Debug` output).
+    pub secret_access_key: Option<String>,
+}
+
+impl fmt::Debug for StorageConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StorageConfig")
+            .field("endpoint", &self.endpoint)
+            .field("bucket", &self.bucket)
+            .field("region", &self.region)
+            .field("access_key_id", &self.access_key_id)
+            .field(
+                "secret_access_key",
+                &self.secret_access_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+/// Default maximum attachment size (25 MiB).
+pub const DEFAULT_ATTACHMENT_MAX_BYTES: u64 = 25 * 1024 * 1024;
 
 /// Supported Jev-compatible Decision API providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +209,25 @@ impl Config {
         let cookie_secure = parse_or_default(&lookup, "COOKIE_SECURE", false)?;
         let cors_allowed_origins = parse_cors_origins(&lookup)?;
         let decision_api = parse_decision_api(&lookup)?;
+        let storage = optional_non_empty(&lookup, "STORAGE_BUCKET").map(|bucket| StorageConfig {
+            endpoint: optional_non_empty(&lookup, "STORAGE_ENDPOINT"),
+            bucket,
+            region: optional_non_empty(&lookup, "STORAGE_REGION")
+                .unwrap_or_else(|| "us-east-1".to_string()),
+            access_key_id: optional_non_empty(&lookup, "STORAGE_ACCESS_KEY_ID"),
+            secret_access_key: optional_non_empty(&lookup, "STORAGE_SECRET_ACCESS_KEY"),
+        });
+        let attachment_max_bytes = parse_or_default(
+            &lookup,
+            "ATTACHMENT_MAX_BYTES",
+            DEFAULT_ATTACHMENT_MAX_BYTES,
+        )?;
+        if attachment_max_bytes == 0 {
+            return Err(ConfigError::InvalidValue {
+                name: "ATTACHMENT_MAX_BYTES",
+                reason: "must be greater than 0".to_string(),
+            });
+        }
 
         Ok(Self {
             database_url,
@@ -190,6 +246,8 @@ impl Config {
             archive_after_days,
             cors_allowed_origins,
             decision_api,
+            storage,
+            attachment_max_bytes,
         })
     }
 
@@ -209,6 +267,8 @@ impl Config {
             archive_after_days: 90,
             cors_allowed_origins: Vec::new(),
             decision_api: None,
+            storage: None,
+            attachment_max_bytes: DEFAULT_ATTACHMENT_MAX_BYTES,
         }
     }
 }
@@ -669,6 +729,37 @@ mod tests {
             high_timeout,
             ConfigError::InvalidValue {
                 name: "DECISION_API_TIMEOUT_MS",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn storage_config_loads_from_env_and_redacts_secret() {
+        let disabled = Config::from_lookup(lookup_from(&[])).expect("config should load");
+        assert!(disabled.storage.is_none());
+        assert_eq!(disabled.attachment_max_bytes, DEFAULT_ATTACHMENT_MAX_BYTES);
+
+        let cfg = Config::from_lookup(lookup_from(&[
+            ("STORAGE_BUCKET", "kinet-attachments"),
+            ("STORAGE_ENDPOINT", "http://minio:9000"),
+            ("STORAGE_SECRET_ACCESS_KEY", "very-secret"),
+            ("ATTACHMENT_MAX_BYTES", "1024"),
+        ]))
+        .expect("storage config should load");
+        let storage = cfg.storage.expect("storage should be enabled");
+        assert_eq!(storage.bucket, "kinet-attachments");
+        assert_eq!(storage.endpoint.as_deref(), Some("http://minio:9000"));
+        assert_eq!(storage.region, "us-east-1");
+        assert_eq!(cfg.attachment_max_bytes, 1024);
+        assert!(!format!("{storage:?}").contains("very-secret"));
+
+        let zero = Config::from_lookup(lookup_from(&[("ATTACHMENT_MAX_BYTES", "0")]))
+            .expect_err("zero max bytes should fail");
+        assert!(matches!(
+            zero,
+            ConfigError::InvalidValue {
+                name: "ATTACHMENT_MAX_BYTES",
                 ..
             }
         ));

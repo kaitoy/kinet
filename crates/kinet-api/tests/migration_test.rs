@@ -131,6 +131,7 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         config,
         jwt,
         decision: None,
+        storage: None,
     });
 
     let health_resp = app
@@ -264,6 +265,7 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         config: Arc::new(config),
         jwt,
         decision: None,
+        storage: None,
     });
 
     let preflight = app

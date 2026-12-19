@@ -52,6 +52,12 @@ pub enum ApiError {
     /// Upstream dependency timed out before completing the request.
     #[error("gateway timeout: {0}")]
     GatewayTimeout(String),
+    /// Uploaded payload exceeds the configured size limit.
+    #[error("payload too large: {0}")]
+    PayloadTooLarge(String),
+    /// Optional backing service (e.g. attachment storage) is not configured.
+    #[error("service unavailable: {0}")]
+    ServiceUnavailable(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -134,6 +140,22 @@ impl IntoResponse for ApiError {
                 StatusCode::GATEWAY_TIMEOUT,
                 Json(json!({
                     "error": "gateway_timeout",
+                    "message": message
+                })),
+            )
+                .into_response(),
+            Self::PayloadTooLarge(message) => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({
+                    "error": "payload_too_large",
+                    "message": message
+                })),
+            )
+                .into_response(),
+            Self::ServiceUnavailable(message) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({
+                    "error": "service_unavailable",
                     "message": message
                 })),
             )

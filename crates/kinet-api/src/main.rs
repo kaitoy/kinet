@@ -85,6 +85,15 @@ async fn main() -> anyhow::Result<()> {
                 .transpose()
                 .context("failed to initialize Decision API client")?
                 .map(Arc::new);
+            let storage = config
+                .storage
+                .as_ref()
+                .map(kinet_api::attachments::build_object_store)
+                .transpose()
+                .context("failed to initialize attachment object storage")?;
+            if storage.is_none() {
+                tracing::warn!("STORAGE_BUCKET is not set; file attachments are disabled");
+            }
             let addr: SocketAddr = format!("{}:{}", config.host, config.port)
                 .parse()
                 .context("invalid bind address")?;
@@ -98,6 +107,7 @@ async fn main() -> anyhow::Result<()> {
                 config,
                 jwt,
                 decision,
+                storage,
             });
             let listener = TcpListener::bind(addr)
                 .await
