@@ -40,6 +40,23 @@ AI triage suggestions (Priority, single-select detail fields, and Suggested Link
 | `DECISION_API_AUTH_HEADER` | `jev`: `Authorization`; `microsoft`: `api-key`; `gemini`: `x-goog-api-key` | HTTP header name | Header carrying `DECISION_API_KEY` (`Bearer ` is prefixed automatically for `Authorization` when omitted). |
 | `DECISION_API_CONTEXT_FIELD` | `jev`/`microsoft`: `state`; `gemini`: `input` | `state` or `input` | JSON field name carrying the ticket evaluation payload. |
 
+## Attachment storage (optional)
+
+Ticket and comment attachments are stored in S3-compatible object storage (AWS S3, Cloudflare R2, MinIO, or similar); only file metadata is kept in PostgreSQL and synced to operator browsers. Attachments are **disabled** when `STORAGE_BUCKET` is unset or empty, and the attachment controls are hidden in both workspaces.
+
+Files are always uploaded and downloaded through `kinet-api`, so the bucket never needs to be public or reachable from browsers, and needs no CORS configuration.
+
+| Variable | Default | Valid Values / Constraints | Description |
+|---|---|---|---|
+| `STORAGE_BUCKET` | *(unset)* | Bucket name | Enables attachments and selects the bucket. The bucket must already exist. |
+| `STORAGE_ENDPOINT` | *(unset: AWS S3)* | `http://` or `https://` URL | Custom S3-compatible endpoint (for example `https://<account>.r2.cloudflarestorage.com` or `http://minio:9000`). Path-style requests are used. |
+| `STORAGE_REGION` | `us-east-1` | Region name | Bucket region (use `auto` for Cloudflare R2). |
+| `STORAGE_ACCESS_KEY_ID` | *(unset)* | Access key ID | Credentials for the bucket. When unset, the standard `AWS_*` environment variables or the instance role are used. |
+| `STORAGE_SECRET_ACCESS_KEY` | *(unset)* | Secret string | Secret for `STORAGE_ACCESS_KEY_ID` (redacted in logs). |
+| `ATTACHMENT_MAX_BYTES` | `26214400` (25 MiB) | Positive integer | Maximum accepted file size. Keep Nginx `client_max_body_size` (`30m` in the bundled `kinet-web`) above this value. |
+
+The credentials need `s3:PutObject`, `s3:GetObject`, and `s3:DeleteObject` on the bucket. HTML, SVG, JavaScript, and executable files are always rejected, and downloads are served with `Content-Disposition`, `X-Content-Type-Options: nosniff`, and a sandboxing `Content-Security-Policy`.
+
 ## Docker Compose variables
 
 | Variable | Default | Description |
@@ -49,6 +66,7 @@ AI triage suggestions (Priority, single-select detail fields, and Suggested Link
 | `POWERSYNC_PORT` | `8081` | Host port bound to `powersync`. |
 | `POSTGRES_PORT` | `5432` | Host port bound to primary `postgres`. |
 | `KINET_DATABASE_URL` | `postgres://kinet:kinet@postgres:5432/kinet` | Overrides `DATABASE_URL` passed to `kinet-api` in Compose. |
+| `STORAGE_*`, `ATTACHMENT_MAX_BYTES` | Bundled `object-storage` service | Override to point the local stack at another bucket; set `STORAGE_BUCKET=` (empty) to disable attachments. |
 
 ## PowerSync configuration (`powersync.yaml`)
 

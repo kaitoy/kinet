@@ -41,6 +41,7 @@ PowerSync enforces a single operator bucket (`operator_active`) gated by the JWT
 | `tickets` | Active rows only | `is_archived = false` |
 | `ticket_comments` | Active rows only | `is_archived = false` |
 | `ticket_links` | Active rows only | `is_archived = false` |
+| `ticket_attachments` | Active rows only, metadata only | `is_archived = false`; file contents stay in object storage and are downloaded on demand through `kinet-api`. |
 | `users` | Directory subset | Non-sensitive columns only (`id`, `display_name`, `email`, `role`, `is_active`, `updated_at`); password hashes are never replicated. |
 | `ticket_field_definitions` | All rows | Keeps runtime custom field schemas available offline. |
 | `ticket_field_options` | All rows | Keeps statuses, priorities, and select options available offline. |

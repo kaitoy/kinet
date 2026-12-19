@@ -39,6 +39,15 @@ Click any ticket card to open its detail view (`/portal/tickets/<id>`):
 - **Automatic status resume**: When a ticket is in `Waiting on Requester` status, the reply section notes that your reply will resume work—posting a reply automatically transitions the ticket back to `In Progress` for the IT team.
 - Closed tickets display a read-only notice and cannot receive new replies.
 
+## Attaching files
+
+When your organization has enabled attachments, the ticket detail page shows an **Attachments** section:
+
+- Click **Attach files**, drop files onto the dashed area, or paste a screenshot (`Ctrl+V` / `Cmd+V`) into the reply box to upload files to an open ticket. Your files are shared with the support team.
+- Attachments the support team shares with you are listed alongside your own. Click an image thumbnail to preview it, or the download icon to save a file.
+- Files larger than the size limit (25 MB by default) and active content such as HTML, SVG, JavaScript, or executables are rejected.
+- Closed tickets keep their attachments available for download but no longer accept new files.
+
 ## Cancelling a ticket
 
 While a ticket is still in its initial status (`New` by default), a **Cancel Ticket** button is available on the ticket detail page. Clicking **Cancel Ticket** moves the ticket to `Cancelled` and closes it. Once an operator has moved the ticket into active triage or work, cancellation is handled by contacting the operator via a reply.

@@ -18,6 +18,7 @@ kinet は、IT オペレーター向けのローカルファースト **CQRS（�
 | **API サーバー (`kinet-api`)** | ステートレス Rust (Axum + SQLx) | 認証、JWKS 公開、楽観的同期アップロード、3-way 競合マージ、アーカイブ検索、ポータル REST API、管理機能、オプションの Decision API 提案、日次アーカイブスケジューラーを担当。 |
 | **同期エンジン (`powersync`)** | PowerSync Service | PostgreSQL 17 論理レプリケーション WAL を購読し、分離ストレージ上にバケット状態を維持しつつ、JWKS で検証したオペレーターへアクティブ差分をストリーミング。 |
 | **プライマリ DB (`postgres`)** | PostgreSQL 17 (`wal_level=logical`) | ユーザー、チケット、コメント、リンク、カスタム項目スキーマ、監査ログ、および全履歴 `pg_trgm` 検索の唯一の信頼できる情報源。 |
+| **添付ファイルストレージ** | S3 互換オブジェクトストレージ（AWS S3、Cloudflare R2、MinIO。ローカル Compose では `adobe/s3mock`） | チケットとコメントの添付ファイルを保存。PostgreSQL に保存してブラウザへ同期するのはメタデータのみで、ファイル本体はリクエストごとの認可を経て `kinet-api` が中継します。 |
 | **PowerSync バケットストレージ (`postgres-powersync-storage`)** | PostgreSQL 17 | PowerSync 内部の同期バケット状態を保存する専用 DB。同期メタデータと業務クエリの競合を防止。 |
 
 ## 単一オリジン Nginx ルーティング {#single-origin-nginx-routing}
@@ -30,7 +31,7 @@ kinet は、IT オペレーター向けのローカルファースト **CQRS（�
 | `/healthz`, `/readyz` | `kinet-api:8080` | ライブネスおよび PostgreSQL レディネスプローブ。 |
 | `/openapi.json`, `/api-doc`, `/api-doc/scalar.js` | `kinet-api:8080` | オペレーター・管理者限定の OpenAPI 仕様とセルフホスト Scalar API リファレンス。 |
 | `/.well-known/` | `kinet-api:8080` | 公開 RFC 7517 JWKS エンドポイント（`/.well-known/jwks.json`）。 |
-| `/api/` | `kinet-api:8080` | REST エンドポイント（認証、同期アップロード、アーカイブ検索、ポータル、管理、AI 提案）。 |
+| `/api/` | `kinet-api:8080` | REST エンドポイント（認証、同期アップロード、アーカイブ検索、ポータル、管理、AI 提案、添付ファイル。リクエストボディは最大 `30m`）。 |
 | `/powersync/` | `powersync:8080/` | バッファリング無効・タイムアウト `3600s` のストリーミング NDJSON / WebSocket プロキシ。 |
 | `/demo.json` | 静的ファイル | 任意のデモアカウント情報（`Cache-Control: no-store`、未配置時は `404`）。 |
 | `/` | 静的 SPA フォールバック | クライアントサイドルート（`/login`、`/ops/*`、`/portal/*`）向けに `/index.html` を配信。 |

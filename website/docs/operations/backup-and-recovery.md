@@ -12,6 +12,7 @@ kinet stores all authoritative state in the primary PostgreSQL 17 database (`kin
 | Asset | Required? | Strategy |
 |---|---|---|
 | **Primary PostgreSQL (`kinet`)** | **Yes (critical)** | Automated daily snapshots + continuous WAL archiving for Point-in-Time Recovery (PITR). |
+| **Attachment bucket (`STORAGE_BUCKET`)** | **Yes, when attachments are enabled** | Enable bucket versioning or replication with your storage provider. Restore it together with the primary database so attachment records and files stay consistent. |
 | **RS256 private key (`JWT_PRIVATE_KEY_PEM`)** | **Recommended** | Stored in your secret manager. If lost, generating a new key simply requires users to sign in again; no ticket data is lost. |
 | **PowerSync config & sync rules (`powersync.yaml`, `sync-rules.yaml`)** | **Yes** | Keep in version control / infrastructure-as-code. |
 | **PowerSync bucket storage (`powersync_storage`)** | **Optional** | Derived from `kinet`. Can be wiped and resynced from scratch after a primary restore. |

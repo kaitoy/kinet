@@ -5,7 +5,7 @@ description: Services, host ports, volumes, and local development overrides in d
 
 # Docker Compose
 
-The root `docker-compose.yml` runs a self-contained five-service stack for local evaluation, testing, and development.
+The root `docker-compose.yml` runs a self-contained six-service stack for local evaluation, testing, and development.
 
 ## Services
 
@@ -14,6 +14,7 @@ The root `docker-compose.yml` runs a self-contained five-service stack for local
 | `postgres` | `postgres:17` | `5432` | Primary application database configured with `wal_level=logical`, `max_replication_slots=10`, and `max_wal_senders=10`. |
 | `postgres-powersync-storage` | `postgres:17` | *(internal only)* | Dedicated PostgreSQL database storing PowerSync sync bucket state, isolated from the primary database. |
 | `kinet-api` | Built from `crates/kinet-api` | `8080` | Rust API server handling authentication, JWKS, sync uploads, archive search, portal REST endpoints, and the daily archive scheduler. |
+| `object-storage` | `adobe/s3mock:latest` | *(internal only)* | Local S3-compatible storage holding ticket attachments in the `kinet-attachments` bucket. For development only; use AWS S3, Cloudflare R2, or MinIO in production (see [Configuration reference](../operations/configuration.md#attachment-storage-optional)). |
 | `powersync` | `journeyapps/powersync-service:latest` | `8081` | Replicates active rows from `postgres` logical replication to connected Operator Workbench browsers. |
 | `kinet-web` | Built from `web/` (Nginx) | `3000` | Single-origin Nginx reverse proxy serving the SPA and routing `/api/*`, `/.well-known/*`, and `/powersync/*`. |
 
@@ -41,7 +42,7 @@ Compose stores database state in Docker volumes so tickets and users survive con
 docker compose down
 ```
 
-- Stop services and wipe all local databases and PowerSync bucket state for a clean slate:
+- Stop services and wipe all local databases, attachment files, and PowerSync bucket state for a clean slate:
 
 ```bash
 docker compose down -v

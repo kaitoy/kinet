@@ -26,7 +26,7 @@ kinet は、権威あるアプリケーションデータベースおよび Powe
 | `max_replication_slots` | `10` 以上 | PowerSync が使用するレプリケーションスロット（フェイルオーバー・保守用の余裕を含む）。 |
 | `max_wal_senders` | `10` 以上 | PowerSync およびリードレプリカ向けの WAL 送信接続を処理。 |
 
-初期化時に `pg_trgm` 拡張および `powersync` パブリケーションが必要です。`kinet-api` 起動時に自動マイグレーションが実行され、アクティブ対象テーブル（`users`、`tickets`、`ticket_comments`、`ticket_links`、`ticket_field_definitions`、`ticket_field_options`）が `powersync` パブリケーションへ登録されます。
+初期化時に `pg_trgm` 拡張および `powersync` パブリケーションが必要です。`kinet-api` 起動時に自動マイグレーションが実行され、アクティブ対象テーブル（`users`、`tickets`、`ticket_comments`、`ticket_links`、`ticket_attachments`、`ticket_field_definitions`、`ticket_field_options`）が `powersync` パブリケーションへ登録されます。
 
 ## 全履歴検索インデックス {#full-history-search-indexing}
 
@@ -38,6 +38,6 @@ kinet は、権威あるアプリケーションデータベースおよび Powe
 
 1. 非ブロッキングの PostgreSQL トランザクションアドバイザリロック（`pg_try_advisory_xact_lock`）を取得し、複数レプリカ稼働時でも 1 サイクルにつき 1 レプリカのみがアーカイブ処理を実行します。
 2. `closed_at < NOW() - ARCHIVE_AFTER_DAYS`（デフォルト 90 日）のチケットに `is_archived = TRUE` を設定します。
-3. 新たにアーカイブされたチケットに属するコメントへ `is_archived = TRUE` を設定します。
+3. 新たにアーカイブされたチケットに属するコメントと添付ファイルへ `is_archived = TRUE` を設定します（添付ファイル本体はオブジェクトストレージに残り、Archive Search から引き続きダウンロードできます）。
 4. **両端** のチケットがアーカイブ済みとなったリンクに `is_archived = TRUE` を設定します（アクティブチケットとアーカイブチケットを結ぶリンクは可視状態を維持）。
 5. PostgreSQL での `is_archived` 更新がコミットされると、論理レプリケーション経由で PowerSync が各オペレーターのローカルキャッシュから該当行を自動削除します。
