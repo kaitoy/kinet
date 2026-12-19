@@ -249,8 +249,22 @@ async fn operator_upload_download_delete_with_audit(pool: PgPool) {
     assert_eq!(actions[0].0, "attachment_added");
     assert_eq!(actions[0].1["filename"]["after"], "error log.txt");
     assert_eq!(actions[1].0, "attachment_removed");
+    assert_eq!(actions[1].1["attachment_id"]["before"], attachment_id);
+    assert_eq!(actions[1].1["attachment_id"]["after"], Value::Null);
     assert_eq!(actions[1].1["filename"]["before"], "error log.txt");
     assert_eq!(actions[1].1["filename"]["after"], Value::Null);
+    assert_eq!(actions[1].1["visibility"]["before"], "internal");
+    assert_eq!(actions[1].1["visibility"]["after"], Value::Null);
+    assert_eq!(actions[1].1["content_type"]["before"], "text/plain");
+    assert_eq!(actions[1].1["content_type"]["after"], Value::Null);
+    assert_eq!(actions[1].1["size_bytes"]["before"], 11);
+    assert_eq!(actions[1].1["size_bytes"]["after"], Value::Null);
+    assert_eq!(
+        actions[1].1["sha256"]["before"],
+        hex::encode(Sha256::digest(b"stack trace"))
+    );
+    assert_eq!(actions[1].1["sha256"]["after"], Value::Null);
+    assert!(actions[1].1.get("comment_id").is_none());
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -641,4 +655,116 @@ async fn comment_attachments_validate_owner_and_visibility(pool: PgPool) {
     )
     .await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    // Deleting a comment attachment preserves comment_id in the attachment_removed audit diff.
+    let comment_attachment_id = body["id"].as_str().unwrap().to_string();
+    let resp = common::send_request(
+        &f.app,
+        Method::DELETE,
+        &format!("/api/v1/attachments/{comment_attachment_id}"),
+        None,
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let removed_diffs: Value = sqlx::query_scalar(
+        "SELECT diffs FROM ticket_audit_logs
+         WHERE ticket_id = $1 AND action = 'attachment_removed'
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1",
+    )
+    .bind(f.ticket_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(removed_diffs["comment_id"]["before"], pending);
+    assert_eq!(removed_diffs["comment_id"]["after"], Value::Null);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn streamed_multichunk_upload_computes_sha256_and_portal_rejects_closed_ticket(pool: PgPool) {
+    let f = fixture(&pool, None).await;
+    let uri = format!("/api/v1/tickets/{}/attachments", f.ticket_id);
+    let payload_data: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
+    let raw_multipart = multipart_body(
+        &[("visibility", "public")],
+        "chunked.bin",
+        "application/octet-stream",
+        &payload_data,
+    );
+
+    // Split the multipart request into small chunks to exercise incremental chunked SHA-256 hashing.
+    let chunks: Vec<bytes::Bytes> = raw_multipart
+        .chunks(257)
+        .map(bytes::Bytes::copy_from_slice)
+        .collect();
+    let mem = object_store::memory::InMemory::new();
+    let mem_path = object_store::path::Path::from("chunked-multipart");
+    object_store::ObjectStoreExt::put(&mem, &mem_path, object_store::PutPayload::from_iter(chunks))
+        .await
+        .unwrap();
+    let stream = object_store::ObjectStoreExt::get(&mem, &mem_path)
+        .await
+        .unwrap()
+        .into_stream();
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(&uri)
+        .header(header::AUTHORIZATION, &f.ops_auth)
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(Body::from_stream(stream))
+        .unwrap();
+    let resp = f.app.clone().oneshot(req).await.unwrap();
+    let (status, _, body) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["size_bytes"], payload_data.len() as i64);
+    assert_eq!(body["sha256"], hex::encode(Sha256::digest(&payload_data)));
+
+    let attachment_id = body["id"].as_str().unwrap();
+    let dl = get_raw(
+        &f.app,
+        &format!("/api/v1/attachments/{attachment_id}/download"),
+        &f.ops_auth,
+    )
+    .await;
+    assert_eq!(dl.status(), StatusCode::OK);
+    assert_eq!(body_bytes(dl).await, payload_data);
+
+    // Portal upload rejects closed tickets via the consolidated status lookup query.
+    sqlx::query("UPDATE tickets SET status = 'closed', closed_at = NOW() WHERE id = $1")
+        .bind(f.ticket_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let portal_uri = format!("/api/v1/portal/tickets/{}/attachments", f.ticket_id);
+    let (status, body) = upload(
+        &f.app,
+        &portal_uri,
+        &f.alice_auth,
+        &[],
+        "late.txt",
+        "text/plain",
+        b"late",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // Verify the archive index is a partial index scoped to active (non-archived) rows.
+    let indexdef: String = sqlx::query_scalar(
+        "SELECT indexdef FROM pg_indexes
+         WHERE schemaname = 'public'
+           AND tablename = 'ticket_attachments'
+           AND indexname = 'idx_ticket_attachments_archived'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        indexdef.contains("WHERE (is_archived = false)"),
+        "expected partial index on active rows, got: {indexdef}"
+    );
 }

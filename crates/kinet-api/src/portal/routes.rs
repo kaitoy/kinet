@@ -258,7 +258,6 @@ pub async fn get_ticket_detail(
     RequesterUser(requester): RequesterUser,
     Path(ticket_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let schema = TicketSchemaSnapshot::load(&state.pool).await?;
     let ticket_sql = format!(
         "SELECT {TICKET_COLUMNS}
          FROM tickets
@@ -266,39 +265,42 @@ pub async fn get_ticket_detail(
            AND requester_id = $2
            AND ticket_type IN ('inquiry', 'request')"
     );
-    let mut ticket: TicketRecord = sqlx::query_as(&ticket_sql)
-        .bind(ticket_id)
-        .bind(requester.user_id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let (schema, ticket) = tokio::try_join!(TicketSchemaSnapshot::load(&state.pool), async {
+        sqlx::query_as::<_, TicketRecord>(&ticket_sql)
+            .bind(ticket_id)
+            .bind(requester.user_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(ApiError::from)
+    })?;
+    let mut ticket = ticket.ok_or(ApiError::NotFound)?;
     if let Ok(tt) = TicketType::parse(&ticket.ticket_type) {
         ticket.details = schema.filter_portal_details(tt, &ticket.details);
     }
 
     // Enforce visibility = 'public' in SQL so internal comments never enter the portal handler.
-    let comments: Vec<TicketCommentItem> = sqlx::query_as(
-        "SELECT
-             c.id,
-             c.ticket_id,
-             c.author_id,
-             u.display_name AS author_display_name,
-             c.visibility,
-             c.body,
-             c.is_archived,
-             c.created_at,
-             c.updated_at
-         FROM ticket_comments c
-         JOIN users u ON u.id = c.author_id
-         WHERE c.ticket_id = $1
-           AND c.visibility = 'public'
-         ORDER BY c.created_at ASC, c.id ASC",
-    )
-    .bind(ticket.id)
-    .fetch_all(&state.pool)
-    .await?;
-    let attachments =
-        crate::attachments::list_ticket_attachments(&state.pool, ticket.id, true).await?;
+    let (comments, attachments) = tokio::try_join!(
+        sqlx::query_as::<_, TicketCommentItem>(
+            "SELECT
+                 c.id,
+                 c.ticket_id,
+                 c.author_id,
+                 u.display_name AS author_display_name,
+                 c.visibility,
+                 c.body,
+                 c.is_archived,
+                 c.created_at,
+                 c.updated_at
+             FROM ticket_comments c
+             JOIN users u ON u.id = c.author_id
+             WHERE c.ticket_id = $1
+               AND c.visibility = 'public'
+             ORDER BY c.created_at ASC, c.id ASC",
+        )
+        .bind(ticket.id)
+        .fetch_all(&state.pool),
+        crate::attachments::list_ticket_attachments(&state.pool, ticket.id, true),
+    )?;
 
     Ok((
         StatusCode::OK,

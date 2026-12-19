@@ -26,11 +26,8 @@ use uuid::Uuid;
 use crate::auth::{OperatorUser, RequesterUser};
 use crate::config::StorageConfig;
 use crate::domain::comment::CommentVisibility;
-use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
 use crate::response::RequestContext;
-use crate::schema::TicketSchemaSnapshot;
-use crate::tickets::insert_ticket_audit_log;
 use crate::AppState;
 
 /// Metadata columns returned to clients (`storage_key` stays server-side).
@@ -139,7 +136,9 @@ struct UploadForm {
     comment_id: Option<Uuid>,
     filename: String,
     content_type: String,
-    data: Bytes,
+    payload: PutPayload,
+    size_bytes: i64,
+    sha256: String,
 }
 
 /// Build the router for operator and portal attachment upload, download, and removal endpoints.
@@ -244,32 +243,28 @@ pub async fn upload_ticket_attachment(
             .ok_or_else(|| ApiError::Validation("'visibility' is required".to_string()))?,
     )?;
 
-    let ticket_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tickets WHERE id = $1)")
-            .bind(ticket_id)
-            .fetch_one(&state.pool)
-            .await?;
-    if !ticket_exists {
-        return Err(ApiError::NotFound);
-    }
-    if let Some(comment_id) = form.comment_id {
-        // The comment may still be in the operator's PowerSync upload queue; validate it only if known.
-        let comment: Option<(Uuid, String)> =
-            sqlx::query_as("SELECT ticket_id, visibility FROM ticket_comments WHERE id = $1")
-                .bind(comment_id)
-                .fetch_optional(&state.pool)
-                .await?;
-        if let Some((owner, comment_visibility)) = comment {
-            if owner != ticket_id {
-                return Err(ApiError::Validation(
-                    "'comment_id' belongs to a different ticket".to_string(),
-                ));
-            }
-            if comment_visibility == "internal" && visibility == CommentVisibility::Public {
-                return Err(ApiError::Validation(
-                    "attachments on internal comments must be internal".to_string(),
-                ));
-            }
+    // Validate the ticket and (if already synced server-side) the optional comment in one query.
+    let ticket_comment: Option<(Option<Uuid>, Option<String>)> = sqlx::query_as(
+        "SELECT c.ticket_id, c.visibility
+         FROM tickets t
+         LEFT JOIN ticket_comments c ON c.id = $2
+         WHERE t.id = $1",
+    )
+    .bind(ticket_id)
+    .bind(form.comment_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (comment_owner, comment_visibility) = ticket_comment.ok_or(ApiError::NotFound)?;
+    if let (Some(owner), Some(comment_visibility)) = (comment_owner, comment_visibility) {
+        if owner != ticket_id {
+            return Err(ApiError::Validation(
+                "'comment_id' belongs to a different ticket".to_string(),
+            ));
+        }
+        if comment_visibility == "internal" && visibility == CommentVisibility::Public {
+            return Err(ApiError::Validation(
+                "attachments on internal comments must be internal".to_string(),
+            ));
         }
     }
 
@@ -317,20 +312,26 @@ pub async fn portal_upload_attachment(
     // Requesters can only attach public, ticket-level files.
     form.comment_id = None;
 
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT ticket_type, status
-         FROM tickets
-         WHERE id = $1
-           AND requester_id = $2
-           AND ticket_type IN ('inquiry', 'request')",
+    let row: Option<(String, bool)> = sqlx::query_as(
+        "SELECT t.status, COALESCE(o.is_closed, FALSE)
+         FROM tickets t
+         LEFT JOIN ticket_field_definitions f
+           ON f.scope = t.ticket_type
+          AND f.field_key = 'status'
+          AND f.storage_kind = 'status'
+         LEFT JOIN ticket_field_options o
+           ON o.field_definition_id = f.id
+          AND o.option_key = t.status
+         WHERE t.id = $1
+           AND t.requester_id = $2
+           AND t.ticket_type IN ('inquiry', 'request')",
     )
     .bind(ticket_id)
     .bind(requester.user_id)
     .fetch_optional(&state.pool)
     .await?;
-    let (ticket_type, status) = row.ok_or(ApiError::NotFound)?;
-    let schema = TicketSchemaSnapshot::load(&state.pool).await?;
-    if schema.is_closed_status(TicketType::parse(&ticket_type)?, &status) {
+    let (status, is_closed) = row.ok_or(ApiError::NotFound)?;
+    if is_closed {
         return Err(ApiError::Validation(format!(
             "cannot attach files to ticket in closed status '{status}'"
         )));
@@ -451,25 +452,48 @@ pub async fn delete_attachment(
 ) -> Result<StatusCode, ApiError> {
     let store = storage(&state)?;
 
-    let mut tx = state.pool.begin().await?;
+    let audit_id = Uuid::now_v7();
     let sql = format!(
-        "DELETE FROM ticket_attachments WHERE id = $1 RETURNING {ATTACHMENT_COLUMNS}, storage_key"
+        "WITH deleted AS (
+             DELETE FROM ticket_attachments
+             WHERE id = $1
+             RETURNING {ATTACHMENT_COLUMNS}, storage_key
+         ),
+         audit AS (
+             INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
+             SELECT
+                 $2,
+                 d.ticket_id,
+                 $3,
+                 'attachment_removed',
+                 jsonb_build_object(
+                     'attachment_id', jsonb_build_object('before', to_jsonb(d.id), 'after', 'null'::jsonb),
+                     'filename', jsonb_build_object('before', to_jsonb(d.filename), 'after', 'null'::jsonb),
+                     'visibility', jsonb_build_object('before', to_jsonb(d.visibility), 'after', 'null'::jsonb),
+                     'content_type', jsonb_build_object('before', to_jsonb(d.content_type), 'after', 'null'::jsonb),
+                     'size_bytes', jsonb_build_object('before', to_jsonb(d.size_bytes), 'after', 'null'::jsonb),
+                     'sha256', jsonb_build_object('before', to_jsonb(d.sha256), 'after', 'null'::jsonb)
+                 ) || CASE
+                     WHEN d.comment_id IS NOT NULL THEN
+                         jsonb_build_object(
+                             'comment_id',
+                             jsonb_build_object('before', to_jsonb(d.comment_id), 'after', 'null'::jsonb)
+                         )
+                     ELSE '{{}}'::jsonb
+                 END,
+                 $4
+             FROM deleted d
+         )
+         SELECT {ATTACHMENT_COLUMNS}, storage_key FROM deleted"
     );
     let stored: StoredAttachment = sqlx::query_as(&sql)
         .bind(attachment_id)
-        .fetch_optional(&mut *tx)
+        .bind(audit_id)
+        .bind(operator.user_id)
+        .bind(&ctx.request_id)
+        .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
-    insert_ticket_audit_log(
-        &mut tx,
-        stored.record.ticket_id,
-        operator.user_id,
-        "attachment_removed",
-        &attachment_diffs(&stored.record, false),
-        Some(&ctx.request_id),
-    )
-    .await?;
-    tx.commit().await?;
 
     // ponytail: best-effort object delete; a failure leaves an orphan object (add a GC sweep if it matters).
     delete_object_best_effort(store, &stored.storage_key).await;
@@ -482,7 +506,8 @@ fn storage(state: &AppState) -> Result<&Arc<dyn ObjectStore>, ApiError> {
     })
 }
 
-/// Put the bytes into object storage, then insert metadata and the audit row in one transaction.
+/// Put the bytes into object storage, then lock the ticket, insert metadata, and log the audit
+/// row in a single atomic statement.
 async fn store_attachment(
     pool: &PgPool,
     store: &Arc<dyn ObjectStore>,
@@ -493,64 +518,63 @@ async fn store_attachment(
     request_id: &str,
 ) -> Result<TicketAttachmentRecord, ApiError> {
     let id = Uuid::now_v7();
+    let audit_id = Uuid::now_v7();
     let storage_key = format!("tickets/{ticket_id}/{id}");
-    let sha256 = hex::encode(Sha256::digest(&form.data));
-    // Bounded by ATTACHMENT_MAX_BYTES in `read_upload_form`.
-    let size_bytes = form.data.len() as i64;
+    let diffs = attachment_added_diffs(
+        id,
+        form.comment_id,
+        &form.filename,
+        visibility.as_str(),
+        &form.content_type,
+        form.size_bytes,
+        &form.sha256,
+    );
 
-    // ponytail: whole file buffered in memory (bounded by ATTACHMENT_MAX_BYTES); stream multipart parts if limits grow.
+    // ponytail: file chunks buffered in memory (bounded by ATTACHMENT_MAX_BYTES); stream multipart parts if limits grow.
     store
-        .put(
-            &StorePath::from(storage_key.as_str()),
-            PutPayload::from(form.data),
-        )
+        .put(&StorePath::from(storage_key.as_str()), form.payload)
         .await
         .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?;
 
-    let inserted = async {
-        let mut tx = pool.begin().await?;
-        // FOR SHARE serializes with the archive sweep so the new row inherits the final archive flag.
-        let is_archived: bool =
-            sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1 FOR SHARE")
-                .bind(ticket_id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or(ApiError::NotFound)?;
-        let sql = format!(
-            "INSERT INTO ticket_attachments (
+    // FOR SHARE serializes with the archive sweep so the new row inherits the final archive flag.
+    let sql = format!(
+        "WITH locked_ticket AS (
+             SELECT is_archived FROM tickets WHERE id = $2 FOR SHARE
+         ),
+         inserted AS (
+             INSERT INTO ticket_attachments (
                  id, ticket_id, comment_id, uploaded_by, visibility, filename,
                  content_type, size_bytes, storage_key, sha256, is_archived
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-             RETURNING {ATTACHMENT_COLUMNS}"
-        );
-        let record: TicketAttachmentRecord = sqlx::query_as(&sql)
-            .bind(id)
-            .bind(ticket_id)
-            .bind(form.comment_id)
-            .bind(actor_id)
-            .bind(visibility.as_str())
-            .bind(&form.filename)
-            .bind(&form.content_type)
-            .bind(size_bytes)
-            .bind(&storage_key)
-            .bind(&sha256)
-            .bind(is_archived)
-            .fetch_one(&mut *tx)
-            .await?;
-        insert_ticket_audit_log(
-            &mut tx,
-            ticket_id,
-            actor_id,
-            "attachment_added",
-            &attachment_diffs(&record, true),
-            Some(request_id),
-        )
-        .await?;
-        tx.commit().await?;
-        Ok::<_, ApiError>(record)
-    }
-    .await;
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, locked_ticket.is_archived
+             FROM locked_ticket
+             RETURNING {ATTACHMENT_COLUMNS}
+         ),
+         audit AS (
+             INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
+             SELECT $11, inserted.ticket_id, $4, 'attachment_added', $12, $13
+             FROM inserted
+         )
+         SELECT {ATTACHMENT_COLUMNS} FROM inserted"
+    );
+    let inserted: Result<TicketAttachmentRecord, ApiError> = sqlx::query_as(&sql)
+        .bind(id)
+        .bind(ticket_id)
+        .bind(form.comment_id)
+        .bind(actor_id)
+        .bind(visibility.as_str())
+        .bind(&form.filename)
+        .bind(&form.content_type)
+        .bind(form.size_bytes)
+        .bind(&storage_key)
+        .bind(&form.sha256)
+        .bind(audit_id)
+        .bind(&diffs)
+        .bind(request_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(ApiError::from)
+        .and_then(|row| row.ok_or(ApiError::NotFound));
 
     if inserted.is_err() {
         delete_object_best_effort(store, &storage_key).await;
@@ -564,24 +588,26 @@ async fn delete_object_best_effort(store: &Arc<dyn ObjectStore>, storage_key: &s
     }
 }
 
-fn attachment_diffs(record: &TicketAttachmentRecord, added: bool) -> Value {
-    let pair = |value: Value| {
-        if added {
-            json!({ "before": null, "after": value })
-        } else {
-            json!({ "before": value, "after": null })
-        }
-    };
+fn attachment_added_diffs(
+    attachment_id: Uuid,
+    comment_id: Option<Uuid>,
+    filename: &str,
+    visibility: &str,
+    content_type: &str,
+    size_bytes: i64,
+    sha256: &str,
+) -> Value {
+    let added = |value: Value| json!({ "before": null, "after": value });
     let mut diffs = json!({
-        "attachment_id": pair(json!(record.id)),
-        "filename": pair(json!(record.filename)),
-        "visibility": pair(json!(record.visibility)),
-        "content_type": pair(json!(record.content_type)),
-        "size_bytes": pair(json!(record.size_bytes)),
-        "sha256": pair(json!(record.sha256)),
+        "attachment_id": added(json!(attachment_id)),
+        "filename": added(json!(filename)),
+        "visibility": added(json!(visibility)),
+        "content_type": added(json!(content_type)),
+        "size_bytes": added(json!(size_bytes)),
+        "sha256": added(json!(sha256)),
     });
-    if let Some(comment_id) = record.comment_id {
-        diffs["comment_id"] = pair(json!(comment_id));
+    if let Some(comment_id) = comment_id {
+        diffs["comment_id"] = added(json!(comment_id));
     }
     diffs
 }
@@ -594,7 +620,7 @@ async fn read_upload_form(
     let mut comment_id = None;
     let mut file = None;
 
-    while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
+    while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
         match field.name() {
             Some("visibility") => {
                 visibility = Some(field.text().await.map_err(multipart_error)?);
@@ -611,31 +637,53 @@ async fn read_upload_form(
             Some("file") => {
                 let filename = sanitize_filename(field.file_name().unwrap_or_default());
                 let content_type = normalize_content_type(field.content_type());
-                let data = field.bytes().await.map_err(multipart_error)?;
-                file = Some((filename, content_type, data));
+                validate_file_type(&filename, &content_type)?;
+
+                let mut hasher = Sha256::new();
+                let mut chunks: Vec<Bytes> = Vec::new();
+                let mut size_bytes: u64 = 0;
+                while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
+                    size_bytes = size_bytes.saturating_add(chunk.len() as u64);
+                    if size_bytes > max_bytes {
+                        return Err(ApiError::PayloadTooLarge(format!(
+                            "file exceeds the {max_bytes}-byte limit"
+                        )));
+                    }
+                    if !chunk.is_empty() {
+                        hasher.update(&chunk);
+                        chunks.push(chunk);
+                    }
+                }
+                if size_bytes == 0 {
+                    return Err(ApiError::Validation("'file' must not be empty".to_string()));
+                }
+                let size_bytes = i64::try_from(size_bytes).map_err(|_| {
+                    ApiError::PayloadTooLarge(format!("file exceeds the {max_bytes}-byte limit"))
+                })?;
+                let sha256 = hex::encode(hasher.finalize());
+                file = Some((
+                    filename,
+                    content_type,
+                    PutPayload::from_iter(chunks),
+                    size_bytes,
+                    sha256,
+                ));
             }
             _ => {}
         }
     }
 
-    let (filename, content_type, data) =
+    let (filename, content_type, payload, size_bytes, sha256) =
         file.ok_or_else(|| ApiError::Validation("'file' is required".to_string()))?;
-    if data.is_empty() {
-        return Err(ApiError::Validation("'file' must not be empty".to_string()));
-    }
-    if data.len() as u64 > max_bytes {
-        return Err(ApiError::PayloadTooLarge(format!(
-            "file exceeds the {max_bytes}-byte limit"
-        )));
-    }
-    validate_file_type(&filename, &content_type)?;
 
     Ok(UploadForm {
         visibility,
         comment_id,
         filename,
         content_type,
-        data,
+        payload,
+        size_bytes,
+        sha256,
     })
 }
 
