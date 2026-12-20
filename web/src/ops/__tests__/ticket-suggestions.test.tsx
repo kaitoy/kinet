@@ -32,6 +32,7 @@ import {
   resetDecisionSuggestionsCacheForTests,
   useTicketSuggestions,
 } from '../hooks/useTicketSuggestions';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 function makeIncidentTicket(
   overrides: Partial<TicketRecord<'incident'>> = {},
@@ -118,12 +119,6 @@ function makeAuthSession(userId: string): AuthSessionResponse {
   };
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 interface DeferredFetchCall {
   url: string;
@@ -535,7 +530,7 @@ describe('useTicketSuggestions hook', () => {
     expect(calls).toHaveLength(1);
     await act(async () => {
       calls[0].resolve(
-        jsonResponse({ error: 'bad_gateway', message: 'Upstream failed' }, 502),
+        jsonResponse({ code: 'bad_gateway', message: 'Upstream failed' }, 502),
       );
       await Promise.resolve();
     });
@@ -552,7 +547,7 @@ describe('useTicketSuggestions hook', () => {
     // 2. HTTP 504 timeout and network rejection must NOT set session disabled cache either.
     await act(async () => {
       calls[1].resolve(
-        jsonResponse({ error: 'gateway_timeout', message: 'Upstream timed out' }, 504),
+        jsonResponse({ code: 'gateway_timeout', message: 'Upstream timed out' }, 504),
       );
       await Promise.resolve();
     });
@@ -1179,7 +1174,7 @@ describe('TicketDetail inline suggestions UI', () => {
     expect(calls).toHaveLength(1);
     await act(async () => {
       calls[0].resolve(
-        jsonResponse({ error: 'bad_gateway', message: 'Decision API request failed' }, 502),
+        jsonResponse({ code: 'bad_gateway', message: 'Decision API request failed' }, 502),
       );
     });
 

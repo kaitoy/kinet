@@ -5,6 +5,7 @@ import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
 import type { TicketFieldDefinition, TicketSchemaBundle } from '../../shared/types';
 import { FieldCustomizationView } from '../components/FieldCustomizationView';
 import { TicketSidebar } from '../components/TicketSidebar';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
   const trigger = screen.getByRole('combobox', { name: label });
@@ -18,15 +19,6 @@ function activateRadixTab(tab: HTMLElement): void {
   fireEvent.click(tab);
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
-  if (status === 204) {
-    return new Response(null, { status: 204 });
-  }
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 function cloneSchema(): TicketSchemaBundle {
   return JSON.parse(JSON.stringify(DEFAULT_TICKET_SCHEMA)) as TicketSchemaBundle;
@@ -110,13 +102,13 @@ describe('Admin FieldCustomizationView', () => {
       if (url === '/api/v1/schema/fields/fld-custom-1' && method === 'DELETE') {
         return jsonResponse(
           {
-            error: 'conflict',
+            code: 'conflict',
             message: "Field 'component' is used by existing tickets and cannot be deleted; deactivate it instead.",
           },
           409,
         );
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(<FieldCustomizationView onBackToActive={vi.fn()} />);
@@ -217,7 +209,7 @@ describe('Admin FieldCustomizationView', () => {
           offset: 0,
         });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(<FieldCustomizationView />);
@@ -316,7 +308,7 @@ describe('Admin FieldCustomizationView', () => {
         const target = schema.fields.find((f) => f.id === id)!;
         return jsonResponse(target);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(<FieldCustomizationView />);
@@ -371,7 +363,7 @@ describe('Admin FieldCustomizationView', () => {
         patchBodies.push(parsed);
         return jsonResponse(parsed);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(<FieldCustomizationView />);
@@ -446,7 +438,7 @@ describe('Admin FieldCustomizationView', () => {
           offset,
         });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(<FieldCustomizationView />);
@@ -482,7 +474,7 @@ describe('Admin FieldCustomizationView', () => {
       if (url.startsWith('/api/v1/schema/audit-logs')) {
         return jsonResponse({ items: [], total: 0, limit: 50, offset: 0 });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(<FieldCustomizationView />);
@@ -558,7 +550,7 @@ describe('Admin FieldCustomizationView', () => {
       if (url === '/api/v1/schema') {
         return jsonResponse(schema);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(<FieldCustomizationView />);

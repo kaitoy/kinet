@@ -205,6 +205,7 @@ vi.mock('../sync/mutations', async (importOriginal) => {
 });
 
 import { OpsWorkspaceShell } from '../OpsApp';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
   const trigger = screen.getByRole('combobox', { name: label });
@@ -213,12 +214,6 @@ function selectRadixOption(label: RegExp | string, option: RegExp | string): voi
   fireEvent.click(within(listbox).getByRole('option', { name: option }));
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 function makeTicket<T extends TicketType>(
   ticketType: T,
@@ -489,7 +484,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       if (url === `/api/v1/tickets/${archivedTicket.id}/reopen` && init?.method === 'POST') {
         return jsonResponse(reopenedTicket);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -611,7 +606,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
           offset: 0,
         });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(

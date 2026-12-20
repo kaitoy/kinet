@@ -6,12 +6,13 @@ import type {
 } from '@powersync/web';
 import {
   ApiClientError,
+  parseErrorEnvelope,
   ensureFreshToken as defaultEnsureFreshToken,
   getAccessToken,
   getSessionEpoch,
   refreshSession,
 } from '../../shared/api';
-import type { ApiErrorEnvelope, FieldConflict } from '../../shared/types';
+import type { FieldConflict } from '../../shared/types';
 import { generateUuidV7 } from '../../shared/uuid';
 
 export interface SyncRejectEvent {
@@ -100,28 +101,6 @@ function mapCrudEntryToOp(entry: CrudEntry): UploadCrudOp {
     data: entry.opData,
     previous: entry.previousValues,
     expected_version: expectedVersion,
-  };
-}
-
-async function parseErrorPayload(
-  response: Response,
-): Promise<{ code: string; message: string; conflicts?: FieldConflict[] }> {
-  let payload: Partial<ApiErrorEnvelope> & { code?: string } = {};
-  if (typeof response.json === 'function') {
-    try {
-      const parsed = (await response.json()) as unknown;
-      if (parsed && typeof parsed === 'object') {
-        payload = parsed as Partial<ApiErrorEnvelope> & { code?: string };
-      }
-    } catch {
-      // Non-JSON error body; fall back to HTTP status metadata.
-    }
-  }
-
-  return {
-    code: payload.error ?? payload.code ?? `http_${response.status}`,
-    message: payload.message ?? (response.statusText || `HTTP ${response.status}`),
-    conflicts: Array.isArray(payload.conflicts) ? payload.conflicts : undefined,
   };
 }
 
@@ -258,7 +237,7 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
         continue;
       }
 
-      const parsed = await parseErrorPayload(response);
+      const parsed = await parseErrorEnvelope(response);
       if (PERMANENT_REJECT_STATUSES.has(response.status)) {
         this.emitSyncError({
           status: response.status,

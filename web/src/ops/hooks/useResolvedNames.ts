@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '@/shared/api';
 import type {
-  ApiEnvelope,
   ResolvedTicketName,
   ResolvedUserName,
   TicketRecord,
@@ -20,12 +19,12 @@ export async function resolveUserNames(
   if (unique.length === 0) {
     return new Map();
   }
-  const envelope = await apiFetch<ApiEnvelope<ResolvedUserName[]>>('/api/v1/users/resolve-names', {
+  const rows = await apiFetch<ResolvedUserName[]>('/api/v1/users/resolve-names', {
     method: 'POST',
     body: JSON.stringify({ ids: unique }),
     ...(signal ? { signal } : {}),
   });
-  return new Map((envelope.data ?? []).map((entry) => [entry.id, entry.display_name]));
+  return new Map((rows ?? []).map((entry) => [entry.id, entry.display_name]));
 }
 
 /**
@@ -40,7 +39,7 @@ export async function resolveTicketNames(
   if (unique.length === 0) {
     return new Map();
   }
-  const envelope = await apiFetch<ApiEnvelope<ResolvedTicketName[]>>(
+  const rows = await apiFetch<ResolvedTicketName[]>(
     '/api/v1/tickets/resolve-names',
     {
       method: 'POST',
@@ -48,7 +47,7 @@ export async function resolveTicketNames(
       ...(signal ? { signal } : {}),
     },
   );
-  return new Map((envelope.data ?? []).map((entry) => [entry.id, entry]));
+  return new Map((rows ?? []).map((entry) => [entry.id, entry]));
 }
 
 /**

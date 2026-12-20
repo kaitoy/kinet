@@ -41,6 +41,640 @@ export type ApiMeta = {
 };
 
 /**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseAttachmentDownloadLink = {
+    /**
+     * Same-origin URL that downloads one attachment without an `Authorization` header.
+     */
+    data?: {
+        /**
+         * Relative URL (`/api/v1/attachments/download?token=...`), short-lived.
+         */
+        url: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseAuthTokenResponse = {
+    /**
+     * Access token response returned by `POST /api/v1/auth/login` and `POST /api/v1/auth/refresh`.
+     */
+    data?: {
+        access_token: string;
+        /**
+         * Attachment availability and size limit for the signed-in client.
+         */
+        attachments: AttachmentSettings;
+        expires_in: number;
+        token_type: string;
+        user: AuthUserSummary;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseFieldOptionRecord = {
+    /**
+     * Selectable option belonging to a `select` or `multi_select` field definition.
+     */
+    data?: {
+        created_at: string;
+        description?: string | null;
+        display_order: number;
+        field_definition_id: string;
+        id: string;
+        is_active: boolean;
+        is_closed: boolean;
+        is_initial: boolean;
+        is_reopen_target: boolean;
+        label: string;
+        option_key: string;
+        updated_at: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseFieldWithOptions = {
+    /**
+     * Field definition enriched with its ordered selectable options.
+     */
+    data?: FieldDefinitionRecord & {
+        options: Array<FieldOptionRecord>;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseListUsersResponse = {
+    /**
+     * Paginated user list response returned by `GET /api/v1/users`.
+     */
+    data?: {
+        /**
+         * Page of matching user accounts ordered newest-first.
+         */
+        items: Array<ManagedUserResponse>;
+        /**
+         * Effective page size limit.
+         */
+        limit: number;
+        /**
+         * Effective zero-based record offset.
+         */
+        offset: number;
+        /**
+         * Total number of users matching the filter criteria.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseManagedUserResponse = {
+    /**
+     * User record returned by admin user management endpoints.
+     */
+    data?: {
+        /**
+         * Timestamp when the user account was created.
+         */
+        created_at: string;
+        /**
+         * User display name.
+         */
+        display_name: string;
+        /**
+         * Normalized email address.
+         */
+        email: string;
+        /**
+         * Unique user identifier (UUIDv7).
+         */
+        id: string;
+        /**
+         * Whether the account is enabled for authentication and active operations.
+         */
+        is_active: boolean;
+        /**
+         * Assigned authorization role (`"admin"`, `"operator"`, or `"requester"`).
+         */
+        role: string;
+        /**
+         * Timestamp when the user account was last updated.
+         */
+        updated_at: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePortalCommentResponse = {
+    /**
+     * Response returned by `POST /api/v1/portal/tickets/{id}/comments`.
+     */
+    data?: {
+        comment: TicketCommentItem;
+        ticket_status: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePortalTicketDetailResponse = {
+    /**
+     * Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
+     */
+    data?: {
+        /**
+         * Public attachment metadata only; internal attachments are never exposed to requesters.
+         */
+        attachments: Array<TicketAttachmentRecord>;
+        comments: Array<TicketCommentItem>;
+        ticket: TicketRecord;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePortalTicketListResponse = {
+    /**
+     * List response returned by `GET /api/v1/portal/tickets`.
+     */
+    data?: {
+        items: Array<TicketRecord>;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseSchemaAuditLogsResponse = {
+    /**
+     * Paginated response returned by `GET /api/v1/schema/audit-logs`.
+     */
+    data?: {
+        items: Array<SchemaAuditLogItem>;
+        limit: number;
+        offset: number;
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseSyncUploadResponse = {
+    /**
+     * Response returned after committing all upload operations atomically.
+     */
+    data?: {
+        ok: boolean;
+        ticket_keys: {
+            [key: string]: string;
+        };
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseTicketAttachmentRecord = {
+    /**
+     * Attachment metadata record returned by upload, detail, and portal endpoints.
+     */
+    data?: {
+        /**
+         * Comment this file belongs to (`None` for ticket-level attachments).
+         */
+        comment_id?: string | null;
+        content_type: string;
+        created_at: string;
+        filename: string;
+        id: string;
+        is_archived: boolean;
+        /**
+         * Lowercase hex SHA-256 digest of the stored bytes.
+         */
+        sha256: string;
+        size_bytes: number;
+        ticket_id: string;
+        uploaded_by: string;
+        /**
+         * `public` (visible to the requester) or `internal`; immutable after upload.
+         */
+        visibility: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseTicketDetailResponse = {
+    /**
+     * Full operator ticket detail response including archived records, comments, links, and attachments.
+     */
+    data?: {
+        /**
+         * All attachment metadata (public and internal) for the ticket and its comments.
+         */
+        attachments: Array<TicketAttachmentRecord>;
+        comments: Array<TicketCommentItem>;
+        links: Array<TicketLinkItem>;
+        ticket: TicketRecord;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseTicketRecord = {
+    /**
+     * Full ticket record returned by operator search, detail, and reopen endpoints.
+     */
+    data?: {
+        assignee_id?: string | null;
+        closed_at?: string | null;
+        created_at: string;
+        description: string;
+        details: {
+            [key: string]: unknown;
+        };
+        id: string;
+        is_archived: boolean;
+        priority: string;
+        requester_email?: string | null;
+        requester_id?: string | null;
+        requester_name?: string | null;
+        status: string;
+        ticket_key: string;
+        ticket_type: string;
+        title: string;
+        updated_at: string;
+        version: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseTicketSchemaResponse = {
+    /**
+     * Full or portal-scoped ticket field and option schema response.
+     */
+    data?: {
+        fields: Array<FieldWithOptions>;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseTicketSearchResponse = {
+    /**
+     * Paginated search response returned by `GET /api/v1/tickets/search`.
+     */
+    data?: {
+        items: Array<TicketRecord>;
+        limit: number;
+        offset: number;
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseTicketSuggestionsResponse = {
+    /**
+     * Response returned by `POST /api/v1/tickets/{id}/suggestions`.
+     */
+    data?: {
+        /**
+         * Suggested values for applicable type-specific enum fields.
+         */
+        detail_fields: Array<DetailFieldSuggestion>;
+        /**
+         * Whether Decision API suggestions are enabled on the server.
+         */
+        enabled: boolean;
+        /**
+         * Up to 5 suggested linked tickets ordered by confidence descending then key ascending.
+         */
+        linked_tickets: Array<LinkedTicketSuggestion>;
+        priority?: null | FieldSuggestion;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseUploadSessionResponse = {
+    /**
+     * Progress snapshot of an active multipart attachment upload session.
+     */
+    data?: {
+        /**
+         * Normalized MIME content type.
+         */
+        content_type: string;
+        /**
+         * Session idle expiration timestamp (extended on every accepted part).
+         */
+        expires_at: string;
+        /**
+         * Sanitized filename.
+         */
+        filename: string;
+        /**
+         * Next 1-based part number expected by the server.
+         */
+        next_part_number: number;
+        /**
+         * Fixed byte size required for every non-final part.
+         */
+        part_size_bytes: number;
+        /**
+         * Total expected file size in bytes.
+         */
+        size_bytes: number;
+        /**
+         * Target ticket UUID.
+         */
+        ticket_id: string;
+        /**
+         * Total number of parts required to complete the upload.
+         */
+        total_parts: number;
+        /**
+         * Upload session UUID (reused as the final attachment ID on completion).
+         */
+        upload_id: string;
+        /**
+         * Total bytes accepted across parts `1..next_part_number`.
+         */
+        uploaded_bytes: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseUserProfileResponse = {
+    /**
+     * User profile returned by `GET /api/v1/auth/me`.
+     */
+    data?: {
+        display_name: string;
+        email: string;
+        id: string;
+        is_active: boolean;
+        role: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseVecAuditLogItem = {
+    data?: Array<{
+        action: string;
+        actor_display_name: string;
+        actor_id: string;
+        created_at: string;
+        diffs: {
+            [key: string]: unknown;
+        };
+        id: string;
+        request_id?: string | null;
+        ticket_id: string;
+    }>;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseVecResolvedTicketName = {
+    data?: Array<{
+        /**
+         * Ticket UUID.
+         */
+        id: string;
+        /**
+         * Human-readable ticket key (e.g. `INC-42`).
+         */
+        ticket_key: string;
+        /**
+         * Ticket title.
+         */
+        title: string;
+    }>;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseVecResolvedUserName = {
+    data?: Array<{
+        /**
+         * User display name (includes inactive accounts so historical references stay readable).
+         */
+        display_name: string;
+        /**
+         * User UUID.
+         */
+        id: string;
+    }>;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
  * Same-origin URL that downloads one attachment without an `Authorization` header.
  */
 export type AttachmentDownloadLink = {
@@ -107,21 +741,6 @@ export type AuditLogItem = {
 };
 
 /**
- * Enveloped audit log list response for `GET /api/v1/tickets/{id}/audit-logs`.
- */
-export type AuditLogsResponse = {
-    /**
-     * Ordered page of audit log entries when the request succeeded.
-     */
-    data?: Array<AuditLogItem> | null;
-    error?: null | ApiEnvelopeError;
-    /**
-     * Request correlation and timing metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
  * Access token response returned by `POST /api/v1/auth/login` and `POST /api/v1/auth/refresh`.
  */
 export type AuthTokenResponse = {
@@ -154,15 +773,6 @@ export const CommentVisibility = { PUBLIC: 'public', INTERNAL: 'internal' } as c
  * Audience visibility of a ticket comment (immutable once created).
  */
 export type CommentVisibility = typeof CommentVisibility[keyof typeof CommentVisibility];
-
-/**
- * JSON error envelope returned on HTTP 409 conflict responses with field-level collision details.
- */
-export type ConflictErrorResponse = {
-    conflicts: Array<FieldConflict>;
-    error: string;
-    message: string;
-};
 
 /**
  * Request payload for `POST /api/v1/schema/fields`.
@@ -303,11 +913,26 @@ export type DetailFieldSuggestion = {
 };
 
 /**
- * Standard JSON error envelope returned by `kinet-api`.
+ * `{ meta, data: null, error }` envelope body returned by every [`ApiError`] response.
+ *
+ * Field-level optimistic locking collisions (HTTP 409) are reported as
+ * `error.details.conflicts: FieldConflict[]`.
  */
 export type ErrorResponse = {
-    error: string;
-    message: string;
+    /**
+     * Always `null` on error responses.
+     */
+    data?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Structured error code, message, and optional details.
+     */
+    error: ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
 };
 
 /**
@@ -669,21 +1294,6 @@ export type ResolvedTicketName = {
 };
 
 /**
- * Enveloped response returned by `POST /api/v1/tickets/resolve-names`.
- */
-export type ResolvedTicketNamesResponse = {
-    /**
-     * Resolved ticket keys and titles (unknown IDs are silently omitted).
-     */
-    data?: Array<ResolvedTicketName> | null;
-    error?: null | ApiEnvelopeError;
-    /**
-     * Request correlation and timing metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
  * Resolved user ID and display name returned by `POST /api/v1/users/resolve-names`.
  */
 export type ResolvedUserName = {
@@ -695,21 +1305,6 @@ export type ResolvedUserName = {
      * User UUID.
      */
     id: string;
-};
-
-/**
- * Enveloped response returned by `POST /api/v1/users/resolve-names`.
- */
-export type ResolvedUserNamesResponse = {
-    /**
-     * Resolved user display names (unknown IDs are silently omitted).
-     */
-    data?: Array<ResolvedUserName> | null;
-    error?: null | ApiEnvelopeError;
-    /**
-     * Request correlation and timing metadata.
-     */
-    meta: ApiMeta;
 };
 
 /**
@@ -1207,7 +1802,7 @@ export type AttachmentsGetUploadResponses = {
     /**
      * Active upload session progress
      */
-    200: UploadSessionResponse;
+    200: ApiResponseUploadSessionResponse;
 };
 
 export type AttachmentsGetUploadResponse = AttachmentsGetUploadResponses[keyof AttachmentsGetUploadResponses];
@@ -1253,7 +1848,7 @@ export type AttachmentsCompleteUploadResponses = {
     /**
      * Stored attachment metadata
      */
-    201: TicketAttachmentRecord;
+    201: ApiResponseTicketAttachmentRecord;
 };
 
 export type AttachmentsCompleteUploadResponse = AttachmentsCompleteUploadResponses[keyof AttachmentsCompleteUploadResponses];
@@ -1314,7 +1909,7 @@ export type AttachmentsUploadPartResponses = {
     /**
      * Updated upload session progress
      */
-    200: UploadSessionResponse;
+    200: ApiResponseUploadSessionResponse;
 };
 
 export type AttachmentsUploadPartResponse = AttachmentsUploadPartResponses[keyof AttachmentsUploadPartResponses];
@@ -1440,7 +2035,7 @@ export type AttachmentsDownloadLinkResponses = {
     /**
      * Download link
      */
-    200: AttachmentDownloadLink;
+    200: ApiResponseAttachmentDownloadLink;
 };
 
 export type AttachmentsDownloadLinkResponse = AttachmentsDownloadLinkResponses[keyof AttachmentsDownloadLinkResponses];
@@ -1473,7 +2068,7 @@ export type AuthLoginResponses = {
     /**
      * Authenticated session with Bearer access token
      */
-    200: AuthTokenResponse;
+    200: ApiResponseAuthTokenResponse;
 };
 
 export type AuthLoginResponse = AuthLoginResponses[keyof AuthLoginResponses];
@@ -1514,7 +2109,7 @@ export type AuthMeResponses = {
     /**
      * Authenticated user profile
      */
-    200: UserProfileResponse;
+    200: ApiResponseUserProfileResponse;
 };
 
 export type AuthMeResponse = AuthMeResponses[keyof AuthMeResponses];
@@ -1539,7 +2134,7 @@ export type AuthRefreshResponses = {
     /**
      * Rotated session with fresh Bearer access token
      */
-    200: AuthTokenResponse;
+    200: ApiResponseAuthTokenResponse;
 };
 
 export type AuthRefreshResponse = AuthRefreshResponses[keyof AuthRefreshResponses];
@@ -1623,7 +2218,7 @@ export type PortalGetAttachmentUploadResponses = {
     /**
      * Active upload session progress
      */
-    200: UploadSessionResponse;
+    200: ApiResponseUploadSessionResponse;
 };
 
 export type PortalGetAttachmentUploadResponse = PortalGetAttachmentUploadResponses[keyof PortalGetAttachmentUploadResponses];
@@ -1669,7 +2264,7 @@ export type PortalCompleteAttachmentUploadResponses = {
     /**
      * Stored public attachment metadata
      */
-    201: TicketAttachmentRecord;
+    201: ApiResponseTicketAttachmentRecord;
 };
 
 export type PortalCompleteAttachmentUploadResponse = PortalCompleteAttachmentUploadResponses[keyof PortalCompleteAttachmentUploadResponses];
@@ -1730,7 +2325,7 @@ export type PortalUploadAttachmentPartResponses = {
     /**
      * Updated upload session progress
      */
-    200: UploadSessionResponse;
+    200: ApiResponseUploadSessionResponse;
 };
 
 export type PortalUploadAttachmentPartResponse = PortalUploadAttachmentPartResponses[keyof PortalUploadAttachmentPartResponses];
@@ -1759,7 +2354,7 @@ export type PortalGetSchemaResponses = {
     /**
      * Portal-visible ticket field and option schema
      */
-    200: TicketSchemaResponse;
+    200: ApiResponseTicketSchemaResponse;
 };
 
 export type PortalGetSchemaResponse = PortalGetSchemaResponses[keyof PortalGetSchemaResponses];
@@ -1788,7 +2383,7 @@ export type PortalListTicketsResponses = {
     /**
      * Requester's own inquiry and request tickets
      */
-    200: PortalTicketListResponse;
+    200: ApiResponsePortalTicketListResponse;
 };
 
 export type PortalListTicketsResponse = PortalListTicketsResponses[keyof PortalListTicketsResponses];
@@ -1821,7 +2416,7 @@ export type PortalCreateTicketResponses = {
     /**
      * Created portal ticket
      */
-    201: TicketRecord;
+    201: ApiResponseTicketRecord;
 };
 
 export type PortalCreateTicketResponse = PortalCreateTicketResponses[keyof PortalCreateTicketResponses];
@@ -1859,7 +2454,7 @@ export type PortalGetTicketDetailResponses = {
     /**
      * Portal ticket detail with public comments only
      */
-    200: PortalTicketDetailResponse;
+    200: ApiResponsePortalTicketDetailResponse;
 };
 
 export type PortalGetTicketDetailResponse = PortalGetTicketDetailResponses[keyof PortalGetTicketDetailResponses];
@@ -1909,7 +2504,7 @@ export type PortalUploadAttachmentResponses = {
     /**
      * Stored public attachment metadata
      */
-    201: TicketAttachmentRecord;
+    201: ApiResponseTicketAttachmentRecord;
 };
 
 export type PortalUploadAttachmentResponse = PortalUploadAttachmentResponses[keyof PortalUploadAttachmentResponses];
@@ -1959,7 +2554,7 @@ export type PortalCreateAttachmentUploadResponses = {
     /**
      * Created multipart upload session
      */
-    201: UploadSessionResponse;
+    201: ApiResponseUploadSessionResponse;
 };
 
 export type PortalCreateAttachmentUploadResponse = PortalCreateAttachmentUploadResponses[keyof PortalCreateAttachmentUploadResponses];
@@ -2051,7 +2646,7 @@ export type PortalAttachmentDownloadLinkResponses = {
     /**
      * Download link
      */
-    200: AttachmentDownloadLink;
+    200: ApiResponseAttachmentDownloadLink;
 };
 
 export type PortalAttachmentDownloadLinkResponse = PortalAttachmentDownloadLinkResponses[keyof PortalAttachmentDownloadLinkResponses];
@@ -2093,7 +2688,7 @@ export type PortalCancelTicketResponses = {
     /**
      * Cancelled ticket record
      */
-    200: TicketRecord;
+    200: ApiResponseTicketRecord;
 };
 
 export type PortalCancelTicketResponse = PortalCancelTicketResponses[keyof PortalCancelTicketResponses];
@@ -2135,7 +2730,7 @@ export type PortalAddCommentResponses = {
     /**
      * Created public comment and resulting ticket status
      */
-    201: PortalCommentResponse;
+    201: ApiResponsePortalCommentResponse;
 };
 
 export type PortalAddCommentResponse = PortalAddCommentResponses[keyof PortalAddCommentResponses];
@@ -2164,7 +2759,7 @@ export type SchemaGetResponses = {
     /**
      * Full ticket field and option schema
      */
-    200: TicketSchemaResponse;
+    200: ApiResponseTicketSchemaResponse;
 };
 
 export type SchemaGetResponse = SchemaGetResponses[keyof SchemaGetResponses];
@@ -2226,7 +2821,7 @@ export type SchemaListAuditLogsResponses = {
     /**
      * Paginated schema audit logs
      */
-    200: SchemaAuditLogsResponse;
+    200: ApiResponseSchemaAuditLogsResponse;
 };
 
 export type SchemaListAuditLogsResponse = SchemaListAuditLogsResponses[keyof SchemaListAuditLogsResponses];
@@ -2263,7 +2858,7 @@ export type SchemaCreateFieldResponses = {
     /**
      * Created field definition with options
      */
-    201: FieldWithOptions;
+    201: ApiResponseFieldWithOptions;
 };
 
 export type SchemaCreateFieldResponse = SchemaCreateFieldResponses[keyof SchemaCreateFieldResponses];
@@ -2296,7 +2891,7 @@ export type SchemaReorderFieldsResponses = {
     /**
      * Updated schema after reordering fields
      */
-    200: TicketSchemaResponse;
+    200: ApiResponseTicketSchemaResponse;
 };
 
 export type SchemaReorderFieldsResponse = SchemaReorderFieldsResponses[keyof SchemaReorderFieldsResponses];
@@ -2384,7 +2979,7 @@ export type SchemaUpdateFieldResponses = {
     /**
      * Updated field definition with options
      */
-    200: FieldWithOptions;
+    200: ApiResponseFieldWithOptions;
 };
 
 export type SchemaUpdateFieldResponse = SchemaUpdateFieldResponses[keyof SchemaUpdateFieldResponses];
@@ -2430,7 +3025,7 @@ export type SchemaCreateOptionResponses = {
     /**
      * Created option record
      */
-    201: FieldOptionRecord;
+    201: ApiResponseFieldOptionRecord;
 };
 
 export type SchemaCreateOptionResponse = SchemaCreateOptionResponses[keyof SchemaCreateOptionResponses];
@@ -2472,7 +3067,7 @@ export type SchemaReorderOptionsResponses = {
     /**
      * Updated field with reordered options
      */
-    200: FieldWithOptions;
+    200: ApiResponseFieldWithOptions;
 };
 
 export type SchemaReorderOptionsResponse = SchemaReorderOptionsResponses[keyof SchemaReorderOptionsResponses];
@@ -2564,7 +3159,7 @@ export type SchemaUpdateOptionResponses = {
     /**
      * Updated option record
      */
-    200: FieldOptionRecord;
+    200: ApiResponseFieldOptionRecord;
 };
 
 export type SchemaUpdateOptionResponse = SchemaUpdateOptionResponses[keyof SchemaUpdateOptionResponses];
@@ -2600,7 +3195,7 @@ export type SyncUploadErrors = {
     /**
      * Optimistic locking field conflict
      */
-    409: ConflictErrorResponse;
+    409: ErrorResponse;
 };
 
 export type SyncUploadError = SyncUploadErrors[keyof SyncUploadErrors];
@@ -2609,7 +3204,7 @@ export type SyncUploadResponses = {
     /**
      * All operations committed atomically
      */
-    200: SyncUploadResponse;
+    200: ApiResponseSyncUploadResponse;
 };
 
 export type SyncUploadResponse2 = SyncUploadResponses[keyof SyncUploadResponses];
@@ -2625,7 +3220,7 @@ export type TicketsResolveNamesErrors = {
     /**
      * Validation error (e.g. more than 1000 IDs)
      */
-    400: ResolvedTicketNamesResponse;
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -2642,7 +3237,7 @@ export type TicketsResolveNamesResponses = {
     /**
      * Resolved ticket keys and titles
      */
-    200: ResolvedTicketNamesResponse;
+    200: ApiResponseVecResolvedTicketName;
 };
 
 export type TicketsResolveNamesResponse = TicketsResolveNamesResponses[keyof TicketsResolveNamesResponses];
@@ -2732,7 +3327,7 @@ export type TicketsSearchResponses = {
     /**
      * Paginated matching tickets
      */
-    200: TicketSearchResponse;
+    200: ApiResponseTicketSearchResponse;
 };
 
 export type TicketsSearchResponse = TicketsSearchResponses[keyof TicketsSearchResponses];
@@ -2770,7 +3365,7 @@ export type TicketsGetDetailResponses = {
     /**
      * Full ticket detail including comments and links
      */
-    200: TicketDetailResponse;
+    200: ApiResponseTicketDetailResponse;
 };
 
 export type TicketsGetDetailResponse = TicketsGetDetailResponses[keyof TicketsGetDetailResponses];
@@ -2820,7 +3415,7 @@ export type AttachmentsUploadResponses = {
     /**
      * Stored attachment metadata
      */
-    201: TicketAttachmentRecord;
+    201: ApiResponseTicketAttachmentRecord;
 };
 
 export type AttachmentsUploadResponse = AttachmentsUploadResponses[keyof AttachmentsUploadResponses];
@@ -2870,7 +3465,7 @@ export type AttachmentsCreateUploadResponses = {
     /**
      * Created multipart upload session
      */
-    201: UploadSessionResponse;
+    201: ApiResponseUploadSessionResponse;
 };
 
 export type AttachmentsCreateUploadResponse = AttachmentsCreateUploadResponses[keyof AttachmentsCreateUploadResponses];
@@ -2912,7 +3507,7 @@ export type TicketsGetAuditLogsErrors = {
     /**
      * Invalid query parameter
      */
-    400: AuditLogsResponse;
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -2924,7 +3519,7 @@ export type TicketsGetAuditLogsErrors = {
     /**
      * Ticket not found
      */
-    404: AuditLogsResponse;
+    404: ErrorResponse;
 };
 
 export type TicketsGetAuditLogsError = TicketsGetAuditLogsErrors[keyof TicketsGetAuditLogsErrors];
@@ -2933,7 +3528,7 @@ export type TicketsGetAuditLogsResponses = {
     /**
      * Enveloped ticket audit history page
      */
-    200: AuditLogsResponse;
+    200: ApiResponseVecAuditLogItem;
 };
 
 export type TicketsGetAuditLogsResponse = TicketsGetAuditLogsResponses[keyof TicketsGetAuditLogsResponses];
@@ -2975,7 +3570,7 @@ export type TicketsReopenResponses = {
     /**
      * Reopened ticket record
      */
-    200: TicketRecord;
+    200: ApiResponseTicketRecord;
 };
 
 export type TicketsReopenResponse = TicketsReopenResponses[keyof TicketsReopenResponses];
@@ -3021,7 +3616,7 @@ export type TicketsSuggestResponses = {
     /**
      * Ticket field and link suggestions (or disabled indicator)
      */
-    200: TicketSuggestionsResponse;
+    200: ApiResponseTicketSuggestionsResponse;
 };
 
 export type TicketsSuggestResponse = TicketsSuggestResponses[keyof TicketsSuggestResponses];
@@ -3091,7 +3686,7 @@ export type UsersListResponses = {
     /**
      * Paginated list of user accounts
      */
-    200: ListUsersResponse;
+    200: ApiResponseListUsersResponse;
 };
 
 export type UsersListResponse = UsersListResponses[keyof UsersListResponses];
@@ -3119,7 +3714,7 @@ export type UsersCreateErrors = {
     /**
      * Duplicate email conflict
      */
-    409: ConflictErrorResponse;
+    409: ErrorResponse;
 };
 
 export type UsersCreateError = UsersCreateErrors[keyof UsersCreateErrors];
@@ -3128,7 +3723,7 @@ export type UsersCreateResponses = {
     /**
      * Created user account
      */
-    201: ManagedUserResponse;
+    201: ApiResponseManagedUserResponse;
 };
 
 export type UsersCreateResponse = UsersCreateResponses[keyof UsersCreateResponses];
@@ -3144,7 +3739,7 @@ export type UsersResolveNamesErrors = {
     /**
      * Validation error (e.g. more than 1000 IDs)
      */
-    400: ResolvedUserNamesResponse;
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -3161,7 +3756,7 @@ export type UsersResolveNamesResponses = {
     /**
      * Resolved user display names
      */
-    200: ResolvedUserNamesResponse;
+    200: ApiResponseVecResolvedUserName;
 };
 
 export type UsersResolveNamesResponse = UsersResolveNamesResponses[keyof UsersResolveNamesResponses];
@@ -3207,7 +3802,7 @@ export type UsersUpdateResponses = {
     /**
      * Updated user account
      */
-    200: ManagedUserResponse;
+    200: ApiResponseManagedUserResponse;
 };
 
 export type UsersUpdateResponse = UsersUpdateResponses[keyof UsersUpdateResponses];

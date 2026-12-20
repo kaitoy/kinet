@@ -9,6 +9,7 @@ import {
   ToggleUserActiveDialog,
 } from '../components/UserManagementDialogs';
 import { UserManagementView } from '../components/UserManagementView';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 function selectRadixOption(
   container: HTMLElement | null,
@@ -23,12 +24,6 @@ function selectRadixOption(
   fireEvent.click(within(listbox).getByRole('option', { name: option }));
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 function makeManagedUser(
   overrides: Partial<ManagedUserRecord> & { id: string; display_name: string; email: string },
@@ -97,7 +92,7 @@ describe('UserManagementView and accessible dialogs', () => {
       requestedUrls.push(url);
       if (shouldFail) {
         shouldFail = false;
-        return jsonResponse({ error: 'internal_error', message: 'Database unavailable' }, 500);
+        return jsonResponse({ code: 'internal_error', message: 'Database unavailable' }, 500);
       }
       const list: UserListResponse = {
         items: [adminSelf, operatorBob, inactiveRequester],
@@ -358,15 +353,17 @@ describe('UserManagementView and accessible dialogs', () => {
           rejectDuplicate = false;
           return jsonResponse(
             {
-              error: 'conflict',
+              code: 'conflict',
               message: 'Conflict',
-              conflicts: [
-                {
-                  field: 'email',
-                  server_value: body.email,
-                  client_value: body.email,
-                },
-              ],
+              details: {
+                conflicts: [
+                  {
+                    field: 'email',
+                    server_value: body.email,
+                    client_value: body.email,
+                  },
+                ],
+              },
             },
             409,
           );
@@ -374,7 +371,7 @@ describe('UserManagementView and accessible dialogs', () => {
         usersList = [newUser, ...usersList];
         return jsonResponse(newUser, 201);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -479,7 +476,7 @@ describe('UserManagementView and accessible dialogs', () => {
           failLastAdmin = false;
           return jsonResponse(
             {
-              error: 'conflict',
+              code: 'conflict',
               message: 'Cannot deactivate or demote the last active admin user',
             },
             409,
@@ -503,7 +500,7 @@ describe('UserManagementView and accessible dialogs', () => {
           return jsonResponse(updated);
         }
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -579,7 +576,7 @@ describe('UserManagementView and accessible dialogs', () => {
           failSelfDeactivate = false;
           return jsonResponse(
             {
-              error: 'conflict',
+              code: 'conflict',
               message: 'Cannot deactivate or demote the last active admin user',
             },
             409,
@@ -594,7 +591,7 @@ describe('UserManagementView and accessible dialogs', () => {
         usersList = usersList.map((u) => (u.id === updated.id ? updated : u));
         return jsonResponse(updated);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -666,7 +663,7 @@ describe('UserManagementView and accessible dialogs', () => {
         resetCalls.push({ url, body: JSON.parse(String(init.body)) });
         return new Response(null, { status: 204 });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -761,7 +758,7 @@ describe('UserManagementView and accessible dialogs', () => {
       if (url.includes('q=bob')) {
         if (failSearchOnce) {
           failSearchOnce = false;
-          return jsonResponse({ error: 'internal_error', message: 'Search timed out' }, 500);
+          return jsonResponse({ code: 'internal_error', message: 'Search timed out' }, 500);
         }
         return jsonResponse({ items: [operatorBob], total: 1, limit: 25, offset: 0 });
       }
@@ -769,7 +766,7 @@ describe('UserManagementView and accessible dialogs', () => {
       if (url.includes('offset=25')) {
         if (failOffset25Once) {
           failOffset25Once = false;
-          return jsonResponse({ error: 'internal_error', message: 'Page 2 unavailable' }, 500);
+          return jsonResponse({ code: 'internal_error', message: 'Page 2 unavailable' }, 500);
         }
         if (returnEmptyTailPage) {
           return jsonResponse({ items: [], total: 25, limit: 25, offset: 25 });
@@ -879,7 +876,7 @@ describe('UserManagementView and accessible dialogs', () => {
           resolveReset = resolve;
         });
       }
-      return Promise.resolve(jsonResponse({ error: 'unexpected' }, 500));
+      return Promise.resolve(jsonResponse({ code: 'unexpected' }, 500));
     }) as typeof fetch;
 
     // 1. CreateUserDialog: Close/Cancel disabled, Escape + cancel event blocked, stale resolution ignored.

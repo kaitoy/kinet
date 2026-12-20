@@ -1,4 +1,6 @@
 import type {
+  ApiEnvelope,
+  ApiEnvelopeError,
   AttachmentSettings,
   AuthSessionResponse,
   CurrentUser,
@@ -121,67 +123,54 @@ function isJwtExpiringSoon(token: string, bufferMs: number): boolean {
   }
 }
 
-async function parseErrorEnvelope(response: Response): Promise<ApiClientError> {
-  let payload: Record<string, unknown> = {};
+/**
+ * Converts a non-2xx `{ meta, data: null, error: { code, message, details } }` response into
+ * an {@link ApiClientError}, falling back to HTTP status metadata for non-JSON bodies.
+ * Optimistic locking collisions are read from `error.details.conflicts`.
+ */
+export async function parseErrorEnvelope(response: Response): Promise<ApiClientError> {
+  let error: Partial<ApiEnvelopeError> | null = null;
   if (typeof response.json === 'function') {
     try {
-      const parsed = (await response.json()) as unknown;
-      if (parsed && typeof parsed === 'object') {
-        payload = parsed as Record<string, unknown>;
+      const parsed = (await response.json()) as Partial<ApiEnvelope<unknown>> | null;
+      if (parsed?.error && typeof parsed.error === 'object') {
+        error = parsed.error;
       }
     } catch {
       // Non-JSON error body; fall back to HTTP status message.
     }
   }
 
-  // Support both `{ meta, data: null, error: { code, message, details } }`
-  // and legacy `{ error: string, message: string, conflicts? }` shapes.
-  const nestedError =
-    payload.error && typeof payload.error === 'object' && !Array.isArray(payload.error)
-      ? (payload.error as Record<string, unknown>)
-      : null;
-
-  const code =
-    (typeof nestedError?.code === 'string' && nestedError.code) ||
-    (typeof payload.error === 'string' && payload.error) ||
-    (typeof payload.code === 'string' && payload.code) ||
-    `http_${response.status}`;
-
-  const message =
-    (typeof nestedError?.message === 'string' && nestedError.message) ||
-    (typeof payload.message === 'string' && payload.message) ||
-    (response.statusText || `HTTP ${response.status}`);
-
-  const nestedDetails =
-    nestedError?.details && typeof nestedError.details === 'object'
-      ? (nestedError.details as Record<string, unknown>)
-      : null;
-  const conflicts = Array.isArray(payload.conflicts)
-    ? (payload.conflicts as FieldConflict[])
-    : Array.isArray(nestedDetails?.conflicts)
-      ? (nestedDetails.conflicts as FieldConflict[])
-      : undefined;
-
+  const details = error?.details as { conflicts?: unknown } | undefined;
   return new ApiClientError({
     status: response.status,
-    code,
-    message,
-    conflicts,
+    code: typeof error?.code === 'string' ? error.code : `http_${response.status}`,
+    message:
+      (typeof error?.message === 'string' && error.message) ||
+      response.statusText ||
+      `HTTP ${response.status}`,
+    conflicts: Array.isArray(details?.conflicts)
+      ? (details.conflicts as FieldConflict[])
+      : undefined,
   });
 }
 
+/** Parses a successful `{ meta, data, error }` body and returns its `data` (`undefined` for 204). */
 async function parseSuccessBody<T>(response: Response): Promise<T> {
   if (response.status === 204 || response.headers?.get('content-length') === '0') {
     return undefined as T;
   }
+  let envelope: ApiEnvelope<T> | undefined;
   if (typeof response.text === 'function') {
     const text = await response.text();
     if (!text) {
       return undefined as T;
     }
-    return JSON.parse(text) as T;
+    envelope = JSON.parse(text) as ApiEnvelope<T>;
+  } else {
+    envelope = (await response.json()) as ApiEnvelope<T>;
   }
-  return (await response.json()) as T;
+  return envelope.data as T;
 }
 
 /**
@@ -329,7 +318,7 @@ async function apiFetchResponse(path: string, init?: RequestInit): Promise<Respo
   return response;
 }
 
-/** Performs an authenticated request and parses the successful JSON body as `T`. */
+/** Performs an authenticated request and returns the `data` of the successful `{ meta, data, error }` body. */
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return parseSuccessBody<T>(await apiFetchResponse(path, init));
 }

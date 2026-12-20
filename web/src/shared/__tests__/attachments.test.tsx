@@ -20,13 +20,8 @@ import type {
   TicketRecord,
   UploadSessionResponse,
 } from '../types';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 function makeAttachment(overrides: Partial<TicketAttachmentRecord> = {}): TicketAttachmentRecord {
   return {
@@ -95,7 +90,7 @@ describe('uploadAttachments', () => {
       inFlight -= 1;
       const file = (init?.body as FormData).get('file') as File;
       return file.name === 'bad.txt'
-        ? jsonResponse({ error: 'validation_error', message: 'blocked' }, 400)
+        ? jsonResponse({ code: 'validation_error', message: 'blocked' }, 400)
         : jsonResponse(makeAttachment({ filename: file.name }), 201);
     }) as typeof fetch;
     const uploaded: string[] = [];
@@ -828,7 +823,7 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
       }
       if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/2') {
         part2Attempts += 1;
-        return jsonResponse({ error: 'service_unavailable', message: 'busy' }, 503);
+        return jsonResponse({ code: 'service_unavailable', message: 'busy' }, 503);
       }
       if (method === 'GET' && url === '/api/v1/attachments/uploads/upload-1') {
         return jsonResponse(makeUploadSession({ next_part_number: 3, uploaded_bytes: 200 }));
@@ -924,14 +919,14 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
         return jsonResponse(makeUploadSession({ upload_id: `upload-${sessionCount}` }), 201);
       }
       if (method === 'GET' && url === '/api/v1/attachments/uploads/upload-1') {
-        return jsonResponse({ error: 'not_found', message: 'expired' }, 404);
+        return jsonResponse({ code: 'not_found', message: 'expired' }, 404);
       }
       const partMatch = url.match(/\/api\/v1\/attachments\/uploads\/(upload-\d+)\/parts\/(\d+)$/);
       if (method === 'PUT' && partMatch) {
         const uploadId = partMatch[1];
         const partNumber = Number(partMatch[2]);
         if (uploadId === 'upload-1' && failFirstSession) {
-          return jsonResponse({ error: 'service_unavailable', message: 'offline' }, 503);
+          return jsonResponse({ code: 'service_unavailable', message: 'offline' }, 503);
         }
         return jsonResponse(
           makeUploadSession({
@@ -994,7 +989,7 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
       if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
         completeAttempts += 1;
         if (completeAttempts === 1) {
-          return jsonResponse({ error: 'service_unavailable', message: 'busy' }, 503);
+          return jsonResponse({ code: 'service_unavailable', message: 'busy' }, 503);
         }
         return jsonResponse(
           makeAttachment({ id: 'upload-1', ticket_id: 't1', filename: 'bundle.tar.gz', size_bytes: 250 }),
@@ -1047,7 +1042,7 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
       }
       if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
         if (failComplete) {
-          return jsonResponse({ error: 'service_unavailable', message: 'gateway timeout' }, 503);
+          return jsonResponse({ code: 'service_unavailable', message: 'gateway timeout' }, 503);
         }
         return jsonResponse(
           makeAttachment({ id: 'upload-1', ticket_id: 't1', filename: 'bundle.tar.gz', size_bytes: 250 }),
@@ -1108,7 +1103,7 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
         );
       }
       if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
-        return jsonResponse({ error: 'not_found', message: 'expired' }, 404);
+        return jsonResponse({ code: 'not_found', message: 'expired' }, 404);
       }
       if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-2/complete') {
         return jsonResponse(
@@ -1144,10 +1139,10 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
         return jsonResponse(makeUploadSession({ upload_id: `upload-${sessionCount}` }), 201);
       }
       if (method === 'PUT' && url.includes('/parts/1')) {
-        return jsonResponse({ error: 'service_unavailable', message: 'offline' }, 503);
+        return jsonResponse({ code: 'service_unavailable', message: 'offline' }, 503);
       }
       if (method === 'GET' && url.startsWith('/api/v1/attachments/uploads/')) {
-        return jsonResponse({ error: 'not_found', message: 'expired' }, 404);
+        return jsonResponse({ code: 'not_found', message: 'expired' }, 404);
       }
       return jsonResponse({}, 404);
     }) as typeof fetch;
@@ -1218,7 +1213,7 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
         return jsonResponse(makeUploadSession(), 201);
       }
       if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/1') {
-        return jsonResponse({ error: 'validation_error', message: 'blocked file type' }, 400);
+        return jsonResponse({ code: 'validation_error', message: 'blocked file type' }, 400);
       }
       if (method === 'DELETE' && url === '/api/v1/attachments/uploads/upload-1') {
         return new Response(null, { status: 204 });
@@ -1282,15 +1277,19 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
     let resolveSingle!: (res: Response) => void;
     let resolveComplete!: (res: Response) => void;
 
-    const fastJsonResponse = (body: unknown, status = 200): Response =>
-      ({
-        ok: status >= 200 && status < 300,
+    // Synchronous-body stand-in for `jsonResponse` so resolution stays within a few microtasks.
+    const fastJsonResponse = (body: unknown, status = 200): Response => {
+      const ok = status >= 200 && status < 300;
+      const envelope = { meta: {}, data: ok ? body : null, error: ok ? null : body };
+      return {
+        ok,
         status,
         statusText: '',
         headers: new Headers({ 'Content-Type': 'application/json' }),
-        text: () => Promise.resolve(JSON.stringify(body)),
-        json: () => Promise.resolve(body),
-      }) as unknown as Response;
+        text: () => Promise.resolve(JSON.stringify(envelope)),
+        json: () => Promise.resolve(envelope),
+      } as unknown as Response;
+    };
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
