@@ -38,6 +38,36 @@ fi
 
 log "=== Step 1/3: Deleting CloudFormation stack '${PROJECT_NAME}' ==="
 if aws_cli cloudformation describe-stacks --stack-name "$PROJECT_NAME" >/dev/null 2>&1; then
+  ATTACHMENT_BUCKET="$(aws_cli cloudformation describe-stacks \
+    --stack-name "$PROJECT_NAME" \
+    --query "Stacks[0].Outputs[?OutputKey=='AttachmentBucketName'].OutputValue | [0]" \
+    --output text 2>/dev/null || true)"
+  ATTACHMENT_BUCKET="${ATTACHMENT_BUCKET%$'\r'}"
+
+  if [ -n "$ATTACHMENT_BUCKET" ] && [ "$ATTACHMENT_BUCKET" != "None" ]; then
+    if aws_cli s3api head-bucket --bucket "$ATTACHMENT_BUCKET" >/dev/null 2>&1; then
+      log "Emptying S3 attachment bucket '${ATTACHMENT_BUCKET}' before stack deletion..."
+      aws_cli s3 rm "s3://${ATTACHMENT_BUCKET}" --recursive
+
+      uploads="$(aws_cli s3api list-multipart-uploads \
+        --bucket "$ATTACHMENT_BUCKET" \
+        --query 'Uploads[].[Key,UploadId]' \
+        --output text 2>/dev/null || true)"
+      if [ -n "$uploads" ] && [ "$uploads" != "None" ]; then
+        while IFS=$'\t' read -r key upload_id; do
+          upload_id="${upload_id%$'\r'}"
+          [ -z "$key" ] || [ "$key" = "None" ] || [ -z "$upload_id" ] && continue
+          aws_cli s3api abort-multipart-upload \
+            --bucket "$ATTACHMENT_BUCKET" \
+            --key "$key" \
+            --upload-id "$upload_id" >/dev/null
+        done <<< "$uploads"
+      fi
+    else
+      log "S3 attachment bucket '${ATTACHMENT_BUCKET}' does not exist (already deleted)."
+    fi
+  fi
+
   aws_cli cloudformation delete-stack --stack-name "$PROJECT_NAME"
   log "Waiting for stack deletion (CloudFront disable/delete can take 5-15 minutes)..."
   aws_cli cloudformation wait stack-delete-complete --stack-name "$PROJECT_NAME"

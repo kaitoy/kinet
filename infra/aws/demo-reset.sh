@@ -5,7 +5,7 @@
 # stopping the running application stack.
 set -euo pipefail
 
-APP_DIR="/opt/kinet"
+APP_DIR="${APP_DIR:-/opt/kinet}"
 cd "$APP_DIR"
 
 if [ ! -f "$APP_DIR/.env" ]; then
@@ -31,7 +31,39 @@ docker compose exec -T \
     -v "demo_requester_email=${DEMO_REQUESTER_EMAIL}" \
     -f - < "${APP_DIR}/demo-reset.sql"
 
-# 2. Re-seed demo accounts and demo tickets against the local kinet-web service
+# 2. Purge attachment objects and abort incomplete multipart uploads in S3 (when configured)
+if [ -n "${STORAGE_BUCKET:-}" ]; then
+  echo "[demo-reset] Purging attachment objects in bucket '${STORAGE_BUCKET}'"
+  (
+    aws_args=(--region "${STORAGE_REGION:-us-east-1}")
+    if [ -n "${STORAGE_ENDPOINT:-}" ]; then
+      aws_args+=(--endpoint-url "${STORAGE_ENDPOINT}")
+    fi
+    if [ -n "${STORAGE_ACCESS_KEY_ID:-}" ]; then
+      export AWS_ACCESS_KEY_ID="${STORAGE_ACCESS_KEY_ID}"
+      export AWS_SECRET_ACCESS_KEY="${STORAGE_SECRET_ACCESS_KEY:-}"
+    fi
+
+    MSYS_NO_PATHCONV=1 aws "${aws_args[@]}" s3 rm "s3://${STORAGE_BUCKET}" --recursive
+
+    uploads="$(MSYS_NO_PATHCONV=1 aws "${aws_args[@]}" s3api list-multipart-uploads \
+      --bucket "${STORAGE_BUCKET}" \
+      --query 'Uploads[].[Key,UploadId]' \
+      --output text 2>/dev/null || true)"
+    if [ -n "$uploads" ] && [ "$uploads" != "None" ]; then
+      while IFS=$'\t' read -r key upload_id; do
+        upload_id="${upload_id%$'\r'}"
+        [ -z "$key" ] || [ "$key" = "None" ] || [ -z "$upload_id" ] && continue
+        MSYS_NO_PATHCONV=1 aws "${aws_args[@]}" s3api abort-multipart-upload \
+          --bucket "${STORAGE_BUCKET}" \
+          --key "$key" \
+          --upload-id "$upload_id" >/dev/null
+      done <<< "$uploads"
+    fi
+  )
+fi
+
+# 3. Re-seed demo accounts and demo tickets against the local kinet-web service
 COMPOSE_NETWORK="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' "$(docker compose ps -q kinet-web)")"
 if [ -z "$COMPOSE_NETWORK" ]; then
   echo "[demo-reset] ERROR: could not determine compose network for kinet-web" >&2
