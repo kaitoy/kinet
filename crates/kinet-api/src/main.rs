@@ -102,12 +102,22 @@ async fn main() -> anyhow::Result<()> {
                 pool.clone(),
                 config.archive_after_days,
             );
+            let upload_gc_handle = storage.as_ref().map(|store| {
+                kinet_api::attachments::gc::spawn_upload_gc_scheduler(
+                    pool.clone(),
+                    Arc::clone(store),
+                )
+            });
+            let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
+                config.attachment_upload_concurrency,
+            ));
             let app = build_router(AppState {
                 pool,
                 config,
                 jwt,
                 decision,
                 storage,
+                upload_semaphore,
             });
             let listener = TcpListener::bind(addr)
                 .await
@@ -122,6 +132,10 @@ async fn main() -> anyhow::Result<()> {
 
             archive_handle.abort();
             let _ = archive_handle.await;
+            if let Some(handle) = upload_gc_handle {
+                handle.abort();
+                let _ = handle.await;
+            }
 
             serve_result
         }

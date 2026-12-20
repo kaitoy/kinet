@@ -30,8 +30,12 @@ pub struct Config {
     pub decision_api: Option<DecisionApiConfig>,
     /// Optional S3-compatible attachment storage configuration (`None` disables attachments).
     pub storage: Option<StorageConfig>,
-    /// Maximum accepted attachment size in bytes (`ATTACHMENT_MAX_BYTES`, default 25 MiB).
+    /// Maximum accepted attachment size in bytes (`ATTACHMENT_MAX_BYTES`, default 1 GiB).
     pub attachment_max_bytes: u64,
+    /// Fixed part size in bytes used for chunked multipart attachment uploads (5 MiB).
+    pub attachment_part_bytes: u64,
+    /// Maximum number of concurrent attachment upload requests (`ATTACHMENT_UPLOAD_CONCURRENCY`, default 4).
+    pub attachment_upload_concurrency: usize,
 }
 
 /// S3-compatible object storage settings (AWS S3, MinIO, Cloudflare R2, ...) for attachments.
@@ -64,8 +68,17 @@ impl fmt::Debug for StorageConfig {
     }
 }
 
-/// Default maximum attachment size (25 MiB).
-pub const DEFAULT_ATTACHMENT_MAX_BYTES: u64 = 25 * 1024 * 1024;
+/// Default maximum attachment size (1 GiB).
+pub const DEFAULT_ATTACHMENT_MAX_BYTES: u64 = 1_073_741_824;
+
+/// Fixed part size for chunked multipart attachment uploads (5 MiB, S3 minimum).
+pub const ATTACHMENT_PART_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Maximum number of parts allowed per S3-compatible multipart upload.
+pub const ATTACHMENT_MAX_PARTS: u64 = 10_000;
+
+/// Default maximum number of concurrent attachment upload requests.
+pub const DEFAULT_ATTACHMENT_UPLOAD_CONCURRENCY: usize = 4;
 
 /// Supported Jev-compatible Decision API providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,15 +230,29 @@ impl Config {
             access_key_id: optional_non_empty(&lookup, "STORAGE_ACCESS_KEY_ID"),
             secret_access_key: optional_non_empty(&lookup, "STORAGE_SECRET_ACCESS_KEY"),
         });
+        let attachment_part_bytes = ATTACHMENT_PART_BYTES;
         let attachment_max_bytes = parse_or_default(
             &lookup,
             "ATTACHMENT_MAX_BYTES",
             DEFAULT_ATTACHMENT_MAX_BYTES,
         )?;
-        if attachment_max_bytes == 0 {
+        let max_allowed_attachment_bytes =
+            attachment_part_bytes.saturating_mul(ATTACHMENT_MAX_PARTS);
+        if attachment_max_bytes == 0 || attachment_max_bytes > max_allowed_attachment_bytes {
             return Err(ConfigError::InvalidValue {
                 name: "ATTACHMENT_MAX_BYTES",
-                reason: "must be greater than 0".to_string(),
+                reason: format!("must be between 1 and {max_allowed_attachment_bytes} bytes"),
+            });
+        }
+        let attachment_upload_concurrency = parse_or_default(
+            &lookup,
+            "ATTACHMENT_UPLOAD_CONCURRENCY",
+            DEFAULT_ATTACHMENT_UPLOAD_CONCURRENCY,
+        )?;
+        if !(1..=32).contains(&attachment_upload_concurrency) {
+            return Err(ConfigError::InvalidValue {
+                name: "ATTACHMENT_UPLOAD_CONCURRENCY",
+                reason: "must be between 1 and 32".to_string(),
             });
         }
 
@@ -248,6 +275,8 @@ impl Config {
             decision_api,
             storage,
             attachment_max_bytes,
+            attachment_part_bytes,
+            attachment_upload_concurrency,
         })
     }
 
@@ -269,6 +298,8 @@ impl Config {
             decision_api: None,
             storage: None,
             attachment_max_bytes: DEFAULT_ATTACHMENT_MAX_BYTES,
+            attachment_part_bytes: ATTACHMENT_PART_BYTES,
+            attachment_upload_concurrency: DEFAULT_ATTACHMENT_UPLOAD_CONCURRENCY,
         }
     }
 }
@@ -738,13 +769,17 @@ mod tests {
     fn storage_config_loads_from_env_and_redacts_secret() {
         let disabled = Config::from_lookup(lookup_from(&[])).expect("config should load");
         assert!(disabled.storage.is_none());
+        assert_eq!(DEFAULT_ATTACHMENT_MAX_BYTES, 1_073_741_824);
         assert_eq!(disabled.attachment_max_bytes, DEFAULT_ATTACHMENT_MAX_BYTES);
+        assert_eq!(disabled.attachment_part_bytes, 5 * 1024 * 1024);
+        assert_eq!(disabled.attachment_upload_concurrency, 4);
 
         let cfg = Config::from_lookup(lookup_from(&[
             ("STORAGE_BUCKET", "kinet-attachments"),
             ("STORAGE_ENDPOINT", "http://minio:9000"),
             ("STORAGE_SECRET_ACCESS_KEY", "very-secret"),
             ("ATTACHMENT_MAX_BYTES", "1024"),
+            ("ATTACHMENT_UPLOAD_CONCURRENCY", "8"),
         ]))
         .expect("storage config should load");
         let storage = cfg.storage.expect("storage should be enabled");
@@ -752,6 +787,7 @@ mod tests {
         assert_eq!(storage.endpoint.as_deref(), Some("http://minio:9000"));
         assert_eq!(storage.region, "us-east-1");
         assert_eq!(cfg.attachment_max_bytes, 1024);
+        assert_eq!(cfg.attachment_upload_concurrency, 8);
         assert!(!format!("{storage:?}").contains("very-secret"));
 
         let zero = Config::from_lookup(lookup_from(&[("ATTACHMENT_MAX_BYTES", "0")]))
@@ -763,6 +799,34 @@ mod tests {
                 ..
             }
         ));
+
+        let too_large = Config::from_lookup(lookup_from(&[(
+            "ATTACHMENT_MAX_BYTES",
+            &(ATTACHMENT_PART_BYTES * 10_000 + 1).to_string(),
+        )]))
+        .expect_err("max bytes above part_bytes * 10_000 should fail");
+        assert!(matches!(
+            too_large,
+            ConfigError::InvalidValue {
+                name: "ATTACHMENT_MAX_BYTES",
+                ..
+            }
+        ));
+
+        for invalid_concurrency in ["0", "33"] {
+            let err = Config::from_lookup(lookup_from(&[(
+                "ATTACHMENT_UPLOAD_CONCURRENCY",
+                invalid_concurrency,
+            )]))
+            .expect_err("out-of-range upload concurrency should fail");
+            assert!(matches!(
+                err,
+                ConfigError::InvalidValue {
+                    name: "ATTACHMENT_UPLOAD_CONCURRENCY",
+                    ..
+                }
+            ));
+        }
     }
 
     #[test]

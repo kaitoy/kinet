@@ -428,7 +428,7 @@ describe('KinetPowerSyncConnector', () => {
       access_token: tokenA,
       token_type: 'Bearer',
       expires_in: 900,
-      attachments: { enabled: false, max_bytes: 0 },
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000010',
         display_name: 'Ops A',
@@ -465,7 +465,7 @@ describe('KinetPowerSyncConnector', () => {
       access_token: tokenB,
       token_type: 'Bearer',
       expires_in: 900,
-      attachments: { enabled: false, max_bytes: 0 },
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000011',
         display_name: 'Ops B',
@@ -502,7 +502,7 @@ describe('KinetPowerSyncConnector', () => {
       access_token: tokenA,
       token_type: 'Bearer',
       expires_in: 900,
-      attachments: { enabled: false, max_bytes: 0 },
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000010',
         display_name: 'Ops A',
@@ -542,7 +542,7 @@ describe('KinetPowerSyncConnector', () => {
         access_token: tokenB,
         token_type: 'Bearer',
         expires_in: 900,
-        attachments: { enabled: false, max_bytes: 0 },
+        attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
         user: {
           id: '01950000-0000-7000-8000-000000000011',
           display_name: 'Ops B',
@@ -557,7 +557,7 @@ describe('KinetPowerSyncConnector', () => {
             access_token: makeToken('ops-a-refreshed'),
             token_type: 'Bearer',
             expires_in: 900,
-            attachments: { enabled: false, max_bytes: 0 },
+            attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
             user: {
               id: '01950000-0000-7000-8000-000000000010',
               display_name: 'Ops A',
@@ -967,7 +967,7 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
             access_token: 'ops-token',
             token_type: 'Bearer',
             expires_in: 900,
-            attachments: { enabled: false, max_bytes: 0 },
+            attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
             user: {
               id: '01950000-0000-7000-8000-000000000010',
               display_name: 'Ops Admin',
@@ -1111,7 +1111,7 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
             access_token: 'ops-b-token',
             token_type: 'Bearer',
             expires_in: 900,
-            attachments: { enabled: false, max_bytes: 0 },
+            attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
             user: {
               id: '01950000-0000-7000-8000-000000000020',
               display_name: 'Operator B',

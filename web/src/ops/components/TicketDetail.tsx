@@ -38,9 +38,10 @@ import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
 import {
   AttachmentDropzone,
   AttachmentList,
+  AttachmentUploadList,
   pasteFilesHandler,
-  uploadAttachments,
   useAttachmentSettings,
+  useAttachmentUploadQueue,
 } from '@/shared/Attachments';
 import { apiFetch } from '@/shared/api';
 import {
@@ -231,10 +232,15 @@ export function TicketDetail({
   const [removedAttachmentIds, setRemovedAttachmentIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [uploadingCount, setUploadingCount] = useState(0);
   const [ticketUploadVisibility, setTicketUploadVisibility] =
     useState<CommentVisibility>('internal');
   const [stagedCommentFiles, setStagedCommentFiles] = useState<File[]>([]);
+  const uploadQueue = useAttachmentUploadQueue({
+    workspace: 'ops',
+    ticketId: ticket?.id ?? null,
+    settings: attachmentSettings,
+    onUploaded: (record) => setUploadedAttachments((prev) => [...prev, record]),
+  });
 
   const serializedTicketDetails = ticket ? JSON.stringify(ticket.details ?? {}) : '';
   const detailFieldsForTicket = useMemo(
@@ -578,24 +584,10 @@ export function TicketDetail({
   const attachmentDownloadUrl = (item: TicketAttachmentRecord) =>
     `/api/v1/attachments/${encodeURIComponent(item.id)}/download`;
 
-  async function uploadFiles(files: File[], fields: Record<string, string>) {
-    if (!attachmentSettings?.enabled) {
-      return;
-    }
-    const url = `/api/v1/tickets/${encodeURIComponent(currentTicket.id)}/attachments`;
-    setUploadingCount((count) => count + 1);
-    const error = await uploadAttachments(
-      url,
-      files,
-      attachmentSettings.max_bytes,
-      fields,
-      (record) => isMountedRef.current && setUploadedAttachments((prev) => [...prev, record]),
-    );
-    if (isMountedRef.current) {
-      setUploadingCount((count) => count - 1);
-      if (error) {
-        setActionError(error);
-      }
+  function enqueueUploads(files: File[], fields: Record<string, string>) {
+    const error = uploadQueue.enqueue(files, fields);
+    if (error) {
+      setActionError(error);
     }
   }
 
@@ -862,20 +854,24 @@ export function TicketDetail({
       setActionError('Comment body cannot be empty.');
       return;
     }
+    const targetTicketId = currentTicket.id;
+    const visibility = newCommentVisibility;
+    const files = stagedCommentFiles;
     await requireDbAndRun(async (database) => {
-      const visibility = newCommentVisibility;
       const commentId = await addCommentOptimistic(database, {
-        ticket_id: currentTicket.id,
+        ticket_id: targetTicketId,
         author_id: currentUserId,
         visibility,
         body: newCommentBody,
       });
+      if (!isMountedRef.current || activeTicketContextRef.current?.ticketId !== targetTicketId) {
+        return;
+      }
       setNewCommentBody('');
-      const files = stagedCommentFiles;
       setStagedCommentFiles([]);
       if (files.length > 0) {
         // The comment may still be queued for PowerSync upload; the API accepts the soft reference.
-        void uploadFiles(files, { visibility, comment_id: commentId });
+        enqueueUploads(files, { visibility, comment_id: commentId });
       }
     });
   }
@@ -1248,7 +1244,7 @@ export function TicketDetail({
                     value={effectiveDescriptionDraft}
                     onChange={(event) => setDescriptionDraft(event.target.value)}
                     onPaste={pasteFilesHandler(canAttach, (files) =>
-                      void uploadFiles(files, { visibility: ticketUploadVisibility }),
+                      enqueueUploads(files, { visibility: ticketUploadVisibility }),
                     )}
                   />
                   {descriptionDirty && (
@@ -1260,46 +1256,53 @@ export function TicketDetail({
                   )}
                 </form>
               )}
-              <div className="mt-3 flex flex-col gap-2">
-                <AttachmentList
-                  attachments={ticketAttachments}
-                  downloadUrl={attachmentDownloadUrl}
-                  showVisibility={true}
-                  onRemove={readOnly ? undefined : handleRemoveAttachment}
-                  onError={setActionError}
-                />
-                {canAttach && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Select
-                      value={ticketUploadVisibility}
-                      onValueChange={(nextValue) =>
-                        setTicketUploadVisibility(nextValue as CommentVisibility)
-                      }
-                    >
-                      <SelectTrigger
-                        aria-label="Attachment visibility"
-                        size="sm"
-                        className="w-32"
+              {(canAttach || ticketAttachments.length > 0 || uploadQueue.tasks.length > 0) && (
+                <div className="mt-3 flex flex-col gap-2">
+                  <AttachmentList
+                    attachments={ticketAttachments}
+                    downloadUrl={attachmentDownloadUrl}
+                    showVisibility={true}
+                    onRemove={readOnly ? undefined : handleRemoveAttachment}
+                    onError={setActionError}
+                  />
+                  {canAttach && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Select
+                        value={ticketUploadVisibility}
+                        onValueChange={(nextValue) =>
+                          setTicketUploadVisibility(nextValue as CommentVisibility)
+                        }
                       >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {COMMENT_VISIBILITIES.map((vis) => (
-                          <SelectItem key={vis} value={vis}>
-                            <VisibilityLabel visibility={vis} />
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <AttachmentDropzone
-                      busy={uploadingCount > 0}
-                      onFiles={(files) =>
-                        void uploadFiles(files, { visibility: ticketUploadVisibility })
-                      }
-                    />
-                  </div>
-                )}
-              </div>
+                        <SelectTrigger
+                          aria-label="Attachment visibility"
+                          size="sm"
+                          className="w-32"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {COMMENT_VISIBILITIES.map((vis) => (
+                            <SelectItem key={vis} value={vis}>
+                              <VisibilityLabel visibility={vis} />
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <AttachmentDropzone
+                        busy={uploadQueue.isUploading}
+                        onFiles={(files) =>
+                          enqueueUploads(files, { visibility: ticketUploadVisibility })
+                        }
+                      />
+                    </div>
+                  )}
+                  <AttachmentUploadList
+                    tasks={uploadQueue.tasks}
+                    onResume={uploadQueue.resume}
+                    onCancel={uploadQueue.cancel}
+                  />
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -1813,7 +1816,7 @@ export function TicketDetail({
                         </ul>
                       )}
                       <AttachmentDropzone
-                        busy={uploadingCount > 0}
+                        busy={uploadQueue.isUploading}
                         hint="Files upload with the comment's visibility when you post it."
                         onFiles={(files) => setStagedCommentFiles((prev) => [...prev, ...files])}
                       />

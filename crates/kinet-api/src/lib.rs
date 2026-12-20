@@ -27,13 +27,14 @@ use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
-use object_store::ObjectStore;
 use serde::Serialize;
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use utoipa::ToSchema;
 
+use crate::attachments::AttachmentStore;
 use crate::auth::jwt::JwtService;
 use crate::config::Config;
 use crate::decision::DecisionClient;
@@ -53,7 +54,9 @@ pub struct AppState {
     /// Optional Jev-compatible Decision API client (`None` when disabled).
     pub decision: Option<Arc<DecisionClient>>,
     /// Optional S3-compatible attachment object store (`None` when attachments are disabled).
-    pub storage: Option<Arc<dyn ObjectStore>>,
+    pub storage: Option<Arc<dyn AttachmentStore>>,
+    /// Global semaphore bounding concurrent attachment upload requests.
+    pub upload_semaphore: Arc<Semaphore>,
 }
 
 /// Build the primary HTTP router for the kinet API.
@@ -64,7 +67,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .merge(api_doc::router())
-        .merge(attachments::router(state.config.attachment_max_bytes))
+        .merge(attachments::router(
+            state.config.attachment_max_bytes,
+            state.config.attachment_part_bytes,
+        ))
         .merge(auth::routes::router())
         .merge(portal::router())
         .merge(schema::router())

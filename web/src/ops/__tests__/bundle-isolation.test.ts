@@ -228,7 +228,7 @@ describe('apiFetch', () => {
             access_token: 'fresh-token',
             token_type: 'Bearer',
             expires_in: 900,
-            attachments: { enabled: false, max_bytes: 0 },
+            attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
             user: {
               id: '01950000-0000-7000-8000-000000000001',
               display_name: 'Alice',
@@ -388,7 +388,7 @@ describe('apiFetch', () => {
           access_token: makeJwt(900),
           token_type: 'Bearer',
           expires_in: 900,
-          attachments: { enabled: false, max_bytes: 0 },
+          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
           user: {
             id: '01950000-0000-7000-8000-000000000001',
             display_name: 'Ops',
@@ -437,7 +437,7 @@ describe('apiFetch', () => {
             access_token: 'stale-refreshed-token',
             token_type: 'Bearer',
             expires_in: 900,
-            attachments: { enabled: false, max_bytes: 0 },
+            attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
             user: {
               id: '01950000-0000-7000-8000-000000000001',
               display_name: 'Alice',
@@ -475,7 +475,7 @@ describe('apiFetch', () => {
       access_token: 'newer-login-token',
       token_type: 'Bearer',
       expires_in: 900,
-      attachments: { enabled: false, max_bytes: 0 },
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000099',
         display_name: 'New User',
@@ -490,7 +490,7 @@ describe('apiFetch', () => {
           access_token: 'stale-boot-token',
           token_type: 'Bearer',
           expires_in: 900,
-          attachments: { enabled: false, max_bytes: 0 },
+          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
           user: {
             id: '01950000-0000-7000-8000-000000000001',
             display_name: 'Old User',
@@ -524,7 +524,7 @@ describe('apiFetch', () => {
       access_token: tokenA,
       token_type: 'Bearer',
       expires_in: 900,
-      attachments: { enabled: false, max_bytes: 0 },
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000001',
         display_name: 'User A',
@@ -553,7 +553,7 @@ describe('apiFetch', () => {
       access_token: tokenB,
       token_type: 'Bearer',
       expires_in: 900,
-      attachments: { enabled: false, max_bytes: 0 },
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000002',
         display_name: 'User B',
@@ -584,7 +584,7 @@ describe('apiFetch', () => {
       access_token: 'expired-a',
       token_type: 'Bearer',
       expires_in: 900,
-      attachments: { enabled: false, max_bytes: 0 },
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000001',
         display_name: 'User A',
@@ -626,7 +626,7 @@ describe('apiFetch', () => {
       access_token: 'token-b',
       token_type: 'Bearer',
       expires_in: 900,
-      attachments: { enabled: false, max_bytes: 0 },
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
       user: {
         id: '01950000-0000-7000-8000-000000000002',
         display_name: 'User B',
@@ -641,7 +641,7 @@ describe('apiFetch', () => {
           access_token: 'fresh-a',
           token_type: 'Bearer',
           expires_in: 900,
-          attachments: { enabled: false, max_bytes: 0 },
+          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
           user: {
             id: '01950000-0000-7000-8000-000000000001',
             display_name: 'User A',
@@ -686,7 +686,7 @@ describe('apiFetch', () => {
           access_token: 'tok-refreshed',
           token_type: 'Bearer',
           expires_in: 900,
-          attachments: { enabled: false, max_bytes: 0 },
+          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
           user: {
             id: '01950000-0000-7000-8000-000000000001',
             display_name: 'Alice',

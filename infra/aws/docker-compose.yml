@@ -118,6 +118,7 @@ services:
       STORAGE_ACCESS_KEY_ID: "${STORAGE_ACCESS_KEY_ID:-}"
       STORAGE_SECRET_ACCESS_KEY: "${STORAGE_SECRET_ACCESS_KEY:-}"
       ATTACHMENT_MAX_BYTES: "${ATTACHMENT_MAX_BYTES:-}"
+      ATTACHMENT_UPLOAD_CONCURRENCY: "${ATTACHMENT_UPLOAD_CONCURRENCY:-}"
       RUST_LOG: "${RUST_LOG:-kinet_api=info,tower_http=info}"
     depends_on:
       postgres:

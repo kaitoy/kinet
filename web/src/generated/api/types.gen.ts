@@ -62,6 +62,14 @@ export type AttachmentSettings = {
      * Maximum accepted file size in bytes.
      */
     max_bytes: number;
+    /**
+     * Fixed part size in bytes used for chunked multipart uploads.
+     */
+    part_bytes: number;
+    /**
+     * Maximum file size in bytes accepted by the legacy single-POST upload endpoints.
+     */
+    single_upload_max_bytes: number;
 };
 
 /**
@@ -232,6 +240,32 @@ export type CreatePortalTicketRequest = {
     priority?: string | null;
     ticket_type: string;
     title: string;
+};
+
+/**
+ * Request payload to initiate an operator multipart attachment upload session.
+ */
+export type CreateUploadRequest = {
+    /**
+     * Optional comment UUID this attachment belongs to.
+     */
+    comment_id?: string | null;
+    /**
+     * Optional declared MIME type (normalized server-side).
+     */
+    content_type?: string | null;
+    /**
+     * Original filename supplied by the client (sanitized server-side).
+     */
+    filename: string;
+    /**
+     * Total file size in bytes (`1..=attachment_max_bytes`).
+     */
+    size_bytes: number;
+    /**
+     * Attachment visibility (`public` or `internal`).
+     */
+    visibility: string;
 };
 
 /**
@@ -527,6 +561,24 @@ export type ManagedUserResponse = {
 export type PortalCommentResponse = {
     comment: TicketCommentItem;
     ticket_status: string;
+};
+
+/**
+ * Request payload to initiate a requester portal multipart attachment upload session.
+ */
+export type PortalCreateUploadRequest = {
+    /**
+     * Optional declared MIME type (normalized server-side).
+     */
+    content_type?: string | null;
+    /**
+     * Original filename supplied by the client (sanitized server-side).
+     */
+    filename: string;
+    /**
+     * Total file size in bytes (`1..=attachment_max_bytes`).
+     */
+    size_bytes: number;
 };
 
 /**
@@ -966,6 +1018,52 @@ export type UpdateUserRequest = {
 };
 
 /**
+ * Progress snapshot of an active multipart attachment upload session.
+ */
+export type UploadSessionResponse = {
+    /**
+     * Normalized MIME content type.
+     */
+    content_type: string;
+    /**
+     * Session idle expiration timestamp (extended on every accepted part).
+     */
+    expires_at: string;
+    /**
+     * Sanitized filename.
+     */
+    filename: string;
+    /**
+     * Next 1-based part number expected by the server.
+     */
+    next_part_number: number;
+    /**
+     * Fixed byte size required for every non-final part.
+     */
+    part_size_bytes: number;
+    /**
+     * Total expected file size in bytes.
+     */
+    size_bytes: number;
+    /**
+     * Target ticket UUID.
+     */
+    ticket_id: string;
+    /**
+     * Total number of parts required to complete the upload.
+     */
+    total_parts: number;
+    /**
+     * Upload session UUID (reused as the final attachment ID on completion).
+     */
+    upload_id: string;
+    /**
+     * Total bytes accepted across parts `1..next_part_number`.
+     */
+    uploaded_bytes: number;
+};
+
+/**
  * User profile returned by `GET /api/v1/auth/me`.
  */
 export type UserProfileResponse = {
@@ -1029,6 +1127,197 @@ export type AttachmentsDownloadWithTokenResponses = {
 };
 
 export type AttachmentsDownloadWithTokenResponse = AttachmentsDownloadWithTokenResponses[keyof AttachmentsDownloadWithTokenResponses];
+
+export type AttachmentsAbortUploadData = {
+    body?: never;
+    path: {
+        /**
+         * Upload session UUID
+         */
+        upload_id: string;
+    };
+    query?: never;
+    url: '/api/v1/attachments/uploads/{upload_id}';
+};
+
+export type AttachmentsAbortUploadErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Upload session not found
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsAbortUploadError = AttachmentsAbortUploadErrors[keyof AttachmentsAbortUploadErrors];
+
+export type AttachmentsAbortUploadResponses = {
+    /**
+     * Upload session aborted
+     */
+    204: void;
+};
+
+export type AttachmentsAbortUploadResponse = AttachmentsAbortUploadResponses[keyof AttachmentsAbortUploadResponses];
+
+export type AttachmentsGetUploadData = {
+    body?: never;
+    path: {
+        /**
+         * Upload session UUID
+         */
+        upload_id: string;
+    };
+    query?: never;
+    url: '/api/v1/attachments/uploads/{upload_id}';
+};
+
+export type AttachmentsGetUploadErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Upload session not found or expired
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsGetUploadError = AttachmentsGetUploadErrors[keyof AttachmentsGetUploadErrors];
+
+export type AttachmentsGetUploadResponses = {
+    /**
+     * Active upload session progress
+     */
+    200: UploadSessionResponse;
+};
+
+export type AttachmentsGetUploadResponse = AttachmentsGetUploadResponses[keyof AttachmentsGetUploadResponses];
+
+export type AttachmentsCompleteUploadData = {
+    body?: never;
+    path: {
+        /**
+         * Upload session UUID
+         */
+        upload_id: string;
+    };
+    query?: never;
+    url: '/api/v1/attachments/uploads/{upload_id}/complete';
+};
+
+export type AttachmentsCompleteUploadErrors = {
+    /**
+     * Upload incomplete or target validation failed
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Upload session not found or expired
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsCompleteUploadError = AttachmentsCompleteUploadErrors[keyof AttachmentsCompleteUploadErrors];
+
+export type AttachmentsCompleteUploadResponses = {
+    /**
+     * Stored attachment metadata
+     */
+    201: TicketAttachmentRecord;
+};
+
+export type AttachmentsCompleteUploadResponse = AttachmentsCompleteUploadResponses[keyof AttachmentsCompleteUploadResponses];
+
+export type AttachmentsUploadPartData = {
+    /**
+     * Raw binary payload schema for multipart part uploads (OpenAPI only).
+     */
+    body: Blob | File;
+    path: {
+        /**
+         * Upload session UUID
+         */
+        upload_id: string;
+        /**
+         * 1-based sequential part number
+         */
+        part_number: number;
+    };
+    query?: never;
+    url: '/api/v1/attachments/uploads/{upload_id}/parts/{part_number}';
+};
+
+export type AttachmentsUploadPartErrors = {
+    /**
+     * Invalid part number or unexpected part length
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Upload session not found or expired
+     */
+    404: ErrorResponse;
+    /**
+     * Out-of-order part or conflicting retry payload
+     */
+    409: ErrorResponse;
+    /**
+     * Part exceeds the configured part size limit
+     */
+    413: ErrorResponse;
+    /**
+     * Attachment storage is not configured or upload capacity is temporarily exhausted
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsUploadPartError = AttachmentsUploadPartErrors[keyof AttachmentsUploadPartErrors];
+
+export type AttachmentsUploadPartResponses = {
+    /**
+     * Updated upload session progress
+     */
+    200: UploadSessionResponse;
+};
+
+export type AttachmentsUploadPartResponse = AttachmentsUploadPartResponses[keyof AttachmentsUploadPartResponses];
 
 export type AttachmentsDeleteData = {
     body?: never;
@@ -1255,6 +1544,197 @@ export type AuthRefreshResponses = {
 
 export type AuthRefreshResponse = AuthRefreshResponses[keyof AuthRefreshResponses];
 
+export type PortalAbortAttachmentUploadData = {
+    body?: never;
+    path: {
+        /**
+         * Upload session UUID
+         */
+        upload_id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/attachments/uploads/{upload_id}';
+};
+
+export type PortalAbortAttachmentUploadErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Upload session not found
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type PortalAbortAttachmentUploadError = PortalAbortAttachmentUploadErrors[keyof PortalAbortAttachmentUploadErrors];
+
+export type PortalAbortAttachmentUploadResponses = {
+    /**
+     * Upload session aborted
+     */
+    204: void;
+};
+
+export type PortalAbortAttachmentUploadResponse = PortalAbortAttachmentUploadResponses[keyof PortalAbortAttachmentUploadResponses];
+
+export type PortalGetAttachmentUploadData = {
+    body?: never;
+    path: {
+        /**
+         * Upload session UUID
+         */
+        upload_id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/attachments/uploads/{upload_id}';
+};
+
+export type PortalGetAttachmentUploadErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Upload session not found or expired
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type PortalGetAttachmentUploadError = PortalGetAttachmentUploadErrors[keyof PortalGetAttachmentUploadErrors];
+
+export type PortalGetAttachmentUploadResponses = {
+    /**
+     * Active upload session progress
+     */
+    200: UploadSessionResponse;
+};
+
+export type PortalGetAttachmentUploadResponse = PortalGetAttachmentUploadResponses[keyof PortalGetAttachmentUploadResponses];
+
+export type PortalCompleteAttachmentUploadData = {
+    body?: never;
+    path: {
+        /**
+         * Upload session UUID
+         */
+        upload_id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/attachments/uploads/{upload_id}/complete';
+};
+
+export type PortalCompleteAttachmentUploadErrors = {
+    /**
+     * Upload incomplete or ticket closed before completion
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Upload session not found or expired
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type PortalCompleteAttachmentUploadError = PortalCompleteAttachmentUploadErrors[keyof PortalCompleteAttachmentUploadErrors];
+
+export type PortalCompleteAttachmentUploadResponses = {
+    /**
+     * Stored public attachment metadata
+     */
+    201: TicketAttachmentRecord;
+};
+
+export type PortalCompleteAttachmentUploadResponse = PortalCompleteAttachmentUploadResponses[keyof PortalCompleteAttachmentUploadResponses];
+
+export type PortalUploadAttachmentPartData = {
+    /**
+     * Raw binary payload schema for multipart part uploads (OpenAPI only).
+     */
+    body: Blob | File;
+    path: {
+        /**
+         * Upload session UUID
+         */
+        upload_id: string;
+        /**
+         * 1-based sequential part number
+         */
+        part_number: number;
+    };
+    query?: never;
+    url: '/api/v1/portal/attachments/uploads/{upload_id}/parts/{part_number}';
+};
+
+export type PortalUploadAttachmentPartErrors = {
+    /**
+     * Invalid part number or unexpected part length
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Upload session not found or expired
+     */
+    404: ErrorResponse;
+    /**
+     * Out-of-order part or conflicting retry payload
+     */
+    409: ErrorResponse;
+    /**
+     * Part exceeds the configured part size limit
+     */
+    413: ErrorResponse;
+    /**
+     * Attachment storage is not configured or upload capacity is temporarily exhausted
+     */
+    503: ErrorResponse;
+};
+
+export type PortalUploadAttachmentPartError = PortalUploadAttachmentPartErrors[keyof PortalUploadAttachmentPartErrors];
+
+export type PortalUploadAttachmentPartResponses = {
+    /**
+     * Updated upload session progress
+     */
+    200: UploadSessionResponse;
+};
+
+export type PortalUploadAttachmentPartResponse = PortalUploadAttachmentPartResponses[keyof PortalUploadAttachmentPartResponses];
+
 export type PortalGetSchemaData = {
     body?: never;
     path?: never;
@@ -1433,6 +1913,56 @@ export type PortalUploadAttachmentResponses = {
 };
 
 export type PortalUploadAttachmentResponse = PortalUploadAttachmentResponses[keyof PortalUploadAttachmentResponses];
+
+export type PortalCreateAttachmentUploadData = {
+    body: PortalCreateUploadRequest;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/tickets/{id}/attachments/uploads';
+};
+
+export type PortalCreateAttachmentUploadErrors = {
+    /**
+     * Validation error, blocked file type, or closed ticket
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found or not owned by requester
+     */
+    404: ErrorResponse;
+    /**
+     * File exceeds the size or part-count limit
+     */
+    413: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type PortalCreateAttachmentUploadError = PortalCreateAttachmentUploadErrors[keyof PortalCreateAttachmentUploadErrors];
+
+export type PortalCreateAttachmentUploadResponses = {
+    /**
+     * Created multipart upload session
+     */
+    201: UploadSessionResponse;
+};
+
+export type PortalCreateAttachmentUploadResponse = PortalCreateAttachmentUploadResponses[keyof PortalCreateAttachmentUploadResponses];
 
 export type PortalDownloadAttachmentData = {
     body?: never;
@@ -2294,6 +2824,56 @@ export type AttachmentsUploadResponses = {
 };
 
 export type AttachmentsUploadResponse = AttachmentsUploadResponses[keyof AttachmentsUploadResponses];
+
+export type AttachmentsCreateUploadData = {
+    body: CreateUploadRequest;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/tickets/{id}/attachments/uploads';
+};
+
+export type AttachmentsCreateUploadErrors = {
+    /**
+     * Validation error or blocked file type
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+    /**
+     * File exceeds the size or part-count limit
+     */
+    413: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsCreateUploadError = AttachmentsCreateUploadErrors[keyof AttachmentsCreateUploadErrors];
+
+export type AttachmentsCreateUploadResponses = {
+    /**
+     * Created multipart upload session
+     */
+    201: UploadSessionResponse;
+};
+
+export type AttachmentsCreateUploadResponse = AttachmentsCreateUploadResponses[keyof AttachmentsCreateUploadResponses];
 
 export type TicketsGetAuditLogsData = {
     body?: never;

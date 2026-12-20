@@ -1,15 +1,25 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Progress } from '@/components/ui/progress';
 import { PortalTicketDetail } from '../../portal/PortalTicketDetail';
 import {
   AttachmentDropzone,
   AttachmentList,
+  AttachmentUploadList,
   filesFromClipboard,
   formatFileSize,
   uploadAttachments,
+  useAttachmentUploadQueue,
 } from '../Attachments';
+import * as api from '../api';
 import { applyAuthSession, clearAuthSession } from '../api';
-import type { TicketAttachmentRecord, TicketRecord } from '../types';
+import type {
+  AttachmentSettings,
+  TicketAttachmentRecord,
+  TicketRecord,
+  UploadSessionResponse,
+} from '../types';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -45,7 +55,7 @@ beforeEach(() => {
     token_type: 'Bearer',
     expires_in: 900,
     user: { id: 'r1', display_name: 'Alice', email: 'alice@example.com', role: 'requester' },
-    attachments: { enabled: true, max_bytes: 1024 },
+    attachments: { enabled: true, max_bytes: 1024, part_bytes: 512, single_upload_max_bytes: 1024 },
   });
   URL.createObjectURL = vi.fn(() => 'blob:mock-url');
   URL.revokeObjectURL = vi.fn();
@@ -409,5 +419,979 @@ describe('PortalTicketDetail attachments', () => {
     });
     expect(await screen.findByText('big.zip exceeds the 1.0 KB limit.')).toBeTruthy();
     expect(uploads).toHaveLength(1);
+  });
+
+  it('uploads large files via portal multipart endpoints, shows progress, and appends on completion', async () => {
+    applyAuthSession({
+      access_token: 'test-token',
+      token_type: 'Bearer',
+      expires_in: 900,
+      user: { id: 'r1', display_name: 'Alice', email: 'alice@example.com', role: 'requester' },
+      attachments: {
+        enabled: true,
+        max_bytes: 500,
+        part_bytes: 100,
+        single_upload_max_bytes: 100,
+      },
+    });
+    const ticket: TicketRecord = {
+      id: 't1',
+      ticket_key: 'INQ-1',
+      ticket_type: 'inquiry',
+      title: 'VPN down',
+      description: 'Cannot connect',
+      status: 'new',
+      priority: 'medium',
+      requester_id: 'r1',
+      requester_email: 'alice@example.com',
+      requester_name: 'Alice',
+      assignee_id: null,
+      details: {},
+      version: 1,
+      is_archived: false,
+      created_at: '2026-12-05T08:00:00Z',
+      updated_at: '2026-12-05T08:00:00Z',
+      closed_at: null,
+    } as TicketRecord;
+    const calls: string[] = [];
+    const partDeferreds: Array<() => void> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'GET' && url === '/api/v1/portal/tickets/t1') {
+        return jsonResponse({ ticket, comments: [], attachments: [] });
+      }
+      if (method === 'POST' && url === '/api/v1/portal/tickets/t1/attachments/uploads') {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          filename: 'bundle.tar.gz',
+          content_type: 'application/gzip',
+          size_bytes: 250,
+        });
+        return jsonResponse(
+          makeUploadSession({
+            upload_id: 'portal-upload-1',
+            ticket_id: 't1',
+            filename: 'bundle.tar.gz',
+            content_type: 'application/gzip',
+            size_bytes: 250,
+            part_size_bytes: 100,
+            total_parts: 3,
+            next_part_number: 1,
+            uploaded_bytes: 0,
+          }),
+          201,
+        );
+      }
+      const partMatch = url.match(/\/api\/v1\/portal\/attachments\/uploads\/portal-upload-1\/parts\/(\d+)$/);
+      if (method === 'PUT' && partMatch) {
+        const partNumber = Number(partMatch[1]);
+        await new Promise<void>((resolve) => {
+          partDeferreds.push(resolve);
+        });
+        return jsonResponse(
+          makeUploadSession({
+            upload_id: 'portal-upload-1',
+            ticket_id: 't1',
+            filename: 'bundle.tar.gz',
+            content_type: 'application/gzip',
+            size_bytes: 250,
+            part_size_bytes: 100,
+            total_parts: 3,
+            next_part_number: partNumber + 1,
+            uploaded_bytes: Math.min(partNumber * 100, 250),
+          }),
+        );
+      }
+      if (method === 'POST' && url === '/api/v1/portal/attachments/uploads/portal-upload-1/complete') {
+        return jsonResponse(
+          makeAttachment({
+            id: 'portal-att-1',
+            ticket_id: 't1',
+            filename: 'bundle.tar.gz',
+            content_type: 'application/gzip',
+            size_bytes: 250,
+          }),
+          201,
+        );
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    render(<PortalTicketDetail ticketId="t1" onBack={vi.fn()} />);
+
+    const picker = await screen.findByLabelText('Attach files');
+    fireEvent.change(picker, {
+      target: {
+        files: [new File([new Uint8Array(250)], 'bundle.tar.gz', { type: 'application/gzip' })],
+      },
+    });
+
+    await waitFor(() => expect(partDeferreds).toHaveLength(1));
+    const queueList = screen.getByRole('list', { name: 'Attachment uploads' });
+    expect(within(queueList).getByText('bundle.tar.gz')).toBeTruthy();
+    expect(within(queueList).getByText('0 B / 250 B')).toBeTruthy();
+
+    await act(async () => {
+      partDeferreds[0]();
+    });
+    await waitFor(() => expect(partDeferreds).toHaveLength(2));
+    expect(within(queueList).getByText('100 B / 250 B')).toBeTruthy();
+    expect(within(queueList).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40');
+
+    await act(async () => {
+      partDeferreds[1]();
+    });
+    await waitFor(() => expect(partDeferreds).toHaveLength(3));
+    expect(within(queueList).getByText('200 B / 250 B')).toBeTruthy();
+    expect(within(queueList).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('80');
+
+    await act(async () => {
+      partDeferreds[2]();
+    });
+
+    const attachmentsList = await screen.findByRole('list', { name: 'Attachments' });
+    expect(within(attachmentsList).getByText('bundle.tar.gz')).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Attachment uploads' })).toBeNull();
+    expect(calls).toEqual([
+      'GET /api/v1/portal/tickets/t1',
+      'POST /api/v1/portal/tickets/t1/attachments/uploads',
+      'PUT /api/v1/portal/attachments/uploads/portal-upload-1/parts/1',
+      'PUT /api/v1/portal/attachments/uploads/portal-upload-1/parts/2',
+      'PUT /api/v1/portal/attachments/uploads/portal-upload-1/parts/3',
+      'POST /api/v1/portal/attachments/uploads/portal-upload-1/complete',
+    ]);
+  });
+});
+
+function makeUploadSession(overrides: Partial<UploadSessionResponse> = {}): UploadSessionResponse {
+  return {
+    upload_id: 'upload-1',
+    ticket_id: 't1',
+    filename: 'bundle.tar.gz',
+    content_type: 'application/gzip',
+    size_bytes: 250,
+    part_size_bytes: 100,
+    total_parts: 3,
+    next_part_number: 1,
+    uploaded_bytes: 0,
+    expires_at: '2026-12-19T17:00:00Z',
+    ...overrides,
+  };
+}
+
+interface UploadQueueHarnessProps {
+  workspace?: 'ops' | 'portal';
+  ticketId?: string | null;
+  settings?: AttachmentSettings | null;
+  onUploaded?: (record: TicketAttachmentRecord) => void;
+  retryDelaysMs?: number[];
+}
+
+function UploadQueueHarness({
+  workspace = 'ops',
+  ticketId = 't1',
+  settings = { enabled: true, max_bytes: 500, part_bytes: 100, single_upload_max_bytes: 100 },
+  onUploaded = vi.fn(),
+  retryDelaysMs = [0, 0],
+}: UploadQueueHarnessProps) {
+  const queue = useAttachmentUploadQueue({
+    workspace,
+    ticketId,
+    settings,
+    onUploaded,
+    retryDelaysMs,
+  });
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => {
+          const message = queue.enqueue([new File([new Uint8Array(250)], 'bundle.tar.gz', { type: 'application/gzip' })], {
+            visibility: 'internal',
+          });
+          if (message) {
+            const el = document.getElementById('enqueue-error');
+            if (el) el.textContent = message;
+          }
+        }}
+      >
+        Enqueue large
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const message = queue.enqueue(
+            [
+              new File(['ok'], 'small.txt', { type: 'text/plain' }),
+              new File([], 'empty.txt', { type: 'text/plain' }),
+              new File([new Uint8Array(600)], 'huge.bin', { type: 'application/octet-stream' }),
+            ],
+            { visibility: 'public' },
+          );
+          if (message) {
+            const el = document.getElementById('enqueue-error');
+            if (el) el.textContent = message;
+          }
+        }}
+      >
+        Enqueue mixed
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const message = queue.enqueue([
+            new File([], 'empty.txt', { type: 'text/plain' }),
+            new File([new Uint8Array(600)], 'huge.bin', { type: 'application/octet-stream' }),
+          ]);
+          if (message) {
+            const el = document.getElementById('enqueue-error');
+            if (el) el.textContent = message;
+          }
+        }}
+      >
+        Enqueue invalid
+      </button>
+      <div id="enqueue-error" data-testid="enqueue-error" />
+      <div data-testid="uploading-flag">{String(queue.isUploading)}</div>
+      <AttachmentUploadList
+        tasks={queue.tasks}
+        onResume={queue.resume}
+        onCancel={queue.cancel}
+      />
+    </div>
+  );
+}
+
+describe('Progress', () => {
+  it('renders role="progressbar" with clamped aria-valuenow and no native progress element', () => {
+    const { container, rerender } = render(<Progress value={42} aria-label="Upload progress" />);
+    const bar = screen.getByRole('progressbar', { name: 'Upload progress' });
+    expect(bar.getAttribute('aria-valuemin')).toBe('0');
+    expect(bar.getAttribute('aria-valuemax')).toBe('100');
+    expect(bar.getAttribute('aria-valuenow')).toBe('42');
+    expect(container.querySelector('progress')).toBeNull();
+
+    rerender(<Progress value={-15} aria-label="Upload progress" />);
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('0');
+
+    rerender(<Progress value={140} aria-label="Upload progress" />);
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100');
+  });
+});
+
+describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
+  it('routes small files to single-POST and rejects zero-byte and oversized files with zero fetch calls', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/tickets/t1/attachments' && init?.method === 'POST') {
+        return jsonResponse(makeAttachment({ id: 'small-1', ticket_id: 't1', filename: 'small.txt', size_bytes: 2 }), 201);
+      }
+      return jsonResponse({}, 404);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+    const onUploaded = vi.fn();
+
+    render(<UploadQueueHarness onUploaded={onUploaded} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enqueue invalid' }));
+    });
+    expect(screen.getByTestId('enqueue-error').textContent).toContain('empty.txt');
+    expect(screen.getByTestId('enqueue-error').textContent).toContain('huge.bin');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enqueue mixed' }));
+    });
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+    expect(onUploaded.mock.calls[0][0].filename).toBe('small.txt');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/v1/tickets/t1/attachments');
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBeInstanceOf(FormData);
+    expect(screen.queryByRole('list', { name: 'Attachment uploads' })).toBeNull();
+  });
+
+  it('uploads large files sequentially in multipart chunks, refreshes token per part, updates progress, and clears on complete', async () => {
+    const ensureTokenSpy = vi.spyOn(api, 'ensureFreshToken');
+    const calls: string[] = [];
+    const partSizes: number[] = [];
+    let partInFlight = 0;
+    let maxPartInFlight = 0;
+    const partDeferreds: Array<() => void> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          filename: 'bundle.tar.gz',
+          content_type: 'application/gzip',
+          size_bytes: 250,
+          visibility: 'internal',
+          comment_id: null,
+        });
+        return jsonResponse(makeUploadSession(), 201);
+      }
+
+      const partMatch = url.match(/\/api\/v1\/attachments\/uploads\/upload-1\/parts\/(\d+)$/);
+      if (method === 'PUT' && partMatch) {
+        const partNumber = Number(partMatch[1]);
+        expect(headerOf(init, 'Content-Type')).toBe('application/octet-stream');
+        expect(headerOf(init, 'Authorization')).toBe('Bearer test-token');
+        const body = init?.body as Blob;
+        partSizes.push(body.size);
+        partInFlight += 1;
+        maxPartInFlight = Math.max(maxPartInFlight, partInFlight);
+        await new Promise<void>((resolve) => {
+          partDeferreds.push(resolve);
+        });
+        partInFlight -= 1;
+        const uploadedBytes = Math.min(partNumber * 100, 250);
+        return jsonResponse(
+          makeUploadSession({ next_part_number: partNumber + 1, uploaded_bytes: uploadedBytes }),
+        );
+      }
+
+      if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
+        return jsonResponse(
+          makeAttachment({ id: 'upload-1', ticket_id: 't1', filename: 'bundle.tar.gz', size_bytes: 250 }),
+          201,
+        );
+      }
+
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const onUploaded = vi.fn();
+    render(<UploadQueueHarness onUploaded={onUploaded} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+    await waitFor(() => expect(partDeferreds).toHaveLength(1));
+    expect(screen.getByTestId('uploading-flag').textContent).toBe('true');
+    expect(screen.getByText('0 B / 250 B')).toBeTruthy();
+
+    await act(async () => {
+      partDeferreds[0]();
+    });
+    await waitFor(() => expect(partDeferreds).toHaveLength(2));
+    expect(screen.getByText('100 B / 250 B')).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('40');
+
+    await act(async () => {
+      partDeferreds[1]();
+    });
+    await waitFor(() => expect(partDeferreds).toHaveLength(3));
+    expect(screen.getByText('200 B / 250 B')).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('80');
+
+    await act(async () => {
+      partDeferreds[2]();
+    });
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+    expect(onUploaded.mock.calls[0][0].filename).toBe('bundle.tar.gz');
+    expect(screen.queryByRole('list', { name: 'Attachment uploads' })).toBeNull();
+    expect(screen.getByTestId('uploading-flag').textContent).toBe('false');
+    expect(maxPartInFlight).toBe(1);
+    expect(partSizes).toEqual([100, 100, 50]);
+    expect(ensureTokenSpy).toHaveBeenCalledTimes(3);
+    expect(calls).toEqual([
+      'POST /api/v1/tickets/t1/attachments/uploads',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/1',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/2',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/3',
+      'POST /api/v1/attachments/uploads/upload-1/complete',
+    ]);
+  });
+
+  it('auto-retries transient failures, resyncs via GET, and skips already-committed part 2', async () => {
+    const calls: string[] = [];
+    let part2Attempts = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        return jsonResponse(makeUploadSession(), 201);
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/1') {
+        return jsonResponse(makeUploadSession({ next_part_number: 2, uploaded_bytes: 100 }));
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/2') {
+        part2Attempts += 1;
+        return jsonResponse({ error: 'service_unavailable', message: 'busy' }, 503);
+      }
+      if (method === 'GET' && url === '/api/v1/attachments/uploads/upload-1') {
+        return jsonResponse(makeUploadSession({ next_part_number: 3, uploaded_bytes: 200 }));
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/3') {
+        return jsonResponse(makeUploadSession({ next_part_number: 4, uploaded_bytes: 250 }));
+      }
+      if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
+        return jsonResponse(makeAttachment({ id: 'upload-1', ticket_id: 't1', filename: 'bundle.tar.gz', size_bytes: 250 }), 201);
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const onUploaded = vi.fn();
+    render(<UploadQueueHarness onUploaded={onUploaded} retryDelaysMs={[0, 0]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+
+    expect(part2Attempts).toBe(1);
+    expect(calls).toEqual([
+      'POST /api/v1/tickets/t1/attachments/uploads',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/1',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/2',
+      'GET /api/v1/attachments/uploads/upload-1',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/3',
+      'POST /api/v1/attachments/uploads/upload-1/complete',
+    ]);
+  });
+
+  it('pauses after exhausting auto-retries without DELETE, then resumes via GET', async () => {
+    const calls: string[] = [];
+    let failPart2 = true;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        return jsonResponse(makeUploadSession(), 201);
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/1') {
+        return jsonResponse(makeUploadSession({ next_part_number: 2, uploaded_bytes: 100 }));
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/2') {
+        if (failPart2) {
+          throw new TypeError('Network dropped');
+        }
+        return jsonResponse(makeUploadSession({ next_part_number: 3, uploaded_bytes: 200 }));
+      }
+      if (method === 'GET' && url === '/api/v1/attachments/uploads/upload-1') {
+        return jsonResponse(makeUploadSession({ next_part_number: 2, uploaded_bytes: 100 }));
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/3') {
+        return jsonResponse(makeUploadSession({ next_part_number: 4, uploaded_bytes: 250 }));
+      }
+      if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
+        return jsonResponse(makeAttachment({ id: 'upload-1', ticket_id: 't1', filename: 'bundle.tar.gz', size_bytes: 250 }), 201);
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const onUploaded = vi.fn();
+    render(<UploadQueueHarness onUploaded={onUploaded} retryDelaysMs={[0, 0]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+
+    const resumeButton = await screen.findByRole('button', { name: /Resume/i });
+    expect(screen.getByRole('button', { name: /Cancel/i })).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Network dropped');
+    expect(calls.some((call) => call.startsWith('DELETE '))).toBe(false);
+    expect(calls.filter((call) => call.endsWith('/parts/2'))).toHaveLength(3);
+
+    failPart2 = false;
+    fireEvent.click(resumeButton);
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('list', { name: 'Attachment uploads' })).toBeNull();
+  });
+
+  it('restarts transparently from part 1 when GET returns 404 on Resume', async () => {
+    let sessionCount = 0;
+    let failFirstSession = true;
+    const calls: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        sessionCount += 1;
+        return jsonResponse(makeUploadSession({ upload_id: `upload-${sessionCount}` }), 201);
+      }
+      if (method === 'GET' && url === '/api/v1/attachments/uploads/upload-1') {
+        return jsonResponse({ error: 'not_found', message: 'expired' }, 404);
+      }
+      const partMatch = url.match(/\/api\/v1\/attachments\/uploads\/(upload-\d+)\/parts\/(\d+)$/);
+      if (method === 'PUT' && partMatch) {
+        const uploadId = partMatch[1];
+        const partNumber = Number(partMatch[2]);
+        if (uploadId === 'upload-1' && failFirstSession) {
+          return jsonResponse({ error: 'service_unavailable', message: 'offline' }, 503);
+        }
+        return jsonResponse(
+          makeUploadSession({
+            upload_id: uploadId,
+            next_part_number: partNumber + 1,
+            uploaded_bytes: Math.min(partNumber * 100, 250),
+          }),
+        );
+      }
+      if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-2/complete') {
+        return jsonResponse(makeAttachment({ id: 'upload-2', ticket_id: 't1', filename: 'bundle.tar.gz', size_bytes: 250 }), 201);
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const onUploaded = vi.fn();
+    render(<UploadQueueHarness onUploaded={onUploaded} retryDelaysMs={[]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+    const resumeButton = await screen.findByRole('button', { name: /Resume/i });
+
+    failFirstSession = false;
+    fireEvent.click(resumeButton);
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+
+    expect(calls).toEqual([
+      'POST /api/v1/tickets/t1/attachments/uploads',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/1',
+      'GET /api/v1/attachments/uploads/upload-1',
+      'POST /api/v1/tickets/t1/attachments/uploads',
+      'PUT /api/v1/attachments/uploads/upload-2/parts/1',
+      'PUT /api/v1/attachments/uploads/upload-2/parts/2',
+      'PUT /api/v1/attachments/uploads/upload-2/parts/3',
+      'POST /api/v1/attachments/uploads/upload-2/complete',
+    ]);
+  });
+
+  it('retries POST /complete directly on 503 without calling GET or creating a new session', async () => {
+    const calls: string[] = [];
+    let completeAttempts = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        return jsonResponse(makeUploadSession(), 201);
+      }
+      const partMatch = url.match(/\/api\/v1\/attachments\/uploads\/upload-1\/parts\/(\d+)$/);
+      if (method === 'PUT' && partMatch) {
+        const partNumber = Number(partMatch[1]);
+        return jsonResponse(
+          makeUploadSession({
+            next_part_number: partNumber + 1,
+            uploaded_bytes: Math.min(partNumber * 100, 250),
+          }),
+        );
+      }
+      if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
+        completeAttempts += 1;
+        if (completeAttempts === 1) {
+          return jsonResponse({ error: 'service_unavailable', message: 'busy' }, 503);
+        }
+        return jsonResponse(
+          makeAttachment({ id: 'upload-1', ticket_id: 't1', filename: 'bundle.tar.gz', size_bytes: 250 }),
+          201,
+        );
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const onUploaded = vi.fn();
+    render(<UploadQueueHarness onUploaded={onUploaded} retryDelaysMs={[0, 0]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+
+    expect(completeAttempts).toBe(2);
+    expect(calls.some((call) => call.startsWith('GET '))).toBe(false);
+    expect(calls.filter((call) => call === 'POST /api/v1/tickets/t1/attachments/uploads')).toHaveLength(1);
+    expect(calls).toEqual([
+      'POST /api/v1/tickets/t1/attachments/uploads',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/1',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/2',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/3',
+      'POST /api/v1/attachments/uploads/upload-1/complete',
+      'POST /api/v1/attachments/uploads/upload-1/complete',
+    ]);
+  });
+
+  it('calls POST /complete directly on manual Resume after complete exhausts auto-retries', async () => {
+    const calls: string[] = [];
+    let failComplete = true;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        return jsonResponse(makeUploadSession(), 201);
+      }
+      const partMatch = url.match(/\/api\/v1\/attachments\/uploads\/upload-1\/parts\/(\d+)$/);
+      if (method === 'PUT' && partMatch) {
+        const partNumber = Number(partMatch[1]);
+        return jsonResponse(
+          makeUploadSession({
+            next_part_number: partNumber + 1,
+            uploaded_bytes: Math.min(partNumber * 100, 250),
+          }),
+        );
+      }
+      if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
+        if (failComplete) {
+          return jsonResponse({ error: 'service_unavailable', message: 'gateway timeout' }, 503);
+        }
+        return jsonResponse(
+          makeAttachment({ id: 'upload-1', ticket_id: 't1', filename: 'bundle.tar.gz', size_bytes: 250 }),
+          201,
+        );
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const onUploaded = vi.fn();
+    render(<UploadQueueHarness onUploaded={onUploaded} retryDelaysMs={[0]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+    const resumeButton = await screen.findByRole('button', { name: /Resume/i });
+    expect(calls.some((call) => call.startsWith('DELETE '))).toBe(false);
+    expect(calls.some((call) => call.startsWith('GET '))).toBe(false);
+
+    failComplete = false;
+    fireEvent.click(resumeButton);
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+
+    expect(calls.some((call) => call.startsWith('GET '))).toBe(false);
+    expect(calls.filter((call) => call === 'POST /api/v1/tickets/t1/attachments/uploads')).toHaveLength(1);
+    expect(calls).toEqual([
+      'POST /api/v1/tickets/t1/attachments/uploads',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/1',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/2',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/3',
+      'POST /api/v1/attachments/uploads/upload-1/complete',
+      'POST /api/v1/attachments/uploads/upload-1/complete',
+      'POST /api/v1/attachments/uploads/upload-1/complete',
+    ]);
+  });
+
+  it('restarts from part 1 when POST /complete returns 404', async () => {
+    let sessionCount = 0;
+    const calls: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        sessionCount += 1;
+        return jsonResponse(makeUploadSession({ upload_id: `upload-${sessionCount}` }), 201);
+      }
+      const partMatch = url.match(/\/api\/v1\/attachments\/uploads\/(upload-\d+)\/parts\/(\d+)$/);
+      if (method === 'PUT' && partMatch) {
+        const uploadId = partMatch[1];
+        const partNumber = Number(partMatch[2]);
+        return jsonResponse(
+          makeUploadSession({
+            upload_id: uploadId,
+            next_part_number: partNumber + 1,
+            uploaded_bytes: Math.min(partNumber * 100, 250),
+          }),
+        );
+      }
+      if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
+        return jsonResponse({ error: 'not_found', message: 'expired' }, 404);
+      }
+      if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-2/complete') {
+        return jsonResponse(
+          makeAttachment({ id: 'upload-2', ticket_id: 't1', filename: 'bundle.tar.gz', size_bytes: 250 }),
+          201,
+        );
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const onUploaded = vi.fn();
+    render(<UploadQueueHarness onUploaded={onUploaded} retryDelaysMs={[0, 0]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+
+    expect(calls.some((call) => call.startsWith('GET '))).toBe(false);
+    expect(calls.filter((call) => call === 'POST /api/v1/tickets/t1/attachments/uploads')).toHaveLength(2);
+    expect(onUploaded.mock.calls[0][0].id).toBe('upload-2');
+  });
+
+  it('caps automatic 404 session restarts and pauses the task as resumable', async () => {
+    let sessionCount = 0;
+    const calls: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        sessionCount += 1;
+        return jsonResponse(makeUploadSession({ upload_id: `upload-${sessionCount}` }), 201);
+      }
+      if (method === 'PUT' && url.includes('/parts/1')) {
+        return jsonResponse({ error: 'service_unavailable', message: 'offline' }, 503);
+      }
+      if (method === 'GET' && url.startsWith('/api/v1/attachments/uploads/')) {
+        return jsonResponse({ error: 'not_found', message: 'expired' }, 404);
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const onUploaded = vi.fn();
+    render(<UploadQueueHarness onUploaded={onUploaded} retryDelaysMs={[0, 0]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+
+    const resumeButton = await screen.findByRole('button', { name: /Resume/i });
+    expect(resumeButton).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('upload session expired repeatedly');
+    // 1 initial session + MAX_SESSION_RESTARTS (2) restarts = 3 total sessions.
+    expect(sessionCount).toBe(3);
+    expect(calls.filter((call) => call === 'POST /api/v1/tickets/t1/attachments/uploads')).toHaveLength(3);
+    expect(calls.filter((call) => call.startsWith('GET '))).toHaveLength(3);
+    expect(onUploaded).not.toHaveBeenCalled();
+    expect(screen.getByTestId('uploading-flag').textContent).toBe('false');
+  });
+
+  it('aborts the active AbortSignal, sends DELETE, and removes the task on Cancel', async () => {
+    let partSignal: AbortSignal | undefined;
+    let deleteCalled = false;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        return jsonResponse(makeUploadSession(), 201);
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/1') {
+        partSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          partSignal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+            { once: true },
+          );
+        });
+      }
+      if (method === 'DELETE' && url === '/api/v1/attachments/uploads/upload-1') {
+        deleteCalled = true;
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    render(<UploadQueueHarness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+    await waitFor(() => expect(partSignal).toBeDefined());
+
+    fireEvent.click(screen.getByRole('button', { name: /Cancel/i }));
+
+    expect(partSignal?.aborted).toBe(true);
+    await waitFor(() => expect(deleteCalled).toBe(true));
+    expect(screen.queryByRole('list', { name: 'Attachment uploads' })).toBeNull();
+  });
+
+  it('fails immediately without retrying on non-retryable 400 errors', async () => {
+    const calls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        return jsonResponse(makeUploadSession(), 201);
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/1') {
+        return jsonResponse({ error: 'validation_error', message: 'blocked file type' }, 400);
+      }
+      if (method === 'DELETE' && url === '/api/v1/attachments/uploads/upload-1') {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    render(<UploadQueueHarness retryDelaysMs={[0, 0]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('blocked file type');
+    expect(screen.queryByRole('button', { name: /Resume/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /Cancel/i })).toBeTruthy();
+    expect(calls).toEqual([
+      'POST /api/v1/tickets/t1/attachments/uploads',
+      'PUT /api/v1/attachments/uploads/upload-1/parts/1',
+      'DELETE /api/v1/attachments/uploads/upload-1',
+    ]);
+  });
+
+  it('aborts and sends best-effort DELETE when ticketId changes or component unmounts', async () => {
+    let partSignal: AbortSignal | undefined;
+    const deleted: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        return jsonResponse(makeUploadSession(), 201);
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/1') {
+        partSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          partSignal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+            { once: true },
+          );
+        });
+      }
+      if (method === 'DELETE') {
+        deleted.push(url);
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const { rerender } = render(<UploadQueueHarness ticketId="t1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Enqueue large' }));
+    await waitFor(() => expect(partSignal).toBeDefined());
+
+    rerender(<UploadQueueHarness ticketId="t2" />);
+    expect(partSignal?.aborted).toBe(true);
+    await waitFor(() => expect(deleted).toEqual(['/api/v1/attachments/uploads/upload-1']));
+    expect(screen.queryByRole('list', { name: 'Attachment uploads' })).toBeNull();
+  });
+
+  it('does not deliver a t1 upload completion to t2 onUploaded during a ticketId switch', async () => {
+    let resolveSingle!: (res: Response) => void;
+    let resolveComplete!: (res: Response) => void;
+
+    const fastJsonResponse = (body: unknown, status = 200): Response =>
+      ({
+        ok: status >= 200 && status < 300,
+        status,
+        statusText: '',
+        headers: new Headers({ 'Content-Type': 'application/json' }),
+        text: () => Promise.resolve(JSON.stringify(body)),
+        json: () => Promise.resolve(body),
+      }) as unknown as Response;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments') {
+        return new Promise<Response>((resolve) => {
+          resolveSingle = resolve;
+        });
+      }
+      if (method === 'POST' && url === '/api/v1/tickets/t1/attachments/uploads') {
+        return fastJsonResponse(makeUploadSession(), 201);
+      }
+      if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/1') {
+        return fastJsonResponse(makeUploadSession({ total_parts: 1, next_part_number: 2, uploaded_bytes: 250 }));
+      }
+      if (method === 'POST' && url === '/api/v1/attachments/uploads/upload-1/complete') {
+        return new Promise<Response>((resolve) => {
+          resolveComplete = resolve;
+        });
+      }
+      if (method === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+      return fastJsonResponse({}, 404);
+    }) as typeof fetch;
+
+    const drainMicrotasks = async () => {
+      for (let i = 0; i < 30; i += 1) {
+        await Promise.resolve();
+      }
+    };
+
+    const runSwitchRace = async (
+      settings: AttachmentSettings,
+      waitReady: () => boolean,
+      resolvePending: () => void,
+    ) => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      const onUploadedT1 = vi.fn();
+      const onUploadedT2 = vi.fn();
+      try {
+        await act(async () => {
+          root.render(<UploadQueueHarness ticketId="t1" settings={settings} onUploaded={onUploadedT1} />);
+        });
+        const enqueueButton = within(container).getByRole('button', { name: 'Enqueue large' });
+        await act(async () => {
+          fireEvent.click(enqueueButton);
+        });
+        await waitFor(() => expect(waitReady()).toBe(true));
+
+        // Trigger a normal (non-flushSync) t2 render so t2 commits on React's render turn and
+        // schedules passive useEffect cleanup for a later macrotask turn. Wait for t2's render
+        // function to run, then resolve t1's fetch in microtasks before passive effects flush.
+        const prevActEnv = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+        (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = false;
+        try {
+          let t2RenderedResolve!: () => void;
+          const t2Rendered = new Promise<void>((resolve) => {
+            t2RenderedResolve = resolve;
+          });
+          function RenderSignal() {
+            t2RenderedResolve();
+            return null;
+          }
+          root.render(
+            <>
+              <UploadQueueHarness ticketId="t2" settings={settings} onUploaded={onUploadedT2} />
+              <RenderSignal />
+            </>,
+          );
+          await t2Rendered;
+          resolvePending();
+          await drainMicrotasks();
+          expect(onUploadedT2).not.toHaveBeenCalled();
+          expect(onUploadedT1).toHaveBeenCalledTimes(1);
+        } finally {
+          (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+        }
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    };
+
+    // 1. Single-POST completion racing a ticket switch.
+    await runSwitchRace(
+      { enabled: true, max_bytes: 500, part_bytes: 500, single_upload_max_bytes: 500 },
+      () => resolveSingle !== undefined,
+      () => resolveSingle(fastJsonResponse(makeAttachment({ id: 'single-1', ticket_id: 't1' }), 201)),
+    );
+
+    // 2. Multipart /complete resolution racing a ticket switch.
+    await runSwitchRace(
+      { enabled: true, max_bytes: 500, part_bytes: 100, single_upload_max_bytes: 100 },
+      () => resolveComplete !== undefined,
+      () => resolveComplete(fastJsonResponse(makeAttachment({ id: 'upload-1', ticket_id: 't1' }), 201)),
+    );
   });
 });

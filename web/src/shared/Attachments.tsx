@@ -1,5 +1,12 @@
-import { Download, FileText, Paperclip, Trash2 } from 'lucide-react';
-import { type ClipboardEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Download, FileText, Paperclip, RotateCcw, Trash2, X } from 'lucide-react';
+import {
+  type ClipboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,12 +19,15 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { VisibilityBadge } from './DesignPrimitives';
 import {
+  ApiClientError,
   apiFetch,
   apiFetchBlob,
+  ensureFreshToken,
   getAttachmentSettings,
   getErrorMessage,
   subscribeAuthSession,
@@ -26,12 +36,205 @@ import type {
   AttachmentDownloadLink,
   AttachmentSettings,
   TicketAttachmentRecord,
+  UploadSessionResponse,
 } from './types';
 
 const PREVIEWABLE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
-/** Maximum concurrent uploads (the API buffers each file in memory). */
+/** Maximum concurrent uploads for the legacy batch helper (`uploadAttachments`). */
 const UPLOAD_CONCURRENCY = 3;
+
+/** Default exponential backoff delays (in ms) for transient multipart upload failures. */
+const DEFAULT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
+
+/** HTTP status codes treated as transient and eligible for automatic retry. */
+const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+/** Maximum automatic session restarts allowed within a single multipart upload run. */
+const MAX_SESSION_RESTARTS = 2;
+
+let nextUploadTaskSeq = 0;
+
+/** Lifecycle status for an individual attachment upload task in the client queue. */
+export type UploadTaskStatus = 'queued' | 'uploading' | 'paused' | 'failed';
+
+/** Public snapshot of one queued, active, paused, or failed attachment upload. */
+export interface AttachmentUploadTask {
+  /** Client-generated unique identifier for this upload task. */
+  id: string;
+  /** Original filename being uploaded. */
+  filename: string;
+  /** Total file size in bytes. */
+  totalBytes: number;
+  /** Bytes confirmed uploaded to the server so far. */
+  uploadedBytes: number;
+  /** Current lifecycle status of the task. */
+  status: UploadTaskStatus;
+  /** User-facing error message when paused or failed, or `null` otherwise. */
+  error: string | null;
+  /** Whether the task can be resumed from the retained `File` reference. */
+  resumable: boolean;
+}
+
+/** Options for {@link useAttachmentUploadQueue}. */
+export interface UseAttachmentUploadQueueOptions {
+  /** Active workspace determining whether ops or portal endpoints are called. */
+  workspace: 'ops' | 'portal';
+  /** Target ticket UUID, or `null` when no ticket is open. */
+  ticketId: string | null;
+  /** Server-advertised attachment limits, or `null` when unavailable. */
+  settings: AttachmentSettings | null;
+  /** Called immediately when an attachment finishes uploading for the active ticket. */
+  onUploaded: (record: TicketAttachmentRecord) => void;
+  /** Optional override for exponential-backoff retry delays in milliseconds (primarily for tests). */
+  retryDelaysMs?: number[];
+}
+
+/** Return value of {@link useAttachmentUploadQueue}. */
+export interface AttachmentUploadQueueResult {
+  /** Ordered list of active, queued, paused, and failed upload tasks for the current ticket. */
+  tasks: AttachmentUploadTask[];
+  /** `true` while any task is currently `queued` or `uploading`. */
+  isUploading: boolean;
+  /**
+   * Validates and enqueues one or more files. Returns a combined rejection message for files
+   * rejected immediately (zero-byte, oversized, or uploads disabled), or `null` otherwise.
+   */
+  enqueue: (files: File[], fields?: Record<string, string>) => string | null;
+  /** Resumes a paused multipart upload task from the last server-confirmed part. */
+  resume: (taskId: string) => void;
+  /** Aborts, removes, and best-effort deletes a queued, active, paused, or failed upload task. */
+  cancel: (taskId: string) => void;
+}
+
+interface InternalUploadTask {
+  id: string;
+  workspace: 'ops' | 'portal';
+  ticketId: string;
+  file: File;
+  fields: Record<string, string>;
+  kind: 'single' | 'multipart';
+  status: UploadTaskStatus;
+  uploadedBytes: number;
+  error: string | null;
+  resumable: boolean;
+  uploadId: string | null;
+  session: UploadSessionResponse | null;
+  controller: AbortController | null;
+  shouldSyncBeforeNextPart: boolean;
+  cancelled: boolean;
+}
+
+function toPublicTask(task: InternalUploadTask): AttachmentUploadTask {
+  return {
+    id: task.id,
+    filename: task.file.name,
+    totalBytes: task.file.size,
+    uploadedBytes: task.uploadedBytes,
+    status: task.status,
+    error: task.error,
+    resumable: task.resumable,
+  };
+}
+
+function singleUploadUrl(workspace: 'ops' | 'portal', ticketId: string): string {
+  const encodedTicketId = encodeURIComponent(ticketId);
+  return workspace === 'portal'
+    ? `/api/v1/portal/tickets/${encodedTicketId}/attachments`
+    : `/api/v1/tickets/${encodedTicketId}/attachments`;
+}
+
+function createUploadSessionUrl(workspace: 'ops' | 'portal', ticketId: string): string {
+  const encodedTicketId = encodeURIComponent(ticketId);
+  return workspace === 'portal'
+    ? `/api/v1/portal/tickets/${encodedTicketId}/attachments/uploads`
+    : `/api/v1/tickets/${encodedTicketId}/attachments/uploads`;
+}
+
+function uploadSessionUrl(workspace: 'ops' | 'portal', uploadId: string): string {
+  const encodedUploadId = encodeURIComponent(uploadId);
+  return workspace === 'portal'
+    ? `/api/v1/portal/attachments/uploads/${encodedUploadId}`
+    : `/api/v1/attachments/uploads/${encodedUploadId}`;
+}
+
+function createAbortError(): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException('The operation was aborted.', 'AbortError');
+  }
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof Error || (typeof DOMException !== 'undefined' && err instanceof DOMException)) &&
+    err.name === 'AbortError'
+  );
+}
+
+function isCompletePhase(task: InternalUploadTask): boolean {
+  return (
+    task.uploadId !== null &&
+    task.session !== null &&
+    task.session.next_part_number > task.session.total_parts
+  );
+}
+
+function isRetryableUploadError(err: unknown): boolean {
+  if (isAbortError(err)) {
+    return false;
+  }
+  if (err instanceof ApiClientError) {
+    return RETRYABLE_UPLOAD_STATUSES.has(err.status);
+  }
+  return err instanceof TypeError;
+}
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  const delayMs = ms + Math.floor(Math.random() * ms * 0.2);
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function deleteUploadSessionBestEffort(workspace: 'ops' | 'portal', uploadId: string): void {
+  void apiFetch<void>(uploadSessionUrl(workspace, uploadId), { method: 'DELETE' }).catch(
+    () => undefined,
+  );
+}
+
+function formatCreateSessionBody(task: InternalUploadTask): string {
+  const base = {
+    filename: task.file.name,
+    content_type: task.file.type || 'application/octet-stream',
+    size_bytes: task.file.size,
+  };
+  if (task.workspace === 'portal') {
+    return JSON.stringify(base);
+  }
+  const commentId = task.fields.comment_id?.trim() || null;
+  return JSON.stringify({
+    ...base,
+    visibility: task.fields.visibility ?? 'internal',
+    comment_id: commentId,
+  });
+}
 
 /** Formats a byte count as a short human-readable size (for example `1.2 MB`). */
 export function formatFileSize(bytes: number): string {
@@ -65,13 +268,14 @@ export function uploadAttachment(
   url: string,
   file: File,
   fields: Record<string, string> = {},
+  signal?: AbortSignal,
 ): Promise<TicketAttachmentRecord> {
   const form = new FormData();
   for (const [name, value] of Object.entries(fields)) {
     form.append(name, value);
   }
   form.append('file', file, file.name);
-  return apiFetch<TicketAttachmentRecord>(url, { method: 'POST', body: form });
+  return apiFetch<TicketAttachmentRecord>(url, { method: 'POST', body: form, signal });
 }
 
 /**
@@ -105,6 +309,525 @@ export async function uploadAttachments(
   };
   await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, queue.length) }, worker));
   return errors.length > 0 ? errors.join(' ') : null;
+}
+
+/**
+ * Manages a sequential client-side attachment upload queue with size-based single-POST vs.
+ * chunked multipart routing, per-part token refresh, automatic exponential-backoff retry with
+ * server session resync, same-tab manual resume, and cancellation cleanup.
+ */
+export function useAttachmentUploadQueue({
+  workspace,
+  ticketId,
+  settings,
+  onUploaded,
+  retryDelaysMs,
+}: UseAttachmentUploadQueueOptions): AttachmentUploadQueueResult {
+  const [tasks, setTasks] = useState<AttachmentUploadTask[]>([]);
+  const tasksRef = useRef<InternalUploadTask[]>([]);
+  const activeTaskIdRef = useRef<string | null>(null);
+  const currentTicketIdRef = useRef<string | null>(ticketId);
+  const currentWorkspaceRef = useRef<'ops' | 'portal'>(workspace);
+  const onUploadedRef = useRef(onUploaded);
+  const retryDelaysRef = useRef<number[]>(retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS);
+
+  retryDelaysRef.current = retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+
+  const syncTasks = useCallback(() => {
+    setTasks(tasksRef.current.map(toPublicTask));
+  }, []);
+
+  const removeTask = useCallback(
+    (taskId: string) => {
+      const next = tasksRef.current.filter((item) => item.id !== taskId);
+      if (next.length !== tasksRef.current.length) {
+        tasksRef.current = next;
+        syncTasks();
+      }
+    },
+    [syncTasks],
+  );
+
+  const runSingleTask = useCallback(
+    async (task: InternalUploadTask) => {
+      const controller = new AbortController();
+      task.controller = controller;
+      task.status = 'uploading';
+      task.error = null;
+      syncTasks();
+
+      const isStale = () =>
+        task.cancelled || controller.signal.aborted || currentTicketIdRef.current !== task.ticketId;
+
+      try {
+        const record = await uploadAttachment(
+          singleUploadUrl(task.workspace, task.ticketId),
+          task.file,
+          task.fields,
+          controller.signal,
+        );
+        if (isStale()) {
+          return;
+        }
+        removeTask(task.id);
+        if (record.ticket_id === currentTicketIdRef.current) {
+          onUploadedRef.current(record);
+        }
+      } catch (err) {
+        if (isStale() || isAbortError(err)) {
+          return;
+        }
+        task.status = 'failed';
+        task.resumable = false;
+        task.controller = null;
+        task.error = `Unable to upload ${task.file.name}: ${getErrorMessage(err, 'upload failed')}.`;
+        syncTasks();
+      }
+    },
+    [removeTask, syncTasks],
+  );
+
+  const runMultipartTask = useCallback(
+    async (task: InternalUploadTask) => {
+      const controller = new AbortController();
+      task.controller = controller;
+      task.status = 'uploading';
+      task.error = null;
+      syncTasks();
+
+      const isStale = () =>
+        task.cancelled || controller.signal.aborted || currentTicketIdRef.current !== task.ticketId;
+
+      let retryIndex = 0;
+      let restartCount = 0;
+      let needSync = task.shouldSyncBeforeNextPart && task.uploadId !== null && !isCompletePhase(task);
+      let lastFailedPartNumber: number | null = null;
+      task.shouldSyncBeforeNextPart = false;
+
+      const handleExpiredSession = (): boolean => {
+        if (isStale()) {
+          return false;
+        }
+        task.uploadId = null;
+        task.session = null;
+        task.uploadedBytes = 0;
+        retryIndex = 0;
+        lastFailedPartNumber = null;
+        needSync = false;
+        if (restartCount >= MAX_SESSION_RESTARTS) {
+          task.status = 'paused';
+          task.resumable = true;
+          task.controller = null;
+          task.error = `Upload paused for ${task.file.name}: upload session expired repeatedly.`;
+          syncTasks();
+          return false;
+        }
+        restartCount += 1;
+        syncTasks();
+        return true;
+      };
+
+      const createSession = async (): Promise<boolean> => {
+        const session = await apiFetch<UploadSessionResponse>(
+          createUploadSessionUrl(task.workspace, task.ticketId),
+          {
+            method: 'POST',
+            body: formatCreateSessionBody(task),
+            signal: controller.signal,
+          },
+        );
+        if (isStale()) {
+          deleteUploadSessionBestEffort(task.workspace, session.upload_id);
+          return false;
+        }
+        task.uploadId = session.upload_id;
+        task.session = session;
+        task.uploadedBytes = session.uploaded_bytes;
+        syncTasks();
+        return true;
+      };
+
+      const syncSessionOrRestart = async (): Promise<boolean> => {
+        if (!task.uploadId) {
+          return createSession();
+        }
+        try {
+          const refreshed = await apiFetch<UploadSessionResponse>(
+            uploadSessionUrl(task.workspace, task.uploadId),
+            {
+              method: 'GET',
+              signal: controller.signal,
+            },
+          );
+          if (isStale()) {
+            return false;
+          }
+          task.session = refreshed;
+          task.uploadedBytes = refreshed.uploaded_bytes;
+          if (lastFailedPartNumber !== null && refreshed.next_part_number > lastFailedPartNumber) {
+            retryIndex = 0;
+            lastFailedPartNumber = null;
+          }
+          syncTasks();
+          return true;
+        } catch (err) {
+          if (err instanceof ApiClientError && err.status === 404) {
+            return handleExpiredSession();
+          }
+          throw err;
+        }
+      };
+
+      while (!isStale()) {
+        let activePartNumber: number | null = null;
+        let attemptingComplete = false;
+        try {
+          if (!task.session || !task.uploadId) {
+            if (!(await createSession())) {
+              return;
+            }
+            needSync = false;
+          } else if (needSync) {
+            if (!(await syncSessionOrRestart())) {
+              return;
+            }
+            needSync = false;
+          }
+
+          const session = task.session;
+          if (!session) {
+            continue;
+          }
+
+          if (session.next_part_number <= session.total_parts) {
+            const partNumber = session.next_part_number;
+            activePartNumber = partNumber;
+            const start = (partNumber - 1) * session.part_size_bytes;
+            const end = Math.min(start + session.part_size_bytes, task.file.size);
+            const chunk = task.file.slice(start, end);
+
+            await ensureFreshToken();
+            if (isStale()) {
+              return;
+            }
+
+            const updated = await apiFetch<UploadSessionResponse>(
+              `${uploadSessionUrl(task.workspace, session.upload_id)}/parts/${partNumber}`,
+              {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body: chunk,
+                signal: controller.signal,
+              },
+            );
+            if (isStale()) {
+              return;
+            }
+            task.session = updated;
+            task.uploadedBytes = updated.uploaded_bytes;
+            retryIndex = 0;
+            lastFailedPartNumber = null;
+            syncTasks();
+            continue;
+          }
+
+          attemptingComplete = true;
+          const record = await apiFetch<TicketAttachmentRecord>(
+            `${uploadSessionUrl(task.workspace, session.upload_id)}/complete`,
+            {
+              method: 'POST',
+              signal: controller.signal,
+            },
+          );
+          if (isStale()) {
+            return;
+          }
+          removeTask(task.id);
+          if (record.ticket_id === currentTicketIdRef.current) {
+            onUploadedRef.current(record);
+          }
+          return;
+        } catch (err) {
+          if (isStale() || isAbortError(err)) {
+            return;
+          }
+
+          if (attemptingComplete && err instanceof ApiClientError && err.status === 404) {
+            if (!handleExpiredSession()) {
+              return;
+            }
+            continue;
+          }
+
+          if (isRetryableUploadError(err)) {
+            const retryDelays = retryDelaysRef.current;
+            if (retryIndex < retryDelays.length) {
+              const delayMs = retryDelays[retryIndex];
+              retryIndex += 1;
+              if (activePartNumber !== null) {
+                lastFailedPartNumber = activePartNumber;
+              }
+              needSync = task.uploadId !== null && !isCompletePhase(task);
+              try {
+                await sleepWithAbort(delayMs, controller.signal);
+              } catch {
+                return;
+              }
+              continue;
+            }
+
+            task.status = 'paused';
+            task.resumable = true;
+            task.controller = null;
+            task.error = `Upload paused for ${task.file.name}: ${getErrorMessage(err, 'connection interrupted')}.`;
+            syncTasks();
+            return;
+          }
+
+          if (task.uploadId) {
+            deleteUploadSessionBestEffort(task.workspace, task.uploadId);
+            task.uploadId = null;
+            task.session = null;
+          }
+          task.status = 'failed';
+          task.resumable = false;
+          task.controller = null;
+          task.error = `Unable to upload ${task.file.name}: ${getErrorMessage(err, 'upload failed')}.`;
+          syncTasks();
+          return;
+        }
+      }
+    },
+    [removeTask, syncTasks],
+  );
+
+  const pumpQueue = useCallback(() => {
+    if (activeTaskIdRef.current !== null) {
+      return;
+    }
+    const next = tasksRef.current.find((item) => item.status === 'queued' && !item.cancelled);
+    if (!next) {
+      return;
+    }
+    activeTaskIdRef.current = next.id;
+    const work = next.kind === 'single' ? runSingleTask(next) : runMultipartTask(next);
+    void work.finally(() => {
+      if (activeTaskIdRef.current === next.id) {
+        activeTaskIdRef.current = null;
+      }
+      pumpQueue();
+    });
+  }, [runMultipartTask, runSingleTask]);
+
+  useEffect(() => {
+    currentTicketIdRef.current = ticketId;
+    currentWorkspaceRef.current = workspace;
+    return () => {
+      const departing = tasksRef.current;
+      tasksRef.current = [];
+      activeTaskIdRef.current = null;
+      for (const task of departing) {
+        task.cancelled = true;
+        task.controller?.abort();
+        if (task.uploadId) {
+          deleteUploadSessionBestEffort(task.workspace, task.uploadId);
+        }
+      }
+      setTasks([]);
+    };
+  }, [ticketId, workspace]);
+
+  // Keep this effect after the [ticketId, workspace] effect so the departing ticket's tasks are
+  // cancelled and currentTicketIdRef advances before onUploadedRef swaps to the next callback.
+  useEffect(() => {
+    onUploadedRef.current = onUploaded;
+  }, [onUploaded]);
+
+  const enqueue = useCallback(
+    (files: File[], fields: Record<string, string> = {}): string | null => {
+      if (files.length === 0) {
+        return null;
+      }
+      const activeTicketId = currentTicketIdRef.current;
+      if (!settings?.enabled || !activeTicketId) {
+        return 'File attachments are currently unavailable.';
+      }
+
+      const errors: string[] = [];
+      const empty = files.filter((file) => file.size === 0);
+      if (empty.length > 0) {
+        errors.push(`${empty.map((file) => file.name).join(', ')} is empty and cannot be uploaded.`);
+      }
+      const oversized = files.filter((file) => file.size > settings.max_bytes);
+      if (oversized.length > 0) {
+        errors.push(
+          `${oversized.map((file) => file.name).join(', ')} exceeds the ${formatFileSize(settings.max_bytes)} limit.`,
+        );
+      }
+
+      const valid = files.filter((file) => file.size > 0 && file.size <= settings.max_bytes);
+      if (valid.length > 0) {
+        const created: InternalUploadTask[] = valid.map((file) => {
+          nextUploadTaskSeq += 1;
+          return {
+            id: `upload-task-${nextUploadTaskSeq}`,
+            workspace: currentWorkspaceRef.current,
+            ticketId: activeTicketId,
+            file,
+            fields: { ...fields },
+            kind: file.size <= settings.single_upload_max_bytes ? 'single' : 'multipart',
+            status: 'queued',
+            uploadedBytes: 0,
+            error: null,
+            resumable: false,
+            uploadId: null,
+            session: null,
+            controller: null,
+            shouldSyncBeforeNextPart: false,
+            cancelled: false,
+          };
+        });
+        tasksRef.current = [...tasksRef.current, ...created];
+        syncTasks();
+        pumpQueue();
+      }
+
+      return errors.length > 0 ? errors.join(' ') : null;
+    },
+    [pumpQueue, settings, syncTasks],
+  );
+
+  const resume = useCallback(
+    (taskId: string) => {
+      const task = tasksRef.current.find((item) => item.id === taskId);
+      if (!task || task.cancelled || task.status !== 'paused' || !task.resumable) {
+        return;
+      }
+      task.status = 'queued';
+      task.error = null;
+      task.shouldSyncBeforeNextPart = task.uploadId !== null && !isCompletePhase(task);
+      syncTasks();
+      pumpQueue();
+    },
+    [pumpQueue, syncTasks],
+  );
+
+  const cancel = useCallback(
+    (taskId: string) => {
+      const task = tasksRef.current.find((item) => item.id === taskId);
+      if (!task) {
+        return;
+      }
+      task.cancelled = true;
+      removeTask(taskId);
+      task.controller?.abort();
+      if (task.uploadId) {
+        deleteUploadSessionBestEffort(task.workspace, task.uploadId);
+        task.uploadId = null;
+      }
+      if (activeTaskIdRef.current === taskId) {
+        activeTaskIdRef.current = null;
+      }
+      pumpQueue();
+    },
+    [pumpQueue, removeTask],
+  );
+
+  const isUploading = tasks.some((task) => task.status === 'queued' || task.status === 'uploading');
+
+  return {
+    tasks,
+    isUploading,
+    enqueue,
+    resume,
+    cancel,
+  };
+}
+
+/** Props for {@link AttachmentUploadList}. */
+export interface AttachmentUploadListProps {
+  /** Active, queued, paused, and failed upload tasks to display. */
+  tasks: AttachmentUploadTask[];
+  /** Called when the user clicks **Resume** on a paused resumable upload. */
+  onResume: (taskId: string) => void;
+  /** Called when the user clicks **Cancel** on an upload task. */
+  onCancel: (taskId: string) => void;
+}
+
+/**
+ * Compact upload progress list rendered next to {@link AttachmentDropzone}, showing byte progress,
+ * percentage, accessible progress bar, inline errors, **Resume**, and **Cancel** controls.
+ */
+export function AttachmentUploadList({ tasks, onResume, onCancel }: AttachmentUploadListProps) {
+  if (tasks.length === 0) {
+    return null;
+  }
+
+  return (
+    <ul aria-label="Attachment uploads" className="flex flex-col gap-1.5">
+      {tasks.map((task) => {
+        const percent =
+          task.totalBytes > 0
+            ? Math.min(100, Math.max(0, Math.round((task.uploadedBytes / task.totalBytes) * 100)))
+            : 0;
+        const canResume = task.status === 'paused' && task.resumable;
+        const showError = task.error !== null && (task.status === 'paused' || task.status === 'failed');
+
+        return (
+          <li
+            key={task.id}
+            data-upload-task-id={task.id}
+            data-upload-status={task.status}
+            className="flex flex-col gap-1.5 rounded-[var(--radius-control)] border border-border bg-card px-2.5 py-2"
+          >
+            <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-1 items-baseline justify-between gap-2">
+                <span className="truncate text-sm font-medium text-foreground" title={task.filename}>
+                  {task.filename}
+                </span>
+                <div className="flex shrink-0 items-baseline gap-2">
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                    {formatFileSize(task.uploadedBytes)} / {formatFileSize(task.totalBytes)}
+                  </span>
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                    {percent}%
+                  </span>
+                </div>
+              </div>
+              {canResume && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  aria-label={`Resume ${task.filename}`}
+                  onClick={() => onResume(task.id)}
+                >
+                  <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                  <span>Resume</span>
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                aria-label={`Cancel ${task.filename}`}
+                onClick={() => onCancel(task.id)}
+              >
+                <X className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span className="sr-only">Cancel</span>
+              </Button>
+            </div>
+            <Progress value={percent} aria-label={`Upload progress for ${task.filename}`} />
+            {showError && (
+              <p role="alert" className="text-xs text-destructive">
+                {task.error}
+              </p>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 /**
