@@ -57,6 +57,8 @@ Files are always uploaded and downloaded through `kinet-api`, so the bucket neve
 
 The credentials need `s3:PutObject`, `s3:GetObject`, and `s3:DeleteObject` on the bucket. HTML, SVG, JavaScript, and executable files are always rejected, and downloads are served with `Content-Disposition`, `X-Content-Type-Options: nosniff`, and a sandboxing `Content-Security-Policy`.
 
+When someone clicks a download icon, the browser receives a link that is valid for 60 seconds and opens it with its own download manager, so even very large files are streamed straight to disk with visible progress. These links carry a `token` query parameter: if your reverse proxy or load balancer logs full URLs, those log lines contain short-lived download tokens. Download responses also send `X-Accel-Buffering: no` so Nginx relays them without spooling to its temporary files.
+
 ## Docker Compose variables
 
 | Variable | Default | Description |

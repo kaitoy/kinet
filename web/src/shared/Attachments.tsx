@@ -22,7 +22,11 @@ import {
   getErrorMessage,
   subscribeAuthSession,
 } from './api';
-import type { AttachmentSettings, TicketAttachmentRecord } from './types';
+import type {
+  AttachmentDownloadLink,
+  AttachmentSettings,
+  TicketAttachmentRecord,
+} from './types';
 
 const PREVIEWABLE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
@@ -145,7 +149,7 @@ export function pasteFilesHandler(
   };
 }
 
-function saveObjectUrl(href: string, filename: string): void {
+function triggerDownload(href: string, filename: string): void {
   const anchor = document.createElement('a');
   anchor.href = href;
   anchor.download = filename;
@@ -154,10 +158,14 @@ function saveObjectUrl(href: string, filename: string): void {
   anchor.remove();
 }
 
+/**
+ * Hands the download to the browser so it streams to disk instead of buffering a `Blob`.
+ * Every bearer download URL `.../download` has a sibling `.../download-link` that issues a
+ * short-lived URL a plain `<a href>` can open.
+ */
 async function saveAttachment(url: string, filename: string): Promise<void> {
-  const href = URL.createObjectURL(await apiFetchBlob(url));
-  saveObjectUrl(href, filename);
-  setTimeout(() => URL.revokeObjectURL(href), 1000);
+  const link = await apiFetch<AttachmentDownloadLink>(`${url}-link`, { method: 'POST' });
+  triggerDownload(link.url, filename);
 }
 
 interface SharedVisibilityObserver {
@@ -279,7 +287,7 @@ function AttachmentRow({
 
   const handleDownload = () => {
     if (imageSrc) {
-      saveObjectUrl(imageSrc, attachment.filename);
+      triggerDownload(imageSrc, attachment.filename);
       return;
     }
     saveAttachment(url, attachment.filename).catch((err: unknown) => {

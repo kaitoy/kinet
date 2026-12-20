@@ -107,8 +107,12 @@ describe('uploadAttachments', () => {
 
 describe('AttachmentList', () => {
   it('renders badges, downloads with the bearer token, and confirms removal', async () => {
-    const fetchMock = vi.fn(async () => new Response(new Blob(['png-bytes'])));
-    globalThis.fetch = fetchMock as typeof fetch;
+    const fetchMock = vi.fn(async (url: string) =>
+      url.endsWith('/download-link')
+        ? jsonResponse({ url: '/api/v1/attachments/download?token=dl-token' })
+        : new Response(new Blob(['png-bytes'])),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
     const onRemove = vi.fn(async () => undefined);
     const attachments = [
       makeAttachment({ visibility: 'internal' }),
@@ -143,14 +147,15 @@ describe('AttachmentList', () => {
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(function (this: HTMLAnchorElement) {
         expect(this.download).toBe('error.log');
-        expect(this.href).toBe('blob:mock-url');
+        // The browser streams the file itself; no Blob of the whole file is built.
+        expect(this.href).toMatch(/\/api\/v1\/attachments\/download\?token=dl-token$/);
       });
     fireEvent.click(screen.getByRole('button', { name: 'Download error.log' }));
     await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1));
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/v1/attachments/01950000-0000-7000-8000-00000000a001/download',
-      expect.anything(),
-    );
+    const [linkUrl, linkInit] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
+    expect(linkUrl).toBe('/api/v1/attachments/01950000-0000-7000-8000-00000000a001/download-link');
+    expect(linkInit.method).toBe('POST');
+    expect(headerOf(linkInit, 'Authorization')).toBe('Bearer test-token');
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove error.log' }));
     const dialog = await screen.findByRole('alertdialog');

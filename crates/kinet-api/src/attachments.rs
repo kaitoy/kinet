@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 use object_store::aws::AmazonS3Builder;
 use object_store::path::Path as StorePath;
 use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -125,6 +125,20 @@ pub struct AttachmentUploadForm {
     file: String,
 }
 
+/// Same-origin URL that downloads one attachment without an `Authorization` header.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AttachmentDownloadLink {
+    /// Relative URL (`/api/v1/attachments/download?token=...`), short-lived.
+    pub url: String,
+}
+
+/// Query string of the token download endpoint.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct DownloadTokenQuery {
+    /// Token from a `download-link` endpoint.
+    token: String,
+}
+
 #[derive(Debug, sqlx::FromRow)]
 struct StoredAttachment {
     #[sqlx(flatten)]
@@ -157,12 +171,24 @@ pub fn router(max_bytes: u64) -> Router<AppState> {
             get(download_attachment),
         )
         .route(
+            "/api/v1/attachments/{id}/download-link",
+            post(attachment_download_link),
+        )
+        .route(
+            "/api/v1/attachments/download",
+            get(download_attachment_with_token),
+        )
+        .route(
             "/api/v1/portal/tickets/{id}/attachments",
             post(portal_upload_attachment),
         )
         .route(
             "/api/v1/portal/tickets/{id}/attachments/{attachment_id}/download",
             get(portal_download_attachment),
+        )
+        .route(
+            "/api/v1/portal/tickets/{id}/attachments/{attachment_id}/download-link",
+            post(portal_attachment_download_link),
         )
         .layer(DefaultBodyLimit::max(body_limit))
 }
@@ -374,14 +400,62 @@ pub async fn download_attachment(
     Path(attachment_id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
     let store = storage(&state)?;
-    let sql =
-        format!("SELECT {ATTACHMENT_COLUMNS}, storage_key FROM ticket_attachments WHERE id = $1");
-    let stored: StoredAttachment = sqlx::query_as(&sql)
-        .bind(attachment_id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    file_response(store, stored).await
+    let stored = find_attachment(&state.pool, attachment_id).await?;
+    file_response(store, stored, false).await
+}
+
+/// Issue a short-lived link so the browser can stream an attachment straight to disk as an operator.
+#[utoipa::path(
+    post,
+    path = "/api/v1/attachments/{id}/download-link",
+    operation_id = "attachments_download_link",
+    tag = "attachments",
+    security(("bearer_auth" = [])),
+    params(("id" = Uuid, Path, description = "Attachment UUID")),
+    responses(
+        (status = 200, description = "Download link", body = AttachmentDownloadLink),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 404, description = "Attachment not found", body = ErrorResponse),
+        (status = 503, description = "Attachment storage is not configured", body = ErrorResponse),
+    )
+)]
+pub async fn attachment_download_link(
+    State(state): State<AppState>,
+    _operator: OperatorUser,
+    Path(attachment_id): Path<Uuid>,
+) -> Result<Json<AttachmentDownloadLink>, ApiError> {
+    let store = storage(&state)?;
+    let stored = find_attachment(&state.pool, attachment_id).await?;
+    download_link(&state, store, stored).await
+}
+
+/// Download an attachment authorized by a `download-link` token instead of a bearer token.
+///
+/// Always served as `attachment` so the browser's download manager streams it to disk.
+#[utoipa::path(
+    get,
+    path = "/api/v1/attachments/download",
+    operation_id = "attachments_download_with_token",
+    tag = "attachments",
+    params(DownloadTokenQuery),
+    responses(
+        (status = 200, description = "File bytes", content_type = "application/octet-stream", body = String),
+        (status = 401, description = "Missing, invalid, or expired token", body = ErrorResponse),
+        (status = 404, description = "Attachment not found", body = ErrorResponse),
+        (status = 503, description = "Attachment storage is not configured", body = ErrorResponse),
+    )
+)]
+pub async fn download_attachment_with_token(
+    State(state): State<AppState>,
+    Query(query): Query<DownloadTokenQuery>,
+) -> Result<Response, ApiError> {
+    let attachment_id = state.jwt.verify_download_token(&query.token)?;
+    let store = storage(&state)?;
+    // ponytail: authorization happens when the link is issued; a visibility change inside
+    // the token lifetime is not re-checked here.
+    let stored = find_attachment(&state.pool, attachment_id).await?;
+    file_response(store, stored, true).await
 }
 
 /// Download a `public` attachment of the authenticated requester's own ticket.
@@ -409,6 +483,76 @@ pub async fn portal_download_attachment(
     Path((ticket_id, attachment_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, ApiError> {
     let store = storage(&state)?;
+    let stored =
+        find_requester_attachment(&state.pool, requester.user_id, ticket_id, attachment_id).await?;
+    file_response(store, stored, false).await
+}
+
+/// Issue a short-lived link so the browser can stream a requester-visible attachment to disk.
+#[utoipa::path(
+    post,
+    path = "/api/v1/portal/tickets/{id}/attachments/{attachment_id}/download-link",
+    operation_id = "portal_attachment_download_link",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID"),
+        ("attachment_id" = Uuid, Path, description = "Attachment UUID"),
+    ),
+    responses(
+        (status = 200, description = "Download link", body = AttachmentDownloadLink),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required", body = ErrorResponse),
+        (status = 404, description = "Attachment not found, internal, or not owned by requester", body = ErrorResponse),
+        (status = 503, description = "Attachment storage is not configured", body = ErrorResponse),
+    )
+)]
+pub async fn portal_attachment_download_link(
+    State(state): State<AppState>,
+    RequesterUser(requester): RequesterUser,
+    Path((ticket_id, attachment_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<AttachmentDownloadLink>, ApiError> {
+    let store = storage(&state)?;
+    let stored =
+        find_requester_attachment(&state.pool, requester.user_id, ticket_id, attachment_id).await?;
+    download_link(&state, store, stored).await
+}
+
+/// Issue a link only once the object is known to exist: the browser's download manager, not
+/// the app, sees errors from the link itself, so missing objects and storage outages must
+/// surface here.
+async fn download_link(
+    state: &AppState,
+    store: &Arc<dyn ObjectStore>,
+    stored: StoredAttachment,
+) -> Result<Json<AttachmentDownloadLink>, ApiError> {
+    store
+        .head(&StorePath::from(stored.storage_key.as_str()))
+        .await
+        .map_err(store_error)?;
+    let token = state.jwt.issue_download_token(stored.record.id)?;
+    Ok(Json(AttachmentDownloadLink {
+        url: format!("/api/v1/attachments/download?token={token}"),
+    }))
+}
+
+async fn find_attachment(pool: &PgPool, attachment_id: Uuid) -> Result<StoredAttachment, ApiError> {
+    let sql =
+        format!("SELECT {ATTACHMENT_COLUMNS}, storage_key FROM ticket_attachments WHERE id = $1");
+    sqlx::query_as(&sql)
+        .bind(attachment_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or(ApiError::NotFound)
+}
+
+/// A `public` attachment of one of the requester's own portal tickets.
+async fn find_requester_attachment(
+    pool: &PgPool,
+    requester_id: Uuid,
+    ticket_id: Uuid,
+    attachment_id: Uuid,
+) -> Result<StoredAttachment, ApiError> {
     let sql = format!(
         "SELECT {ATTACHMENT_COLUMNS}, storage_key
          FROM ticket_attachments
@@ -420,14 +564,13 @@ pub async fn portal_download_attachment(
                WHERE requester_id = $3 AND {PORTAL_TICKET_TYPES}
            )"
     );
-    let stored: StoredAttachment = sqlx::query_as(&sql)
+    sqlx::query_as(&sql)
         .bind(attachment_id)
         .bind(ticket_id)
-        .bind(requester.user_id)
-        .fetch_optional(&state.pool)
+        .bind(requester_id)
+        .fetch_optional(pool)
         .await?
-        .ok_or(ApiError::NotFound)?;
-    file_response(store, stored).await
+        .ok_or(ApiError::NotFound)
 }
 
 /// Remove an attachment as an operator, recording `attachment_removed` in the audit log.
@@ -767,21 +910,26 @@ fn content_disposition(disposition: &str, filename: &str) -> String {
     format!("{disposition}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
+fn store_error(err: object_store::Error) -> ApiError {
+    match err {
+        object_store::Error::NotFound { .. } => ApiError::NotFound,
+        other => ApiError::Internal(anyhow::Error::new(other)),
+    }
+}
+
 async fn file_response(
     store: &Arc<dyn ObjectStore>,
     stored: StoredAttachment,
+    force_attachment: bool,
 ) -> Result<Response, ApiError> {
     let result = store
         .get(&StorePath::from(stored.storage_key.as_str()))
         .await
-        .map_err(|err| match err {
-            object_store::Error::NotFound { .. } => ApiError::NotFound,
-            other => ApiError::Internal(anyhow::Error::new(other)),
-        })?;
+        .map_err(store_error)?;
     let content_length = HeaderValue::from(result.meta.size);
 
     let record = stored.record;
-    let inline = INLINE_IMAGE_TYPES.contains(&record.content_type.as_str());
+    let inline = !force_attachment && INLINE_IMAGE_TYPES.contains(&record.content_type.as_str());
     // `normalize_content_type` only stores header-safe `type/subtype` tokens.
     let content_type = HeaderValue::from_str(&record.content_type)
         .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?;
@@ -807,6 +955,11 @@ async fn file_response(
             (
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("private, no-store"),
+            ),
+            // Tell nginx to relay the stream instead of spooling large files to its temp dir.
+            (
+                header::HeaderName::from_static("x-accel-buffering"),
+                HeaderValue::from_static("no"),
             ),
         ],
         // Stream from object storage instead of buffering whole files per download.

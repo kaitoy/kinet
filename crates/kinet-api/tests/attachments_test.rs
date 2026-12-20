@@ -69,6 +69,16 @@ async fn upload(
     (status, body)
 }
 
+async fn post_json(app: &axum::Router, uri: &str, auth: &str) -> (StatusCode, Value) {
+    let resp = common::send_request(app, Method::POST, uri, None, Some(auth), None).await;
+    let (status, _, body) = common::read_response_json(resp).await;
+    (status, body)
+}
+
+async fn get_anonymous(app: &axum::Router, uri: &str) -> Response {
+    common::send_request(app, Method::GET, uri, None, None, None).await
+}
+
 async fn get_raw(app: &axum::Router, uri: &str, auth: &str) -> Response {
     common::send_request(app, Method::GET, uri, None, Some(auth), None).await
 }
@@ -371,6 +381,85 @@ async fn requesters_never_see_internal_or_foreign_attachments(pool: PgPool) {
         b"jpg",
     )
     .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn download_links_stream_without_bearer_and_respect_authorization(pool: PgPool) {
+    let f = fixture(&pool, None).await;
+    let uri = format!("/api/v1/tickets/{}/attachments", f.ticket_id);
+    let (_, internal) = upload(
+        &f.app,
+        &uri,
+        &f.ops_auth,
+        &[("visibility", "internal")],
+        "secret.txt",
+        "text/plain",
+        b"internal",
+    )
+    .await;
+    let (_, public) = upload(
+        &f.app,
+        &uri,
+        &f.ops_auth,
+        &[("visibility", "public")],
+        "shot.png",
+        "image/png",
+        b"\x89PNG",
+    )
+    .await;
+    let internal_id = internal["id"].as_str().unwrap();
+    let public_id = public["id"].as_str().unwrap();
+    let ops_link = |id: &str| format!("/api/v1/attachments/{id}/download-link");
+    let portal_link = |id: &str| {
+        format!(
+            "/api/v1/portal/tickets/{}/attachments/{id}/download-link",
+            f.ticket_id
+        )
+    };
+
+    // Operator link: no Authorization header needed.
+    let (status, link) = post_json(&f.app, &ops_link(internal_id), &f.ops_auth).await;
+    assert_eq!(status, StatusCode::OK, "{link}");
+    let resp = get_anonymous(&f.app, link["url"].as_str().unwrap()).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["x-accel-buffering"], "no");
+    assert_eq!(body_bytes(resp).await, b"internal");
+
+    // Portal link: images are forced to `attachment` instead of `inline`.
+    let (status, link) = post_json(&f.app, &portal_link(public_id), &f.alice_auth).await;
+    assert_eq!(status, StatusCode::OK, "{link}");
+    let resp = get_anonymous(&f.app, link["url"].as_str().unwrap()).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"shot.png\"; filename*=UTF-8''shot.png"
+    );
+
+    // Links are only issued for what the caller could download with a bearer token.
+    let (status, _) = post_json(&f.app, &portal_link(internal_id), &f.alice_auth).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = post_json(&f.app, &portal_link(public_id), &f.bob_auth).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = post_json(&f.app, &ops_link(public_id), &f.alice_auth).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Access tokens and garbage are rejected as download tokens.
+    let access = f.ops_auth.trim_start_matches("Bearer ");
+    for token in [access, "garbage"] {
+        let uri = format!("/api/v1/attachments/download?token={token}");
+        let resp = get_anonymous(&f.app, &uri).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // A missing object fails at link issuance, where the app can show the error, not in
+    // the browser's download manager.
+    sqlx::query("UPDATE ticket_attachments SET storage_key = 'missing/object' WHERE id = $1")
+        .bind(Uuid::parse_str(internal_id).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, _) = post_json(&f.app, &ops_link(internal_id), &f.ops_auth).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
