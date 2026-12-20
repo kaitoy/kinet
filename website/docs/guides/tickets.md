@@ -23,7 +23,7 @@ Click **New Ticket** in the header (or press `c`). The modal pre-selects the tic
 
 Open any ticket in a **Ticket Detail** tab:
 
-- **Status, Priority, and Assignee**: Changing any of these dropdowns applies optimistically right away—no Save button needed.
+- **Status, Priority, Assignee, and Group**: Changing any of these dropdowns applies optimistically right away—no Save button needed. **Group** is shown once an administrator has created a user group; a ticket can have a group, an individual assignee, or both.
 - **Title**: Edit inline and click **Save Title** (or **Reset** to discard changes).
 - **Description**: Edit in the **Overview** tab and click **Save Description**.
 - **`<Type> Details`**: Update type-specific or custom fields and click **Save Details**.

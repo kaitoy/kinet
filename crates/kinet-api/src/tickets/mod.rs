@@ -19,7 +19,7 @@ pub use archive_job::{run_archive_sweep, spawn_archive_scheduler, ArchiveStats};
 pub(crate) const TICKET_COLUMNS: &str = "
     id, ticket_key, ticket_type, title, description, status, priority,
     requester_id, requester_email, requester_name, assignee_id,
-    details, version, is_archived, created_at, updated_at, closed_at
+    assignee_group_id, details, version, is_archived, created_at, updated_at, closed_at
 ";
 
 /// Full ticket record returned by operator search, detail, and reopen endpoints.
@@ -36,6 +36,7 @@ pub struct TicketRecord {
     pub requester_email: Option<String>,
     pub requester_name: Option<String>,
     pub assignee_id: Option<Uuid>,
+    pub assignee_group_id: Option<Uuid>,
     #[schema(value_type = Object)]
     pub details: Value,
     pub version: i32,

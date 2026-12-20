@@ -12,6 +12,7 @@ const tickets = new Table(
     requester_email: column.text,
     requester_name: column.text,
     assignee_id: column.text,
+    assignee_group_id: column.text,
     details: column.text,
     version: column.integer,
     created_at: column.text,
@@ -24,6 +25,7 @@ const tickets = new Table(
       idx_tickets_updated_at: ['-updated_at'],
       idx_tickets_type_status: ['ticket_type', 'status'],
       idx_tickets_assignee_id: ['assignee_id'],
+      idx_tickets_assignee_group_id: ['assignee_group_id'],
       idx_tickets_priority: ['priority'],
       idx_tickets_key: ['ticket_key'],
     },
@@ -98,6 +100,37 @@ const users = new Table(
   },
 );
 
+// Operator assignment groups; read-only on the client (managed via admin REST endpoints).
+const user_groups = new Table(
+  {
+    name: column.text,
+    slug: column.text,
+    description: column.text,
+    is_active: column.integer,
+    created_at: column.text,
+    updated_at: column.text,
+  },
+  {
+    indexes: {
+      idx_user_groups_name: ['name'],
+    },
+  },
+);
+
+const user_group_members = new Table(
+  {
+    group_id: column.text,
+    user_id: column.text,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      idx_user_group_members_group: ['group_id'],
+      idx_user_group_members_user: ['user_id'],
+    },
+  },
+);
+
 const ticket_field_definitions = new Table(
   {
     field_key: column.text,
@@ -153,6 +186,8 @@ export const AppSchema = new Schema({
   ticket_links,
   ticket_attachments,
   users,
+  user_groups,
+  user_group_members,
   ticket_field_definitions,
   ticket_field_options,
   ops_meta,
@@ -164,6 +199,8 @@ export type TicketCommentsRow = Database['ticket_comments'];
 export type TicketLinksRow = Database['ticket_links'];
 export type TicketAttachmentsRow = Database['ticket_attachments'];
 export type UsersRow = Database['users'];
+export type UserGroupsRow = Database['user_groups'];
+export type UserGroupMembersRow = Database['user_group_members'];
 export type TicketFieldDefinitionsRow = Database['ticket_field_definitions'];
 export type TicketFieldOptionsRow = Database['ticket_field_options'];
 export type OpsMetaRow = Database['ops_meta'];

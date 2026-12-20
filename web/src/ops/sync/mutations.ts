@@ -27,6 +27,7 @@ export interface CreateTicketInput<T extends TicketType = TicketType> {
   requester_email?: string | null;
   requester_name?: string | null;
   assignee_id?: string | null;
+  assignee_group_id?: string | null;
   details?: TicketDetailsByType[T];
 }
 
@@ -39,6 +40,7 @@ export interface UpdateTicketPatch {
   requester_email?: string | null;
   requester_name?: string | null;
   assignee_id?: string | null;
+  assignee_group_id?: string | null;
   details?: Record<string, unknown>;
   ticket_type?: TicketType;
 }
@@ -96,6 +98,7 @@ export async function createTicketOptimistic<T extends TicketType>(
   const priority = input.priority ?? getDefaultPriority(schema);
   const description = input.description ?? '';
   const assigneeId = input.assignee_id ?? null;
+  const assigneeGroupId = input.assignee_group_id ?? null;
   const detailsJson = JSON.stringify(input.details ?? {});
   const nowIso = new Date().toISOString();
   const closedAt = isClosedStatusFromSchema(schema, input.ticket_type, status) ? nowIso : null;
@@ -104,8 +107,8 @@ export async function createTicketOptimistic<T extends TicketType>(
     `INSERT INTO tickets (
        id, ticket_key, ticket_type, title, description, status, priority,
        requester_id, requester_email, requester_name, assignee_id,
-       details, version, created_at, updated_at, closed_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       assignee_group_id, details, version, created_at, updated_at, closed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       placeholderKey,
@@ -118,6 +121,7 @@ export async function createTicketOptimistic<T extends TicketType>(
       requesterEmail,
       requesterName,
       assigneeId,
+      assigneeGroupId,
       detailsJson,
       1,
       nowIso,
@@ -180,6 +184,11 @@ export async function updateTicketOptimistic(
   if (patch.assignee_id !== undefined) {
     assignments.push('assignee_id = ?');
     params.push(patch.assignee_id);
+  }
+
+  if (patch.assignee_group_id !== undefined) {
+    assignments.push('assignee_group_id = ?');
+    params.push(patch.assignee_group_id);
   }
 
   if (patch.details !== undefined) {

@@ -151,6 +151,7 @@ vi.mock('../sync/queries', async (importOriginal) => {
         isLoading: false,
       };
     },
+    useUserGroups: () => ({ groups: [], isLoading: false }),
     useUsersDirectory: () => {
       useStoreSnapshot();
       const usersById = new Map(storeUsers.map((u) => [u.id, u]));
@@ -190,6 +191,7 @@ vi.mock('../sync/mutations', async (importOriginal) => {
         requester_email: input.requester_email ?? null,
         requester_name: input.requester_name ?? null,
         assignee_id: input.assignee_id ?? null,
+        assignee_group_id: null,
         details: (input.details ?? {}) as TicketRecord['details'],
         version: 1,
         is_archived: false,
@@ -206,13 +208,8 @@ vi.mock('../sync/mutations', async (importOriginal) => {
 
 import { OpsWorkspaceShell } from '../OpsApp';
 import { jsonResponse } from '@/test-utils/apiResponse';
+import { selectRadixOption } from '@/test-utils/radix';
 
-function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
-  const trigger = screen.getByRole('combobox', { name: label });
-  fireEvent.click(trigger);
-  const listbox = screen.getByRole('listbox');
-  fireEvent.click(within(listbox).getByRole('option', { name: option }));
-}
 
 function makeTicket<T extends TicketType>(
   ticketType: T,

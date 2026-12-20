@@ -46,7 +46,7 @@ impl Modify for SecurityAddon {
         (name = "portal", description = "Requester self-service portal endpoints"),
         (name = "attachments", description = "Operator ticket and comment file attachments"),
         (name = "schema", description = "Ticket field and selectable option schema management"),
-        (name = "users", description = "Admin user account management")
+        (name = "users", description = "Admin user account and user group management")
     ),
     paths(
         crate::healthz,
@@ -102,6 +102,11 @@ impl Modify for SecurityAddon {
         crate::users::routes::create_user,
         crate::users::routes::update_user,
         crate::users::routes::reset_user_password,
+        crate::groups::list_groups,
+        crate::groups::create_group,
+        crate::groups::update_group,
+        crate::groups::add_member,
+        crate::groups::remove_member,
     ),
     components(
         schemas(
@@ -171,6 +176,9 @@ impl Modify for SecurityAddon {
             crate::users::routes::CreateManagedUserRequest,
             crate::users::routes::UpdateUserRequest,
             crate::users::routes::ResetUserPasswordRequest,
+            crate::groups::UserGroupResponse,
+            crate::groups::CreateUserGroupRequest,
+            crate::groups::UpdateUserGroupRequest,
         )
     )
 )]
@@ -252,6 +260,9 @@ mod tests {
             "/api/v1/users/resolve-names",
             "/api/v1/users/{id}",
             "/api/v1/users/{id}/reset-password",
+            "/api/v1/user-groups",
+            "/api/v1/user-groups/{id}",
+            "/api/v1/user-groups/{id}/members/{user_id}",
         ];
 
         for expected in expected_paths {

@@ -7,6 +7,8 @@ pub mod config;
 pub mod decision;
 pub mod domain;
 pub mod error;
+/// Admin management of operator user groups used as ticket assignment groups.
+pub mod groups;
 pub mod openapi;
 pub mod portal;
 /// Reusable `a2flow`-style collection query parsing (`limit`, `offset`, `s`, `q`, `field`).
@@ -72,6 +74,7 @@ pub fn build_router(state: AppState) -> Router {
             state.config.attachment_part_bytes,
         ))
         .merge(auth::routes::router())
+        .merge(groups::router())
         .merge(portal::router())
         .merge(schema::router())
         .merge(sync::router())

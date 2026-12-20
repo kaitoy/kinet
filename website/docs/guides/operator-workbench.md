@@ -37,6 +37,7 @@ Each badge pairs a monochrome status icon with an explicit text label so connect
   - `ARC` **Archive Search** — Full-history PostgreSQL search across active and archived tickets.
 - **Administration** *(visible to Admins only)*:
   - `USR` **Users** — User provisioning, roles, deactivation, and password resets.
+  - `GRP` **User Groups** — Operator groups used for ticket assignment.
   - `FLD` **Ticket Fields** — Custom fields, status workflows, and priority options.
 
 ## Workspace tabs
@@ -56,9 +57,11 @@ At the top of the **Ticket List** tab:
 - **Clear**: Appears whenever a search term, column filter, or custom sort is active and resets all criteria in one click (preserving the active sidebar queue).
 - **Columns**: Opens the column visibility picker to toggle optional built-in columns (**Requester**, **Created**) and any active custom detail fields configured in **Administration → Ticket Fields**. Column preferences are remembered per queue in your browser, and hiding a column automatically clears any active sort or filter tied to it.
 
+The **Group** column appears once an administrator has created at least one user group. Filter it by a group or by **No group** to see tickets waiting for group assignment.
+
 Each table column header provides interactive controls:
 
-- **Sort & column filter menu**: Click any column header (**Key**, **Type**, **Title**, **Priority**, **Status**, **Assignee**, **Updated**, or enabled optional/custom columns) to sort ascending or descending (click the active direction again to return to default `Updated` descending order) or filter that column directly using text search, option dropdowns, `Yes`/`No` toggles, or multi-select checkboxes.
+- **Sort & column filter menu**: Click any column header (**Key**, **Type**, **Title**, **Priority**, **Status**, **Assignee**, **Group**, **Updated**, or enabled optional/custom columns) to sort ascending or descending (click the active direction again to return to default `Updated` descending order) or filter that column directly using text search, option dropdowns, `Yes`/`No` toggles, or multi-select checkboxes.
 - **Status indicator**: The right edge of each column header displays an arrow when sorted, a funnel when filtered, or an arrow with a dot when both sorted and filtered.
 - **Resizable columns & overflow tooltips**: Drag the divider on the right edge of any column header to resize it. Single-line cells clipped with an ellipsis reveal their full text in a tooltip on hover or focus.
 

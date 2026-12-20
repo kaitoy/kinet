@@ -37,13 +37,8 @@ import { LIST_TAB_ID, WorkspaceTabs } from '../components/WorkspaceTabs';
 import { useUsersDirectory } from '../sync/queries';
 import { hasOpenModalOverlay, isEditableKeyboardTarget } from '../ticketFieldMeta';
 import { jsonResponse } from '@/test-utils/apiResponse';
+import { selectRadixOption } from '@/test-utils/radix';
 
-function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
-  const trigger = screen.getByRole('combobox', { name: label });
-  fireEvent.click(trigger);
-  const listbox = screen.getByRole('listbox');
-  fireEvent.click(within(listbox).getByRole('option', { name: option }));
-}
 
 function makeMockDb(getAllRows: unknown[] = []) {
   const execute = vi.fn(async () => ({
@@ -97,6 +92,7 @@ function makeIncidentTicket(overrides: Partial<TicketRecord<'incident'>> = {}): 
     requester_email: 'bob@example.com',
     requester_name: 'Bob Requester',
     assignee_id: '01950000-0000-7000-8000-000000000010',
+    assignee_group_id: null,
     details: {
       severity: 'sev1',
       affected_service: 'checkout-api',
@@ -225,6 +221,7 @@ describe('Operator Workspace UI components', () => {
       requester_email: currentUser.email,
       requester_name: currentUser.display_name,
       assignee_id: currentUser.id,
+      assignee_group_id: null,
       details: {},
       version: 1,
       is_archived: false,
@@ -917,6 +914,7 @@ describe('Operator Workspace UI components', () => {
       requester_email: currentUser.email,
       requester_name: currentUser.display_name,
       assignee_id: currentUser.id,
+      assignee_group_id: null,
       details: {},
       version: 1,
       is_archived: false,

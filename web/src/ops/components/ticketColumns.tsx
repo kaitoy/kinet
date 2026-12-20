@@ -26,6 +26,7 @@ import {
   type TicketRecord,
   type TicketSchemaBundle,
   type TicketType,
+  type UserGroupRecord,
   type UserRecord,
 } from '@/shared/types';
 import { formatRelativeTime, formatTimestamp } from '../ticketFieldMeta';
@@ -38,6 +39,8 @@ export interface BuildTicketColumnsOptions {
   operators: readonly UserRecord[];
   /** Lookup map of all known users keyed by user ID. */
   usersById: Map<string, UserRecord>;
+  /** Known user groups; when non-empty, adds a sortable, filterable Group column. */
+  groups?: readonly UserGroupRecord[];
   /** When scoped to a single ticket type queue, narrows status & custom detail fields to that type. */
   selectedTicketType?: TicketType | null;
   /** Hides the Type column's filter control (e.g. when ticket type is driven by the sidebar). */
@@ -166,6 +169,7 @@ export function buildTicketColumns({
   schema,
   operators,
   usersById,
+  groups = [],
   selectedTicketType = null,
   hideTypeFilter = false,
   hideTypeColumn = false,
@@ -302,6 +306,33 @@ export function buildTicketColumns({
           : 'Unassigned',
     },
   );
+
+  if (groups.length > 0) {
+    const groupNames = new Map(groups.map((g) => [g.id, g.name]));
+    columns.push({
+      id: 'assignee_group',
+      header: 'Group',
+      visibility: 'default',
+      sortKey: 'assignee_group',
+      filterKey: 'assignee_group',
+      filter: {
+        kind: 'select',
+        options: [
+          { value: 'unassigned', label: 'No group' },
+          ...groups.map((g) => ({
+            value: g.id,
+            label: g.is_active ? g.name : `${g.name} (Inactive)`,
+          })),
+        ],
+        allLabel: 'Any group',
+      },
+      className: 'text-muted-foreground',
+      cell: (ticket) =>
+        ticket.assignee_group_id
+          ? (groupNames.get(ticket.assignee_group_id) ?? 'Assigned')
+          : 'No group',
+    });
+  }
 
   if (showArchivedColumn) {
     columns.push({

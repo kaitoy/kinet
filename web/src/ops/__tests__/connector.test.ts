@@ -580,7 +580,7 @@ describe('KinetPowerSyncConnector', () => {
 });
 
 describe('AppSchema', () => {
-  it('defines all seven synced tables matching sync-rules.yaml, tracks previous values, and includes local-only ops_meta', () => {
+  it('defines all nine synced tables matching sync-rules.yaml, tracks previous values, and includes local-only ops_meta', () => {
     expect(() => AppSchema.validate()).not.toThrow();
 
     const tableByName = new Map(AppSchema.tables.map((t) => [t.name, t]));
@@ -592,6 +592,8 @@ describe('AppSchema', () => {
       'ticket_field_options',
       'ticket_links',
       'tickets',
+      'user_group_members',
+      'user_groups',
       'users',
     ]);
 
@@ -612,6 +614,7 @@ describe('AppSchema', () => {
       'requester_email',
       'requester_name',
       'assignee_id',
+      'assignee_group_id',
       'details',
       'version',
       'created_at',
@@ -689,7 +692,8 @@ describe('Optimistic SQLite mutations', () => {
     expect(params[7]).toBeNull();
     expect(params[8]).toBe('alice@example.com');
     expect(params[9]).toBe('Alice');
-    expect(params[11]).toBe('{"category":"network","channel":"portal"}');
+    expect(params[11]).toBeNull();
+    expect(params[12]).toBe('{"category":"network","channel":"portal"}');
   });
 
   it('updateTicketOptimistic updates only changed columns so PowerSync emits minimal PATCH', async () => {
@@ -805,6 +809,21 @@ describe('SQLite queries and row mappers', () => {
     expect(sortedFiltered.params).toContain('$.affected_service');
   });
 
+  it('buildActiveTicketsQuery filters and sorts by assignee group', () => {
+    const byGroup = buildActiveTicketsQuery({
+      assigneeGroupId: 'g1',
+      sort: { field: 'assignee_group', direction: 'asc' },
+    });
+    expect(byGroup.sql).toContain('t.assignee_group_id = ?');
+    expect(byGroup.params).toEqual(['g1']);
+    expect(byGroup.sql).toContain('LEFT JOIN user_groups assignee_g');
+    expect(byGroup.sql).toContain('LOWER(COALESCE(assignee_g.name');
+
+    const noGroup = buildActiveTicketsQuery({ assigneeGroupId: 'unassigned' });
+    expect(noGroup.sql).toContain('t.assignee_group_id IS NULL');
+    expect(noGroup.sql).not.toContain('user_groups');
+  });
+
   it('maps SQLite rows for tickets, comments, links, and users cleanly', () => {
     const ticket = mapTicketRow({
       id: 't1',
@@ -818,6 +837,7 @@ describe('SQLite queries and row mappers', () => {
       requester_email: 'a@b.com',
       requester_name: 'Alice',
       assignee_id: null,
+      assignee_group_id: 'g1',
       details: '{"severity":"sev1"}',
       version: 3,
       created_at: '2026-12-05T00:00:00Z',
@@ -825,6 +845,7 @@ describe('SQLite queries and row mappers', () => {
       closed_at: null,
     });
     expect(ticket.details).toEqual({ severity: 'sev1' });
+    expect(ticket.assignee_group_id).toBe('g1');
     expect(ticket.is_archived).toBe(false);
     expect(ticket.version).toBe(3);
 

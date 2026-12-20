@@ -204,6 +204,7 @@ async fn put_ticket(
     let requester_name =
         optional_nullable_mapped_str(data, "requester_name", |s| s.trim().to_string())?.flatten();
     let assignee_id = optional_nullable_uuid(data, "assignee_id")?.flatten();
+    let assignee_group_id = optional_nullable_uuid(data, "assignee_group_id")?.flatten();
 
     if requester_id.is_none() && requester_email.is_none() {
         return Err(ApiError::Validation(
@@ -225,6 +226,9 @@ async fn put_ticket(
     if let Some(uid) = assignee_id {
         ensure_user_exists(tx, uid, "assignee_id").await?;
     }
+    if let Some(gid) = assignee_group_id {
+        ensure_active_group(tx, gid).await?;
+    }
 
     let seq_sql = format!("SELECT nextval('{}')", ticket_type.sequence_name());
     let seq_num: i64 = sqlx::query_scalar(&seq_sql).fetch_one(&mut **tx).await?;
@@ -235,9 +239,9 @@ async fn put_ticket(
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
              requester_id, requester_email, requester_name, assignee_id,
-             details, version, is_archived, closed_at
+             assignee_group_id, details, version, is_archived, closed_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, FALSE, $13)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, FALSE, $14)
          ON CONFLICT (id) DO NOTHING
          RETURNING ticket_key",
     )
@@ -252,6 +256,7 @@ async fn put_ticket(
     .bind(&requester_email)
     .bind(&requester_name)
     .bind(assignee_id)
+    .bind(assignee_group_id)
     .bind(Value::Object(details.clone()))
     .bind(closed_at)
     .fetch_optional(&mut **tx)
@@ -273,6 +278,9 @@ async fn put_ticket(
             }
             if let Some(uid) = assignee_id {
                 record_created_diff(&mut diffs, "assignee_id", json!(uid));
+            }
+            if let Some(gid) = assignee_group_id {
+                record_created_diff(&mut diffs, "assignee_group_id", json!(gid));
             }
             record_created_diff(&mut diffs, "details", Value::Object(details));
 
@@ -309,6 +317,7 @@ struct TicketLockRow {
     status: String,
     priority: String,
     assignee_id: Option<Uuid>,
+    assignee_group_id: Option<Uuid>,
     requester_id: Option<Uuid>,
     requester_email: Option<String>,
     requester_name: Option<String>,
@@ -328,7 +337,7 @@ async fn patch_ticket(
 
     let row: TicketLockRow = sqlx::query_as(
         "SELECT ticket_type, version, title, description, status, priority,
-                assignee_id, requester_id, requester_email, requester_name,
+                assignee_id, assignee_group_id, requester_id, requester_email, requester_name,
                 details, is_archived, closed_at
          FROM tickets
          WHERE id = $1
@@ -359,6 +368,7 @@ async fn patch_ticket(
         status: row.status.clone(),
         priority: row.priority.clone(),
         assignee_id: row.assignee_id,
+        assignee_group_id: row.assignee_group_id,
         requester_id: row.requester_id,
         requester_email: row.requester_email.clone(),
         requester_name: row.requester_name.clone(),
@@ -435,6 +445,7 @@ async fn patch_ticket(
              details = $10,
              closed_at = $11,
              is_archived = $12,
+             assignee_group_id = $13,
              version = version + 1,
              updated_at = NOW()
          WHERE id = $1",
@@ -451,6 +462,7 @@ async fn patch_ticket(
     .bind(Value::Object(merged.details))
     .bind(closed_at)
     .bind(is_archived)
+    .bind(merged.assignee_group_id)
     .execute(&mut **tx)
     .await?;
 
@@ -509,6 +521,11 @@ async fn parse_ticket_patch(
         ensure_user_exists(tx, uid, "assignee_id").await?;
     }
 
+    let assignee_group_id = optional_nullable_uuid(data, "assignee_group_id")?;
+    if let Some(Some(gid)) = assignee_group_id {
+        ensure_active_group(tx, gid).await?;
+    }
+
     let requester_id = optional_nullable_uuid(data, "requester_id")?;
     if let Some(Some(uid)) = requester_id {
         ensure_user_exists(tx, uid, "requester_id").await?;
@@ -535,6 +552,7 @@ async fn parse_ticket_patch(
         status,
         priority,
         assignee_id,
+        assignee_group_id,
         requester_id,
         requester_email,
         requester_name,
@@ -889,6 +907,26 @@ async fn ensure_user_exists(
         )));
     }
     Ok(())
+}
+
+async fn ensure_active_group(
+    tx: &mut Transaction<'_, Postgres>,
+    group_id: Uuid,
+) -> Result<(), ApiError> {
+    let active: Option<bool> =
+        sqlx::query_scalar("SELECT is_active FROM user_groups WHERE id = $1")
+            .bind(group_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    match active {
+        Some(true) => Ok(()),
+        Some(false) => Err(ApiError::Validation(format!(
+            "referenced assignee_group_id '{group_id}' is inactive"
+        ))),
+        None => Err(ApiError::Validation(format!(
+            "referenced assignee_group_id '{group_id}' does not exist"
+        ))),
+    }
 }
 
 fn record_created_diff(diffs: &mut Map<String, Value>, field: &str, value: Value) {

@@ -21,6 +21,8 @@ export interface TicketSidebarProps {
   usersOpen?: boolean;
   /** Whether the Ticket Fields customization view is currently active. */
   fieldsOpen?: boolean;
+  /** Whether the User Groups management view is currently active. */
+  groupsOpen?: boolean;
   /** Whether the Administration navigation section should be shown (admin-only). */
   showUsersNav?: boolean;
   /** Total active ticket count across all types from local SQLite. */
@@ -35,6 +37,8 @@ export interface TicketSidebarProps {
   onOpenUsers?: () => void;
   /** Called when an admin selects Ticket Fields in the sidebar. */
   onOpenFields?: () => void;
+  /** Called when an admin selects User Groups in the sidebar. */
+  onOpenGroups?: () => void;
 }
 
 const TICKET_TYPE_PREFIX_CLASSES: Record<TicketType, string> = {
@@ -112,13 +116,14 @@ function SidebarNavButton({
 /**
  * Left navigation sidebar for the Operator Workbench displaying All Tickets,
  * the six ITSM ticket types with live active counts, Archive Search access,
- * and admin-only User Management & Ticket Fields navigation.
+ * and admin-only User Management, User Groups & Ticket Fields navigation.
  */
 export function TicketSidebar({
   selectedView,
   archiveOpen,
   usersOpen = false,
   fieldsOpen = false,
+  groupsOpen = false,
   showUsersNav = false,
   totalCount,
   countsByType,
@@ -126,9 +131,12 @@ export function TicketSidebar({
   onOpenArchive,
   onOpenUsers,
   onOpenFields,
+  onOpenGroups,
 }: TicketSidebarProps) {
-  const showQueueSelection = !archiveOpen && !usersOpen && !fieldsOpen;
-  const showAdminSection = Boolean(showUsersNav && (onOpenUsers || onOpenFields));
+  const showQueueSelection = !archiveOpen && !usersOpen && !fieldsOpen && !groupsOpen;
+  const showAdminSection = Boolean(
+    showUsersNav && (onOpenUsers || onOpenFields || onOpenGroups),
+  );
 
   return (
     <aside
@@ -175,7 +183,7 @@ export function TicketSidebar({
           <ul className="flex flex-col gap-1 max-[900px]:flex-row max-[900px]:flex-wrap">
             <li>
               <SidebarNavButton
-                active={archiveOpen && !usersOpen && !fieldsOpen}
+                active={archiveOpen}
                 prefix="ARC"
                 label="Archive Search"
                 onClick={onOpenArchive}
@@ -199,6 +207,16 @@ export function TicketSidebar({
                       prefix="USR"
                       label="Users"
                       onClick={onOpenUsers}
+                    />
+                  </li>
+                )}
+                {onOpenGroups && (
+                  <li>
+                    <SidebarNavButton
+                      active={groupsOpen}
+                      prefix="GRP"
+                      label="User Groups"
+                      onClick={onOpenGroups}
                     />
                   </li>
                 )}

@@ -411,6 +411,7 @@ export type ApiResponseTicketRecord = {
      * Full ticket record returned by operator search, detail, and reopen endpoints.
      */
     data?: {
+        assignee_group_id?: string | null;
         assignee_id?: string | null;
         closed_at?: string | null;
         created_at: string;
@@ -578,6 +579,57 @@ export type ApiResponseUploadSessionResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseUserGroupResponse = {
+    /**
+     * User group record returned by admin group endpoints.
+     */
+    data?: {
+        /**
+         * Creation timestamp.
+         */
+        created_at: string;
+        /**
+         * Free-form description.
+         */
+        description: string;
+        /**
+         * Group UUID.
+         */
+        id: string;
+        /**
+         * Whether the group can receive new ticket assignments.
+         */
+        is_active: boolean;
+        /**
+         * Member user UUIDs in the order they were added.
+         */
+        member_ids: Array<string>;
+        /**
+         * Display name.
+         */
+        name: string;
+        /**
+         * Unique lowercase kebab-case identifier.
+         */
+        slug: string;
+        /**
+         * Last update timestamp.
+         */
+        updated_at: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseUserProfileResponse = {
     /**
      * User profile returned by `GET /api/v1/auth/me`.
@@ -666,6 +718,54 @@ export type ApiResponseVecResolvedUserName = {
          * User UUID.
          */
         id: string;
+    }>;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseVecUserGroupResponse = {
+    data?: Array<{
+        /**
+         * Creation timestamp.
+         */
+        created_at: string;
+        /**
+         * Free-form description.
+         */
+        description: string;
+        /**
+         * Group UUID.
+         */
+        id: string;
+        /**
+         * Whether the group can receive new ticket assignments.
+         */
+        is_active: boolean;
+        /**
+         * Member user UUIDs in the order they were added.
+         */
+        member_ids: Array<string>;
+        /**
+         * Display name.
+         */
+        name: string;
+        /**
+         * Unique lowercase kebab-case identifier.
+         */
+        slug: string;
+        /**
+         * Last update timestamp.
+         */
+        updated_at: string;
     }>;
     error?: null | ApiEnvelopeError;
     /**
@@ -876,6 +976,24 @@ export type CreateUploadRequest = {
      * Attachment visibility (`public` or `internal`).
      */
     visibility: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/user-groups`.
+ */
+export type CreateUserGroupRequest = {
+    /**
+     * Optional description (up to 2000 characters).
+     */
+    description?: string | null;
+    /**
+     * Display name (trimmed, 1..=200 characters).
+     */
+    name: string;
+    /**
+     * Unique lowercase kebab-case identifier (1..=64 characters).
+     */
+    slug: string;
 };
 
 /**
@@ -1458,6 +1576,7 @@ export type TicketLinkItem = {
  * Full ticket record returned by operator search, detail, and reopen endpoints.
  */
 export type TicketRecord = {
+    assignee_group_id?: string | null;
     assignee_id?: string | null;
     closed_at?: string | null;
     created_at: string;
@@ -1591,6 +1710,28 @@ export type UpdateOptionRequest = {
 };
 
 /**
+ * Request payload for `PATCH /api/v1/user-groups/{id}`.
+ */
+export type UpdateUserGroupRequest = {
+    /**
+     * Updated description.
+     */
+    description?: string | null;
+    /**
+     * Updated active status; inactive groups keep existing assignments but accept no new ones.
+     */
+    is_active?: boolean | null;
+    /**
+     * Updated display name.
+     */
+    name?: string | null;
+    /**
+     * Updated slug.
+     */
+    slug?: string | null;
+};
+
+/**
  * Request payload for `PATCH /api/v1/users/{id}`.
  */
 export type UpdateUserRequest = {
@@ -1656,6 +1797,44 @@ export type UploadSessionResponse = {
      * Total bytes accepted across parts `1..next_part_number`.
      */
     uploaded_bytes: number;
+};
+
+/**
+ * User group record returned by admin group endpoints.
+ */
+export type UserGroupResponse = {
+    /**
+     * Creation timestamp.
+     */
+    created_at: string;
+    /**
+     * Free-form description.
+     */
+    description: string;
+    /**
+     * Group UUID.
+     */
+    id: string;
+    /**
+     * Whether the group can receive new ticket assignments.
+     */
+    is_active: boolean;
+    /**
+     * Member user UUIDs in the order they were added.
+     */
+    member_ids: Array<string>;
+    /**
+     * Display name.
+     */
+    name: string;
+    /**
+     * Unique lowercase kebab-case identifier.
+     */
+    slug: string;
+    /**
+     * Last update timestamp.
+     */
+    updated_at: string;
 };
 
 /**
@@ -3279,6 +3458,10 @@ export type TicketsSearchData = {
          */
         assignee_id?: string;
         /**
+         * Optional assignee group UUID filter, or `"unassigned"` to match tickets with no assignee group.
+         */
+        assignee_group_id?: string;
+        /**
          * Optional JSON-encoded object mapping custom `details` field keys to filter values.
          */
         detail_filters?: string;
@@ -3620,6 +3803,206 @@ export type TicketsSuggestResponses = {
 };
 
 export type TicketsSuggestResponse = TicketsSuggestResponses[keyof TicketsSuggestResponses];
+
+export type UserGroupsListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/user-groups';
+};
+
+export type UserGroupsListErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type UserGroupsListError = UserGroupsListErrors[keyof UserGroupsListErrors];
+
+export type UserGroupsListResponses = {
+    /**
+     * All user groups
+     */
+    200: ApiResponseVecUserGroupResponse;
+};
+
+export type UserGroupsListResponse = UserGroupsListResponses[keyof UserGroupsListResponses];
+
+export type UserGroupsCreateData = {
+    body: CreateUserGroupRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/user-groups';
+};
+
+export type UserGroupsCreateErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Duplicate slug
+     */
+    409: ErrorResponse;
+};
+
+export type UserGroupsCreateError = UserGroupsCreateErrors[keyof UserGroupsCreateErrors];
+
+export type UserGroupsCreateResponses = {
+    /**
+     * Created user group
+     */
+    201: ApiResponseUserGroupResponse;
+};
+
+export type UserGroupsCreateResponse = UserGroupsCreateResponses[keyof UserGroupsCreateResponses];
+
+export type UserGroupsUpdateData = {
+    body: UpdateUserGroupRequest;
+    path: {
+        /**
+         * Group UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/user-groups/{id}';
+};
+
+export type UserGroupsUpdateErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Group not found
+     */
+    404: ErrorResponse;
+    /**
+     * Duplicate slug
+     */
+    409: ErrorResponse;
+};
+
+export type UserGroupsUpdateError = UserGroupsUpdateErrors[keyof UserGroupsUpdateErrors];
+
+export type UserGroupsUpdateResponses = {
+    /**
+     * Updated user group
+     */
+    200: ApiResponseUserGroupResponse;
+};
+
+export type UserGroupsUpdateResponse = UserGroupsUpdateResponses[keyof UserGroupsUpdateResponses];
+
+export type UserGroupsRemoveMemberData = {
+    body?: never;
+    path: {
+        /**
+         * Group UUID
+         */
+        id: string;
+        /**
+         * User UUID
+         */
+        user_id: string;
+    };
+    query?: never;
+    url: '/api/v1/user-groups/{id}/members/{user_id}';
+};
+
+export type UserGroupsRemoveMemberErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Group not found
+     */
+    404: ErrorResponse;
+};
+
+export type UserGroupsRemoveMemberError = UserGroupsRemoveMemberErrors[keyof UserGroupsRemoveMemberErrors];
+
+export type UserGroupsRemoveMemberResponses = {
+    /**
+     * Group after the change
+     */
+    200: ApiResponseUserGroupResponse;
+};
+
+export type UserGroupsRemoveMemberResponse = UserGroupsRemoveMemberResponses[keyof UserGroupsRemoveMemberResponses];
+
+export type UserGroupsAddMemberData = {
+    body?: never;
+    path: {
+        /**
+         * Group UUID
+         */
+        id: string;
+        /**
+         * User UUID
+         */
+        user_id: string;
+    };
+    query?: never;
+    url: '/api/v1/user-groups/{id}/members/{user_id}';
+};
+
+export type UserGroupsAddMemberErrors = {
+    /**
+     * User is a requester
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Group or user not found
+     */
+    404: ErrorResponse;
+};
+
+export type UserGroupsAddMemberError = UserGroupsAddMemberErrors[keyof UserGroupsAddMemberErrors];
+
+export type UserGroupsAddMemberResponses = {
+    /**
+     * Group after the change
+     */
+    200: ApiResponseUserGroupResponse;
+};
+
+export type UserGroupsAddMemberResponse = UserGroupsAddMemberResponses[keyof UserGroupsAddMemberResponses];
 
 export type UsersListData = {
     body?: never;

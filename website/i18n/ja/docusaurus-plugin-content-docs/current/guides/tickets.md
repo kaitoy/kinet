@@ -23,7 +23,7 @@ description: Operator Workbench でのチケット作成、編集、カスタム
 
 任意のチケットを **Ticket Detail** タブで開きます。
 
-- **Status、Priority、Assignee**: ドロップダウンを変更すると保存ボタンなしで即座に楽観適用されます。
+- **Status、Priority、Assignee、Group**: ドロップダウンを変更すると保存ボタンなしで即座に楽観適用されます。**Group** は管理者がユーザーグループを作成すると表示されます。チケットにはグループと個人の担当者のどちらか一方、または両方を設定できます。
 - **Title**: インライン編集して **Save Title**（変更破棄は **Reset**）をクリックします。
 - **Description**: **Overview** タブ内で編集し、**Save Description** をクリックします。
 - **`<Type> Details`**: 種別別項目やカスタム項目を更新し、**Save Details** をクリックします。
