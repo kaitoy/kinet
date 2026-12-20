@@ -2,8 +2,9 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   kinet AWS Free Tier demo stack: single EC2 instance (Amazon Linux 2023 +
   Docker Compose running kinet-web, kinet-api, powersync, and memory-tuned
-  PostgreSQL 17 with logical replication), CloudFront HTTPS front-end, SSM
-  Session Manager access, and optional AWS Budgets alert.
+  PostgreSQL 17 with logical replication), private S3 attachment bucket,
+  CloudFront HTTPS front-end, SSM Session Manager access, and optional AWS
+  Budgets alert.
 
 Parameters:
   ProjectName:
@@ -147,6 +148,52 @@ Resources:
           Value: !Ref ProjectName
 
   # ---------------------------------------------------------------------------
+  # Private S3 Bucket for Ticket & Comment Attachments (2-day lifecycle)
+  # ---------------------------------------------------------------------------
+  AttachmentBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireDemoAttachments
+            Status: Enabled
+            ExpirationInDays: 2
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-attachments'
+        - Key: Project
+          Value: !Ref ProjectName
+
+  AttachmentBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AttachmentBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt AttachmentBucket.Arn
+              - !Sub '${AttachmentBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  # ---------------------------------------------------------------------------
   # EC2 Instance (AL2023, SSM Session Manager, Docker + Compose v2, 2 GB Swap)
   # ---------------------------------------------------------------------------
   Ec2Role:
@@ -179,6 +226,23 @@ Resources:
                 Condition:
                   StringEquals:
                     kms:ViaService: !Sub 'ssm.${AWS::Region}.amazonaws.com'
+        - PolicyName: AccessAttachmentBucket
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:ListBucketMultipartUploads
+                Resource: !GetAtt AttachmentBucket.Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:AbortMultipartUpload
+                  - s3:ListMultipartUploadParts
+                Resource: !Sub '${AttachmentBucket.Arn}/*'
       Tags:
         - Key: Project
           Value: !Ref ProjectName
@@ -211,6 +275,7 @@ Resources:
       MetadataOptions:
         HttpTokens: required
         HttpEndpoint: enabled
+        HttpPutResponseHopLimit: 2
       UserData:
         Fn::Base64: !Sub |
           #!/bin/bash
@@ -347,3 +412,7 @@ Outputs:
   Ec2PublicDnsName:
     Description: Current EC2 public DNS name configured as the CloudFront origin
     Value: !GetAtt Ec2Instance.PublicDnsName
+
+  AttachmentBucketName:
+    Description: Private S3 bucket storing ticket and comment attachments
+    Value: !Ref AttachmentBucket
