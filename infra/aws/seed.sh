@@ -25,7 +25,11 @@ for arg in "$@"; do
 done
 
 APP_URL="$(get_stack_output AppUrl)"
-INSTANCE_ID="$(get_stack_output InstanceId)"
+ASG_NAME="$(get_stack_output AutoScalingGroupName)"
+INSTANCE_ID="$(get_asg_running_instance_id "$ASG_NAME")"
+if [ -z "$INSTANCE_ID" ]; then
+  die "No running EC2 instance found in Auto Scaling Group '${ASG_NAME}'"
+fi
 
 log "Seeding administrator account (${ADMIN_EMAIL}) on ${INSTANCE_ID}..."
 SEED_SCRIPT="$(mktemp)"

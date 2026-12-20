@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Provision or update the AWS Free Tier demo stack (CloudFormation) and roll out
-# the kinet Docker Compose application on EC2 via SSM Run Command.
+# Provision or update the AWS demo stack (CloudFormation ASG + MixedInstancesPolicy)
+# and roll out the kinet Docker Compose application via S3 bundle + SSM Run Command.
 #
 # Usage: bash infra/aws/deploy.sh [TAG]
 set -euo pipefail
@@ -21,6 +21,7 @@ WEB_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-web:${TAG}"
 
 log "=== Phase 1/6: Preflight checks ==="
 ACCOUNT_ID="$(aws_cli sts get-caller-identity --query 'Account' --output text)"
+ACCOUNT_ID="${ACCOUNT_ID%$'\r'}"
 log "AWS Account: ${ACCOUNT_ID} | Region: ${AWS_REGION} | Stack: ${PROJECT_NAME}"
 
 log "Verifying Docker Hub images exist: ${API_IMAGE} and ${WEB_IMAGE}"
@@ -59,13 +60,29 @@ if [ -n "${STORAGE_SECRET_ACCESS_KEY:-}" ]; then
 fi
 
 log "=== Phase 3/6: Resolving regional AWS parameters ==="
-RESOLVED_INSTANCE_TYPE="$(resolve_free_tier_instance_type)"
+case "$USE_SPOT" in
+  true|false) ;;
+  *) die "USE_SPOT must be 'true' or 'false' (got: '${USE_SPOT}')" ;;
+esac
+
+case "$AUTO_SEED_DEMO" in
+  true|false) ;;
+  *) die "AUTO_SEED_DEMO must be 'true' or 'false' (got: '${AUTO_SEED_DEMO}')" ;;
+esac
+
+RESOLVED_CANDIDATES_CSV="$(resolve_instance_type_candidates)"
+IFS=',' read -r -a CANDIDATE_TYPES <<< "$RESOLVED_CANDIDATES_CSV"
+PRIMARY_TYPE="${CANDIDATE_TYPES[0]}"
+FALLBACK_TYPE_1="${CANDIDATE_TYPES[1]:-}"
+FALLBACK_TYPE_2="${CANDIDATE_TYPES[2]:-}"
+FALLBACK_TYPE_3="${CANDIDATE_TYPES[3]:-}"
 CF_PREFIX_LIST_ID="$(resolve_cf_prefix_list_id)"
 
-log "EC2 InstanceType: ${RESOLVED_INSTANCE_TYPE}"
+log "EC2 Candidate Types: ${RESOLVED_CANDIDATES_CSV} | UseSpot: ${USE_SPOT}${SPOT_MAX_PRICE:+ (MaxPrice=${SPOT_MAX_PRICE})}"
 log "CloudFront PrefixListId: ${CF_PREFIX_LIST_ID}"
 
 log "=== Phase 4/6: Deploying CloudFormation stack '${PROJECT_NAME}' ==="
+PREV_LEGACY_INSTANCE_ID="$(get_stack_output_optional InstanceId)"
 TEMPLATE_FILE="${SCRIPT_DIR}/template.yaml"
 if command -v cygpath >/dev/null 2>&1; then
   TEMPLATE_ARG="$(cygpath -w "$TEMPLATE_FILE")"
@@ -81,229 +98,169 @@ aws_cli cloudformation deploy \
   --tags "Project=${PROJECT_NAME}" \
   --parameter-overrides \
     "ProjectName=${PROJECT_NAME}" \
-    "InstanceType=${RESOLVED_INSTANCE_TYPE}" \
+    "PrimaryInstanceType=${PRIMARY_TYPE}" \
+    "FallbackInstanceType1=${FALLBACK_TYPE_1}" \
+    "FallbackInstanceType2=${FALLBACK_TYPE_2}" \
+    "FallbackInstanceType3=${FALLBACK_TYPE_3}" \
+    "UseSpot=${USE_SPOT}" \
+    "SpotMaxPrice=${SPOT_MAX_PRICE}" \
     "CloudFrontPrefixListId=${CF_PREFIX_LIST_ID}" \
     "SsmPrefix=${SSM_PREFIX}" \
     "BudgetEmail=${BUDGET_EMAIL}" \
     "BudgetLimitUsd=${BUDGET_LIMIT_USD}"
 
 APP_URL="$(get_stack_output AppUrl)"
-INSTANCE_ID="$(get_stack_output InstanceId)"
+ASG_NAME="$(get_stack_output AutoScalingGroupName)"
+EC2_PUBLIC_IP="$(get_stack_output Ec2PublicIp)"
+DEPLOY_BUNDLE_BUCKET="$(get_stack_output DeployBundleBucketName)"
 EFFECTIVE_STORAGE_BUCKET="${STORAGE_BUCKET:-$(get_stack_output AttachmentBucketName)}"
 EFFECTIVE_STORAGE_REGION="${STORAGE_REGION:-${AWS_REGION}}"
-log "Stack ready: AppUrl=${APP_URL} | InstanceId=${INSTANCE_ID} | AttachmentBucket=${EFFECTIVE_STORAGE_BUCKET}"
+log "Stack ready: AppUrl=${APP_URL} | ASG=${ASG_NAME} | ElasticIp=${EC2_PUBLIC_IP} | DeployBucket=${DEPLOY_BUNDLE_BUCKET} | AttachmentBucket=${EFFECTIVE_STORAGE_BUCKET}"
 
-log "=== Phase 5/6: Rolling out application stack to EC2 via SSM Run Command ==="
+# If migrating from an older non-ASG persistent Spot stack, cancel any leftover persistent Spot request.
+if [ -n "$PREV_LEGACY_INSTANCE_ID" ]; then
+  cancel_spot_requests_for_project \
+    --extra-instance-id "$PREV_LEGACY_INSTANCE_ID" \
+    --terminate-orphans
+fi
+
+log "=== Phase 5/6: Publishing deployment bundle to S3 and rolling out to EC2 ==="
+CONFIG_ENV_TMP="$(mktemp)"
+AWS_REGION="$AWS_REGION" \
+DOCKERHUB_NAMESPACE="$DOCKERHUB_NAMESPACE" \
+IMAGE_TAG="$TAG" \
+POWERSYNC_TAG="$POWERSYNC_TAG" \
+APP_URL="$APP_URL" \
+ADMIN_EMAIL="$ADMIN_EMAIL" \
+ADMIN_NAME="$ADMIN_NAME" \
+DEMO_OPERATOR_EMAIL="$DEMO_OPERATOR_EMAIL" \
+DEMO_OPERATOR_NAME="$DEMO_OPERATOR_NAME" \
+DEMO_REQUESTER_EMAIL="$DEMO_REQUESTER_EMAIL" \
+DEMO_REQUESTER_NAME="$DEMO_REQUESTER_NAME" \
+DEMO_NOTICE="$DEMO_NOTICE" \
+DEMO_RESET_ONCALENDAR="$DEMO_RESET_ONCALENDAR" \
+DECISION_API_PROVIDER="$DECISION_API_PROVIDER" \
+DECISION_API_BASE_URL="$DECISION_API_BASE_URL" \
+DECISION_API_PATH="$DECISION_API_PATH" \
+DECISION_API_MODEL="$DECISION_API_MODEL" \
+DECISION_API_TIMEOUT_MS="$DECISION_API_TIMEOUT_MS" \
+DECISION_API_AUTH_HEADER="$DECISION_API_AUTH_HEADER" \
+DECISION_API_CONTEXT_FIELD="$DECISION_API_CONTEXT_FIELD" \
+STORAGE_ENDPOINT="$STORAGE_ENDPOINT" \
+STORAGE_BUCKET="$EFFECTIVE_STORAGE_BUCKET" \
+STORAGE_REGION="$EFFECTIVE_STORAGE_REGION" \
+ATTACHMENT_MAX_BYTES="$ATTACHMENT_MAX_BYTES" \
+ATTACHMENT_UPLOAD_CONCURRENCY="$ATTACHMENT_UPLOAD_CONCURRENCY" \
+AUTO_SEED_DEMO="$AUTO_SEED_DEMO" \
+  node -e '
+    const fs = require("node:fs");
+    const keys = [
+      "DOCKERHUB_NAMESPACE",
+      "IMAGE_TAG",
+      "POWERSYNC_TAG",
+      "APP_URL",
+      "ADMIN_EMAIL",
+      "ADMIN_NAME",
+      "DEMO_OPERATOR_EMAIL",
+      "DEMO_OPERATOR_NAME",
+      "DEMO_REQUESTER_EMAIL",
+      "DEMO_REQUESTER_NAME",
+      "DEMO_NOTICE",
+      "DEMO_RESET_ONCALENDAR",
+      "DECISION_API_PROVIDER",
+      "DECISION_API_BASE_URL",
+      "DECISION_API_PATH",
+      "DECISION_API_MODEL",
+      "DECISION_API_TIMEOUT_MS",
+      "DECISION_API_AUTH_HEADER",
+      "DECISION_API_CONTEXT_FIELD",
+      "STORAGE_ENDPOINT",
+      "STORAGE_BUCKET",
+      "STORAGE_REGION",
+      "ATTACHMENT_MAX_BYTES",
+      "ATTACHMENT_UPLOAD_CONCURRENCY",
+      "AUTO_SEED_DEMO",
+    ];
+    const shellQuote = (v) => "\x27" + String(v ?? "").replace(/\x27/g, "\x27\"\x27\"\x27") + "\x27";
+    const lines = keys.map((k) => `${k}=${shellQuote(process.env[k] ?? "")}`);
+    fs.writeFileSync(process.argv[1], lines.join("\n") + "\n", "utf8");
+  ' "$CONFIG_ENV_TMP"
+
+upload_bundle_file() {
+  local local_path="$1"
+  local remote_name="$2"
+  local path_arg="$local_path"
+  if command -v cygpath >/dev/null 2>&1; then
+    path_arg="$(cygpath -w "$local_path")"
+  fi
+  aws_cli s3 cp --only-show-errors "$path_arg" "s3://${DEPLOY_BUNDLE_BUCKET}/bundle/${remote_name}"
+}
+
+upload_bundle_file "${SCRIPT_DIR}/docker-compose.yml" "docker-compose.yml"
+upload_bundle_file "${SCRIPT_DIR}/powersync.yaml" "powersync.yaml"
+upload_bundle_file "${REPO_ROOT}/infra/powersync/sync-rules.yaml" "sync-rules.yaml"
+upload_bundle_file "${SCRIPT_DIR}/db-init.sql" "db-init.sql"
+upload_bundle_file "${SCRIPT_DIR}/demo-reset.sql" "demo-reset.sql"
+upload_bundle_file "${SCRIPT_DIR}/demo-reset.sh" "demo-reset.sh"
+upload_bundle_file "${SCRIPT_DIR}/seed-demo.mjs" "seed-demo.mjs"
+upload_bundle_file "${SCRIPT_DIR}/bootstrap.sh" "bootstrap.sh"
+upload_bundle_file "$CONFIG_ENV_TMP" "config.env"
+rm -f "$CONFIG_ENV_TMP"
+log "Uploaded deployment bundle to s3://${DEPLOY_BUNDLE_BUCKET}/bundle/"
+
+INSTANCE_ID="$(wait_asg_instance_id "$ASG_NAME")"
+
+# Check whether the currently running ASG instance matches the requested purchase mode
+# (Spot vs On-Demand) and candidate instance types. If not (e.g. user toggled USE_SPOT
+# or switched instance tiers), trigger an ASG Instance Refresh to replace it cleanly.
+INST_META="$(aws_cli ec2 describe-instances \
+  --instance-ids "$INSTANCE_ID" \
+  --query 'Reservations[0].Instances[0].[InstanceType,InstanceLifecycle]' \
+  --output text 2>/dev/null || true)"
+IFS=$'\t' read -r CURRENT_TYPE CURRENT_LIFECYCLE <<< "$INST_META"
+CURRENT_TYPE="${CURRENT_TYPE%$'\r'}"
+CURRENT_LIFECYCLE="${CURRENT_LIFECYCLE%$'\r'}"
+[ "$CURRENT_LIFECYCLE" = "None" ] && CURRENT_LIFECYCLE="on-demand"
+
+NEEDS_REFRESH=0
+if [ "$USE_SPOT" = "true" ] && [ "$CURRENT_LIFECYCLE" != "spot" ]; then
+  log "Running instance ${INSTANCE_ID} is '${CURRENT_LIFECYCLE}', but USE_SPOT=true; refreshing ASG instance..."
+  NEEDS_REFRESH=1
+elif [ "$USE_SPOT" = "false" ] && [ "$CURRENT_LIFECYCLE" = "spot" ]; then
+  log "Running instance ${INSTANCE_ID} is Spot, but USE_SPOT=false; refreshing ASG instance..."
+  NEEDS_REFRESH=1
+else
+  TYPE_MATCH=0
+  for candidate in "${CANDIDATE_TYPES[@]}"; do
+    if [ "$CURRENT_TYPE" = "$candidate" ]; then
+      TYPE_MATCH=1
+      break
+    fi
+  done
+  if [ "$TYPE_MATCH" -eq 0 ]; then
+    log "Running instance ${INSTANCE_ID} type '${CURRENT_TYPE}' is not in [${RESOLVED_CANDIDATES_CSV}]; refreshing ASG instance..."
+    NEEDS_REFRESH=1
+  fi
+fi
+
+if [ "$NEEDS_REFRESH" -eq 1 ]; then
+  aws_cli autoscaling start-instance-refresh \
+    --auto-scaling-group-name "$ASG_NAME" \
+    --preferences '{"MinHealthyPercentage":0}' >/dev/null
+  INSTANCE_ID="$(wait_asg_instance_id "$ASG_NAME" "$INSTANCE_ID" 60)"
+fi
+
 wait_ssm_online "$INSTANCE_ID"
-
-COMPOSE_B64="$(base64_single_line "${SCRIPT_DIR}/docker-compose.yml")"
-POWERSYNC_B64="$(base64_single_line "${SCRIPT_DIR}/powersync.yaml")"
-SYNCRULES_B64="$(base64_single_line "${REPO_ROOT}/infra/powersync/sync-rules.yaml")"
-DBINIT_B64="$(base64_single_line "${SCRIPT_DIR}/db-init.sql")"
-RESET_SQL_B64="$(base64_single_line "${SCRIPT_DIR}/demo-reset.sql")"
-RESET_SH_B64="$(base64_single_line "${SCRIPT_DIR}/demo-reset.sh")"
-SEED_MJS_B64="$(base64_single_line "${SCRIPT_DIR}/seed-demo.mjs")"
 
 ROLLOUT_SCRIPT="$(mktemp)"
 cat > "$ROLLOUT_SCRIPT" <<EOF
 set -euo pipefail
-
-# Wait for EC2 cloud-init bootstrap (swap, Docker, Compose plugin)
-if command -v cloud-init >/dev/null 2>&1; then
-  cloud-init status --wait || true
-fi
-
 mkdir -p /opt/kinet
 chmod 700 /opt/kinet
-cd /opt/kinet
-
-printf '%s' '${COMPOSE_B64}' | base64 -d > /opt/kinet/docker-compose.yml
-printf '%s' '${POWERSYNC_B64}' | base64 -d > /opt/kinet/powersync.yaml
-printf '%s' '${SYNCRULES_B64}' | base64 -d > /opt/kinet/sync-rules.yaml
-printf '%s' '${DBINIT_B64}' | base64 -d > /opt/kinet/db-init.sql
-printf '%s' '${RESET_SQL_B64}' | base64 -d > /opt/kinet/demo-reset.sql
-printf '%s' '${RESET_SH_B64}' | base64 -d > /opt/kinet/demo-reset.sh
-printf '%s' '${SEED_MJS_B64}' | base64 -d > /opt/kinet/seed-demo.mjs
-chmod 700 /opt/kinet/demo-reset.sh
-chmod 644 /opt/kinet/docker-compose.yml /opt/kinet/powersync.yaml /opt/kinet/sync-rules.yaml /opt/kinet/db-init.sql /opt/kinet/demo-reset.sql /opt/kinet/seed-demo.mjs
-
-# Fetch secrets directly from SSM Parameter Store on EC2 and render .env, jwt.env, decision.env, storage.env, and demo.json
-export AWS_DEFAULT_REGION="${AWS_REGION}"
-export SSM_PREFIX="${SSM_PREFIX}"
-export DOCKERHUB_NAMESPACE="${DOCKERHUB_NAMESPACE}"
-export IMAGE_TAG="${TAG}"
-export POWERSYNC_TAG="${POWERSYNC_TAG}"
-export DB_HOST="postgres"
-export APP_URL="${APP_URL}"
-export ADMIN_EMAIL="${ADMIN_EMAIL}"
-export DEMO_OPERATOR_EMAIL="${DEMO_OPERATOR_EMAIL}"
-export DEMO_OPERATOR_NAME="${DEMO_OPERATOR_NAME}"
-export DEMO_REQUESTER_EMAIL="${DEMO_REQUESTER_EMAIL}"
-export DEMO_REQUESTER_NAME="${DEMO_REQUESTER_NAME}"
-export DEMO_NOTICE="${DEMO_NOTICE}"
-export DECISION_API_PROVIDER="${DECISION_API_PROVIDER}"
-export DECISION_API_BASE_URL="${DECISION_API_BASE_URL}"
-export DECISION_API_PATH="${DECISION_API_PATH}"
-export DECISION_API_MODEL="${DECISION_API_MODEL}"
-export DECISION_API_TIMEOUT_MS="${DECISION_API_TIMEOUT_MS}"
-export DECISION_API_AUTH_HEADER="${DECISION_API_AUTH_HEADER}"
-export DECISION_API_CONTEXT_FIELD="${DECISION_API_CONTEXT_FIELD}"
-export STORAGE_ENDPOINT=$(printf '%q' "${STORAGE_ENDPOINT}")
-export STORAGE_BUCKET=$(printf '%q' "${EFFECTIVE_STORAGE_BUCKET}")
-export STORAGE_REGION=$(printf '%q' "${EFFECTIVE_STORAGE_REGION}")
-export ATTACHMENT_MAX_BYTES=$(printf '%q' "${ATTACHMENT_MAX_BYTES}")
-export ATTACHMENT_UPLOAD_CONCURRENCY=$(printf '%q' "${ATTACHMENT_UPLOAD_CONCURRENCY}")
-
-python3 - <<'PY'
-import json
-import os
-import subprocess
-
-region = os.environ["AWS_DEFAULT_REGION"]
-prefix = os.environ["SSM_PREFIX"]
-
-def get_param(suffix, required=True):
-    name = f"{prefix}/{suffix}"
-    res = subprocess.run(
-        ["aws", "ssm", "get-parameter", "--region", region, "--name", name, "--with-decryption", "--query", "Parameter.Value", "--output", "text"],
-        capture_output=True, text=True
-    )
-    if res.returncode != 0:
-        if required:
-            raise RuntimeError(f"Failed to read SSM parameter {name}: {res.stderr}")
-        return None
-    return res.stdout.strip()
-
-master_pw = get_param("db/master-password")
-app_pw = get_param("db/app-password")
-repl_pw = get_param("db/replication-password")
-storage_pw = get_param("db/storage-password")
-jwt_pem = get_param("jwt/private-key-pem")
-admin_pw = get_param("admin/password")
-demo_op_pw = get_param("demo/operator-password")
-demo_req_pw = get_param("demo/requester-password")
-dockerhub_token = get_param("dockerhub/token", required=False)
-decision_api_key = get_param("decision-api/key", required=False)
-storage_access_key_id = get_param("storage/access-key-id", required=False)
-storage_secret_access_key = get_param("storage/secret-access-key", required=False)
-
-def env_escape(val):
-    return val.replace("\\\\", "\\\\\\\\").replace('"', '\\"').replace("\n", "\\n")
-
-env_lines = [
-    f'DOCKERHUB_NAMESPACE="{env_escape(os.environ["DOCKERHUB_NAMESPACE"])}"',
-    f'IMAGE_TAG="{env_escape(os.environ["IMAGE_TAG"])}"',
-    f'POWERSYNC_TAG="{env_escape(os.environ["POWERSYNC_TAG"])}"',
-    f'DB_HOST="{env_escape(os.environ["DB_HOST"])}"',
-    'DB_PORT="5432"',
-    f'DB_MASTER_PASSWORD="{env_escape(master_pw)}"',
-    f'DB_APP_PASSWORD="{env_escape(app_pw)}"',
-    f'DB_REPL_PASSWORD="{env_escape(repl_pw)}"',
-    f'DB_STORAGE_PASSWORD="{env_escape(storage_pw)}"',
-    f'APP_URL="{env_escape(os.environ["APP_URL"])}"',
-    f'ADMIN_EMAIL="{env_escape(os.environ["ADMIN_EMAIL"])}"',
-    f'ADMIN_PASSWORD="{env_escape(admin_pw)}"',
-    f'DEMO_OPERATOR_EMAIL="{env_escape(os.environ["DEMO_OPERATOR_EMAIL"])}"',
-    f'DEMO_OPERATOR_NAME="{env_escape(os.environ["DEMO_OPERATOR_NAME"])}"',
-    f'DEMO_OPERATOR_PASSWORD="{env_escape(demo_op_pw)}"',
-    f'DEMO_REQUESTER_EMAIL="{env_escape(os.environ["DEMO_REQUESTER_EMAIL"])}"',
-    f'DEMO_REQUESTER_NAME="{env_escape(os.environ["DEMO_REQUESTER_NAME"])}"',
-    f'DEMO_REQUESTER_PASSWORD="{env_escape(demo_req_pw)}"',
-    f'DECISION_API_PROVIDER="{env_escape(os.environ["DECISION_API_PROVIDER"])}"',
-    f'DECISION_API_BASE_URL="{env_escape(os.environ["DECISION_API_BASE_URL"])}"',
-    f'DECISION_API_PATH="{env_escape(os.environ["DECISION_API_PATH"])}"',
-    f'DECISION_API_MODEL="{env_escape(os.environ["DECISION_API_MODEL"])}"',
-    f'DECISION_API_TIMEOUT_MS="{env_escape(os.environ["DECISION_API_TIMEOUT_MS"])}"',
-    f'DECISION_API_AUTH_HEADER="{env_escape(os.environ["DECISION_API_AUTH_HEADER"])}"',
-    f'DECISION_API_CONTEXT_FIELD="{env_escape(os.environ["DECISION_API_CONTEXT_FIELD"])}"',
-    f'STORAGE_ENDPOINT="{env_escape(os.environ["STORAGE_ENDPOINT"])}"',
-    f'STORAGE_BUCKET="{env_escape(os.environ["STORAGE_BUCKET"])}"',
-    f'STORAGE_REGION="{env_escape(os.environ["STORAGE_REGION"])}"',
-    f'ATTACHMENT_MAX_BYTES="{env_escape(os.environ["ATTACHMENT_MAX_BYTES"])}"',
-    f'ATTACHMENT_UPLOAD_CONCURRENCY="{env_escape(os.environ["ATTACHMENT_UPLOAD_CONCURRENCY"])}"',
-]
-with open("/opt/kinet/.env", "w", encoding="utf-8") as f:
-    f.write("\n".join(env_lines) + "\n")
-os.chmod("/opt/kinet/.env", 0o600)
-
-# Docker Compose v2 expands \n inside double-quoted env_file values into real newlines
-with open("/opt/kinet/jwt.env", "w", encoding="utf-8") as f:
-    f.write(f'JWT_PRIVATE_KEY_PEM="{env_escape(jwt_pem)}"\n')
-os.chmod("/opt/kinet/jwt.env", 0o600)
-
-with open("/opt/kinet/decision.env", "w", encoding="utf-8") as f:
-    if decision_api_key:
-        clean_key = decision_api_key.replace("\r", "").replace("\n", "")
-        f.write(f"DECISION_API_KEY={clean_key}\n")
-    else:
-        f.write("DECISION_API_KEY=\n")
-os.chmod("/opt/kinet/decision.env", 0o600)
-
-with open("/opt/kinet/storage.env", "w", encoding="utf-8") as f:
-    clean_ak = (storage_access_key_id or "").replace("\r", "").replace("\n", "")
-    clean_sk = (storage_secret_access_key or "").replace("\r", "").replace("\n", "")
-    f.write(f"STORAGE_ACCESS_KEY_ID={clean_ak}\n")
-    f.write(f"STORAGE_SECRET_ACCESS_KEY={clean_sk}\n")
-os.chmod("/opt/kinet/storage.env", 0o600)
-
-demo_payload = {
-    "notice": os.environ["DEMO_NOTICE"],
-    "accounts": [
-        {
-            "label": "Operator",
-            "email": os.environ["DEMO_OPERATOR_EMAIL"],
-            "password": demo_op_pw,
-        },
-        {
-            "label": "Requester",
-            "email": os.environ["DEMO_REQUESTER_EMAIL"],
-            "password": demo_req_pw,
-        },
-    ],
-}
-with open("/opt/kinet/demo.json", "w", encoding="utf-8") as f:
-    json.dump(demo_payload, f, indent=2)
-    f.write("\n")
-os.chmod("/opt/kinet/demo.json", 0o644)
-
-if dockerhub_token:
-    subprocess.run(
-        ["docker", "login", "-u", os.environ["DOCKERHUB_NAMESPACE"], "--password-stdin"],
-        input=dockerhub_token, text=True, check=True
-    )
-PY
-
-# Install and enable the daily demo reset systemd timer
-cat > /etc/systemd/system/kinet-demo-reset.service <<'UNIT'
-[Unit]
-Description=kinet public demo daily data reset
-After=docker.service
-Requires=docker.service
-
-[Service]
-Type=oneshot
-ExecStart=/opt/kinet/demo-reset.sh
-UNIT
-
-cat > /etc/systemd/system/kinet-demo-reset.timer <<'TIMER'
-[Unit]
-Description=Run kinet public demo reset daily
-
-[Timer]
-OnCalendar=${DEMO_RESET_ONCALENDAR}
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-TIMER
-
-systemctl daemon-reload
-systemctl enable --now kinet-demo-reset.timer
-
-# Pull prebuilt images and start the stack
-docker compose pull -q
-docker compose up -d --remove-orphans
-docker compose ps
+aws s3 cp --region "${AWS_REGION}" --only-show-errors \
+  "s3://${DEPLOY_BUNDLE_BUCKET}/bundle/bootstrap.sh" /opt/kinet/bootstrap.sh
+chmod 700 /opt/kinet/bootstrap.sh
+/opt/kinet/bootstrap.sh
 EOF
 
 run_ssm_script "$INSTANCE_ID" "Deploy kinet stack (${TAG})" "$ROLLOUT_SCRIPT"
@@ -326,6 +283,7 @@ fi
 
 log "Deployment complete!"
 log "  Public Demo URL: ${APP_URL}"
+log "  Active Instance: ${INSTANCE_ID} (Elastic IP: ${EC2_PUBLIC_IP})"
 log "  Next steps:"
-log "    1. Seed admin & demo data: bash infra/aws/seed.sh --demo-data"
-log "    2. Run full verification:  bash infra/aws/verify.sh"
+log "    1. (Optional) Re-seed manually: bash infra/aws/seed.sh --demo-data"
+log "    2. Run full verification:       bash infra/aws/verify.sh"

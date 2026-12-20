@@ -1,10 +1,13 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  kinet AWS Free Tier demo stack: single EC2 instance (Amazon Linux 2023 +
-  Docker Compose running kinet-web, kinet-api, powersync, and memory-tuned
-  PostgreSQL 17 with logical replication), private S3 attachment bucket,
-  CloudFront HTTPS front-end, SSM Session Manager access, and optional AWS
-  Budgets alert.
+  kinet AWS demo stack: single-node Auto Scaling Group (Desired=1) with
+  MixedInstancesPolicy (Spot by default across multiple equivalent x86_64
+  instance types and 2 AZs via price-capacity-optimized, or On-Demand via
+  UseSpot=false), Amazon Linux 2023 + Docker Compose running kinet-web,
+  kinet-api, powersync, and memory-tuned PostgreSQL 17, self-healing bootstrap
+  from a private deploy S3 bucket, stable Elastic IP auto-associated on boot,
+  private S3 attachment bucket, CloudFront HTTPS front-end, SSM Session Manager
+  access, and optional AWS Budgets alert.
 
 Parameters:
   ProjectName:
@@ -13,10 +16,42 @@ Parameters:
     AllowedPattern: '^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$'
     Description: Prefix used for resource names, tags, and SSM parameter path.
 
-  InstanceType:
+  PrimaryInstanceType:
     Type: String
     Default: t3.micro
-    Description: Free-Tier-eligible x86_64 EC2 instance type (e.g. t3.micro or t2.micro).
+    Description: Primary x86_64 EC2 instance type (also used for On-Demand when UseSpot is 'false').
+
+  FallbackInstanceType1:
+    Type: String
+    Default: t3a.micro
+    Description: Optional first fallback x86_64 EC2 instance type for Spot MixedInstancesPolicy.
+
+  FallbackInstanceType2:
+    Type: String
+    Default: t2.micro
+    Description: Optional second fallback x86_64 EC2 instance type for Spot MixedInstancesPolicy.
+
+  FallbackInstanceType3:
+    Type: String
+    Default: ''
+    Description: Optional third fallback x86_64 EC2 instance type for Spot MixedInstancesPolicy.
+
+  UseSpot:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: >
+      Launch EC2 as Spot via ASG MixedInstancesPolicy ('true') or as an
+      On-Demand instance ('false').
+
+  SpotMaxPrice:
+    Type: String
+    Default: ''
+    Description: >
+      Optional maximum hourly Spot price in USD (e.g. 0.008). Leave empty to
+      use the default On-Demand price cap. Ignored when UseSpot is 'false'.
 
   AmiId:
     Type: 'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>'
@@ -54,10 +89,18 @@ Parameters:
 
 Conditions:
   HasBudgetEmail: !Not [!Equals [!Ref BudgetEmail, '']]
+  UseSpotInstance: !Equals [!Ref UseSpot, 'true']
+  HasSpotMaxPrice: !And
+    - !Condition UseSpotInstance
+    - !Not [!Equals [!Ref SpotMaxPrice, '']]
+  HasFallbackType1: !Not [!Equals [!Ref FallbackInstanceType1, '']]
+  HasFallbackType2: !Not [!Equals [!Ref FallbackInstanceType2, '']]
+  HasFallbackType3: !Not [!Equals [!Ref FallbackInstanceType3, '']]
+  IsUsEast1: !Equals [!Ref 'AWS::Region', 'us-east-1']
 
 Resources:
   # ---------------------------------------------------------------------------
-  # Dedicated VPC (single public subnet, IGW, no NAT Gateway)
+  # Dedicated VPC (two public subnets across 2 AZs, IGW, no NAT Gateway)
   # ---------------------------------------------------------------------------
   Vpc:
     Type: AWS::EC2::VPC
@@ -99,6 +142,19 @@ Resources:
         - Key: Project
           Value: !Ref ProjectName
 
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.42.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-subnet-b'
+        - Key: Project
+          Value: !Ref ProjectName
+
   PublicRouteTable:
     Type: AWS::EC2::RouteTable
     Properties:
@@ -123,6 +179,26 @@ Resources:
       SubnetId: !Ref PublicSubnetA
       RouteTableId: !Ref PublicRouteTable
 
+  SubnetBRouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
+      RouteTableId: !Ref PublicRouteTable
+
+  # ---------------------------------------------------------------------------
+  # Stable Elastic IP (auto-associated by EC2 UserData on every boot/replacement)
+  # ---------------------------------------------------------------------------
+  Ec2Eip:
+    Type: AWS::EC2::EIP
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-eip'
+        - Key: Project
+          Value: !Ref ProjectName
+
   # ---------------------------------------------------------------------------
   # Security Group (HTTP 80 from CloudFront only; no SSH, no public DB port)
   # ---------------------------------------------------------------------------
@@ -140,7 +216,7 @@ Resources:
       SecurityGroupEgress:
         - IpProtocol: '-1'
           CidrIp: 0.0.0.0/0
-          Description: Allow outbound traffic (Docker Hub, SSM, OS updates)
+          Description: Allow outbound traffic (Docker Hub, SSM, S3, OS updates)
       Tags:
         - Key: Name
           Value: !Sub '${ProjectName}-ec2-sg'
@@ -194,7 +270,46 @@ Resources:
                 aws:SecureTransport: 'false'
 
   # ---------------------------------------------------------------------------
-  # EC2 Instance (AL2023, SSM Session Manager, Docker + Compose v2, 2 GB Swap)
+  # Private S3 Bucket for Self-Healing Deployment Bundle (used by ASG UserData)
+  # ---------------------------------------------------------------------------
+  DeployBundleBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-deploy-bundle'
+        - Key: Project
+          Value: !Ref ProjectName
+
+  DeployBundleBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DeployBundleBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt DeployBundleBucket.Arn
+              - !Sub '${DeployBundleBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  # ---------------------------------------------------------------------------
+  # EC2 IAM Role & Instance Profile (SSM, Secrets, Attachment S3, Deploy S3, EIP)
   # ---------------------------------------------------------------------------
   Ec2Role:
     Type: AWS::IAM::Role
@@ -243,6 +358,26 @@ Resources:
                   - s3:AbortMultipartUpload
                   - s3:ListMultipartUploadParts
                 Resource: !Sub '${AttachmentBucket.Arn}/*'
+        - PolicyName: ReadDeployBundleBucket
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource: !GetAtt DeployBundleBucket.Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub '${DeployBundleBucket.Arn}/*'
+        - PolicyName: AssociateDemoElasticIp
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ec2:AssociateAddress
+                Resource: '*'
       Tags:
         - Key: Project
           Value: !Ref ProjectName
@@ -253,59 +388,166 @@ Resources:
       Roles:
         - !Ref Ec2Role
 
-  Ec2Instance:
-    Type: AWS::EC2::Instance
+  # ---------------------------------------------------------------------------
+  # Launch Template & Single-Node Auto Scaling Group (MixedInstancesPolicy)
+  # ---------------------------------------------------------------------------
+  Ec2LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
     Properties:
-      InstanceType: !Ref InstanceType
-      ImageId: !Ref AmiId
-      IamInstanceProfile: !Ref Ec2InstanceProfile
-      NetworkInterfaces:
-        - DeviceIndex: '0'
-          SubnetId: !Ref PublicSubnetA
-          GroupSet:
-            - !Ref Ec2SecurityGroup
-          AssociatePublicIpAddress: true
-      BlockDeviceMappings:
-        - DeviceName: /dev/xvda
-          Ebs:
-            VolumeSize: 20
-            VolumeType: gp3
-            Encrypted: true
-            DeleteOnTermination: true
-      MetadataOptions:
-        HttpTokens: required
-        HttpEndpoint: enabled
-        HttpPutResponseHopLimit: 2
-      UserData:
-        Fn::Base64: !Sub |
-          #!/bin/bash
-          set -euxo pipefail
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: !Ref PrimaryInstanceType
+        IamInstanceProfile:
+          Arn: !GetAtt Ec2InstanceProfile.Arn
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            Groups:
+              - !Ref Ec2SecurityGroup
+            AssociatePublicIpAddress: true
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 20
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+        MetadataOptions:
+          HttpTokens: required
+          HttpEndpoint: enabled
+          HttpPutResponseHopLimit: 2
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - Key: Name
+                Value: !Sub '${ProjectName}-ec2'
+              - Key: Project
+                Value: !Ref ProjectName
+          - ResourceType: volume
+            Tags:
+              - Key: Name
+                Value: !Sub '${ProjectName}-root'
+              - Key: Project
+                Value: !Ref ProjectName
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euxo pipefail
 
-          # 1. Configure 2 GB swap to protect 1 GB RAM Free Tier instances
-          if [ ! -f /swapfile ]; then
-            dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
-            chmod 600 /swapfile
-            mkswap /swapfile
-            swapon /swapfile
-            echo '/swapfile swap swap defaults 0 0' >> /etc/fstab
-          fi
+            # 1. Associate the stack's stable Elastic IP with this instance first (IMDSv2)
+            IMDS_TOKEN="$(curl -fsS -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600')"
+            INSTANCE_ID="$(curl -fsS -H "X-aws-ec2-metadata-token: ${!IMDS_TOKEN}" 'http://169.254.169.254/latest/meta-data/instance-id')"
+            for attempt in 1 2 3 4 5; do
+              if aws ec2 associate-address \
+                --region "${AWS::Region}" \
+                --allocation-id "${Ec2Eip.AllocationId}" \
+                --instance-id "${!INSTANCE_ID}" \
+                --allow-reassociation; then
+                break
+              fi
+              [ "$attempt" -lt 5 ] || exit 1
+              sleep 5
+            done
 
-          # 2. Install Docker Engine and pinned Docker Compose v2 CLI plugin
-          dnf install -y docker
-          systemctl enable --now docker
-          mkdir -p /usr/local/lib/docker/cli-plugins
-          curl -fsSL "https://github.com/docker/compose/releases/download/${ComposePluginVersion}/docker-compose-linux-x86_64" \
-            -o /usr/local/lib/docker/cli-plugins/docker-compose
-          chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+            # 2. Configure 2 GB swap to protect 1 GB RAM instances
+            if [ ! -f /swapfile ]; then
+              dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+              chmod 600 /swapfile
+              mkswap /swapfile
+              swapon /swapfile
+              echo '/swapfile swap swap defaults 0 0' >> /etc/fstab
+            fi
 
-          # 3. Prepare runtime directory
-          mkdir -p /opt/kinet
-          chmod 700 /opt/kinet
+            # 3. Install Docker Engine and pinned Docker Compose v2 CLI plugin
+            for attempt in 1 2 3; do
+              if dnf install -y docker; then
+                break
+              fi
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep 5
+            done
+            systemctl enable --now docker
+            mkdir -p /usr/local/lib/docker/cli-plugins
+            curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+              "https://github.com/docker/compose/releases/download/${ComposePluginVersion}/docker-compose-linux-x86_64" \
+              -o /usr/local/lib/docker/cli-plugins/docker-compose
+            chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+            # 4. Persist stack metadata for bootstrap.sh
+            mkdir -p /opt/kinet
+            chmod 700 /opt/kinet
+            cat > /opt/kinet/stack.env <<'STACKENV'
+            AWS_DEFAULT_REGION=${AWS::Region}
+            SSM_PREFIX=${SsmPrefix}
+            DEPLOY_BUNDLE_BUCKET=${DeployBundleBucket}
+            ATTACHMENT_BUCKET=${AttachmentBucket}
+            STACKENV
+            chmod 600 /opt/kinet/stack.env
+
+            # 5. On Spot replacement (or subsequent boots after deploy.sh has uploaded the bundle),
+            #    automatically bootstrap Docker Compose and seed admin/demo data.
+            if aws s3 ls --region "${AWS::Region}" "s3://${DeployBundleBucket}/bundle/bootstrap.sh" >/dev/null 2>&1; then
+              aws s3 cp --region "${AWS::Region}" "s3://${DeployBundleBucket}/bundle/bootstrap.sh" /opt/kinet/bootstrap.sh
+              chmod 700 /opt/kinet/bootstrap.sh
+              FROM_USERDATA=1 /opt/kinet/bootstrap.sh
+            fi
+      TagSpecifications:
+        - ResourceType: launch-template
+          Tags:
+            - Key: Name
+              Value: !Sub '${ProjectName}-lt'
+            - Key: Project
+              Value: !Ref ProjectName
+
+  Ec2AutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn:
+      - PublicDefaultRoute
+      - SubnetARouteAssociation
+      - SubnetBRouteAssociation
+    Properties:
+      MinSize: '1'
+      MaxSize: '1'
+      DesiredCapacity: '1'
+      HealthCheckType: EC2
+      HealthCheckGracePeriod: 300
+      CapacityRebalance: false
+      VPCZoneIdentifier:
+        - !Ref PublicSubnetA
+        - !Ref PublicSubnetB
+      MixedInstancesPolicy:
+        InstancesDistribution:
+          OnDemandBaseCapacity: !If [UseSpotInstance, 0, 1]
+          OnDemandPercentageAboveBaseCapacity: !If [UseSpotInstance, 0, 100]
+          SpotAllocationStrategy: price-capacity-optimized
+          SpotMaxPrice: !If
+            - HasSpotMaxPrice
+            - !Ref SpotMaxPrice
+            - !Ref 'AWS::NoValue'
+        LaunchTemplate:
+          LaunchTemplateSpecification:
+            LaunchTemplateId: !Ref Ec2LaunchTemplate
+            Version: !GetAtt Ec2LaunchTemplate.LatestVersionNumber
+          Overrides:
+            - InstanceType: !Ref PrimaryInstanceType
+            - !If
+              - HasFallbackType1
+              - InstanceType: !Ref FallbackInstanceType1
+              - !Ref 'AWS::NoValue'
+            - !If
+              - HasFallbackType2
+              - InstanceType: !Ref FallbackInstanceType2
+              - !Ref 'AWS::NoValue'
+            - !If
+              - HasFallbackType3
+              - InstanceType: !Ref FallbackInstanceType3
+              - !Ref 'AWS::NoValue'
       Tags:
         - Key: Name
           Value: !Sub '${ProjectName}-ec2'
+          PropagateAtLaunch: true
         - Key: Project
           Value: !Ref ProjectName
+          PropagateAtLaunch: true
 
   # ---------------------------------------------------------------------------
   # Amazon CloudFront (Always Free HTTPS termination without a custom domain)
@@ -322,7 +564,14 @@ Resources:
           CloudFrontDefaultCertificate: true
         Origins:
           - Id: ec2-origin
-            DomainName: !GetAtt Ec2Instance.PublicDnsName
+            DomainName: !Join
+              - ''
+              - - 'ec2-'
+                - !Join ['-', !Split ['.', !Ref Ec2Eip]]
+                - !If
+                  - IsUsEast1
+                  - '.compute-1.amazonaws.com'
+                  - !Sub '.${AWS::Region}.compute.amazonaws.com'
             CustomOriginConfig:
               HTTPPort: 80
               OriginProtocolPolicy: http-only
@@ -401,18 +650,33 @@ Outputs:
     Description: Public HTTPS URL served by CloudFront
     Value: !Sub 'https://${CloudFrontDistribution.DomainName}'
 
-  InstanceId:
-    Description: EC2 instance ID (for SSM Run Command and Session Manager)
-    Value: !Ref Ec2Instance
+  AutoScalingGroupName:
+    Description: Auto Scaling Group managing the single demo EC2 instance
+    Value: !Ref Ec2AutoScalingGroup
 
   DistributionId:
     Description: CloudFront distribution ID
     Value: !Ref CloudFrontDistribution
 
+  Ec2PublicIp:
+    Description: Stable Elastic IPv4 address auto-associated with the active EC2 instance
+    Value: !Ref Ec2Eip
+
   Ec2PublicDnsName:
-    Description: Current EC2 public DNS name configured as the CloudFront origin
-    Value: !GetAtt Ec2Instance.PublicDnsName
+    Description: Stable Elastic IP public DNS name configured as the CloudFront origin
+    Value: !Join
+      - ''
+      - - 'ec2-'
+        - !Join ['-', !Split ['.', !Ref Ec2Eip]]
+        - !If
+          - IsUsEast1
+          - '.compute-1.amazonaws.com'
+          - !Sub '.${AWS::Region}.compute.amazonaws.com'
 
   AttachmentBucketName:
     Description: Private S3 bucket storing ticket and comment attachments
     Value: !Ref AttachmentBucket
+
+  DeployBundleBucketName:
+    Description: Private S3 bucket storing the self-healing EC2 deployment bundle
+    Value: !Ref DeployBundleBucket

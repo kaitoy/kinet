@@ -36,37 +36,48 @@ if [ "$AUTO_YES" -ne 1 ]; then
   fi
 fi
 
+empty_s3_bucket() {
+  local bucket="$1"
+  if [ -z "$bucket" ] || [ "$bucket" = "None" ]; then
+    return 0
+  fi
+  if ! aws_cli s3api head-bucket --bucket "$bucket" >/dev/null 2>&1; then
+    log "S3 bucket '${bucket}' does not exist (already deleted)."
+    return 0
+  fi
+
+  log "Emptying S3 bucket '${bucket}' before stack deletion..."
+  aws_cli s3 rm "s3://${bucket}" --recursive
+
+  local uploads key upload_id
+  uploads="$(aws_cli s3api list-multipart-uploads \
+    --bucket "$bucket" \
+    --query 'Uploads[].[Key,UploadId]' \
+    --output text)"
+  if [ -n "$uploads" ] && [ "$uploads" != "None" ]; then
+    while IFS=$'\t' read -r key upload_id; do
+      upload_id="${upload_id%$'\r'}"
+      [ -z "$key" ] || [ "$key" = "None" ] || [ -z "$upload_id" ] && continue
+      aws_cli s3api abort-multipart-upload \
+        --bucket "$bucket" \
+        --key "$key" \
+        --upload-id "$upload_id" >/dev/null
+    done <<< "$uploads"
+  fi
+}
+
 log "=== Step 1/3: Deleting CloudFormation stack '${PROJECT_NAME}' ==="
 if aws_cli cloudformation describe-stacks --stack-name "$PROJECT_NAME" >/dev/null 2>&1; then
-  ATTACHMENT_BUCKET="$(aws_cli cloudformation describe-stacks \
-    --stack-name "$PROJECT_NAME" \
-    --query "Stacks[0].Outputs[?OutputKey=='AttachmentBucketName'].OutputValue | [0]" \
-    --output text 2>/dev/null || true)"
-  ATTACHMENT_BUCKET="${ATTACHMENT_BUCKET%$'\r'}"
+  ATTACHMENT_BUCKET="$(get_stack_output_optional AttachmentBucketName)"
+  DEPLOY_BUNDLE_BUCKET="$(get_stack_output_optional DeployBundleBucketName)"
 
-  if [ -n "$ATTACHMENT_BUCKET" ] && [ "$ATTACHMENT_BUCKET" != "None" ]; then
-    if aws_cli s3api head-bucket --bucket "$ATTACHMENT_BUCKET" >/dev/null 2>&1; then
-      log "Emptying S3 attachment bucket '${ATTACHMENT_BUCKET}' before stack deletion..."
-      aws_cli s3 rm "s3://${ATTACHMENT_BUCKET}" --recursive
+  empty_s3_bucket "$ATTACHMENT_BUCKET"
+  empty_s3_bucket "$DEPLOY_BUNDLE_BUCKET"
 
-      uploads="$(aws_cli s3api list-multipart-uploads \
-        --bucket "$ATTACHMENT_BUCKET" \
-        --query 'Uploads[].[Key,UploadId]' \
-        --output text)"
-      if [ -n "$uploads" ] && [ "$uploads" != "None" ]; then
-        while IFS=$'\t' read -r key upload_id; do
-          upload_id="${upload_id%$'\r'}"
-          [ -z "$key" ] || [ "$key" = "None" ] || [ -z "$upload_id" ] && continue
-          aws_cli s3api abort-multipart-upload \
-            --bucket "$ATTACHMENT_BUCKET" \
-            --key "$key" \
-            --upload-id "$upload_id" >/dev/null
-        done <<< "$uploads"
-      fi
-    else
-      log "S3 attachment bucket '${ATTACHMENT_BUCKET}' does not exist (already deleted)."
-    fi
-  fi
+  STACK_INSTANCE_ID="$(get_stack_output_optional InstanceId)"
+  # Cancel any leftover persistent Spot Instance Requests (e.g. from older stacks)
+  # before deleting the stack so AWS never relaunches orphaned instances.
+  cancel_spot_requests_for_project --extra-instance-id "$STACK_INSTANCE_ID"
 
   aws_cli cloudformation delete-stack --stack-name "$PROJECT_NAME"
   log "Waiting for stack deletion (CloudFront disable/delete can take 5-15 minutes)..."
@@ -74,6 +85,8 @@ if aws_cli cloudformation describe-stacks --stack-name "$PROJECT_NAME" >/dev/nul
   log "CloudFormation stack '${PROJECT_NAME}' deleted."
 else
   log "CloudFormation stack '${PROJECT_NAME}' does not exist (already deleted)."
+  # Still cancel any leftover tagged persistent Spot requests if a previous teardown was interrupted.
+  cancel_spot_requests_for_project --terminate-orphans
 fi
 
 log "=== Step 2/3: Deleting SSM parameters under '${SSM_PREFIX}/' ==="
@@ -106,6 +119,7 @@ RAW_LEFTOVERS="$(aws_cli resourcegroupstaggingapi get-resources \
 ACTIVE_LEFTOVERS=()
 if [ -n "$RAW_LEFTOVERS" ] && [ "$RAW_LEFTOVERS" != "None" ]; then
   while IFS= read -r arn; do
+    arn="${arn%$'\r'}"
     [ -z "$arn" ] && continue
     # AWS retains terminated EC2 instances in the Tagging API for ~1 hour; ignore them.
     if [[ "$arn" =~ :ec2:[^:]+:[^:]+:instance/(i-[a-z0-9]+)$ ]]; then
@@ -114,8 +128,22 @@ if [ -n "$RAW_LEFTOVERS" ] && [ "$RAW_LEFTOVERS" != "None" ]; then
         --instance-ids "$inst_id" \
         --query 'Reservations[0].Instances[0].State.Name' \
         --output text 2>/dev/null || echo "terminated")"
+      state="${state%$'\r'}"
       if [ "$state" = "terminated" ]; then
         log "Ignoring terminated EC2 instance: ${inst_id}"
+        continue
+      fi
+    fi
+    # AWS retains cancelled/closed Spot Instance Requests in the Tagging API; ignore inactive ones.
+    if [[ "$arn" =~ :ec2:[^:]+:[^:]+:spot-instances-request/(sir-[a-z0-9]+)$ ]]; then
+      sir_id="${BASH_REMATCH[1]}"
+      sir_state="$(aws_cli ec2 describe-spot-instance-requests \
+        --spot-instance-request-ids "$sir_id" \
+        --query 'SpotInstanceRequests[0].State' \
+        --output text 2>/dev/null || echo "cancelled")"
+      sir_state="${sir_state%$'\r'}"
+      if [ "$sir_state" = "cancelled" ] || [ "$sir_state" = "closed" ] || [ "$sir_state" = "failed" ]; then
+        log "Ignoring ${sir_state} Spot Instance Request: ${sir_id}"
         continue
       fi
     fi

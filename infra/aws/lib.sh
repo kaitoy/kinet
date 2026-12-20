@@ -48,6 +48,10 @@ load_demo_env() {
   export DOCKERHUB_NAMESPACE="${DOCKERHUB_NAMESPACE:-kaitoy}"
   export POWERSYNC_TAG="${POWERSYNC_TAG:-latest}"
   export INSTANCE_TYPE="${INSTANCE_TYPE:-}"
+  export SPOT_INSTANCE_TYPES="${SPOT_INSTANCE_TYPES:-t3.micro,t3a.micro,t2.micro}"
+  export USE_SPOT="${USE_SPOT:-true}"
+  export SPOT_MAX_PRICE="${SPOT_MAX_PRICE:-}"
+  export AUTO_SEED_DEMO="${AUTO_SEED_DEMO:-true}"
   export ADMIN_EMAIL="${ADMIN_EMAIL:-admin@kinet.local}"
   export ADMIN_NAME="${ADMIN_NAME:-kinet Demo Admin}"
   export DEMO_OPERATOR_EMAIL="${DEMO_OPERATOR_EMAIL:-operator@demo.kinet.invalid}"
@@ -150,10 +154,244 @@ get_stack_output() {
     --stack-name "$PROJECT_NAME" \
     --query "Stacks[0].Outputs[?OutputKey=='${output_key}'].OutputValue | [0]" \
     --output text)"
+  val="${val%$'\r'}"
   if [ -z "$val" ] || [ "$val" = "None" ]; then
     die "CloudFormation stack '${PROJECT_NAME}' is missing output '${output_key}'"
   fi
   printf '%s' "$val"
+}
+
+get_stack_output_optional() {
+  local output_key="$1"
+  local val
+  val="$(aws_cli cloudformation describe-stacks \
+    --stack-name "$PROJECT_NAME" \
+    --query "Stacks[0].Outputs[?OutputKey=='${output_key}'].OutputValue | [0]" \
+    --output text 2>/dev/null || true)"
+  val="${val%$'\r'}"
+  if [ -z "$val" ] || [ "$val" = "None" ]; then
+    return 0
+  fi
+  printf '%s' "$val"
+}
+
+# Cancel open/active EC2 Spot Instance Requests belonging to this stack/project so
+# persistent Spot requests never relaunch orphaned instances after replacement or teardown.
+# Options:
+#   --keep-instance-id <id>   Preserve the Spot request attached to this active instance
+#   --extra-instance-id <id>  Also inspect this instance ID (covers untagged requests)
+#   --terminate-orphans       Terminate any non-kept instances tied to cancelled requests
+cancel_spot_requests_for_project() {
+  local keep_instance_id=""
+  local extra_instance_id=""
+  local terminate_orphans=0
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --keep-instance-id)
+        keep_instance_id="${2:-}"
+        shift 2
+        ;;
+      --extra-instance-id)
+        extra_instance_id="${2:-}"
+        shift 2
+        ;;
+      --terminate-orphans)
+        terminate_orphans=1
+        shift
+        ;;
+      *)
+        die "Unknown argument to cancel_spot_requests_for_project: $1"
+        ;;
+    esac
+  done
+
+  local -a sir_ids=()
+  local -a orphan_instance_ids=()
+  local raw_tagged raw_sir sir_info sir_state sir_inst
+
+  raw_tagged="$(aws_cli ec2 describe-spot-instance-requests \
+    --filters "Name=tag:Project,Values=${PROJECT_NAME}" "Name=state,Values=open,active" \
+    --query 'SpotInstanceRequests[].[SpotInstanceRequestId,InstanceId]' \
+    --output text 2>/dev/null || true)"
+
+  if [ -n "$raw_tagged" ] && [ "$raw_tagged" != "None" ]; then
+    while IFS=$'\t' read -r sir_id inst_id; do
+      sir_id="${sir_id%$'\r'}"
+      inst_id="${inst_id%$'\r'}"
+      [ -z "$sir_id" ] || [ "$sir_id" = "None" ] && continue
+      if [ -n "$keep_instance_id" ] && [ "$inst_id" = "$keep_instance_id" ]; then
+        continue
+      fi
+      sir_ids+=("$sir_id")
+      if [ "$terminate_orphans" -eq 1 ] && [ -n "$inst_id" ] && [ "$inst_id" != "None" ] && [ "$inst_id" != "$keep_instance_id" ]; then
+        orphan_instance_ids+=("$inst_id")
+      fi
+    done <<< "$raw_tagged"
+  fi
+
+  if [ -n "$extra_instance_id" ] && [ "$extra_instance_id" != "None" ] && [ "$extra_instance_id" != "$keep_instance_id" ]; then
+    raw_sir="$(aws_cli ec2 describe-instances \
+      --instance-ids "$extra_instance_id" \
+      --query 'Reservations[0].Instances[0].SpotInstanceRequestId' \
+      --output text 2>/dev/null || true)"
+    raw_sir="${raw_sir%$'\r'}"
+    if [ -n "$raw_sir" ] && [ "$raw_sir" != "None" ]; then
+      sir_info="$(aws_cli ec2 describe-spot-instance-requests \
+        --spot-instance-request-ids "$raw_sir" \
+        --query 'SpotInstanceRequests[0].[State,InstanceId]' \
+        --output text 2>/dev/null || true)"
+      IFS=$'\t' read -r sir_state sir_inst <<< "$sir_info"
+      sir_state="${sir_state%$'\r'}"
+      sir_inst="${sir_inst%$'\r'}"
+      if [ "$sir_state" = "open" ] || [ "$sir_state" = "active" ]; then
+        local already=0
+        for existing in "${sir_ids[@]+"${sir_ids[@]}"}"; do
+          if [ "$existing" = "$raw_sir" ]; then
+            already=1
+            break
+          fi
+        done
+        if [ "$already" -eq 0 ]; then
+          sir_ids+=("$raw_sir")
+        fi
+        if [ "$terminate_orphans" -eq 1 ] && [ -n "$sir_inst" ] && [ "$sir_inst" != "None" ] && [ "$sir_inst" != "$keep_instance_id" ]; then
+          orphan_instance_ids+=("$sir_inst")
+        fi
+      fi
+    fi
+  fi
+
+  if [ "${#sir_ids[@]}" -eq 0 ]; then
+    return 0
+  fi
+
+  log "Cancelling persistent Spot Instance Request(s): ${sir_ids[*]}"
+  aws_cli ec2 cancel-spot-instance-requests \
+    --spot-instance-request-ids "${sir_ids[@]}" >/dev/null
+
+  if [ "$terminate_orphans" -eq 1 ] && [ "${#orphan_instance_ids[@]}" -gt 0 ]; then
+    log "Terminating orphaned Spot instance(s): ${orphan_instance_ids[*]}"
+    aws_cli ec2 terminate-instances \
+      --instance-ids "${orphan_instance_ids[@]}" >/dev/null || true
+  fi
+}
+
+# Resolve 1..4 candidate x86_64 EC2 instance types for ASG MixedInstancesPolicy.
+# Prints a comma-separated list (up to 4 types).
+#   - If INSTANCE_TYPE is explicitly set, uses that single type.
+#   - Otherwise uses SPOT_INSTANCE_TYPES (default: t3.micro,t3a.micro,t2.micro),
+#     filtering out any types unavailable in AWS_REGION.
+resolve_instance_type_candidates() {
+  if [ -n "${INSTANCE_TYPE:-}" ]; then
+    printf '%s' "$INSTANCE_TYPE"
+    return 0
+  fi
+
+  local offered
+  offered="$(aws_cli ec2 describe-instance-type-offerings \
+    --location-type region \
+    --query 'InstanceTypeOfferings[].InstanceType' \
+    --output text 2>/dev/null || true)"
+
+  local -a requested=()
+  local -a filtered=()
+  IFS=',' read -r -a requested <<< "${SPOT_INSTANCE_TYPES}"
+
+  local raw trimmed
+  for raw in "${requested[@]}"; do
+    trimmed="$(printf '%s' "$raw" | tr -d '[:space:]')"
+    [ -z "$trimmed" ] && continue
+    if [ -n "$offered" ] && [ "$offered" != "None" ]; then
+      if printf '%s\n' "$offered" | tr '\t' '\n' | tr -d '\r' | grep -qx "$trimmed"; then
+        filtered+=("$trimmed")
+      else
+        log "Skipping instance type unavailable in ${AWS_REGION}: ${trimmed}" >&2
+      fi
+    else
+      filtered+=("$trimmed")
+    fi
+  done
+
+  if [ "${#filtered[@]}" -eq 0 ]; then
+    local fallback
+    fallback="$(resolve_free_tier_instance_type)"
+    filtered+=("$fallback")
+  fi
+
+  if [ "${#filtered[@]}" -gt 4 ]; then
+    die "SPOT_INSTANCE_TYPES supports at most 4 instance types (got ${#filtered[@]}: ${filtered[*]})"
+  fi
+
+  local IFS=','
+  printf '%s' "${filtered[*]}"
+}
+
+# Return the active (running/pending) EC2 instance ID managed by the given ASG, or empty.
+get_asg_running_instance_id() {
+  local asg_name="$1"
+  local exclude_id="${2:-}"
+  local raw
+  raw="$(aws_cli ec2 describe-instances \
+    --filters \
+      "Name=tag:aws:autoscaling:groupName,Values=${asg_name}" \
+      "Name=instance-state-name,Values=running,pending" \
+    --query 'Reservations[].Instances[].[InstanceId,State.Name,LaunchTime]' \
+    --output text 2>/dev/null || true)"
+
+  if [ -z "$raw" ] || [ "$raw" = "None" ]; then
+    return 0
+  fi
+
+  local best_id=""
+  local best_time=""
+  local inst_id state launch_time
+  while IFS=$'\t' read -r inst_id state launch_time; do
+    inst_id="${inst_id%$'\r'}"
+    state="${state%$'\r'}"
+    launch_time="${launch_time%$'\r'}"
+    [ -z "$inst_id" ] || [ "$inst_id" = "None" ] && continue
+    if [ -n "$exclude_id" ] && [ "$inst_id" = "$exclude_id" ]; then
+      continue
+    fi
+    if [ -z "$best_id" ] || [[ "$launch_time" > "$best_time" ]]; then
+      best_id="$inst_id"
+      best_time="$launch_time"
+    fi
+  done <<< "$raw"
+
+  if [ -n "$best_id" ]; then
+    printf '%s' "$best_id"
+  fi
+}
+
+# Wait until an active EC2 instance is running in the given ASG and print its InstanceId.
+# Optional args: wait_asg_instance_id <asg_name> [exclude_instance_id] [max_attempts]
+wait_asg_instance_id() {
+  local asg_name="$1"
+  local exclude_id="${2:-}"
+  local max_attempts="${3:-45}"
+
+  log "Waiting for an active EC2 instance in Auto Scaling Group '${asg_name}'..." >&2
+  for _ in $(seq 1 "$max_attempts"); do
+    local inst_id
+    inst_id="$(get_asg_running_instance_id "$asg_name" "$exclude_id")"
+    if [ -n "$inst_id" ]; then
+      local state
+      state="$(aws_cli ec2 describe-instances \
+        --instance-ids "$inst_id" \
+        --query 'Reservations[0].Instances[0].State.Name' \
+        --output text 2>/dev/null || true)"
+      state="${state%$'\r'}"
+      if [ "$state" = "running" ]; then
+        log "Active ASG instance is running: ${inst_id}" >&2
+        printf '%s' "$inst_id"
+        return 0
+      fi
+    fi
+    sleep 5
+  done
+  die "Timed out waiting for a running EC2 instance in ASG '${asg_name}'"
 }
 
 resolve_free_tier_instance_type() {
