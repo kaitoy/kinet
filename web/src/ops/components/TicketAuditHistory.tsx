@@ -22,7 +22,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { fromSelectValue, toSelectValue } from '@/lib/utils';
 import { useDelayedPending } from '@/shared/DesignPrimitives';
 import { apiFetch } from '@/shared/api';
-import type { TicketAuditLogRecord, TicketRecord, UserRecord } from '@/shared/types';
+import type {
+  TicketAuditLogRecord,
+  TicketRecord,
+  UserGroupRecord,
+  UserRecord,
+} from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import {
   AUDIT_ACTION_OPTIONS,
@@ -34,6 +39,9 @@ import {
 } from '../auditHistoryMeta';
 import { useResolvedTicketNames, useResolvedUserNames } from '../hooks/useResolvedNames';
 import { formatTimestamp } from '../ticketFieldMeta';
+
+/** Stable default so memoized consumers do not recompute on every render. */
+const NO_GROUPS: readonly UserGroupRecord[] = [];
 
 const AUDIT_PAGE_SIZE = 20;
 
@@ -47,6 +55,8 @@ export interface TicketAuditHistoryProps {
   active: boolean;
   /** Locally known users keyed by user ID to avoid redundant name-resolution calls. */
   usersById: Map<string, UserRecord>;
+  /** Locally known user groups used to label group assignment changes. */
+  groups?: readonly UserGroupRecord[];
   /** Locally known tickets to avoid redundant ticket-key lookups for active peers. */
   activeTickets?: readonly TicketRecord[];
   /** Optional callback to open a referenced peer ticket when clicked in diffs. */
@@ -65,6 +75,7 @@ export function TicketAuditHistory({
   ticket,
   active,
   usersById,
+  groups = NO_GROUPS,
   activeTickets = [],
   onSelectTicket,
 }: TicketAuditHistoryProps) {
@@ -193,8 +204,9 @@ export function TicketAuditHistory({
       schema,
       userNames,
       ticketNames,
+      groupNames: new Map(groups.map((g) => [g.id, g.name])),
     }),
-    [ticket.ticket_type, schema, userNames, ticketNames],
+    [ticket.ticket_type, schema, userNames, ticketNames, groups],
   );
 
   function handleFieldSubmit(event: FormEvent<HTMLFormElement>) {

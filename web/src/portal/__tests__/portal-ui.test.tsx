@@ -11,13 +11,8 @@ import { PortalCreateTicket } from '../PortalCreateTicket';
 import { PortalTicketDetail } from '../PortalTicketDetail';
 import { PortalTicketList } from '../PortalTicketList';
 import { jsonResponse } from '@/test-utils/apiResponse';
+import { selectRadixOption } from '@/test-utils/radix';
 
-function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
-  const trigger = screen.getByRole('combobox', { name: label });
-  fireEvent.click(trigger);
-  const listbox = screen.getByRole('listbox');
-  fireEvent.click(within(listbox).getByRole('option', { name: option }));
-}
 
 function makeInquiryTicket(overrides: Partial<TicketRecord<'inquiry'>> = {}): TicketRecord<'inquiry'> {
   return {
@@ -32,6 +27,7 @@ function makeInquiryTicket(overrides: Partial<TicketRecord<'inquiry'>> = {}): Ti
     requester_email: 'alice@kinet.local',
     requester_name: 'Alice Requester',
     assignee_id: null,
+    assignee_group_id: null,
     details: {
       category: 'vpn',
       channel: 'portal',
@@ -58,6 +54,7 @@ function makeRequestTicket(overrides: Partial<TicketRecord<'request'>> = {}): Ti
     requester_email: 'alice@kinet.local',
     requester_name: 'Alice Requester',
     assignee_id: '01950000-0000-7000-8000-000000000010',
+    assignee_group_id: null,
     details: {
       request_category: 'access',
       target_system: 'github',

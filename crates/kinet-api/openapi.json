@@ -3058,6 +3058,15 @@
             }
           },
           {
+            "name": "assignee_group_id",
+            "in": "query",
+            "description": "Optional assignee group UUID filter, or `\"unassigned\"` to match tickets with no assignee group.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "detail_filters",
             "in": "query",
             "description": "Optional JSON-encoded object mapping custom `details` field keys to filter values.",
@@ -3736,6 +3745,388 @@
           },
           "504": {
             "description": "Decision API request timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/user-groups": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "List all user groups with their member IDs, ordered by name.",
+        "operationId": "user_groups_list",
+        "responses": {
+          "200": {
+            "description": "All user groups",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Vec_UserGroupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Create a user group.",
+        "operationId": "user_groups_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created user group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_UserGroupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/user-groups/{id}": {
+      "patch": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Update a user group's name, slug, description, or active status.",
+        "operationId": "user_groups_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Group UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated user group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_UserGroupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Group not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Duplicate slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/user-groups/{id}/members/{user_id}": {
+      "put": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Add an operator or admin user to a group. Adding an existing member is a no-op.",
+        "operationId": "user_groups_add_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Group UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "User UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Group after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_UserGroupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "User is a requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Group or user not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Remove a user from a group. Removing a non-member is a no-op.",
+        "operationId": "user_groups_remove_member",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Group UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "User UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Group after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_UserGroupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Group not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -5067,6 +5458,13 @@
               "updated_at"
             ],
             "properties": {
+              "assignee_group_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
               "assignee_id": {
                 "type": [
                   "string",
@@ -5406,6 +5804,85 @@
           }
         }
       },
+      "ApiResponse_UserGroupResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "User group record returned by admin group endpoints.",
+            "required": [
+              "id",
+              "name",
+              "slug",
+              "description",
+              "is_active",
+              "member_ids",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Creation timestamp."
+              },
+              "description": {
+                "type": "string",
+                "description": "Free-form description."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Group UUID."
+              },
+              "is_active": {
+                "type": "boolean",
+                "description": "Whether the group can receive new ticket assignments."
+              },
+              "member_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Member user UUIDs in the order they were added."
+              },
+              "name": {
+                "type": "string",
+                "description": "Display name."
+              },
+              "slug": {
+                "type": "string",
+                "description": "Unique lowercase kebab-case identifier."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Last update timestamp."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_UserProfileResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -5608,6 +6085,88 @@
                   "type": "string",
                   "format": "uuid",
                   "description": "User UUID."
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Vec_UserGroupResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "User group record returned by admin group endpoints.",
+              "required": [
+                "id",
+                "name",
+                "slug",
+                "description",
+                "is_active",
+                "member_ids",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Creation timestamp."
+                },
+                "description": {
+                  "type": "string",
+                  "description": "Free-form description."
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "Group UUID."
+                },
+                "is_active": {
+                  "type": "boolean",
+                  "description": "Whether the group can receive new ticket assignments."
+                },
+                "member_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "description": "Member user UUIDs in the order they were added."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Display name."
+                },
+                "slug": {
+                  "type": "string",
+                  "description": "Unique lowercase kebab-case identifier."
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Last update timestamp."
                 }
               }
             }
@@ -6022,6 +6581,31 @@
           "visibility": {
             "type": "string",
             "description": "Attachment visibility (`public` or `internal`)."
+          }
+        }
+      },
+      "CreateUserGroupRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/user-groups`.",
+        "required": [
+          "name",
+          "slug"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional description (up to 2000 characters)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name (trimmed, 1..=200 characters)."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Unique lowercase kebab-case identifier (1..=64 characters)."
           }
         }
       },
@@ -7124,6 +7708,13 @@
           "updated_at"
         ],
         "properties": {
+          "assignee_group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
           "assignee_id": {
             "type": [
               "string",
@@ -7433,6 +8024,40 @@
           }
         }
       },
+      "UpdateUserGroupRequest": {
+        "type": "object",
+        "description": "Request payload for `PATCH /api/v1/user-groups/{id}`.",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated description."
+          },
+          "is_active": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Updated active status; inactive groups keep existing assignments but accept no new ones."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated display name."
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated slug."
+          }
+        }
+      },
       "UpdateUserRequest": {
         "type": "object",
         "description": "Request payload for `PATCH /api/v1/users/{id}`.",
@@ -7533,6 +8158,61 @@
           }
         }
       },
+      "UserGroupResponse": {
+        "type": "object",
+        "description": "User group record returned by admin group endpoints.",
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "description",
+          "is_active",
+          "member_ids",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Creation timestamp."
+          },
+          "description": {
+            "type": "string",
+            "description": "Free-form description."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Group UUID."
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "Whether the group can receive new ticket assignments."
+          },
+          "member_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Member user UUIDs in the order they were added."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Unique lowercase kebab-case identifier."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last update timestamp."
+          }
+        }
+      },
       "UserProfileResponse": {
         "type": "object",
         "description": "User profile returned by `GET /api/v1/auth/me`.",
@@ -7603,7 +8283,7 @@
     },
     {
       "name": "users",
-      "description": "Admin user account management"
+      "description": "Admin user account and user group management"
     }
   ]
 }

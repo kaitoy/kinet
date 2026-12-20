@@ -11,7 +11,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
 import { getStatusOptions } from '@/shared/ticketSchema';
-import type { Priority, TicketRecord, TicketType, UserRecord } from '@/shared/types';
+import type {
+  Priority,
+  TicketRecord,
+  TicketType,
+  UserGroupRecord,
+  UserRecord,
+} from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import type { TicketListFilters } from '../sync/queries';
 import {
@@ -34,6 +40,8 @@ export interface TicketListProps {
   onFiltersChange: (next: TicketListFilters) => void;
   operators: UserRecord[];
   usersById: Map<string, UserRecord>;
+  /** Known user groups; adds a Group column with filter and sort when non-empty. */
+  groups?: readonly UserGroupRecord[];
   isLoading?: boolean;
   keyboardNavigationEnabled?: boolean;
   searchInputRef?: RefObject<HTMLInputElement | null>;
@@ -66,6 +74,7 @@ export function TicketList({
   onFiltersChange,
   operators,
   usersById,
+  groups,
   isLoading = false,
   keyboardNavigationEnabled = true,
   searchInputRef,
@@ -94,6 +103,7 @@ export function TicketList({
         schema,
         operators,
         usersById,
+        groups,
         selectedTicketType,
         hideTypeFilter,
         hideTypeColumn: Boolean(hideTypeFilter && selectedTicketType),
@@ -101,7 +111,7 @@ export function TicketList({
         showArchivedColumn: false,
         onActivateTicket: activateTicket,
       }),
-    [activateTicket, hideTypeFilter, operators, schema, selectedTicketType, usersById],
+    [activateTicket, groups, hideTypeFilter, operators, schema, selectedTicketType, usersById],
   );
 
   const storageKey = `ops-tickets.${selectedTicketType ?? 'all'}`;
@@ -115,6 +125,8 @@ export function TicketList({
       priority: filters.priority && filters.priority !== 'all' ? filters.priority : '',
       status: filters.status && filters.status !== 'all' ? filters.status : '',
       assignee: filters.assigneeId && filters.assigneeId !== 'all' ? filters.assigneeId : '',
+      assignee_group:
+        filters.assigneeGroupId && filters.assigneeGroupId !== 'all' ? filters.assigneeGroupId : '',
       requester: filters.requester ?? '',
     };
     if (!hideTypeFilter) {
@@ -164,6 +176,9 @@ export function TicketList({
         case 'assignee':
           onFiltersChange({ ...filters, assigneeId: scalar || 'all' });
           return;
+        case 'assignee_group':
+          onFiltersChange({ ...filters, assigneeGroupId: scalar || 'all' });
+          return;
         default: {
           if (!filterKey.startsWith('detail:')) {
             return;
@@ -207,6 +222,7 @@ export function TicketList({
       (filters.status && filters.status !== 'all') ||
       (filters.priority && filters.priority !== 'all') ||
       (filters.assigneeId && filters.assigneeId !== 'all') ||
+      (filters.assigneeGroupId && filters.assigneeGroupId !== 'all') ||
       filters.search?.trim() ||
       filters.ticketKey?.trim() ||
       filters.title?.trim() ||

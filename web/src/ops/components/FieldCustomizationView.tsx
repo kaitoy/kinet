@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   CheckCircle2,
   ChevronLeft,
@@ -39,7 +38,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
 import { cn } from '@/lib/utils';
-import { useDelayedPending } from '@/shared/DesignPrimitives';
+import { WorkspaceViewHeader, useDelayedPending } from '@/shared/DesignPrimitives';
 import { ApiClientError, apiFetch } from '@/shared/api';
 import {
   FIELD_KINDS,
@@ -809,17 +808,11 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
         className="gap-3.5"
       >
         <Card className="gap-3 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-xl leading-[1.3] font-bold tracking-[-0.01em] text-foreground">
-              Ticket Fields &amp; Options
-            </h2>
-            {onBackToActive && (
-              <Button type="button" variant="outline" size="compact" onClick={onBackToActive}>
-                <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                <span>Back to Active Queue</span>
-              </Button>
-            )}
-          </div>
+          <WorkspaceViewHeader
+            title="Ticket Fields & Options"
+            onBack={onBackToActive}
+            backLabel="Back to Active Queue"
+          />
 
           <TabsList aria-label="Schema management sections">
             <TabsTrigger value="fields">Fields &amp; Options</TabsTrigger>

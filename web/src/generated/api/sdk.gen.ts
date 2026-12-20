@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AttachmentsAbortUploadData, AttachmentsAbortUploadErrors, AttachmentsAbortUploadResponses, AttachmentsCompleteUploadData, AttachmentsCompleteUploadErrors, AttachmentsCompleteUploadResponses, AttachmentsCreateUploadData, AttachmentsCreateUploadErrors, AttachmentsCreateUploadResponses, AttachmentsDeleteData, AttachmentsDeleteErrors, AttachmentsDeleteResponses, AttachmentsDownloadData, AttachmentsDownloadErrors, AttachmentsDownloadLinkData, AttachmentsDownloadLinkErrors, AttachmentsDownloadLinkResponses, AttachmentsDownloadResponses, AttachmentsDownloadWithTokenData, AttachmentsDownloadWithTokenErrors, AttachmentsDownloadWithTokenResponses, AttachmentsGetUploadData, AttachmentsGetUploadErrors, AttachmentsGetUploadResponses, AttachmentsUploadData, AttachmentsUploadErrors, AttachmentsUploadPartData, AttachmentsUploadPartErrors, AttachmentsUploadPartResponses, AttachmentsUploadResponses, AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, HealthzData, HealthzResponses, PortalAbortAttachmentUploadData, PortalAbortAttachmentUploadErrors, PortalAbortAttachmentUploadResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalAttachmentDownloadLinkData, PortalAttachmentDownloadLinkErrors, PortalAttachmentDownloadLinkResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCompleteAttachmentUploadData, PortalCompleteAttachmentUploadErrors, PortalCompleteAttachmentUploadResponses, PortalCreateAttachmentUploadData, PortalCreateAttachmentUploadErrors, PortalCreateAttachmentUploadResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalDownloadAttachmentData, PortalDownloadAttachmentErrors, PortalDownloadAttachmentResponses, PortalGetAttachmentUploadData, PortalGetAttachmentUploadErrors, PortalGetAttachmentUploadResponses, PortalGetSchemaData, PortalGetSchemaErrors, PortalGetSchemaResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, PortalUploadAttachmentData, PortalUploadAttachmentErrors, PortalUploadAttachmentPartData, PortalUploadAttachmentPartErrors, PortalUploadAttachmentPartResponses, PortalUploadAttachmentResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SchemaCreateFieldData, SchemaCreateFieldErrors, SchemaCreateFieldResponses, SchemaCreateOptionData, SchemaCreateOptionErrors, SchemaCreateOptionResponses, SchemaDeleteFieldData, SchemaDeleteFieldErrors, SchemaDeleteFieldResponses, SchemaDeleteOptionData, SchemaDeleteOptionErrors, SchemaDeleteOptionResponses, SchemaGetData, SchemaGetErrors, SchemaGetResponses, SchemaListAuditLogsData, SchemaListAuditLogsErrors, SchemaListAuditLogsResponses, SchemaReorderFieldsData, SchemaReorderFieldsErrors, SchemaReorderFieldsResponses, SchemaReorderOptionsData, SchemaReorderOptionsErrors, SchemaReorderOptionsResponses, SchemaUpdateFieldData, SchemaUpdateFieldErrors, SchemaUpdateFieldResponses, SchemaUpdateOptionData, SchemaUpdateOptionErrors, SchemaUpdateOptionResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsResolveNamesData, TicketsResolveNamesErrors, TicketsResolveNamesResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersResolveNamesData, UsersResolveNamesErrors, UsersResolveNamesResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
+import type { AttachmentsAbortUploadData, AttachmentsAbortUploadErrors, AttachmentsAbortUploadResponses, AttachmentsCompleteUploadData, AttachmentsCompleteUploadErrors, AttachmentsCompleteUploadResponses, AttachmentsCreateUploadData, AttachmentsCreateUploadErrors, AttachmentsCreateUploadResponses, AttachmentsDeleteData, AttachmentsDeleteErrors, AttachmentsDeleteResponses, AttachmentsDownloadData, AttachmentsDownloadErrors, AttachmentsDownloadLinkData, AttachmentsDownloadLinkErrors, AttachmentsDownloadLinkResponses, AttachmentsDownloadResponses, AttachmentsDownloadWithTokenData, AttachmentsDownloadWithTokenErrors, AttachmentsDownloadWithTokenResponses, AttachmentsGetUploadData, AttachmentsGetUploadErrors, AttachmentsGetUploadResponses, AttachmentsUploadData, AttachmentsUploadErrors, AttachmentsUploadPartData, AttachmentsUploadPartErrors, AttachmentsUploadPartResponses, AttachmentsUploadResponses, AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, HealthzData, HealthzResponses, PortalAbortAttachmentUploadData, PortalAbortAttachmentUploadErrors, PortalAbortAttachmentUploadResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalAttachmentDownloadLinkData, PortalAttachmentDownloadLinkErrors, PortalAttachmentDownloadLinkResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCompleteAttachmentUploadData, PortalCompleteAttachmentUploadErrors, PortalCompleteAttachmentUploadResponses, PortalCreateAttachmentUploadData, PortalCreateAttachmentUploadErrors, PortalCreateAttachmentUploadResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalDownloadAttachmentData, PortalDownloadAttachmentErrors, PortalDownloadAttachmentResponses, PortalGetAttachmentUploadData, PortalGetAttachmentUploadErrors, PortalGetAttachmentUploadResponses, PortalGetSchemaData, PortalGetSchemaErrors, PortalGetSchemaResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, PortalUploadAttachmentData, PortalUploadAttachmentErrors, PortalUploadAttachmentPartData, PortalUploadAttachmentPartErrors, PortalUploadAttachmentPartResponses, PortalUploadAttachmentResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SchemaCreateFieldData, SchemaCreateFieldErrors, SchemaCreateFieldResponses, SchemaCreateOptionData, SchemaCreateOptionErrors, SchemaCreateOptionResponses, SchemaDeleteFieldData, SchemaDeleteFieldErrors, SchemaDeleteFieldResponses, SchemaDeleteOptionData, SchemaDeleteOptionErrors, SchemaDeleteOptionResponses, SchemaGetData, SchemaGetErrors, SchemaGetResponses, SchemaListAuditLogsData, SchemaListAuditLogsErrors, SchemaListAuditLogsResponses, SchemaReorderFieldsData, SchemaReorderFieldsErrors, SchemaReorderFieldsResponses, SchemaReorderOptionsData, SchemaReorderOptionsErrors, SchemaReorderOptionsResponses, SchemaUpdateFieldData, SchemaUpdateFieldErrors, SchemaUpdateFieldResponses, SchemaUpdateOptionData, SchemaUpdateOptionErrors, SchemaUpdateOptionResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsResolveNamesData, TicketsResolveNamesErrors, TicketsResolveNamesResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UserGroupsAddMemberData, UserGroupsAddMemberErrors, UserGroupsAddMemberResponses, UserGroupsCreateData, UserGroupsCreateErrors, UserGroupsCreateResponses, UserGroupsListData, UserGroupsListErrors, UserGroupsListResponses, UserGroupsRemoveMemberData, UserGroupsRemoveMemberErrors, UserGroupsRemoveMemberResponses, UserGroupsUpdateData, UserGroupsUpdateErrors, UserGroupsUpdateResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersResolveNamesData, UsersResolveNamesErrors, UsersResolveNamesResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -494,6 +494,59 @@ export const ticketsSuggest = <ThrowOnError extends boolean = false>(options: Op
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * List all user groups with their member IDs, ordered by name.
+ */
+export const userGroupsList = <ThrowOnError extends boolean = false>(options?: Options<UserGroupsListData, ThrowOnError>): RequestResult<UserGroupsListResponses, UserGroupsListErrors, ThrowOnError> => (options?.client ?? client).get<UserGroupsListResponses, UserGroupsListErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/user-groups',
+    ...options
+});
+
+/**
+ * Create a user group.
+ */
+export const userGroupsCreate = <ThrowOnError extends boolean = false>(options: Options<UserGroupsCreateData, ThrowOnError>): RequestResult<UserGroupsCreateResponses, UserGroupsCreateErrors, ThrowOnError> => (options.client ?? client).post<UserGroupsCreateResponses, UserGroupsCreateErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/user-groups',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Update a user group's name, slug, description, or active status.
+ */
+export const userGroupsUpdate = <ThrowOnError extends boolean = false>(options: Options<UserGroupsUpdateData, ThrowOnError>): RequestResult<UserGroupsUpdateResponses, UserGroupsUpdateErrors, ThrowOnError> => (options.client ?? client).patch<UserGroupsUpdateResponses, UserGroupsUpdateErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/user-groups/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Remove a user from a group. Removing a non-member is a no-op.
+ */
+export const userGroupsRemoveMember = <ThrowOnError extends boolean = false>(options: Options<UserGroupsRemoveMemberData, ThrowOnError>): RequestResult<UserGroupsRemoveMemberResponses, UserGroupsRemoveMemberErrors, ThrowOnError> => (options.client ?? client).delete<UserGroupsRemoveMemberResponses, UserGroupsRemoveMemberErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/user-groups/{id}/members/{user_id}',
+    ...options
+});
+
+/**
+ * Add an operator or admin user to a group. Adding an existing member is a no-op.
+ */
+export const userGroupsAddMember = <ThrowOnError extends boolean = false>(options: Options<UserGroupsAddMemberData, ThrowOnError>): RequestResult<UserGroupsAddMemberResponses, UserGroupsAddMemberErrors, ThrowOnError> => (options.client ?? client).put<UserGroupsAddMemberResponses, UserGroupsAddMemberErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/user-groups/{id}/members/{user_id}',
+    ...options
 });
 
 /**

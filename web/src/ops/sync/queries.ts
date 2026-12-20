@@ -26,6 +26,7 @@ import {
   type TicketSchemaBundle,
   type TicketStatus,
   type TicketType,
+  type UserGroupRecord,
   type UserRecord,
   type UserRole,
 } from '../../shared/types';
@@ -43,6 +44,8 @@ export interface TicketListFilters {
   ticketType?: TicketType | 'all' | '';
   status?: string | 'all' | '';
   assigneeId?: string | 'unassigned' | 'all' | '';
+  /** Assignee group ID, `'unassigned'` for tickets without a group, or `'all'`/empty for no filter. */
+  assigneeGroupId?: string | 'unassigned' | 'all' | '';
   priority?: Priority | 'all' | '';
   search?: string;
   /** Per-column substring filter for `ticket_key`. */
@@ -103,6 +106,7 @@ export interface SqliteTicketRow {
   requester_email: string | null;
   requester_name: string | null;
   assignee_id: string | null;
+  assignee_group_id: string | null;
   details: string | null;
   version: number | null;
   created_at: string;
@@ -176,6 +180,7 @@ const TICKET_SELECT_COLUMNS = `
   requester_email,
   requester_name,
   assignee_id,
+  assignee_group_id,
   details,
   version,
   created_at,
@@ -216,6 +221,7 @@ export function mapTicketRow(row: SqliteTicketRow): TicketRecord {
     requester_email: row.requester_email,
     requester_name: row.requester_name,
     assignee_id: row.assignee_id,
+    assignee_group_id: row.assignee_group_id,
     details: parseDetailsJson(row.details),
     version: typeof row.version === 'number' ? row.version : Number(row.version ?? 1),
     is_archived: false,
@@ -297,6 +303,7 @@ const QUALIFIED_TICKET_SELECT_COLUMNS = `
   t.requester_email,
   t.requester_name,
   t.assignee_id,
+  t.assignee_group_id,
   t.details,
   t.version,
   t.created_at,
@@ -368,6 +375,7 @@ export function buildActiveTicketsQuery(
   const sortField = filters.sort?.field ?? null;
   const sortDir: 'ASC' | 'DESC' = filters.sort?.direction === 'asc' ? 'ASC' : 'DESC';
   const needsAssigneeJoin = sortField === 'assignee';
+  const needsGroupJoin = sortField === 'assignee_group';
   const needsRequesterJoin = Boolean(trimmedRequester) || sortField === 'requester';
 
   if (filters.ticketType && filters.ticketType !== 'all') {
@@ -385,11 +393,16 @@ export function buildActiveTicketsQuery(
     params.push(filters.priority);
   }
 
-  if (filters.assigneeId === 'unassigned') {
-    clauses.push('t.assignee_id IS NULL');
-  } else if (filters.assigneeId && filters.assigneeId !== 'all') {
-    clauses.push('t.assignee_id = ?');
-    params.push(filters.assigneeId);
+  for (const [column, value] of [
+    ['t.assignee_id', filters.assigneeId],
+    ['t.assignee_group_id', filters.assigneeGroupId],
+  ] as const) {
+    if (value === 'unassigned') {
+      clauses.push(`${column} IS NULL`);
+    } else if (value && value !== 'all') {
+      clauses.push(`${column} = ?`);
+      params.push(value);
+    }
   }
 
   const trimmedTicketKey = filters.ticketKey?.trim();
@@ -483,6 +496,9 @@ export function buildActiveTicketsQuery(
   if (needsAssigneeJoin) {
     joins.push('LEFT JOIN users assignee_u ON assignee_u.id = t.assignee_id');
   }
+  if (needsGroupJoin) {
+    joins.push('LEFT JOIN user_groups assignee_g ON assignee_g.id = t.assignee_group_id');
+  }
   if (needsRequesterJoin) {
     joins.push('LEFT JOIN users requester_u ON requester_u.id = t.requester_id');
   }
@@ -547,6 +563,11 @@ export function buildActiveTicketsQuery(
             `CASE WHEN t.assignee_id IS NULL THEN 1 ELSE 0 END ASC, ` +
             `LOWER(COALESCE(assignee_u.display_name, '')) ${sortDir}, t.id ${sortDir}`;
           break;
+        case 'assignee_group':
+          orderExpr =
+            `CASE WHEN t.assignee_group_id IS NULL THEN 1 ELSE 0 END ASC, ` +
+            `LOWER(COALESCE(assignee_g.name, '')) ${sortDir}, t.id ${sortDir}`;
+          break;
         case 'requester':
           orderExpr =
             `CASE WHEN COALESCE(NULLIF(t.requester_name, ''), NULLIF(requester_u.display_name, ''), NULLIF(t.requester_email, ''), NULLIF(requester_u.email, '')) IS NULL THEN 1 ELSE 0 END ASC, ` +
@@ -591,6 +612,7 @@ export function useActiveTickets(
       filters.status,
       filters.priority,
       filters.assigneeId,
+      filters.assigneeGroupId,
       filters.search,
       filters.ticketKey,
       filters.title,
@@ -767,6 +789,56 @@ export function useUsersDirectory(): UsersDirectoryResult {
       users,
       usersById,
       operators,
+      isLoading: result.isLoading,
+      error: result.error,
+    };
+  }, [result.data, result.isLoading, result.error]);
+}
+
+/** Raw `user_groups` row with aggregated member IDs read from local SQLite. */
+interface SqliteUserGroupRow {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  is_active: number | boolean | null;
+  member_ids: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const USER_GROUPS_SQL = `
+  SELECT g.id, g.name, g.slug, g.description, g.is_active, g.created_at, g.updated_at,
+         (SELECT json_group_array(m.user_id) FROM user_group_members m WHERE m.group_id = g.id) AS member_ids
+  FROM user_groups g
+  ORDER BY LOWER(g.name) ASC, g.id ASC
+`;
+
+/** Reactive user group directory derived from local synced SQLite `user_groups`. */
+export interface UserGroupsResult {
+  groups: UserGroupRecord[];
+  isLoading: boolean;
+  error?: Error;
+}
+
+/** Subscribes reactively to synced user groups (with member IDs) in local SQLite. */
+export function useUserGroups(): UserGroupsResult {
+  const result = useQuery<SqliteUserGroupRow>(USER_GROUPS_SQL);
+  return useMemo(() => {
+    const groups = result.data.map(
+      (row): UserGroupRecord => ({
+        id: row.id,
+        name: row.name,
+        slug: row.slug,
+        description: row.description ?? '',
+        is_active: Boolean(row.is_active),
+        member_ids: row.member_ids ? (JSON.parse(row.member_ids) as string[]) : [],
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      }),
+    );
+    return {
+      groups,
       isLoading: result.isLoading,
       error: result.error,
     };

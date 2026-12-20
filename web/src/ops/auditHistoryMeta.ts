@@ -36,6 +36,8 @@ export interface AuditDiffFormatContext {
   userNames: ReadonlyMap<string, string>;
   /** Resolved ticket summaries keyed by ticket UUID. */
   ticketNames: ReadonlyMap<string, ResolvedTicketName>;
+  /** Known user group names keyed by group UUID. */
+  groupNames?: ReadonlyMap<string, string>;
 }
 
 /** Selectable audit action filter options shown in the Audit History toolbar. */
@@ -64,6 +66,7 @@ const CORE_FIELD_LABELS: Readonly<Record<string, string>> = {
   status: 'Status',
   priority: 'Priority',
   assignee_id: 'Assignee',
+  assignee_group_id: 'Group',
   requester_id: 'Requester',
   requester_email: 'Requester Email',
   requester_name: 'Requester Name',
@@ -151,6 +154,9 @@ export function formatAuditDiffValue(
   if (typeof value === 'string') {
     if (USER_REFERENCE_FIELDS.has(field)) {
       return ctx.userNames.get(value) ?? value;
+    }
+    if (field === 'assignee_group_id') {
+      return ctx.groupNames?.get(value) ?? value;
     }
     if (TICKET_REFERENCE_FIELDS.has(field)) {
       const resolved = ctx.ticketNames.get(value);

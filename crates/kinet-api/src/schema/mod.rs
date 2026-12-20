@@ -30,6 +30,7 @@ const RESERVED_DETAIL_FIELD_KEYS: &[&str] = &[
     "requester_email",
     "requester_name",
     "assignee_id",
+    "assignee_group_id",
     "details",
     "version",
     "is_archived",

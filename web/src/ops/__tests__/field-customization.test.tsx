@@ -6,13 +6,8 @@ import type { TicketFieldDefinition, TicketSchemaBundle } from '../../shared/typ
 import { FieldCustomizationView } from '../components/FieldCustomizationView';
 import { TicketSidebar } from '../components/TicketSidebar';
 import { jsonResponse } from '@/test-utils/apiResponse';
+import { selectRadixOption } from '@/test-utils/radix';
 
-function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
-  const trigger = screen.getByRole('combobox', { name: label });
-  fireEvent.click(trigger);
-  const listbox = screen.getByRole('listbox');
-  fireEvent.click(within(listbox).getByRole('option', { name: option }));
-}
 
 function activateRadixTab(tab: HTMLElement): void {
   fireEvent.mouseDown(tab, { button: 0 });

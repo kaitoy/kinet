@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -27,7 +26,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
 import { cn } from '@/lib/utils';
-import { RoleBadge, UserStatusBadge, useDelayedPending } from '@/shared/DesignPrimitives';
+import {
+  RoleBadge,
+  UserStatusBadge,
+  WorkspaceViewHeader,
+  useDelayedPending,
+} from '@/shared/DesignPrimitives';
 import { apiFetch } from '@/shared/api';
 import {
   USER_ROLES,
@@ -423,29 +427,17 @@ export function UserManagementView({
   return (
     <section className="flex min-w-0 flex-col gap-3.5" aria-label="User Management">
       <Card className="gap-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap items-baseline gap-2.5">
-            <h2 className="text-xl leading-[1.3] font-bold tracking-[-0.01em] text-foreground">
-              User Management
-            </h2>
-            <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
-              {total} {total === 1 ? 'user' : 'users'}
-            </span>
-          </div>
-
-          <div className="inline-flex flex-wrap items-center gap-2">
-            {onBackToActive && (
-              <Button type="button" variant="outline" size="compact" onClick={onBackToActive}>
-                <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                <span>Back to Tickets</span>
-              </Button>
-            )}
+        <WorkspaceViewHeader
+          title="User Management"
+          count={`${total} ${total === 1 ? 'user' : 'users'}`}
+          onBack={onBackToActive}
+          actions={
             <Button type="button" size="compact" onClick={() => setCreateOpen(true)}>
               <UserPlus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
               <span>New User</span>
             </Button>
-          </div>
-        </div>
+          }
+        />
 
         <form
           role="search"

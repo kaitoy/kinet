@@ -45,6 +45,8 @@ PowerSync enforces a single operator bucket (`operator_active`) gated by the JWT
 | `users` | Directory subset | Non-sensitive columns only (`id`, `display_name`, `email`, `role`, `is_active`, `updated_at`); password hashes are never replicated. |
 | `ticket_field_definitions` | All rows | Keeps runtime custom field schemas available offline. |
 | `ticket_field_options` | All rows | Keeps statuses, priorities, and select options available offline. |
+| `user_groups` | All rows | Includes inactive groups so existing assignments keep their names. |
+| `user_group_members` | All rows | Group membership for operators and admins. |
 | `ticket_audit_logs` | Never synced | Queried on demand via REST in the **Audit History** tab. |
 
 ## On-demand REST paths

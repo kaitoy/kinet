@@ -10,19 +10,8 @@ import {
 } from '../components/UserManagementDialogs';
 import { UserManagementView } from '../components/UserManagementView';
 import { jsonResponse } from '@/test-utils/apiResponse';
+import { selectRadixOption } from '@/test-utils/radix';
 
-function selectRadixOption(
-  container: HTMLElement | null,
-  label: RegExp | string,
-  option: RegExp | string,
-): void {
-  const trigger = container
-    ? within(container).getByRole('combobox', { name: label })
-    : screen.getByRole('combobox', { name: label });
-  fireEvent.click(trigger);
-  const listbox = screen.getByRole('listbox');
-  fireEvent.click(within(listbox).getByRole('option', { name: option }));
-}
 
 function makeManagedUser(
   overrides: Partial<ManagedUserRecord> & { id: string; display_name: string; email: string },
@@ -227,12 +216,12 @@ describe('UserManagementView and accessible dialogs', () => {
 
     // Role column header filter
     fireEvent.click(screen.getByTestId('data-table-header-role'));
-    selectRadixOption(null, 'Filter Role', 'Operator');
+    selectRadixOption('Filter Role', 'Operator');
     fireEvent.keyDown(window, { key: 'Escape' });
 
     // Status column header filter
     fireEvent.click(screen.getByTestId('data-table-header-is_active'));
-    selectRadixOption(null, 'Filter Status', 'Inactive');
+    selectRadixOption('Filter Status', 'Inactive');
     fireEvent.keyDown(window, { key: 'Escape' });
 
     await waitFor(() => {
@@ -273,11 +262,11 @@ describe('UserManagementView and accessible dialogs', () => {
 
     // Manually round-trip Role and Status back to empty sentinel without leaking __empty__.
     fireEvent.click(screen.getByTestId('data-table-header-role'));
-    selectRadixOption(null, 'Filter Role', 'All roles');
+    selectRadixOption('Filter Role', 'All roles');
     fireEvent.keyDown(window, { key: 'Escape' });
 
     fireEvent.click(screen.getByTestId('data-table-header-is_active'));
-    selectRadixOption(null, 'Filter Status', 'All statuses');
+    selectRadixOption('Filter Status', 'All statuses');
     fireEvent.keyDown(window, { key: 'Escape' });
 
     await waitFor(() => {
@@ -431,7 +420,7 @@ describe('UserManagementView and accessible dialogs', () => {
 
     // Valid password > 7 chars -> first submit hits 409 conflict inline inside dialog.
     fireEvent.change(passwordInput, { target: { value: 'CorrectHorse1!' } });
-    selectRadixOption(dialog, /^role$/i, 'Admin');
+    selectRadixOption(/^role$/i, 'Admin', dialog);
     fireEvent.click(within(dialog).getByRole('button', { name: /create user/i }));
 
     const conflictAlert = await within(dialog).findByRole('alert');
@@ -517,7 +506,7 @@ describe('UserManagementView and accessible dialogs', () => {
     let dialog = screen.getByRole('dialog', { name: /edit user/i });
     expect(within(dialog).queryByText(/revoke.*session/i)).toBeNull();
 
-    selectRadixOption(dialog, /^role$/i, 'Operator');
+    selectRadixOption(/^role$/i, 'Operator', dialog);
     expect(within(dialog).getByText(/immediately revoke your active sessions/i)).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
@@ -533,7 +522,7 @@ describe('UserManagementView and accessible dialogs', () => {
     fireEvent.change(within(dialog).getByLabelText(/display name/i), {
       target: { value: 'Bob Requester' },
     });
-    selectRadixOption(dialog, /^role$/i, 'Requester');
+    selectRadixOption(/^role$/i, 'Requester', dialog);
     expect(within(dialog).getByText(/immediately revoke their active sessions/i)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
 
@@ -549,7 +538,7 @@ describe('UserManagementView and accessible dialogs', () => {
     // 3. Self-demotion succeeding -> invokes onSelfSessionRevoked immediately.
     fireEvent.click(screen.getByRole('button', { name: /edit ada lovelace/i }));
     dialog = screen.getByRole('dialog', { name: /edit user/i });
-    selectRadixOption(dialog, /^role$/i, 'Operator');
+    selectRadixOption(/^role$/i, 'Operator', dialog);
     fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
 
     await waitFor(() => {

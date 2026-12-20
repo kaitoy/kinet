@@ -33,6 +33,7 @@ import {
   useTicketSuggestions,
 } from '../hooks/useTicketSuggestions';
 import { jsonResponse } from '@/test-utils/apiResponse';
+import { selectRadixOption } from '@/test-utils/radix';
 
 function makeIncidentTicket(
   overrides: Partial<TicketRecord<'incident'>> = {},
@@ -49,6 +50,7 @@ function makeIncidentTicket(
     requester_email: 'bob@example.com',
     requester_name: 'Bob Requester',
     assignee_id: '01950000-0000-7000-8000-000000000010',
+    assignee_group_id: null,
     details: {
       severity: null,
       affected_service: 'checkout-api',
@@ -871,12 +873,6 @@ describe('useTicketSuggestions hook', () => {
   });
 });
 
-function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
-  const trigger = screen.getByRole('combobox', { name: label });
-  fireEvent.click(trigger);
-  const listbox = screen.getByRole('listbox');
-  fireEvent.click(within(listbox).getByRole('option', { name: option }));
-}
 
 function makeMockDb() {
   const execute = vi.fn(async () => ({
@@ -1337,6 +1333,7 @@ describe('TicketDetail inline suggestions UI', () => {
       requester_email: operator.email,
       requester_name: operator.display_name,
       assignee_id: operator.id,
+      assignee_group_id: null,
       details: {
         change_type: null,
         risk_level: null,

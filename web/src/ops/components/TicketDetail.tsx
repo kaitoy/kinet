@@ -77,6 +77,7 @@ import {
   type TicketLinkRecord,
   type TicketRecord,
   type TicketType,
+  type UserGroupRecord,
   type UserRecord,
 } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
@@ -112,6 +113,8 @@ export interface TicketDetailProps {
   operators: UserRecord[];
   /** Lookup map from user ID to user record. */
   usersById: Map<string, UserRecord>;
+  /** Known user groups; shows the Group selector when non-empty. */
+  groups?: readonly UserGroupRecord[];
   /** Optional fallback candidate tickets used when local SQLite search is unavailable. */
   activeTickets?: TicketRecord[];
   /** Renders the detail pane in read-only mode and suppresses suggestion fetching/UI when `true`. */
@@ -133,6 +136,9 @@ function isSameDraftValue(a: DetailDraftValue | undefined, b: DetailDraftValue |
   return (a ?? '') === (b ?? '');
 }
 
+/** Stable default so memoized consumers do not recompute on every render. */
+const NO_GROUPS: readonly UserGroupRecord[] = [];
+
 const SUB_TAB_CLASS =
   "relative flex-none cursor-pointer border-0 bg-transparent px-3.5 py-2 text-sm font-semibold text-muted-foreground hover:text-foreground aria-selected:text-primary aria-selected:after:content-[''] aria-selected:after:absolute aria-selected:after:inset-x-0 aria-selected:after:bottom-0 aria-selected:after:border-b-[3px] aria-selected:after:border-b-primary focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring";
 
@@ -151,6 +157,7 @@ export function TicketDetail({
   currentUserId,
   operators,
   usersById,
+  groups = NO_GROUPS,
   activeTickets = [],
   readOnly = false,
   isLoading = false,
@@ -978,7 +985,9 @@ export function TicketDetail({
           </form>
         )}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div
+          className={`grid grid-cols-1 gap-3 ${groups.length > 0 ? 'sm:grid-cols-2 xl:grid-cols-4' : 'sm:grid-cols-3'}`}
+        >
           <div className="flex min-w-0 flex-col gap-1">
             <Label
               htmlFor={`${idPrefix}-status`}
@@ -1114,6 +1123,43 @@ export function TicketDetail({
               </SelectContent>
             </Select>
           </div>
+
+          {groups.length > 0 && (
+            <div className="flex min-w-0 flex-col gap-1">
+              <Label
+                htmlFor={`${idPrefix}-assignee-group`}
+                className="text-[0.78125rem] font-semibold text-muted-foreground"
+              >
+                Group
+              </Label>
+              <Select
+                value={toSelectValue(currentTicket.assignee_group_id ?? '')}
+                disabled={readOnly}
+                onValueChange={(nextValue) => {
+                  const nextGroup = fromSelectValue(nextValue) || null;
+                  void requireDbAndRun((database) =>
+                    updateTicketOptimistic(database, currentTicket.id, {
+                      assignee_group_id: nextGroup,
+                    }),
+                  );
+                }}
+              >
+                <SelectTrigger id={`${idPrefix}-assignee-group`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={toSelectValue('')}>No group</SelectItem>
+                  {groups
+                    .filter((g) => g.is_active || g.id === currentTicket.assignee_group_id)
+                    .map((g) => (
+                      <SelectItem key={g.id} value={toSelectValue(g.id)}>
+                        {g.is_active ? g.name : `${g.name} (Inactive)`}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
 
         <dl className="m-0 flex flex-wrap gap-x-5 gap-y-2 text-[0.8125rem]">
@@ -1847,6 +1893,7 @@ export function TicketDetail({
               ticket={currentTicket}
               active={true}
               usersById={usersById}
+              groups={groups}
               activeTickets={activeTickets}
               onSelectTicket={onSelectTicket}
             />

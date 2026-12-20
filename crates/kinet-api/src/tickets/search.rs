@@ -24,7 +24,7 @@ use crate::AppState;
 const QUALIFIED_TICKET_COLUMNS: &str = "
     t.id, t.ticket_key, t.ticket_type, t.title, t.description, t.status, t.priority,
     t.requester_id, t.requester_email, t.requester_name, t.assignee_id,
-    t.details, t.version, t.is_archived, t.created_at, t.updated_at, t.closed_at
+    t.assignee_group_id, t.details, t.version, t.is_archived, t.created_at, t.updated_at, t.closed_at
 ";
 
 /// Query parameters for `GET /api/v1/tickets/search`.
@@ -55,6 +55,9 @@ pub struct TicketSearchParams {
     /// Optional assignee UUID filter, or `"unassigned"` to match tickets with no assignee.
     #[serde(default)]
     pub assignee_id: Option<String>,
+    /// Optional assignee group UUID filter, or `"unassigned"` to match tickets with no assignee group.
+    #[serde(default)]
+    pub assignee_group_id: Option<String>,
     /// Optional JSON-encoded object mapping custom `details` field keys to filter values.
     #[serde(default)]
     pub detail_filters: Option<String>,
@@ -234,6 +237,7 @@ struct ParsedSearchFilters {
     status: Option<String>,
     priority: Option<String>,
     assignee: Option<AssigneeFilter>,
+    assignee_group: Option<AssigneeFilter>,
     detail_filters: Vec<DetailFilterClause>,
     include_archived: bool,
     sort_by: TicketSortBy,
@@ -933,13 +937,9 @@ fn parse_search_filters(
         }
         None => None,
     };
-    let assignee = match normalize_optional_text(params.assignee_id.as_deref()) {
-        Some("unassigned") => Some(AssigneeFilter::Unassigned),
-        Some(raw) => Some(AssigneeFilter::Specific(Uuid::parse_str(raw).map_err(
-            |_| ApiError::Validation("assignee_id must be a valid UUID".to_string()),
-        )?)),
-        None => None,
-    };
+    let assignee = parse_assignee_filter(params.assignee_id.as_deref(), "assignee_id")?;
+    let assignee_group =
+        parse_assignee_filter(params.assignee_group_id.as_deref(), "assignee_group_id")?;
     let detail_filters =
         parse_detail_filters(params.detail_filters.as_deref(), schema, ticket_type)?;
     let include_archived = match normalize_optional_text(params.include_archived.as_deref()) {
@@ -987,6 +987,7 @@ fn parse_search_filters(
         status,
         priority,
         assignee,
+        assignee_group,
         detail_filters,
         include_archived,
         sort_by,
@@ -994,6 +995,19 @@ fn parse_search_filters(
         limit,
         offset,
     })
+}
+
+fn parse_assignee_filter(
+    raw: Option<&str>,
+    field: &str,
+) -> Result<Option<AssigneeFilter>, ApiError> {
+    match normalize_optional_text(raw) {
+        Some("unassigned") => Ok(Some(AssigneeFilter::Unassigned)),
+        Some(raw) => Uuid::parse_str(raw)
+            .map(|id| Some(AssigneeFilter::Specific(id)))
+            .map_err(|_| ApiError::Validation(format!("{field} must be a valid UUID"))),
+        None => Ok(None),
+    }
 }
 
 fn apply_search_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filters: &'a ParsedSearchFilters) {
@@ -1014,15 +1028,20 @@ fn apply_search_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filters: &'a Pa
         qb.push(" AND t.priority = ");
         qb.push_bind(priority.as_str());
     }
-    match filters.assignee {
-        Some(AssigneeFilter::Unassigned) => {
-            qb.push(" AND t.assignee_id IS NULL");
+    for (column, filter) in [
+        ("t.assignee_id", &filters.assignee),
+        ("t.assignee_group_id", &filters.assignee_group),
+    ] {
+        match filter {
+            Some(AssigneeFilter::Unassigned) => {
+                qb.push(format!(" AND {column} IS NULL"));
+            }
+            Some(AssigneeFilter::Specific(id)) => {
+                qb.push(format!(" AND {column} = "));
+                qb.push_bind(*id);
+            }
+            None => {}
         }
-        Some(AssigneeFilter::Specific(assignee_id)) => {
-            qb.push(" AND t.assignee_id = ");
-            qb.push_bind(assignee_id);
-        }
-        None => {}
     }
     if let Some(ref pattern) = filters.ticket_key_pattern {
         qb.push(" AND t.ticket_key ILIKE ");

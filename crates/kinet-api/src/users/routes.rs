@@ -438,6 +438,14 @@ pub async fn update_user(
         link_shadow_tickets_tx(&mut tx, user_id, &final_email).await?;
     }
 
+    if !final_role.is_workbench_role() {
+        // User groups hold operators and admins only.
+        sqlx::query("DELETE FROM user_group_members WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
     let deactivated = current.is_active && !final_is_active;
     let downgraded = final_role.privilege_rank() < current_role.privilege_rank();
     if deactivated || downgraded {

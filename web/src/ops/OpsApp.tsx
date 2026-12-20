@@ -52,6 +52,7 @@ import { FieldCustomizationView } from './components/FieldCustomizationView';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
 import { TicketSidebar, type SidebarTicketView } from './components/TicketSidebar';
+import { UserGroupsView } from './components/UserGroupsView';
 import { UserManagementView } from './components/UserManagementView';
 import {
   LIST_TAB_ID,
@@ -66,6 +67,7 @@ import {
   useTicketDetail,
   useTicketSchema,
   useTicketSummariesByIds,
+  useUserGroups,
   useUsersDirectory,
   type TicketListFilters,
   type TicketTabSummary,
@@ -277,9 +279,9 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
   const [tabSnapshots, setTabSnapshots] = useState<Record<string, TicketTabSummary>>({});
   const [reopenedFallbacks, setReopenedFallbacks] = useState<Record<string, TicketRecord>>({});
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
-  const [activeView, setActiveView] = useState<'tickets' | 'archive' | 'users' | 'fields'>(
-    'tickets',
-  );
+  const [activeView, setActiveView] = useState<
+    'tickets' | 'archive' | 'users' | 'groups' | 'fields'
+  >('tickets');
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createInitialType, setCreateInitialType] = useState<TicketType>('incident');
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -290,6 +292,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
   const { total: totalActiveTickets, countsByType } = useActiveTicketCountsByType();
   const { summariesById } = useTicketSummariesByIds(openTabIds);
   const { users, usersById, operators } = useUsersDirectory();
+  const { groups } = useUserGroups();
 
   const activeDetailTicketId = activeTabId === LIST_TAB_ID ? null : activeTabId;
   const detail = useTicketDetail(activeDetailTicketId);
@@ -629,6 +632,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                 archiveOpen={activeView === 'archive'}
                 usersOpen={activeView === 'users'}
                 fieldsOpen={activeView === 'fields'}
+                groupsOpen={activeView === 'groups'}
                 showUsersNav={isAdmin}
                 totalCount={totalActiveTickets}
                 countsByType={countsByType}
@@ -636,6 +640,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                 onOpenArchive={() => setActiveView('archive')}
                 onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
                 onOpenFields={isAdmin ? () => setActiveView('fields') : undefined}
+                onOpenGroups={isAdmin ? () => setActiveView('groups') : undefined}
               />
 
               <div
@@ -664,6 +669,13 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                     onBackToActive={() => setActiveView('tickets')}
                     onSelfSessionRevoked={() => void onSignOut()}
                   />
+                ) : activeView === 'groups' && isAdmin ? (
+                  <UserGroupsView
+                    groups={groups}
+                    operators={operators}
+                    usersById={usersById}
+                    onBackToActive={() => setActiveView('tickets')}
+                  />
                 ) : activeView === 'fields' && isAdmin ? (
                   <FieldCustomizationView onBackToActive={() => setActiveView('tickets')} />
                 ) : (
@@ -683,6 +695,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                         onFiltersChange={setFilters}
                         operators={operators}
                         usersById={usersById}
+                        groups={groups}
                         isLoading={listLoading}
                         keyboardNavigationEnabled={
                           activeView === 'tickets' &&
@@ -704,6 +717,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                         currentUserId={user?.id ?? ''}
                         operators={operators}
                         usersById={usersById}
+                        groups={groups}
                         isLoading={detail.isLoading}
                         onSelectTicket={(id) => openTicketTab(id)}
                       />

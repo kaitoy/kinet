@@ -12,6 +12,7 @@ pub struct TicketSnapshot {
     pub status: String,
     pub priority: String,
     pub assignee_id: Option<Uuid>,
+    pub assignee_group_id: Option<Uuid>,
     pub requester_id: Option<Uuid>,
     pub requester_email: Option<String>,
     pub requester_name: Option<String>,
@@ -26,6 +27,7 @@ pub struct TicketPatch {
     pub status: Option<String>,
     pub priority: Option<String>,
     pub assignee_id: Option<Option<Uuid>>,
+    pub assignee_group_id: Option<Option<Uuid>>,
     pub requester_id: Option<Option<Uuid>>,
     pub requester_email: Option<Option<String>>,
     pub requester_name: Option<Option<String>>,
@@ -40,6 +42,7 @@ pub struct MergedTicketFields {
     pub status: String,
     pub priority: String,
     pub assignee_id: Option<Uuid>,
+    pub assignee_group_id: Option<Uuid>,
     pub requester_id: Option<Uuid>,
     pub requester_email: Option<String>,
     pub requester_name: Option<String>,
@@ -111,6 +114,11 @@ pub fn resolve_ticket_patch(
         current.assignee_id,
         patch.assignee_id.as_ref(),
     );
+    let assignee_group_id = ctx.resolve_uuid_opt(
+        "assignee_group_id",
+        current.assignee_group_id,
+        patch.assignee_group_id.as_ref(),
+    );
     let requester_id = ctx.resolve_uuid_opt(
         "requester_id",
         current.requester_id,
@@ -139,6 +147,7 @@ pub fn resolve_ticket_patch(
         status,
         priority,
         assignee_id,
+        assignee_group_id,
         requester_id,
         requester_email,
         requester_name,
@@ -349,6 +358,7 @@ mod tests {
             status: "in_progress".to_string(),
             priority: "medium".to_string(),
             assignee_id: None,
+            assignee_group_id: None,
             requester_id: Some(Uuid::nil()),
             requester_email: Some("ops@example.com".to_string()),
             requester_name: Some("Ops".to_string()),

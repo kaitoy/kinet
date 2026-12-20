@@ -10,13 +10,8 @@ import { TicketDetail } from '../components/TicketDetail';
 import { TicketList } from '../components/TicketList';
 import { resetDecisionSuggestionsCacheForTests } from '../hooks/useTicketSuggestions';
 import { jsonResponse } from '@/test-utils/apiResponse';
+import { selectRadixOption } from '@/test-utils/radix';
 
-function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
-  const trigger = screen.getByRole('combobox', { name: label });
-  fireEvent.click(trigger);
-  const listbox = screen.getByRole('listbox');
-  fireEvent.click(within(listbox).getByRole('option', { name: option }));
-}
 
 function makeDynamicOpsSchema(): TicketSchemaBundle {
   const fields: TicketFieldDefinition[] = [
@@ -303,7 +298,8 @@ describe('Operator Workbench dynamic schema rendering', () => {
     expect(params[5]).toBe('awaiting_vendor');
     expect(params[6]).toBe('p0_blocker');
     expect(params[10]).toBeNull();
-    const storedDetails = JSON.parse(String(params[11])) as Record<string, unknown>;
+    expect(params[11]).toBeNull();
+    const storedDetails = JSON.parse(String(params[12])) as Record<string, unknown>;
     expect(storedDetails).toEqual({
       sla_hours: 4,
       tags: ['billing'],
@@ -340,6 +336,7 @@ describe('Operator Workbench dynamic schema rendering', () => {
       requester_email: OP_USER.email,
       requester_name: OP_USER.display_name,
       assignee_id: null,
+      assignee_group_id: null,
       details: { tags: ['legacy_tag', 'billing'] },
       version: 1,
       is_archived: false,
@@ -435,6 +432,7 @@ describe('Operator Workbench dynamic schema rendering', () => {
       requester_email: OP_USER.email,
       requester_name: OP_USER.display_name,
       assignee_id: OP_USER.id,
+      assignee_group_id: null,
       details: { escalated: true, legacy_note: 'Old migrated note' },
       version: 1,
       is_archived: false,
@@ -497,6 +495,7 @@ describe('Operator Workbench dynamic schema rendering', () => {
       requester_email: OP_USER.email,
       requester_name: OP_USER.display_name,
       assignee_id: null,
+      assignee_group_id: null,
       details: {
         escalated: true,
         customer_tier: 'enterprise',

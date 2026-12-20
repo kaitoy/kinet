@@ -45,6 +45,8 @@ PowerSync は JWT の `kinet_role` クレーム（`operator` または `admin`�
 | `users` | ディレクトリ項目のみ | 非機密カラム（`id`、`display_name`、`email`、`role`、`is_active`、`updated_at`）のみ。パスワードハッシュは同期されません。 |
 | `ticket_field_definitions` | 全行 | 実行時カスタム項目スキーマをオフラインでも利用可能にします。 |
 | `ticket_field_options` | 全行 | ステータス・優先度・選択肢をオフラインでも利用可能にします。 |
+| `user_groups` | 全行 | 無効化したグループも含めるため、既存の割り当て先の名前を表示できます。 |
+| `user_group_members` | 全行 | オペレーターと管理者のグループ所属です。 |
 | `ticket_audit_logs` | 同期しない | **Audit History** タブ表示時に REST でオンデマンド取得します。 |
 
 ## オンデマンド REST 経路 {#on-demand-rest-paths}

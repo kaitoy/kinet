@@ -5,7 +5,7 @@ bucket_definitions:
     data:
       - SELECT id, ticket_key, ticket_type, title, description, status, priority,
                requester_id, requester_email, requester_name, assignee_id,
-               details, version, created_at, updated_at, closed_at
+               assignee_group_id, details, version, created_at, updated_at, closed_at
         FROM tickets
         WHERE is_archived = false
       - SELECT id, ticket_id, author_id, visibility, body, created_at, updated_at
@@ -21,6 +21,10 @@ bucket_definitions:
         WHERE is_archived = false
       - SELECT id, display_name, email, role, is_active, updated_at
         FROM users
+      - SELECT id, name, slug, description, is_active, created_at, updated_at
+        FROM user_groups
+      - SELECT id, group_id, user_id, created_at
+        FROM user_group_members
       - SELECT id, field_key, label, scope, field_kind, storage_kind, is_system,
                is_required, default_value, placeholder, display_order,
                requester_visible, is_active, created_at, updated_at

@@ -1,5 +1,6 @@
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Ban,
   Bug,
@@ -485,6 +486,49 @@ export function UserStatusBadge({ isActive }: UserStatusBadgeProps) {
       data-user-status={isActive ? 'active' : 'inactive'}
       title={label}
     />
+  );
+}
+
+/** Props for {@link WorkspaceViewHeader}. */
+export interface WorkspaceViewHeaderProps {
+  /** View heading text. */
+  title: ReactNode;
+  /** Optional count label shown beside the title (e.g. `3 groups`). */
+  count?: ReactNode;
+  /** Called by the back button; the button is hidden when omitted. */
+  onBack?: () => void;
+  /** Back button label. */
+  backLabel?: string;
+  /** Extra action buttons rendered after the back button. */
+  actions?: ReactNode;
+}
+
+/** Title row shared by Operator Workbench admin views: heading, optional count, back button, and actions. */
+export function WorkspaceViewHeader({
+  title,
+  count,
+  onBack,
+  backLabel = 'Back to Tickets',
+  actions,
+}: WorkspaceViewHeaderProps) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="inline-flex flex-wrap items-baseline gap-2.5">
+        <h2 className="text-xl leading-[1.3] font-bold tracking-[-0.01em] text-foreground">{title}</h2>
+        {count !== undefined && (
+          <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">{count}</span>
+        )}
+      </div>
+      <div className="inline-flex flex-wrap items-center gap-2">
+        {onBack && (
+          <Button type="button" variant="outline" size="compact" onClick={onBack}>
+            <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+            <span>{backLabel}</span>
+          </Button>
+        )}
+        {actions}
+      </div>
+    </div>
   );
 }
 

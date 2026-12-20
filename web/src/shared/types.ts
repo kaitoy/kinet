@@ -197,6 +197,8 @@ export interface TicketRecord<T extends TicketType = TicketType> {
   requester_email: string | null;
   requester_name: string | null;
   assignee_id: string | null;
+  /** Assigned operator user group, if any. */
+  assignee_group_id: string | null;
   details: TicketDetailsByType[T];
   version: number;
   is_archived: boolean;
@@ -339,6 +341,20 @@ export interface ResolvedTicketName {
   id: string;
   ticket_key: string;
   title: string;
+}
+
+/** Operator user group used for ticket assignment. */
+export interface UserGroupRecord {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  /** Inactive groups keep existing assignments but cannot receive new ones. */
+  is_active: boolean;
+  /** Member user IDs (operators and admins only). */
+  member_ids: string[];
+  created_at: string;
+  updated_at: string;
 }
 
 export interface UserRecord {

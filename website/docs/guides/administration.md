@@ -1,11 +1,11 @@
 ---
 title: Administration
-description: Manage users, roles, password resets, and runtime custom ticket fields, statuses, and priorities.
+description: Manage users, roles, password resets, user groups, and runtime custom ticket fields, statuses, and priorities.
 ---
 
 # Administration
 
-Administrators (`admin` role) have access to two management views under **Administration** in the Operator Workbench sidebar: **Users** and **Ticket Fields**.
+Administrators (`admin` role) have access to three management views under **Administration** in the Operator Workbench sidebar: **Users**, **User Groups**, and **Ticket Fields**.
 
 ## User management
 
@@ -29,6 +29,18 @@ Open **Administration → Users** (`USR`) to provision and maintain accounts acr
 
 - **Last-admin lockout guard**: kinet rejects deactivating or demoting the last active `admin` user so the system cannot be left without an administrator.
 - **Immediate session revocation**: Deactivating a user, downgrading a user's role, or resetting a user's password immediately revokes all active refresh tokens for that user. If you trigger a self-revoking change on your own account, the workbench signs you out immediately.
+- **Group membership cleanup**: Changing a user's role to `requester` removes them from every user group.
+
+## User groups
+
+Open **Administration → User Groups** (`GRP`) to organize operators into groups such as "Infrastructure" or "Service Desk". Operators can then assign tickets to a group as well as, or instead of, an individual assignee.
+
+- **New Group**: Enter a **Name** (1–200 characters), a unique **Slug** (lowercase letters, digits, and single hyphens, up to 64 characters), and an optional **Description**.
+- **Edit**: Change a group's name, slug, or description.
+- **Add member / Remove**: Only `operator` and `admin` users can be members. Use **Add member** to pick an active operator or admin, and the `×` on a member to remove them.
+- **Deactivate / Activate**: Deactivated groups keep the tickets already assigned to them but no longer appear as a choice for new assignments.
+
+Changes appear in every connected workbench as soon as they sync.
 
 ## Ticket fields customization
 

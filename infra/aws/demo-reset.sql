@@ -21,6 +21,8 @@ DELETE FROM attachment_upload_sessions;
 DELETE FROM ticket_attachments;
 DELETE FROM ticket_comments;
 DELETE FROM tickets;
+-- Visitor-created user groups (tickets referencing them are already gone)
+DELETE FROM user_groups;
 
 -- 2. Reset ticket key sequences so demo keys stay clean (INC-1, REQ-1, ...)
 ALTER SEQUENCE ticket_seq_incident RESTART WITH 1;
