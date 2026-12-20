@@ -84,7 +84,7 @@ async fn login_issues_rs256_jwt_verifiable_by_jwks_and_rotates_refresh_cookie(po
         None,
     )
     .await;
-    let (jwks_status, _, jwks_body) = common::read_response_json(jwks_resp).await;
+    let (jwks_status, _, jwks_body) = common::read_raw_json(jwks_resp).await;
     assert_eq!(jwks_status, StatusCode::OK);
 
     let jwt_header = decode_header(&access_token).expect("valid JWT header");

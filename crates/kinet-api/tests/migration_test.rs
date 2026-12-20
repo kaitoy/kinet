@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -356,33 +358,30 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
 #[tokio::test]
 async fn api_error_maps_variants_to_expected_http_responses() {
     async fn body_json(err: ApiError) -> (StatusCode, Value) {
-        let resp = err.into_response();
-        let status = resp.status();
-        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-        let val: Value = serde_json::from_slice(&bytes).unwrap();
-        (status, val)
+        let (status, _, error) = common::read_response_json(err.into_response()).await;
+        (status, error)
     }
 
     let (status, body) = body_json(ApiError::Unauthorized).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body["error"], "unauthorized");
+    assert_eq!(body["code"], "unauthorized");
 
     let (status, body) = body_json(ApiError::Forbidden).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(body["error"], "forbidden");
+    assert_eq!(body["code"], "forbidden");
 
     let (status, body) = body_json(ApiError::NotFound).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["error"], "not_found");
+    assert_eq!(body["code"], "not_found");
 
     let (status, body) = body_json(ApiError::Validation("bad status".into())).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"], "validation_error");
+    assert_eq!(body["code"], "validation_error");
     assert_eq!(body["message"], "bad status");
 
     let (status, body) = body_json(ApiError::MethodNotAllowed("cannot delete ticket".into())).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(body["error"], "method_not_allowed");
+    assert_eq!(body["code"], "method_not_allowed");
 
     let (status, body) = body_json(ApiError::Conflict {
         fields: vec![FieldConflict {
@@ -393,13 +392,13 @@ async fn api_error_maps_variants_to_expected_http_responses() {
     })
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(body["error"], "conflict");
-    assert_eq!(body["conflicts"][0]["field"], "details.severity");
-    assert_eq!(body["conflicts"][0]["server_value"], "sev1");
-    assert_eq!(body["conflicts"][0]["client_value"], "sev3");
+    assert_eq!(body["code"], "conflict");
+    assert_eq!(body["details"]["conflicts"][0]["field"], "details.severity");
+    assert_eq!(body["details"]["conflicts"][0]["server_value"], "sev1");
+    assert_eq!(body["details"]["conflicts"][0]["client_value"], "sev3");
 
     let (status, body) = body_json(ApiError::Internal(anyhow::anyhow!("secret db failure"))).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(body["error"], "internal_error");
+    assert_eq!(body["code"], "internal_error");
     assert!(!body.to_string().contains("secret db failure"));
 }

@@ -10,15 +10,9 @@ import type {
   UserRecord,
 } from '../../shared/types';
 import { TicketDetail } from '../components/TicketDetail';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 const TICKET_ID = '01950000-0000-7000-8000-000000000101';
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 const ticket = {
   id: TICKET_ID,
@@ -303,7 +297,7 @@ describe('TicketDetail attachments', () => {
       }
       if (method === 'PUT' && url === '/api/v1/attachments/uploads/ops-upload-1/parts/2') {
         if (failPart2) {
-          return jsonResponse({ error: 'service_unavailable', message: 'storage busy' }, 503);
+          return jsonResponse({ code: 'service_unavailable', message: 'storage busy' }, 503);
         }
         return jsonResponse(makeSession({ next_part_number: 3, uploaded_bytes: 200 }));
       }

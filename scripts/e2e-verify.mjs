@@ -104,6 +104,21 @@ async function requestJson(url, options = {}) {
       json = null;
     }
   }
+  // kinet-api JSON bodies under /api/ are `{ meta, data, error }` envelopes: verify the shape and
+  // expose `data` on success or the `{ code, message, details? }` error object otherwise.
+  if (json !== null && new URL(url).pathname.startsWith('/api/')) {
+    assert.ok(
+      typeof json.meta?.request_id === 'string' && 'data' in json && 'error' in json,
+      `${url} must return a { meta, data, error } envelope, got ${text.slice(0, 200)}`,
+    );
+    if (res.ok) {
+      assert.equal(json.error, null, `${url} succeeded with a non-null error`);
+      json = json.data;
+    } else {
+      assert.equal(json.data, null, `${url} failed with non-null data`);
+      json = json.error;
+    }
+  }
   return { status: res.status, headers: res.headers, text, json };
 }
 
@@ -594,9 +609,9 @@ async function run() {
     },
   });
   assert.equal(patchConflict.status, 409, `Same-field collision must return 409, got ${patchConflict.status}`);
-  assert.equal(patchConflict.json?.error, 'conflict');
-  assert.ok(Array.isArray(patchConflict.json?.conflicts));
-  const priorityConflict = patchConflict.json.conflicts.find((c) => c.field === 'priority');
+  assert.equal(patchConflict.json?.code, 'conflict');
+  assert.ok(Array.isArray(patchConflict.json?.details?.conflicts));
+  const priorityConflict = patchConflict.json.details.conflicts.find((c) => c.field === 'priority');
   assert.ok(priorityConflict, '409 payload must report priority field conflict');
   assert.equal(priorityConflict.server_value, 'high');
   assert.equal(priorityConflict.client_value, 'urgent');
@@ -1112,7 +1127,7 @@ async function run() {
   });
   assert.equal(auditRes.status, 200, `Audit logs fetch failed: ${auditRes.text}`);
   assert.ok(
-    auditRes.json?.data?.some((entry) => entry.action === 'reopened'),
+    auditRes.json?.some((entry) => entry.action === 'reopened'),
     'Audit logs must contain an entry with action "reopened"',
   );
 

@@ -9,6 +9,7 @@ import { CreateTicketModal } from '../components/CreateTicketModal';
 import { TicketDetail } from '../components/TicketDetail';
 import { TicketList } from '../components/TicketList';
 import { resetDecisionSuggestionsCacheForTests } from '../hooks/useTicketSuggestions';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
   const trigger = screen.getByRole('combobox', { name: label });
@@ -319,15 +320,12 @@ describe('Operator Workbench dynamic schema rendering', () => {
     const mockDb = { execute: executeMock } as unknown as CommonPowerSyncDatabase;
 
     globalThis.fetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          enabled: true,
-          priority: { value: 'p0_blocker', confidence: 0.92 },
-          detail_fields: [{ field: 'component', value: 'api', confidence: 0.88 }],
-          linked_tickets: [],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
+      jsonResponse({
+        enabled: true,
+        priority: { value: 'p0_blocker', confidence: 0.92 },
+        detail_fields: [{ field: 'component', value: 'api', confidence: 0.88 }],
+        linked_tickets: [],
+      }),
     ) as typeof fetch;
 
     const ticket: TicketRecord<'incident'> = {
@@ -484,10 +482,7 @@ describe('Operator Workbench dynamic schema rendering', () => {
   it('TicketList and ArchiveSearchView populate column header filters, custom field columns, and badges from dynamic schema', async () => {
     const schema = makeDynamicOpsSchema();
     globalThis.fetch = vi.fn(async () =>
-      new Response(JSON.stringify({ items: [], total: 0, limit: 25, offset: 0 }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+      jsonResponse({ items: [], total: 0, limit: 25, offset: 0 }),
     ) as typeof fetch;
 
     const ticket: TicketRecord<'incident'> = {

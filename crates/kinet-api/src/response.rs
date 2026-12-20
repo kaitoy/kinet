@@ -1,7 +1,7 @@
 //! Per-request context middleware and `{ meta, data, error }` API response envelopes.
 
 use axum::body::Body;
-use axum::http::{HeaderName, HeaderValue, Request, StatusCode};
+use axum::http::{HeaderName, HeaderValue, Request};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -10,8 +10,6 @@ use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
 use uuid::Uuid;
-
-use crate::error::ApiError;
 
 const MAX_REQUEST_ID_LEN: usize = 128;
 
@@ -52,6 +50,9 @@ pub struct ApiEnvelopeError {
 }
 
 /// Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+///
+/// Successful responses are produced by [`ApiOk`]; error responses by
+/// [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ApiResponse<T> {
     /// Per-request timing and correlation metadata.
@@ -60,6 +61,45 @@ pub struct ApiResponse<T> {
     pub data: Option<T>,
     /// Structured error details when the request failed, or `null` on success.
     pub error: Option<ApiEnvelopeError>,
+}
+
+tokio::task_local! {
+    /// [`RequestContext`] of the request currently being handled, scoped by
+    /// [`request_context_middleware`] so responders can build [`ApiMeta`] without extractors.
+    static CURRENT_REQUEST: RequestContext;
+}
+
+/// Build the [`ApiMeta`] for the in-flight request.
+///
+/// Outside [`request_context_middleware`] (e.g. unit tests calling `into_response` directly)
+/// a fresh request ID and timestamp are generated instead.
+pub fn current_meta() -> ApiMeta {
+    CURRENT_REQUEST
+        .try_with(RequestContext::build_meta)
+        .unwrap_or_else(|_| {
+            RequestContext {
+                request_id: Uuid::new_v4().to_string(),
+                received_at: Utc::now(),
+            }
+            .build_meta()
+        })
+}
+
+/// Successful JSON response wrapping `T` as `{ meta, data: T, error: null }` with HTTP 200.
+///
+/// Combine with a status tuple for other codes, e.g. `(StatusCode::CREATED, ApiOk(record))`.
+#[derive(Debug, Clone)]
+pub struct ApiOk<T>(pub T);
+
+impl<T: Serialize> IntoResponse for ApiOk<T> {
+    fn into_response(self) -> Response {
+        Json(ApiResponse {
+            meta: current_meta(),
+            data: Some(self.0),
+            error: None,
+        })
+        .into_response()
+    }
 }
 
 /// Axum middleware that attaches [`RequestContext`] to each request and sets `X-Request-Id`.
@@ -81,9 +121,9 @@ pub async fn request_context_middleware(mut req: Request<Body>, next: Next) -> R
         request_id: request_id.clone(),
         received_at: Utc::now(),
     };
-    req.extensions_mut().insert(ctx);
+    req.extensions_mut().insert(ctx.clone());
 
-    let mut response = next.run(req).await;
+    let mut response = CURRENT_REQUEST.scope(ctx, next.run(req)).await;
     if let Ok(header_value) = HeaderValue::from_str(&request_id) {
         response
             .headers_mut()
@@ -103,44 +143,11 @@ impl RequestContext {
     }
 }
 
-/// Build an HTTP JSON response wrapping `data` in an [`ApiResponse`] with `error: null`.
-pub fn enveloped_ok<T: Serialize>(ctx: &RequestContext, status: StatusCode, data: T) -> Response {
-    let body = ApiResponse {
-        meta: ctx.build_meta(),
-        data: Some(data),
-        error: None,
-    };
-    (status, Json(body)).into_response()
-}
-
-/// Convert a handler `Result<T, ApiError>` into an [`ApiResponse`] HTTP response.
-pub fn enveloped_result<T: Serialize>(
-    ctx: &RequestContext,
-    status: StatusCode,
-    result: Result<T, ApiError>,
-) -> Response {
-    match result {
-        Ok(data) => enveloped_ok(ctx, status, data),
-        Err(err) => {
-            let (err_status, code, message, details) = err.into_parts();
-            let body = ApiResponse::<Value> {
-                meta: ctx.build_meta(),
-                data: None,
-                error: Some(ApiEnvelopeError {
-                    code: code.to_string(),
-                    message,
-                    details,
-                }),
-            };
-            (err_status, Json(body)).into_response()
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::extract::Extension;
+    use crate::error::ApiError;
+    use axum::http::StatusCode;
     use axum::routing::get;
     use axum::Router;
     use http_body_util::BodyExt;
@@ -153,16 +160,34 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    #[tokio::test]
-    async fn enveloped_ok_serializes_meta_data_and_null_error() {
-        let received_at = Utc::now();
-        let ctx = RequestContext {
-            request_id: "req-123".to_string(),
-            received_at,
-        };
+    fn app() -> Router {
+        Router::new()
+            .route(
+                "/ok",
+                get(|| async { (StatusCode::CREATED, ApiOk(json!([{ "id": 1 }]))) }),
+            )
+            .route(
+                "/err",
+                get(|| async { Err::<ApiOk<()>, _>(ApiError::Validation("invalid limit".into())) }),
+            )
+            .layer(axum::middleware::from_fn(request_context_middleware))
+    }
 
-        let resp = enveloped_ok(&ctx, StatusCode::OK, vec![json!({ "id": 1 })]);
-        assert_eq!(resp.status(), StatusCode::OK);
+    fn get_req(uri: &str, request_id: Option<&str>) -> Request<Body> {
+        let mut builder = Request::builder().uri(uri);
+        if let Some(id) = request_id {
+            builder = builder.header(REQUEST_ID_HEADER, id);
+        }
+        builder.body(Body::empty()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn api_ok_serializes_meta_data_and_null_error_with_request_context() {
+        let resp = app()
+            .oneshot(get_req("/ok", Some("req-123")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
 
         let body = read_json(resp).await;
         assert_eq!(body["meta"]["request_id"], "req-123");
@@ -176,51 +201,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn enveloped_result_maps_validation_and_not_found_errors() {
-        let ctx = RequestContext {
-            request_id: "req-err".to_string(),
-            received_at: Utc::now(),
-        };
+    async fn api_error_uses_request_context_meta_and_null_data() {
+        let resp = app()
+            .oneshot(get_req("/err", Some("req-err")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = read_json(resp).await;
+        assert_eq!(body["meta"]["request_id"], "req-err");
+        assert!(body["data"].is_null());
+        assert_eq!(body["error"]["code"], "validation_error");
+        assert_eq!(body["error"]["message"], "invalid limit");
+    }
 
-        let bad_req = enveloped_result::<Vec<String>>(
-            &ctx,
-            StatusCode::OK,
-            Err(ApiError::Validation("invalid limit".to_string())),
-        );
-        assert_eq!(bad_req.status(), StatusCode::BAD_REQUEST);
-        let bad_body = read_json(bad_req).await;
-        assert_eq!(bad_body["meta"]["request_id"], "req-err");
-        assert!(bad_body["data"].is_null());
-        assert_eq!(bad_body["error"]["code"], "validation_error");
-        assert_eq!(bad_body["error"]["message"], "invalid limit");
-
-        let not_found =
-            enveloped_result::<Vec<String>>(&ctx, StatusCode::OK, Err(ApiError::NotFound));
-        assert_eq!(not_found.status(), StatusCode::NOT_FOUND);
-        let nf_body = read_json(not_found).await;
-        assert!(nf_body["data"].is_null());
-        assert_eq!(nf_body["error"]["code"], "not_found");
+    #[tokio::test]
+    async fn api_ok_outside_middleware_generates_fresh_meta() {
+        let body = read_json(ApiOk("pong").into_response()).await;
+        let request_id = body["meta"]["request_id"].as_str().expect("request_id");
+        assert!(Uuid::parse_str(request_id).is_ok());
+        assert_eq!(body["data"], "pong");
     }
 
     #[tokio::test]
     async fn middleware_echoes_inbound_request_id_and_generates_uuid_when_absent() {
-        let app = Router::new()
-            .route(
-                "/ping",
-                get(|Extension(ctx): Extension<RequestContext>| async move {
-                    enveloped_ok(&ctx, StatusCode::OK, "pong")
-                }),
-            )
-            .layer(axum::middleware::from_fn(request_context_middleware));
-
         // Explicit inbound header is preserved
-        let req_with_id = Request::builder()
-            .uri("/ping")
-            .header(REQUEST_ID_HEADER, "client-req-42")
-            .body(Body::empty())
+        let resp = app()
+            .oneshot(get_req("/ok", Some("client-req-42")))
+            .await
             .unwrap();
-        let resp = app.clone().oneshot(req_with_id).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             resp.headers()
                 .get(REQUEST_ID_HEADER)
@@ -231,8 +239,7 @@ mod tests {
         assert_eq!(body["meta"]["request_id"], "client-req-42");
 
         // Missing header issues a valid UUIDv4
-        let req_no_id = Request::builder().uri("/ping").body(Body::empty()).unwrap();
-        let resp2 = app.oneshot(req_no_id).await.unwrap();
+        let resp2 = app().oneshot(get_req("/ok", None)).await.unwrap();
         let header_id = resp2
             .headers()
             .get(REQUEST_ID_HEADER)

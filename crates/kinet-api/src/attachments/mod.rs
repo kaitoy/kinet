@@ -16,7 +16,7 @@ use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
-use axum::{Extension, Json, Router};
+use axum::{Extension, Router};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use object_store::aws::AmazonS3Builder;
@@ -36,7 +36,7 @@ use crate::config::StorageConfig;
 use crate::domain::comment::CommentVisibility;
 use crate::error::{ApiError, ErrorResponse};
 use crate::portal::routes::PORTAL_TICKET_TYPES;
-use crate::response::RequestContext;
+use crate::response::{ApiOk, ApiResponse, RequestContext};
 use crate::AppState;
 
 /// Metadata columns returned to clients (`storage_key` stays server-side).
@@ -332,7 +332,7 @@ pub async fn acquire_upload_permit(state: &AppState) -> Result<OwnedSemaphorePer
     params(("id" = Uuid, Path, description = "Ticket UUID")),
     request_body(content = AttachmentUploadForm, content_type = "multipart/form-data"),
     responses(
-        (status = 201, description = "Stored attachment metadata", body = TicketAttachmentRecord),
+        (status = 201, description = "Stored attachment metadata", body = ApiResponse<TicketAttachmentRecord>),
         (status = 400, description = "Validation error or blocked file type", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
@@ -374,7 +374,7 @@ pub async fn upload_ticket_attachment(
         &ctx.request_id,
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(record)))
+    Ok((StatusCode::CREATED, ApiOk(record)))
 }
 
 /// Upload a `public` file to the authenticated requester's own open `inquiry` / `request` ticket.
@@ -387,7 +387,7 @@ pub async fn upload_ticket_attachment(
     params(("id" = Uuid, Path, description = "Ticket UUID")),
     request_body(content = AttachmentUploadForm, content_type = "multipart/form-data"),
     responses(
-        (status = 201, description = "Stored public attachment metadata", body = TicketAttachmentRecord),
+        (status = 201, description = "Stored public attachment metadata", body = ApiResponse<TicketAttachmentRecord>),
         (status = 400, description = "Validation error, blocked file type, or closed ticket", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
@@ -425,7 +425,7 @@ pub async fn portal_upload_attachment(
         &ctx.request_id,
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(record)))
+    Ok((StatusCode::CREATED, ApiOk(record)))
 }
 
 /// Download any attachment (active or archived) as an operator.
@@ -463,7 +463,7 @@ pub async fn download_attachment(
     security(("bearer_auth" = [])),
     params(("id" = Uuid, Path, description = "Attachment UUID")),
     responses(
-        (status = 200, description = "Download link", body = AttachmentDownloadLink),
+        (status = 200, description = "Download link", body = ApiResponse<AttachmentDownloadLink>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
         (status = 404, description = "Attachment not found", body = ErrorResponse),
@@ -474,7 +474,7 @@ pub async fn attachment_download_link(
     State(state): State<AppState>,
     _operator: OperatorUser,
     Path(attachment_id): Path<Uuid>,
-) -> Result<Json<AttachmentDownloadLink>, ApiError> {
+) -> Result<ApiOk<AttachmentDownloadLink>, ApiError> {
     let store = storage(&state)?;
     let stored = find_attachment(&state.pool, attachment_id).await?;
     download_link(&state, store, stored).await
@@ -550,7 +550,7 @@ pub async fn portal_download_attachment(
         ("attachment_id" = Uuid, Path, description = "Attachment UUID"),
     ),
     responses(
-        (status = 200, description = "Download link", body = AttachmentDownloadLink),
+        (status = 200, description = "Download link", body = ApiResponse<AttachmentDownloadLink>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
         (status = 404, description = "Attachment not found, internal, or not owned by requester", body = ErrorResponse),
@@ -561,7 +561,7 @@ pub async fn portal_attachment_download_link(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
     Path((ticket_id, attachment_id)): Path<(Uuid, Uuid)>,
-) -> Result<Json<AttachmentDownloadLink>, ApiError> {
+) -> Result<ApiOk<AttachmentDownloadLink>, ApiError> {
     let store = storage(&state)?;
     let stored =
         find_requester_attachment(&state.pool, requester.user_id, ticket_id, attachment_id).await?;
@@ -575,13 +575,13 @@ async fn download_link(
     state: &AppState,
     store: &Arc<dyn AttachmentStore>,
     stored: StoredAttachment,
-) -> Result<Json<AttachmentDownloadLink>, ApiError> {
+) -> Result<ApiOk<AttachmentDownloadLink>, ApiError> {
     store
         .head(&StorePath::from(stored.storage_key.as_str()))
         .await
         .map_err(store_error)?;
     let token = state.jwt.issue_download_token(stored.record.id)?;
-    Ok(Json(AttachmentDownloadLink {
+    Ok(ApiOk(AttachmentDownloadLink {
         url: format!("/api/v1/attachments/download?token={token}"),
     }))
 }

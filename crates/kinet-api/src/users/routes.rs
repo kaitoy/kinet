@@ -1,6 +1,6 @@
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::IntoResponse;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -15,9 +15,9 @@ use crate::auth::routes::{
 use crate::auth::{
     link_shadow_tickets_tx, normalize_email, password, AdminUser, OperatorUser, Role,
 };
-use crate::error::{ApiError, ConflictErrorResponse, ErrorResponse};
+use crate::error::{ApiError, ErrorResponse};
 use crate::query::{validate_resolve_ids, ResolveIdsRequest};
-use crate::response::{enveloped_result, ApiEnvelopeError, ApiMeta, RequestContext};
+use crate::response::{ApiOk, ApiResponse};
 use crate::tickets::search::escape_ilike_pattern;
 use crate::AppState;
 
@@ -45,17 +45,6 @@ pub struct ResolvedUserName {
     pub id: Uuid,
     /// User display name (includes inactive accounts so historical references stay readable).
     pub display_name: String,
-}
-
-/// Enveloped response returned by `POST /api/v1/users/resolve-names`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct ResolvedUserNamesResponse {
-    /// Request correlation and timing metadata.
-    pub meta: ApiMeta,
-    /// Resolved user display names (unknown IDs are silently omitted).
-    pub data: Option<Vec<ResolvedUserName>>,
-    /// Structured error payload when the request failed.
-    pub error: Option<ApiEnvelopeError>,
 }
 
 /// User record returned by admin user management endpoints.
@@ -242,7 +231,7 @@ struct ParsedListFilters {
     security(("bearer_auth" = [])),
     params(ListUsersQuery),
     responses(
-        (status = 200, description = "Paginated list of user accounts", body = ListUsersResponse),
+        (status = 200, description = "Paginated list of user accounts", body = ApiResponse<ListUsersResponse>),
         (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -273,15 +262,12 @@ pub async fn list_users(
         .map(UserRow::into_response)
         .collect::<Result<Vec<_>, _>>()?;
 
-    Ok((
-        StatusCode::OK,
-        Json(ListUsersResponse {
-            items,
-            total,
-            limit: filters.limit,
-            offset: filters.offset,
-        }),
-    ))
+    Ok(ApiOk(ListUsersResponse {
+        items,
+        total,
+        limit: filters.limit,
+        offset: filters.offset,
+    }))
 }
 
 /// Create a new local user account, set its initial password, and link any matching shadow tickets.
@@ -293,11 +279,11 @@ pub async fn list_users(
     security(("bearer_auth" = [])),
     request_body = CreateManagedUserRequest,
     responses(
-        (status = 201, description = "Created user account", body = ManagedUserResponse),
+        (status = 201, description = "Created user account", body = ApiResponse<ManagedUserResponse>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
-        (status = 409, description = "Duplicate email conflict", body = ConflictErrorResponse),
+        (status = 409, description = "Duplicate email conflict", body = ErrorResponse),
     )
 )]
 pub async fn create_user(
@@ -314,7 +300,7 @@ pub async fn create_user(
     )
     .await?;
 
-    Ok((StatusCode::CREATED, Json(created)))
+    Ok((StatusCode::CREATED, ApiOk(created)))
 }
 
 /// Update user metadata, role, or active status while guarding against last-admin lockout.
@@ -329,7 +315,7 @@ pub async fn create_user(
     ),
     request_body = UpdateUserRequest,
     responses(
-        (status = 200, description = "Updated user account", body = ManagedUserResponse),
+        (status = 200, description = "Updated user account", body = ApiResponse<ManagedUserResponse>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -460,7 +446,7 @@ pub async fn update_user(
 
     tx.commit().await?;
 
-    Ok((StatusCode::OK, Json(updated.into_response()?)))
+    Ok(ApiOk(updated.into_response()?))
 }
 
 /// Replace a user's password and revoke all active refresh sessions.
@@ -777,8 +763,8 @@ fn apply_list_order(qb: &mut QueryBuilder<'_, Postgres>, filters: &ParsedListFil
     security(("bearer_auth" = [])),
     request_body = ResolveIdsRequest,
     responses(
-        (status = 200, description = "Resolved user display names", body = ResolvedUserNamesResponse),
-        (status = 400, description = "Validation error (e.g. more than 1000 IDs)", body = ResolvedUserNamesResponse),
+        (status = 200, description = "Resolved user display names", body = ApiResponse<Vec<ResolvedUserName>>),
+        (status = 400, description = "Validation error (e.g. more than 1000 IDs)", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
     )
@@ -786,24 +772,19 @@ fn apply_list_order(qb: &mut QueryBuilder<'_, Postgres>, filters: &ParsedListFil
 pub async fn resolve_user_names(
     State(state): State<AppState>,
     _operator: OperatorUser,
-    Extension(ctx): Extension<RequestContext>,
     Json(req): Json<ResolveIdsRequest>,
-) -> Response {
-    let result = async {
-        let unique_ids = validate_resolve_ids(&req.ids)?;
-        if unique_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let rows: Vec<ResolvedUserName> = sqlx::query_as(
-            "SELECT id, display_name
-             FROM users
-             WHERE id = ANY($1)",
-        )
-        .bind(&unique_ids)
-        .fetch_all(&state.pool)
-        .await?;
-        Ok::<Vec<ResolvedUserName>, ApiError>(rows)
+) -> Result<ApiOk<Vec<ResolvedUserName>>, ApiError> {
+    let unique_ids = validate_resolve_ids(&req.ids)?;
+    if unique_ids.is_empty() {
+        return Ok(ApiOk(Vec::new()));
     }
-    .await;
-    enveloped_result(&ctx, StatusCode::OK, result)
+    let rows: Vec<ResolvedUserName> = sqlx::query_as(
+        "SELECT id, display_name
+         FROM users
+         WHERE id = ANY($1)",
+    )
+    .bind(&unique_ids)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(ApiOk(rows))
 }

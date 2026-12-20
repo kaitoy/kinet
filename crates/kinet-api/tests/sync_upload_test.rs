@@ -368,8 +368,10 @@ async fn patch_auto_merges_disjoint_fields_and_returns_409_on_same_field_collisi
     .await;
     let (op_c_status, _, op_c_body) = common::read_response_json(op_c_resp).await;
     assert_eq!(op_c_status, StatusCode::CONFLICT, "Op C: {op_c_body}");
-    assert_eq!(op_c_body["error"], "conflict");
-    let conflicts = op_c_body["conflicts"].as_array().expect("conflicts array");
+    assert_eq!(op_c_body["code"], "conflict");
+    let conflicts = op_c_body["details"]["conflicts"]
+        .as_array()
+        .expect("conflicts array");
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0]["field"], "details.severity");
     assert_eq!(conflicts[0]["server_value"], "sev1");

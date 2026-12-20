@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashSet};
 
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::{DateTime, Utc};
@@ -16,6 +15,7 @@ use crate::auth::OperatorUser;
 use crate::decision::{resolve_choice_answer, DecisionAnswer, DecisionQuestion};
 use crate::domain::{LinkType, TicketType};
 use crate::error::{ApiError, ErrorResponse};
+use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{FieldOptionRecord, TicketSchemaSnapshot};
 use crate::AppState;
 
@@ -526,7 +526,7 @@ fn filter_and_build_response(
     ),
     request_body = TicketSuggestionsRequest,
     responses(
-        (status = 200, description = "Ticket field and link suggestions (or disabled indicator)", body = TicketSuggestionsResponse),
+        (status = 200, description = "Ticket field and link suggestions (or disabled indicator)", body = ApiResponse<TicketSuggestionsResponse>),
         (status = 400, description = "Invalid request payload", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
@@ -541,10 +541,7 @@ pub async fn suggest_ticket_fields(
     Json(req): Json<TicketSuggestionsRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let Some(decision_client) = state.decision.as_ref() else {
-        return Ok((
-            StatusCode::OK,
-            Json(TicketSuggestionsResponse::empty(false)),
-        ));
+        return Ok(ApiOk(TicketSuggestionsResponse::empty(false)));
     };
 
     let details_obj = match &req.details {
@@ -560,7 +557,7 @@ pub async fn suggest_ticket_fields(
     let trimmed_title = req.title.trim();
     let trimmed_desc = req.description.trim();
     if trimmed_title.is_empty() && trimmed_desc.is_empty() {
-        return Ok((StatusCode::OK, Json(TicketSuggestionsResponse::empty(true))));
+        return Ok(ApiOk(TicketSuggestionsResponse::empty(true)));
     }
 
     let excluded_ids = normalize_existing_linked_ids(&req.existing_linked_ticket_ids);
@@ -627,7 +624,7 @@ pub async fn suggest_ticket_fields(
     let answers = decision_client.evaluate(&context, &questions).await?;
 
     let response = filter_and_build_response(&schema, &req, &candidates, &answers);
-    Ok((StatusCode::OK, Json(response)))
+    Ok(ApiOk(response))
 }
 
 #[cfg(test)]

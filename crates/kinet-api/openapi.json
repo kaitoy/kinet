@@ -115,7 +115,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadSessionResponse"
+                  "$ref": "#/components/schemas/ApiResponse_UploadSessionResponse"
                 }
               }
             }
@@ -262,7 +262,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketAttachmentRecord"
+                  "$ref": "#/components/schemas/ApiResponse_TicketAttachmentRecord"
                 }
               }
             }
@@ -373,7 +373,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadSessionResponse"
+                  "$ref": "#/components/schemas/ApiResponse_UploadSessionResponse"
                 }
               }
             }
@@ -630,7 +630,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AttachmentDownloadLink"
+                  "$ref": "#/components/schemas/ApiResponse_AttachmentDownloadLink"
                 }
               }
             }
@@ -706,7 +706,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthTokenResponse"
+                  "$ref": "#/components/schemas/ApiResponse_AuthTokenResponse"
                 }
               }
             }
@@ -771,7 +771,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserProfileResponse"
+                  "$ref": "#/components/schemas/ApiResponse_UserProfileResponse"
                 }
               }
             }
@@ -807,7 +807,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthTokenResponse"
+                  "$ref": "#/components/schemas/ApiResponse_AuthTokenResponse"
                 }
               }
             }
@@ -850,7 +850,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadSessionResponse"
+                  "$ref": "#/components/schemas/ApiResponse_UploadSessionResponse"
                 }
               }
             }
@@ -997,7 +997,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketAttachmentRecord"
+                  "$ref": "#/components/schemas/ApiResponse_TicketAttachmentRecord"
                 }
               }
             }
@@ -1108,7 +1108,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadSessionResponse"
+                  "$ref": "#/components/schemas/ApiResponse_UploadSessionResponse"
                 }
               }
             }
@@ -1204,7 +1204,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketSchemaResponse"
+                  "$ref": "#/components/schemas/ApiResponse_TicketSchemaResponse"
                 }
               }
             }
@@ -1250,7 +1250,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PortalTicketListResponse"
+                  "$ref": "#/components/schemas/ApiResponse_PortalTicketListResponse"
                 }
               }
             }
@@ -1304,7 +1304,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketRecord"
+                  "$ref": "#/components/schemas/ApiResponse_TicketRecord"
                 }
               }
             }
@@ -1372,7 +1372,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PortalTicketDetailResponse"
+                  "$ref": "#/components/schemas/ApiResponse_PortalTicketDetailResponse"
                 }
               }
             }
@@ -1450,7 +1450,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketAttachmentRecord"
+                  "$ref": "#/components/schemas/ApiResponse_TicketAttachmentRecord"
                 }
               }
             }
@@ -1558,7 +1558,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadSessionResponse"
+                  "$ref": "#/components/schemas/ApiResponse_UploadSessionResponse"
                 }
               }
             }
@@ -1754,7 +1754,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AttachmentDownloadLink"
+                  "$ref": "#/components/schemas/ApiResponse_AttachmentDownloadLink"
                 }
               }
             }
@@ -1832,7 +1832,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketRecord"
+                  "$ref": "#/components/schemas/ApiResponse_TicketRecord"
                 }
               }
             }
@@ -1920,7 +1920,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PortalCommentResponse"
+                  "$ref": "#/components/schemas/ApiResponse_PortalCommentResponse"
                 }
               }
             }
@@ -1986,7 +1986,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketSchemaResponse"
+                  "$ref": "#/components/schemas/ApiResponse_TicketSchemaResponse"
                 }
               }
             }
@@ -2099,7 +2099,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SchemaAuditLogsResponse"
+                  "$ref": "#/components/schemas/ApiResponse_SchemaAuditLogsResponse"
                 }
               }
             }
@@ -2165,7 +2165,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FieldWithOptions"
+                  "$ref": "#/components/schemas/ApiResponse_FieldWithOptions"
                 }
               }
             }
@@ -2241,7 +2241,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketSchemaResponse"
+                  "$ref": "#/components/schemas/ApiResponse_TicketSchemaResponse"
                 }
               }
             }
@@ -2398,7 +2398,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FieldWithOptions"
+                  "$ref": "#/components/schemas/ApiResponse_FieldWithOptions"
                 }
               }
             }
@@ -2486,7 +2486,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FieldOptionRecord"
+                  "$ref": "#/components/schemas/ApiResponse_FieldOptionRecord"
                 }
               }
             }
@@ -2584,7 +2584,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FieldWithOptions"
+                  "$ref": "#/components/schemas/ApiResponse_FieldWithOptions"
                 }
               }
             }
@@ -2751,7 +2751,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FieldOptionRecord"
+                  "$ref": "#/components/schemas/ApiResponse_FieldOptionRecord"
                 }
               }
             }
@@ -2837,7 +2837,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SyncUploadResponse"
+                  "$ref": "#/components/schemas/ApiResponse_SyncUploadResponse"
                 }
               }
             }
@@ -2897,7 +2897,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -2934,7 +2934,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResolvedTicketNamesResponse"
+                  "$ref": "#/components/schemas/ApiResponse_Vec_ResolvedTicketName"
                 }
               }
             }
@@ -2944,7 +2944,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResolvedTicketNamesResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -3118,7 +3118,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketSearchResponse"
+                  "$ref": "#/components/schemas/ApiResponse_TicketSearchResponse"
                 }
               }
             }
@@ -3186,7 +3186,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketDetailResponse"
+                  "$ref": "#/components/schemas/ApiResponse_TicketDetailResponse"
                 }
               }
             }
@@ -3264,7 +3264,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketAttachmentRecord"
+                  "$ref": "#/components/schemas/ApiResponse_TicketAttachmentRecord"
                 }
               }
             }
@@ -3372,7 +3372,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadSessionResponse"
+                  "$ref": "#/components/schemas/ApiResponse_UploadSessionResponse"
                 }
               }
             }
@@ -3523,7 +3523,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuditLogsResponse"
+                  "$ref": "#/components/schemas/ApiResponse_Vec_AuditLogItem"
                 }
               }
             }
@@ -3533,7 +3533,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuditLogsResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -3563,7 +3563,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuditLogsResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -3601,7 +3601,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketRecord"
+                  "$ref": "#/components/schemas/ApiResponse_TicketRecord"
                 }
               }
             }
@@ -3689,7 +3689,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TicketSuggestionsResponse"
+                  "$ref": "#/components/schemas/ApiResponse_TicketSuggestionsResponse"
                 }
               }
             }
@@ -3850,7 +3850,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListUsersResponse"
+                  "$ref": "#/components/schemas/ApiResponse_ListUsersResponse"
                 }
               }
             }
@@ -3914,7 +3914,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ManagedUserResponse"
+                  "$ref": "#/components/schemas/ApiResponse_ManagedUserResponse"
                 }
               }
             }
@@ -3954,7 +3954,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -3991,7 +3991,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResolvedUserNamesResponse"
+                  "$ref": "#/components/schemas/ApiResponse_Vec_ResolvedUserName"
                 }
               }
             }
@@ -4001,7 +4001,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResolvedUserNamesResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -4069,7 +4069,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ManagedUserResponse"
+                  "$ref": "#/components/schemas/ApiResponse_ManagedUserResponse"
                 }
               }
             }
@@ -4314,6 +4314,1321 @@
           }
         }
       },
+      "ApiResponse_AttachmentDownloadLink": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Same-origin URL that downloads one attachment without an `Authorization` header.",
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "Relative URL (`/api/v1/attachments/download?token=...`), short-lived."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_AuthTokenResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Access token response returned by `POST /api/v1/auth/login` and `POST /api/v1/auth/refresh`.",
+            "required": [
+              "access_token",
+              "token_type",
+              "expires_in",
+              "user",
+              "attachments"
+            ],
+            "properties": {
+              "access_token": {
+                "type": "string"
+              },
+              "attachments": {
+                "$ref": "#/components/schemas/AttachmentSettings",
+                "description": "Attachment availability and size limit for the signed-in client."
+              },
+              "expires_in": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "token_type": {
+                "type": "string"
+              },
+              "user": {
+                "$ref": "#/components/schemas/AuthUserSummary"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_FieldOptionRecord": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Selectable option belonging to a `select` or `multi_select` field definition.",
+            "required": [
+              "id",
+              "field_definition_id",
+              "option_key",
+              "label",
+              "display_order",
+              "is_active",
+              "is_closed",
+              "is_initial",
+              "is_reopen_target",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "display_order": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "field_definition_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "is_active": {
+                "type": "boolean"
+              },
+              "is_closed": {
+                "type": "boolean"
+              },
+              "is_initial": {
+                "type": "boolean"
+              },
+              "is_reopen_target": {
+                "type": "boolean"
+              },
+              "label": {
+                "type": "string"
+              },
+              "option_key": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_FieldWithOptions": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FieldDefinitionRecord"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "options"
+                ],
+                "properties": {
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/FieldOptionRecord"
+                    }
+                  }
+                }
+              }
+            ],
+            "description": "Field definition enriched with its ordered selectable options."
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_ListUsersResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Paginated user list response returned by `GET /api/v1/users`.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ManagedUserResponse"
+                },
+                "description": "Page of matching user accounts ordered newest-first."
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Effective page size limit."
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Effective zero-based record offset."
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Total number of users matching the filter criteria."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_ManagedUserResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "User record returned by admin user management endpoints.",
+            "required": [
+              "id",
+              "display_name",
+              "email",
+              "role",
+              "is_active",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timestamp when the user account was created."
+              },
+              "display_name": {
+                "type": "string",
+                "description": "User display name."
+              },
+              "email": {
+                "type": "string",
+                "description": "Normalized email address."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Unique user identifier (UUIDv7)."
+              },
+              "is_active": {
+                "type": "boolean",
+                "description": "Whether the account is enabled for authentication and active operations."
+              },
+              "role": {
+                "type": "string",
+                "description": "Assigned authorization role (`\"admin\"`, `\"operator\"`, or `\"requester\"`)."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timestamp when the user account was last updated."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_PortalCommentResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Response returned by `POST /api/v1/portal/tickets/{id}/comments`.",
+            "required": [
+              "comment",
+              "ticket_status"
+            ],
+            "properties": {
+              "comment": {
+                "$ref": "#/components/schemas/TicketCommentItem"
+              },
+              "ticket_status": {
+                "type": "string"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_PortalTicketDetailResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.",
+            "required": [
+              "ticket",
+              "comments",
+              "attachments"
+            ],
+            "properties": {
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketAttachmentRecord"
+                },
+                "description": "Public attachment metadata only; internal attachments are never exposed to requesters."
+              },
+              "comments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketCommentItem"
+                }
+              },
+              "ticket": {
+                "$ref": "#/components/schemas/TicketRecord"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_PortalTicketListResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "List response returned by `GET /api/v1/portal/tickets`.",
+            "required": [
+              "items"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketRecord"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_SchemaAuditLogsResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Paginated response returned by `GET /api/v1/schema/audit-logs`.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SchemaAuditLogItem"
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_SyncUploadResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Response returned after committing all upload operations atomically.",
+            "required": [
+              "ok",
+              "ticket_keys"
+            ],
+            "properties": {
+              "ok": {
+                "type": "boolean"
+              },
+              "ticket_keys": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_TicketAttachmentRecord": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Attachment metadata record returned by upload, detail, and portal endpoints.",
+            "required": [
+              "id",
+              "ticket_id",
+              "uploaded_by",
+              "visibility",
+              "filename",
+              "content_type",
+              "size_bytes",
+              "sha256",
+              "is_archived",
+              "created_at"
+            ],
+            "properties": {
+              "comment_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Comment this file belongs to (`None` for ticket-level attachments)."
+              },
+              "content_type": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "filename": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "is_archived": {
+                "type": "boolean"
+              },
+              "sha256": {
+                "type": "string",
+                "description": "Lowercase hex SHA-256 digest of the stored bytes."
+              },
+              "size_bytes": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "ticket_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "uploaded_by": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "visibility": {
+                "type": "string",
+                "description": "`public` (visible to the requester) or `internal`; immutable after upload."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_TicketDetailResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Full operator ticket detail response including archived records, comments, links, and attachments.",
+            "required": [
+              "ticket",
+              "comments",
+              "links",
+              "attachments"
+            ],
+            "properties": {
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketAttachmentRecord"
+                },
+                "description": "All attachment metadata (public and internal) for the ticket and its comments."
+              },
+              "comments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketCommentItem"
+                }
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketLinkItem"
+                }
+              },
+              "ticket": {
+                "$ref": "#/components/schemas/TicketRecord"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_TicketRecord": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Full ticket record returned by operator search, detail, and reopen endpoints.",
+            "required": [
+              "id",
+              "ticket_key",
+              "ticket_type",
+              "title",
+              "description",
+              "status",
+              "priority",
+              "details",
+              "version",
+              "is_archived",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "assignee_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "closed_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "description": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "is_archived": {
+                "type": "boolean"
+              },
+              "priority": {
+                "type": "string"
+              },
+              "requester_email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "requester_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "requester_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string"
+              },
+              "ticket_key": {
+                "type": "string"
+              },
+              "ticket_type": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "version": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_TicketSchemaResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Full or portal-scoped ticket field and option schema response.",
+            "required": [
+              "fields"
+            ],
+            "properties": {
+              "fields": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FieldWithOptions"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_TicketSearchResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Paginated search response returned by `GET /api/v1/tickets/search`.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketRecord"
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_TicketSuggestionsResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Response returned by `POST /api/v1/tickets/{id}/suggestions`.",
+            "required": [
+              "enabled",
+              "detail_fields",
+              "linked_tickets"
+            ],
+            "properties": {
+              "detail_fields": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DetailFieldSuggestion"
+                },
+                "description": "Suggested values for applicable type-specific enum fields."
+              },
+              "enabled": {
+                "type": "boolean",
+                "description": "Whether Decision API suggestions are enabled on the server."
+              },
+              "linked_tickets": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LinkedTicketSuggestion"
+                },
+                "description": "Up to 5 suggested linked tickets ordered by confidence descending then key ascending."
+              },
+              "priority": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/FieldSuggestion",
+                    "description": "Suggested priority if above threshold and distinct from current priority."
+                  }
+                ]
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_UploadSessionResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Progress snapshot of an active multipart attachment upload session.",
+            "required": [
+              "upload_id",
+              "ticket_id",
+              "filename",
+              "content_type",
+              "size_bytes",
+              "part_size_bytes",
+              "total_parts",
+              "next_part_number",
+              "uploaded_bytes",
+              "expires_at"
+            ],
+            "properties": {
+              "content_type": {
+                "type": "string",
+                "description": "Normalized MIME content type."
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Session idle expiration timestamp (extended on every accepted part)."
+              },
+              "filename": {
+                "type": "string",
+                "description": "Sanitized filename."
+              },
+              "next_part_number": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Next 1-based part number expected by the server."
+              },
+              "part_size_bytes": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Fixed byte size required for every non-final part."
+              },
+              "size_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Total expected file size in bytes."
+              },
+              "ticket_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Target ticket UUID."
+              },
+              "total_parts": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Total number of parts required to complete the upload."
+              },
+              "upload_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Upload session UUID (reused as the final attachment ID on completion)."
+              },
+              "uploaded_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Total bytes accepted across parts `1..next_part_number`."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_UserProfileResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "User profile returned by `GET /api/v1/auth/me`.",
+            "required": [
+              "id",
+              "display_name",
+              "email",
+              "role",
+              "is_active"
+            ],
+            "properties": {
+              "display_name": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "is_active": {
+                "type": "boolean"
+              },
+              "role": {
+                "type": "string"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Vec_AuditLogItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Audit log entry enriched with actor display name for `GET /api/v1/tickets/{id}/audit-logs`.",
+              "required": [
+                "id",
+                "ticket_id",
+                "actor_id",
+                "actor_display_name",
+                "action",
+                "diffs",
+                "created_at"
+              ],
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "actor_display_name": {
+                  "type": "string"
+                },
+                "actor_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "diffs": {
+                  "type": "object"
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "request_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ticket_id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Vec_ResolvedTicketName": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Resolved ticket summary returned by `POST /api/v1/tickets/resolve-names`.",
+              "required": [
+                "id",
+                "ticket_key",
+                "title"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "Ticket UUID."
+                },
+                "ticket_key": {
+                  "type": "string",
+                  "description": "Human-readable ticket key (e.g. `INC-42`)."
+                },
+                "title": {
+                  "type": "string",
+                  "description": "Ticket title."
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Vec_ResolvedUserName": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Resolved user ID and display name returned by `POST /api/v1/users/resolve-names`.",
+              "required": [
+                "id",
+                "display_name"
+              ],
+              "properties": {
+                "display_name": {
+                  "type": "string",
+                  "description": "User display name (includes inactive accounts so historical references stay readable)."
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "User UUID."
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "AttachmentDownloadLink": {
         "type": "object",
         "description": "Same-origin URL that downloads one attachment without an `Authorization` header.",
@@ -4436,40 +5751,6 @@
           }
         }
       },
-      "AuditLogsResponse": {
-        "type": "object",
-        "description": "Enveloped audit log list response for `GET /api/v1/tickets/{id}/audit-logs`.",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/AuditLogItem"
-            },
-            "description": "Ordered page of audit log entries when the request succeeded."
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error payload when the request failed."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Request correlation and timing metadata."
-          }
-        }
-      },
       "AuthTokenResponse": {
         "type": "object",
         "description": "Access token response returned by `POST /api/v1/auth/login` and `POST /api/v1/auth/refresh`.",
@@ -4533,29 +5814,6 @@
           "public",
           "internal"
         ]
-      },
-      "ConflictErrorResponse": {
-        "type": "object",
-        "description": "JSON error envelope returned on HTTP 409 conflict responses with field-level collision details.",
-        "required": [
-          "error",
-          "message",
-          "conflicts"
-        ],
-        "properties": {
-          "conflicts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FieldConflict"
-            }
-          },
-          "error": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          }
-        }
       },
       "CreateFieldRequest": {
         "type": "object",
@@ -4833,17 +6091,26 @@
       },
       "ErrorResponse": {
         "type": "object",
-        "description": "Standard JSON error envelope returned by `kinet-api`.",
+        "description": "`{ meta, data: null, error }` envelope body returned by every [`ApiError`] response.\n\nField-level optimistic locking collisions (HTTP 409) are reported as\n`error.details.conflicts: FieldConflict[]`.",
         "required": [
-          "error",
-          "message"
+          "meta",
+          "error"
         ],
         "properties": {
-          "error": {
-            "type": "string"
+          "data": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Always `null` on error responses."
           },
-          "message": {
-            "type": "string"
+          "error": {
+            "$ref": "#/components/schemas/ApiEnvelopeError",
+            "description": "Structured error code, message, and optional details."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
           }
         }
       },
@@ -5460,40 +6727,6 @@
           }
         }
       },
-      "ResolvedTicketNamesResponse": {
-        "type": "object",
-        "description": "Enveloped response returned by `POST /api/v1/tickets/resolve-names`.",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/ResolvedTicketName"
-            },
-            "description": "Resolved ticket keys and titles (unknown IDs are silently omitted)."
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error payload when the request failed."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Request correlation and timing metadata."
-          }
-        }
-      },
       "ResolvedUserName": {
         "type": "object",
         "description": "Resolved user ID and display name returned by `POST /api/v1/users/resolve-names`.",
@@ -5510,40 +6743,6 @@
             "type": "string",
             "format": "uuid",
             "description": "User UUID."
-          }
-        }
-      },
-      "ResolvedUserNamesResponse": {
-        "type": "object",
-        "description": "Enveloped response returned by `POST /api/v1/users/resolve-names`.",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/ResolvedUserName"
-            },
-            "description": "Resolved user display names (unknown IDs are silently omitted)."
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error payload when the request failed."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Request correlation and timing metadata."
           }
         }
       },

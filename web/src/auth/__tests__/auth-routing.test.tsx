@@ -3,13 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import { clearAuthSession, getAccessToken, refreshSession } from '../../shared/api';
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 describe('AuthContext, LoginPage, and role-based route guards', () => {
   const originalFetch = globalThis.fetch;
@@ -31,9 +25,9 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/auth/refresh') {
-        return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -78,7 +72,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
       if (url === '/api/v1/auth/refresh') {
         return refreshDeferred;
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -92,7 +86,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     expect(screen.getByRole('main').getAttribute('data-workspace')).toBe('portal');
     expect(document.documentElement.dataset.workspace).toBe('portal');
 
-    resolveRefresh(jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401));
+    resolveRefresh(jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401));
 
     await screen.findByRole('heading', { name: /sign in/i });
     expect(document.documentElement.dataset.workspace).toBe('portal');
@@ -103,12 +97,12 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/auth/refresh') {
-        return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
       }
       if (url === '/api/v1/auth/login') {
-        return jsonResponse({ error: 'forbidden', message: 'Inactive' }, 403);
+        return jsonResponse({ code: 'forbidden', message: 'Inactive' }, 403);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -181,7 +175,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
           },
         });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -215,7 +209,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
           },
         });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -249,7 +243,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
           },
         });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -267,7 +261,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/auth/refresh') {
-        return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
       }
       if (url === '/api/v1/auth/login') {
         expect(init?.method).toBe('POST');
@@ -289,7 +283,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
         expect(init?.credentials).toBe('include');
         return new Response(null, { status: 204 });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -323,12 +317,12 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/auth/refresh') {
-        return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
       }
       if (url === '/api/v1/auth/login') {
-        return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -377,7 +371,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
       if (url === '/api/v1/auth/logout') {
         return new Response(null, { status: 204 });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -418,10 +412,11 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/auth/refresh') {
-        return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
       }
       if (url === '/demo.json') {
-        return jsonResponse({
+        // Static file, not an API envelope.
+        return Response.json({
           notice: 'Public demo — data resets daily at 03:00 JST.',
           accounts: [
             {
@@ -437,7 +432,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
           ],
         });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
     globalThis.fetch = fetchMock as typeof fetch;
 
@@ -485,12 +480,12 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === 'string' ? input : input.toString();
         if (url === '/api/v1/auth/refresh') {
-          return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+          return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
         }
         if (url === '/demo.json') {
           return badResponse();
         }
-        return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+        return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
       }) as typeof fetch;
 
       render(

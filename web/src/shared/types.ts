@@ -397,12 +397,6 @@ export interface FieldConflict {
   client_value: unknown;
 }
 
-export interface ApiErrorEnvelope {
-  error: string;
-  message: string;
-  conflicts?: FieldConflict[];
-}
-
 /**
  * Suggested value and confidence score for a single scalar ticket field.
  */

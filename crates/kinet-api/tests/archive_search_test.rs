@@ -307,7 +307,7 @@ async fn archive_sweep_keeps_link_active_while_one_endpoint_open_and_reopen_rest
         None,
     )
     .await;
-    let (audit_status, audit_headers, audit_body) = common::read_response_json(audit_resp).await;
+    let (audit_status, audit_headers, audit_body) = common::read_raw_json(audit_resp).await;
     assert_eq!(audit_status, StatusCode::OK, "audit body: {audit_body}");
     assert!(audit_body["error"].is_null(), "audit body: {audit_body}");
     assert_eq!(
@@ -1055,8 +1055,7 @@ async fn archive_sweep_respects_advisory_lock_retention_and_reopen_targets_all_t
     .await;
     let (audit_status, _, audit_body) = common::read_response_json(audit_resp).await;
     assert_eq!(audit_status, StatusCode::OK);
-    assert!(audit_body["error"].is_null());
-    let logs = audit_body["data"].as_array().unwrap();
+    let logs = audit_body.as_array().unwrap();
     assert_eq!(logs.len(), 2);
     assert_eq!(logs[0]["action"], "reopened");
     assert_eq!(logs[1]["action"], "created");
@@ -1460,7 +1459,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     }
 
     // 1. Paginate default newest-first (limit=2, offset=0 -> page 1; offset=2 -> page 2)
-    let (st, headers, page1) = common::read_response_json(
+    let (st, headers, page1) = common::read_raw_json(
         common::send_request(
             &app,
             Method::GET,
@@ -1498,7 +1497,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::OK, "page2: {page2}");
-    let p2 = page2["data"].as_array().expect("page2 data");
+    let p2 = page2.as_array().expect("page2 data");
     assert_eq!(p2.len(), 2);
     assert_eq!(p2[0]["action"], "updated");
     assert_eq!(p2[1]["action"], "created");
@@ -1535,7 +1534,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::OK, "asc: {asc_body}");
-    let asc_items = asc_body["data"].as_array().unwrap();
+    let asc_items = asc_body.as_array().unwrap();
     assert_eq!(asc_items[0]["action"], "created");
     assert_eq!(asc_items[3]["action"], "reopened");
     assert_eq!(asc_items[4]["id"], tie_first.to_string());
@@ -1557,7 +1556,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::OK, "filtered: {filtered}");
-    let f_items = filtered["data"].as_array().unwrap();
+    let f_items = filtered.as_array().unwrap();
     assert_eq!(f_items.len(), 1);
     assert_eq!(f_items[0]["action"], "status_changed");
 
@@ -1575,7 +1574,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::OK, "field filter: {field_body}");
-    let field_items = field_body["data"].as_array().unwrap();
+    let field_items = field_body.as_array().unwrap();
     assert_eq!(field_items.len(), 1);
     assert_eq!(field_items[0]["action"], "reopened");
 
@@ -1592,7 +1591,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    let nested_items = nested_field_body["data"].as_array().unwrap();
+    let nested_items = nested_field_body.as_array().unwrap();
     assert_eq!(nested_items.len(), 1);
     assert_eq!(nested_items[0]["action"], "updated");
 
@@ -1624,9 +1623,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
             StatusCode::BAD_REQUEST,
             "expected 400 for '{bad_query}', got {err_body}"
         );
-        assert!(err_body["data"].is_null(), "bad query body: {err_body}");
-        assert_eq!(err_body["error"]["code"], "validation_error");
-        assert!(err_body["meta"]["request_id"].is_string());
+        assert_eq!(err_body["code"], "validation_error");
     }
 
     // 6. Missing ticket returns 404 envelope
@@ -1644,8 +1641,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::NOT_FOUND, "missing: {nf_body}");
-    assert!(nf_body["data"].is_null());
-    assert_eq!(nf_body["error"]["code"], "not_found");
+    assert_eq!(nf_body["code"], "not_found");
 
     // 7. Requester is forbidden (403)
     let req_resp = common::send_request(
@@ -1729,7 +1725,7 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
     let unknown_id = Uuid::now_v7();
 
     // 1. POST /api/v1/users/resolve-names resolves active & inactive users, deduplicates, omits unknown
-    let (st, headers, body) = common::read_response_json(
+    let (st, headers, body) = common::read_raw_json(
         common::send_request(
             &app,
             Method::POST,
@@ -1770,7 +1766,7 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(empty_users["data"].as_array().unwrap().len(), 0);
+    assert_eq!(empty_users.as_array().unwrap().len(), 0);
 
     // > 1000 ids -> 400 envelope
     let too_many: Vec<Uuid> = (0..1001).map(|_| Uuid::now_v7()).collect();
@@ -1787,8 +1783,7 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "too many users: {err_users}");
-    assert!(err_users["data"].is_null());
-    assert_eq!(err_users["error"]["code"], "validation_error");
+    assert_eq!(err_users["code"], "validation_error");
 
     // Requester -> 403
     let req_users = common::send_request(
@@ -1816,8 +1811,7 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "resolve tickets: {body}");
-    assert!(body["error"].is_null());
-    let resolved_tickets = body["data"].as_array().expect("resolved tickets array");
+    let resolved_tickets = body.as_array().expect("resolved tickets array");
     assert_eq!(resolved_tickets.len(), 2);
     assert!(resolved_tickets.iter().any(|t| {
         t["id"] == active_ticket.to_string()
@@ -1848,8 +1842,7 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
         StatusCode::BAD_REQUEST,
         "too many tickets: {err_tickets}"
     );
-    assert!(err_tickets["data"].is_null());
-    assert_eq!(err_tickets["error"]["code"], "validation_error");
+    assert_eq!(err_tickets["code"], "validation_error");
 
     // Requester -> 403
     let req_tickets = common::send_request(

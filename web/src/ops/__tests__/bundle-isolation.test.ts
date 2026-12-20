@@ -15,6 +15,7 @@ import {
   subscribeAuthSession,
 } from '../../shared/api';
 import { generateUuidV7 } from '../../shared/uuid';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 const UUID_V7_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -223,24 +224,18 @@ describe('apiFetch', () => {
         expect(init?.method).toBe('POST');
         refreshCount += 1;
         await new Promise((resolve) => setTimeout(resolve, 10));
-        return new Response(
-          JSON.stringify({
-            access_token: 'fresh-token',
-            token_type: 'Bearer',
-            expires_in: 900,
-            attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
-            user: {
-              id: '01950000-0000-7000-8000-000000000001',
-              display_name: 'Alice',
-              email: 'alice@example.com',
-              role: 'requester',
-            },
-          }),
-          {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
+        return jsonResponse({
+          access_token: 'fresh-token',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+          user: {
+            id: '01950000-0000-7000-8000-000000000001',
+            display_name: 'Alice',
+            email: 'alice@example.com',
+            role: 'requester',
           },
-        );
+        });
       }
 
       if (url === '/api/v1/portal/tickets') {
@@ -248,28 +243,16 @@ describe('apiFetch', () => {
         seenAuthHeaders.push(authHeader);
 
         if (authHeader === 'Bearer expired-token') {
-          return new Response(
-            JSON.stringify({
-              error: 'unauthorized',
-              message: 'Unauthorized',
-            }),
-            {
-              status: 401,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          );
+          return jsonResponse({
+            code: 'unauthorized',
+            message: 'Unauthorized',
+          }, 401);
         }
 
         if (authHeader === 'Bearer fresh-token') {
-          return new Response(
-            JSON.stringify({
-              items: ['INQ-1'],
-            }),
-            {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            },
-          );
+          return jsonResponse({
+            items: ['INQ-1'],
+          });
         }
       }
 
@@ -299,22 +282,21 @@ describe('apiFetch', () => {
     setAccessToken('valid-token');
 
     const fetchMock = vi.fn(async () => {
-      return new Response(
-        JSON.stringify({
-          error: 'conflict',
-          message: 'Conflict',
-          conflicts: [
-            {
-              field: 'status',
-              server_value: 'mitigated',
-              client_value: 'resolved',
-            },
-          ],
-        }),
+      return jsonResponse(
         {
-          status: 409,
-          headers: { 'Content-Type': 'application/json' },
+          code: 'conflict',
+          message: 'Conflict',
+          details: {
+            conflicts: [
+              {
+                field: 'status',
+                server_value: 'mitigated',
+                client_value: 'resolved',
+              },
+            ],
+          },
         },
+        409,
       );
     });
 
@@ -341,16 +323,10 @@ describe('apiFetch', () => {
 
   it('does not trigger refresh on 401 from /api/v1/auth/login', async () => {
     const fetchMock = vi.fn(async () => {
-      return new Response(
-        JSON.stringify({
-          error: 'unauthorized',
-          message: 'Unauthorized',
-        }),
-        {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      );
+      return jsonResponse({
+        code: 'unauthorized',
+        message: 'Unauthorized',
+      }, 401);
     });
 
     globalThis.fetch = fetchMock as typeof fetch;
@@ -383,24 +359,18 @@ describe('apiFetch', () => {
     setAccessToken(validJwt);
 
     const fetchMock = vi.fn(async () => {
-      return new Response(
-        JSON.stringify({
-          access_token: makeJwt(900),
-          token_type: 'Bearer',
-          expires_in: 900,
-          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
-          user: {
-            id: '01950000-0000-7000-8000-000000000001',
-            display_name: 'Ops',
-            email: 'ops@kinet.local',
-            role: 'operator',
-          },
-        }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
+      return jsonResponse({
+        access_token: makeJwt(900),
+        token_type: 'Bearer',
+        expires_in: 900,
+        attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+        user: {
+          id: '01950000-0000-7000-8000-000000000001',
+          display_name: 'Ops',
+          email: 'ops@kinet.local',
+          role: 'operator',
         },
-      );
+      });
     });
     globalThis.fetch = fetchMock as typeof fetch;
 
@@ -432,24 +402,18 @@ describe('apiFetch', () => {
       clearAuthSession();
 
       resolveRefresh(
-        new Response(
-          JSON.stringify({
-            access_token: 'stale-refreshed-token',
-            token_type: 'Bearer',
-            expires_in: 900,
-            attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
-            user: {
-              id: '01950000-0000-7000-8000-000000000001',
-              display_name: 'Alice',
-              email: 'alice@example.com',
-              role: 'requester',
-            },
-          }),
-          {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
+        jsonResponse({
+          access_token: 'stale-refreshed-token',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+          user: {
+            id: '01950000-0000-7000-8000-000000000001',
+            display_name: 'Alice',
+            email: 'alice@example.com',
+            role: 'requester',
           },
-        ),
+        }),
       );
 
       const result = await pendingRefresh;
@@ -485,24 +449,18 @@ describe('apiFetch', () => {
     });
 
     resolveRefresh(
-      new Response(
-        JSON.stringify({
-          access_token: 'stale-boot-token',
-          token_type: 'Bearer',
-          expires_in: 900,
-          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
-          user: {
-            id: '01950000-0000-7000-8000-000000000001',
-            display_name: 'Old User',
-            email: 'old@example.com',
-            role: 'requester',
-          },
-        }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
+      jsonResponse({
+        access_token: 'stale-boot-token',
+        token_type: 'Bearer',
+        expires_in: 900,
+        attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+        user: {
+          id: '01950000-0000-7000-8000-000000000001',
+          display_name: 'Old User',
+          email: 'old@example.com',
+          role: 'requester',
         },
-      ),
+      }),
     );
 
     const result = await pendingRefresh;
@@ -563,10 +521,7 @@ describe('apiFetch', () => {
     });
 
     resolveUserARequest(
-      new Response(JSON.stringify({ error: 'unauthorized', message: 'Unauthorized' }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+      jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401),
     );
 
     await expect(pendingUserARequest).rejects.toMatchObject({
@@ -603,10 +558,7 @@ describe('apiFetch', () => {
       const url = typeof input === 'string' ? input : input.toString();
       seenUrls.push(url);
       if (url === '/api/v1/portal/tickets') {
-        return new Response(JSON.stringify({ error: 'unauthorized', message: 'Unauthorized' }), {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' },
-        });
+        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
       }
       if (url === '/api/v1/auth/refresh') {
         return refreshDeferred;
@@ -636,21 +588,18 @@ describe('apiFetch', () => {
     });
 
     resolveRefresh(
-      new Response(
-        JSON.stringify({
-          access_token: 'fresh-a',
-          token_type: 'Bearer',
-          expires_in: 900,
-          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
-          user: {
-            id: '01950000-0000-7000-8000-000000000001',
-            display_name: 'User A',
-            email: 'a@example.com',
-            role: 'requester',
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
+      jsonResponse({
+        access_token: 'fresh-a',
+        token_type: 'Bearer',
+        expires_in: 900,
+        attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+        user: {
+          id: '01950000-0000-7000-8000-000000000001',
+          display_name: 'User A',
+          email: 'a@example.com',
+          role: 'requester',
+        },
+      }),
     );
 
     await expect(pendingRequest).rejects.toMatchObject({
@@ -681,21 +630,18 @@ describe('apiFetch', () => {
     expect(getSessionEpoch()).toBe(startEpoch + 1);
 
     globalThis.fetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          access_token: 'tok-refreshed',
-          token_type: 'Bearer',
-          expires_in: 900,
-          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
-          user: {
-            id: '01950000-0000-7000-8000-000000000001',
-            display_name: 'Alice',
-            email: 'alice@example.com',
-            role: 'requester',
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
+      jsonResponse({
+        access_token: 'tok-refreshed',
+        token_type: 'Bearer',
+        expires_in: 900,
+        attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+        user: {
+          id: '01950000-0000-7000-8000-000000000001',
+          display_name: 'Alice',
+          email: 'alice@example.com',
+          role: 'requester',
+        },
+      }),
     ) as typeof fetch;
 
     const epochBeforeRefresh = getSessionEpoch();

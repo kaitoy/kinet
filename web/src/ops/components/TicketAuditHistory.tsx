@@ -22,12 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { fromSelectValue, toSelectValue } from '@/lib/utils';
 import { useDelayedPending } from '@/shared/DesignPrimitives';
 import { apiFetch } from '@/shared/api';
-import type {
-  ApiEnvelope,
-  TicketAuditLogRecord,
-  TicketRecord,
-  UserRecord,
-} from '@/shared/types';
+import type { TicketAuditLogRecord, TicketRecord, UserRecord } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import {
   AUDIT_ACTION_OPTIONS,
@@ -128,13 +123,12 @@ export function TicketAuditHistory({
           action: opts.action || undefined,
           field: opts.field || undefined,
         });
-        const envelope = await apiFetch<ApiEnvelope<TicketAuditLogRecord[]>>(path, {
+        const page = await apiFetch<TicketAuditLogRecord[]>(path, {
           signal: controller.signal,
         });
         if (controller.signal.aborted || reqSeq !== requestSeqRef.current) {
           return;
         }
-        const page = Array.isArray(envelope.data) ? envelope.data : [];
         setEntries((prev) => {
           if (mode === 'replace') {
             return page;

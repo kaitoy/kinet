@@ -864,7 +864,7 @@ async fn self_lockout_prevents_deactivating_or_demoting_last_active_admin(pool: 
     .await;
     let (deact_status, _, deact_body) = common::read_response_json(deactivate_resp).await;
     assert_eq!(deact_status, StatusCode::CONFLICT, "body: {deact_body}");
-    assert_eq!(deact_body["error"], "conflict");
+    assert_eq!(deact_body["code"], "conflict");
     assert_eq!(
         deact_body["message"],
         "Cannot deactivate or demote the last active admin user"
@@ -887,7 +887,7 @@ async fn self_lockout_prevents_deactivating_or_demoting_last_active_admin(pool: 
             StatusCode::CONFLICT,
             "demoting to {target_role} body: {dem_body}"
         );
-        assert_eq!(dem_body["error"], "conflict");
+        assert_eq!(dem_body["code"], "conflict");
     }
 
     // Metadata updates on the sole active admin still succeed

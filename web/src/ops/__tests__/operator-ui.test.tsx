@@ -36,6 +36,7 @@ import { TicketSidebar } from '../components/TicketSidebar';
 import { LIST_TAB_ID, WorkspaceTabs } from '../components/WorkspaceTabs';
 import { useUsersDirectory } from '../sync/queries';
 import { hasOpenModalOverlay, isEditableKeyboardTarget } from '../ticketFieldMeta';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
   const trigger = screen.getByRole('combobox', { name: label });
@@ -108,13 +109,6 @@ function makeIncidentTicket(overrides: Partial<TicketRecord<'incident'>> = {}): 
     closed_at: null,
     ...overrides,
   };
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
 }
 
 describe('Operator Workspace UI components', () => {
@@ -274,17 +268,9 @@ describe('Operator Workspace UI components', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.startsWith(`/api/v1/tickets/${ticket.id}/audit-logs`)) {
-        return jsonResponse({
-          meta: {
-            request_id: 'req-audit-list',
-            received_at: '2026-12-05T08:06:00Z',
-            responded_at: '2026-12-05T08:06:00Z',
-          },
-          data: auditLogs,
-          error: null,
-        });
+        return jsonResponse(auditLogs);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -572,21 +558,13 @@ describe('Operator Workspace UI components', () => {
         });
       }
       if (url.startsWith(`/api/v1/tickets/${archivedTicket.id}/audit-logs`)) {
-        return jsonResponse({
-          meta: {
-            request_id: 'req-arch-audit',
-            received_at: '2026-12-05T08:06:00Z',
-            responded_at: '2026-12-05T08:06:00Z',
-          },
-          data: [],
-          error: null,
-        });
+        return jsonResponse([]);
       }
       if (url === `/api/v1/tickets/${archivedTicket.id}/reopen`) {
         expect(init?.method).toBe('POST');
         return jsonResponse(reopenedTicket);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
     globalThis.fetch = fetchMock as typeof fetch;
 
@@ -682,9 +660,11 @@ describe('Operator Workspace UI components', () => {
       fetchImpl: vi.fn(async () =>
         jsonResponse(
           {
-            error: 'conflict',
+            code: 'conflict',
             message: 'Version mismatch',
-            conflicts: [{ field: 'priority', server_value: 'urgent', client_value: 'low' }],
+            details: {
+              conflicts: [{ field: 'priority', server_value: 'urgent', client_value: 'low' }],
+            },
           },
           409,
         ),
@@ -1027,7 +1007,7 @@ describe('Operator Workspace UI components', () => {
           jsonResponse({ ticket: ticket2, comments: [], links: [] }),
         );
       }
-      return Promise.resolve(jsonResponse({ error: 'not_found', message: 'Not found' }, 404));
+      return Promise.resolve(jsonResponse({ code: 'not_found', message: 'Not found' }, 404));
     }) as typeof fetch;
 
     render(
@@ -1113,20 +1093,12 @@ describe('Operator Workspace UI components', () => {
         return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
       }
       if (url.startsWith(`/api/v1/tickets/${encodedId}/audit-logs`)) {
-        return jsonResponse({
-          meta: {
-            request_id: 'req-enc-audit',
-            received_at: '2026-12-05T08:06:00Z',
-            responded_at: '2026-12-05T08:06:00Z',
-          },
-          data: [],
-          error: null,
-        });
+        return jsonResponse([]);
       }
       if (url === `/api/v1/tickets/${encodedId}/reopen` && init?.method === 'POST') {
         return jsonResponse(reopenedTicket);
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     const onTicketReopened = vi.fn();
@@ -1775,26 +1747,18 @@ describe('Operator Workspace UI components', () => {
 
       await act(async () => {
         resolveAudit(
-          jsonResponse({
-            meta: {
+          jsonResponse([
+            {
+              id: '01950000-0000-7000-8000-000000000555',
+              ticket_id: ticket.id,
+              actor_id: currentUser.id,
+              actor_display_name: currentUser.display_name,
+              action: 'priority_changed',
+              diffs: { priority: { before: 'medium', after: 'urgent' } },
               request_id: 'req-audit-1',
-              received_at: '2026-12-05T08:15:00Z',
-              responded_at: '2026-12-05T08:15:00Z',
+              created_at: '2026-12-05T08:15:00Z',
             },
-            data: [
-              {
-                id: '01950000-0000-7000-8000-000000000555',
-                ticket_id: ticket.id,
-                actor_id: currentUser.id,
-                actor_display_name: currentUser.display_name,
-                action: 'priority_changed',
-                diffs: { priority: { before: 'medium', after: 'urgent' } },
-                request_id: 'req-audit-1',
-                created_at: '2026-12-05T08:15:00Z',
-              },
-            ],
-            error: null,
-          }),
+          ]),
         );
         await Promise.resolve();
       });
@@ -2113,7 +2077,7 @@ describe('Operator Workspace UI components', () => {
           offset: 0,
         });
       }
-      return jsonResponse({ error: 'not_found' }, 404);
+      return jsonResponse({ code: 'not_found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -2210,37 +2174,13 @@ describe('Operator Workspace UI components', () => {
             : offset === 0
               ? page1Entries
               : page2Entries;
-        return jsonResponse({
-          meta: {
-            request_id: 'req-page',
-            received_at: '2026-12-19T00:00:00Z',
-            responded_at: '2026-12-19T00:00:00Z',
-          },
-          data: items,
-          error: null,
-        });
+        return jsonResponse(items);
       }
       if (url === '/api/v1/users/resolve-names' && init?.method === 'POST') {
-        return jsonResponse({
-          meta: {
-            request_id: 'req-users',
-            received_at: '2026-12-19T00:00:00Z',
-            responded_at: '2026-12-19T00:00:00Z',
-          },
-          data: [{ id: resolvedUserId, display_name: 'Former Ops' }],
-          error: null,
-        });
+        return jsonResponse([{ id: resolvedUserId, display_name: 'Former Ops' }]);
       }
       if (url === '/api/v1/tickets/resolve-names' && init?.method === 'POST') {
-        return jsonResponse({
-          meta: {
-            request_id: 'req-tickets',
-            received_at: '2026-12-19T00:00:00Z',
-            responded_at: '2026-12-19T00:00:00Z',
-          },
-          data: [{ id: archivedPeerId, ticket_key: 'PRB-404', title: 'Archived DB deadlock' }],
-          error: null,
-        });
+        return jsonResponse([{ id: archivedPeerId, ticket_key: 'PRB-404', title: 'Archived DB deadlock' }]);
       }
       return jsonResponse({ enabled: false, priority: null, detail_fields: [], linked_tickets: [] });
     }) as typeof fetch;
@@ -2339,41 +2279,25 @@ describe('Operator Workspace UI components', () => {
         return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
       }
       if (url.startsWith(`/api/v1/tickets/${archivedTicket.id}/audit-logs`)) {
-        return jsonResponse({
-          meta: {
-            request_id: 'req-arch-hist',
-            received_at: '2026-12-19T00:00:00Z',
-            responded_at: '2026-12-19T00:00:00Z',
-          },
-          data: [
-            {
-              id: '01950000-0000-7000-8000-000000009999',
-              ticket_id: archivedTicket.id,
-              actor_id: currentUser.id,
-              actor_display_name: currentUser.display_name,
-              action: 'link_added',
-              diffs: {
-                target_ticket_id: { before: null, after: archivedPeerId },
-              },
-              request_id: 'req-arch-hist',
-              created_at: '2026-08-01T12:00:00Z',
+        return jsonResponse([
+          {
+            id: '01950000-0000-7000-8000-000000009999',
+            ticket_id: archivedTicket.id,
+            actor_id: currentUser.id,
+            actor_display_name: currentUser.display_name,
+            action: 'link_added',
+            diffs: {
+              target_ticket_id: { before: null, after: archivedPeerId },
             },
-          ],
-          error: null,
-        });
+            request_id: 'req-arch-hist',
+            created_at: '2026-08-01T12:00:00Z',
+          },
+        ]);
       }
       if (url === '/api/v1/tickets/resolve-names' && init?.method === 'POST') {
-        return jsonResponse({
-          meta: {
-            request_id: 'req-peer',
-            received_at: '2026-12-19T00:00:00Z',
-            responded_at: '2026-12-19T00:00:00Z',
-          },
-          data: [{ id: archivedPeerId, ticket_key: 'CHG-12', title: 'Firewall upgrade' }],
-          error: null,
-        });
+        return jsonResponse([{ id: archivedPeerId, ticket_key: 'CHG-12', title: 'Firewall upgrade' }]);
       }
-      return jsonResponse({ error: 'not_found' }, 404);
+      return jsonResponse({ code: 'not_found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -2453,40 +2377,28 @@ describe('Operator Workspace UI components', () => {
         }
         if (q.includes('action:eq:reopened')) {
           return Promise.resolve(
-            jsonResponse({
-              meta: { request_id: 'r-reopen', received_at: '2026-12-19T00:00:00Z', responded_at: '2026-12-19T00:00:00Z' },
-              data: [
-                {
-                  id: '01950000-0000-7000-8000-000000099999',
-                  ticket_id: ticketA.id,
-                  actor_id: currentUser.id,
-                  actor_display_name: currentUser.display_name,
-                  action: 'reopened',
-                  diffs: { status: { before: 'closed', after: 'in_progress' } },
-                  request_id: null,
-                  created_at: '2026-12-05T10:00:00Z',
-                },
-              ],
-              error: null,
-            }),
+            jsonResponse([
+              {
+                id: '01950000-0000-7000-8000-000000099999',
+                ticket_id: ticketA.id,
+                actor_id: currentUser.id,
+                actor_display_name: currentUser.display_name,
+                action: 'reopened',
+                diffs: { status: { before: 'closed', after: 'in_progress' } },
+                request_id: null,
+                created_at: '2026-12-05T10:00:00Z',
+              },
+            ]),
           );
         }
         const data = offset === 0 ? page1 : offset === 20 ? page2 : [];
         return Promise.resolve(
-          jsonResponse({
-            meta: { request_id: `r-${offset}`, received_at: '2026-12-19T00:00:00Z', responded_at: '2026-12-19T00:00:00Z' },
-            data,
-            error: null,
-          }),
+          jsonResponse(data),
         );
       }
       if (url.includes(`/api/v1/tickets/${ticketB.id}/audit-logs`)) {
         return Promise.resolve(
-          jsonResponse({
-            meta: { request_id: 'r-b', received_at: '2026-12-19T00:00:00Z', responded_at: '2026-12-19T00:00:00Z' },
-            data: [],
-            error: null,
-          }),
+          jsonResponse([]),
         );
       }
       return Promise.resolve(jsonResponse({ enabled: false, priority: null, detail_fields: [], linked_tickets: [] }));
@@ -2529,22 +2441,18 @@ describe('Operator Workspace UI components', () => {
     // Late resolution of stale 'Created' fetch must be ignored
     await act(async () => {
       resolveSlowCreated(
-        jsonResponse({
-          meta: { request_id: 'r-stale', received_at: '2026-12-19T00:00:00Z', responded_at: '2026-12-19T00:00:00Z' },
-          data: [
-            {
-              id: '01950000-0000-7000-8000-000000088888',
-              ticket_id: ticketA.id,
-              actor_id: currentUser.id,
-              actor_display_name: currentUser.display_name,
-              action: 'created',
-              diffs: { title: { before: null, after: 'Stale entry' } },
-              request_id: null,
-              created_at: '2026-12-05T06:00:00Z',
-            },
-          ],
-          error: null,
-        }),
+        jsonResponse([
+          {
+            id: '01950000-0000-7000-8000-000000088888',
+            ticket_id: ticketA.id,
+            actor_id: currentUser.id,
+            actor_display_name: currentUser.display_name,
+            action: 'created',
+            diffs: { title: { before: null, after: 'Stale entry' } },
+            request_id: null,
+            created_at: '2026-12-05T06:00:00Z',
+          },
+        ]),
       );
       await Promise.resolve();
     });

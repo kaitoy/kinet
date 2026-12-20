@@ -100,6 +100,10 @@ async function requestJson(url, { method = 'GET', token, body } = {}) {
       json = null;
     }
   }
+  // kinet-api wraps JSON bodies in `{ meta, data, error }`: expose `data` on success, else `error`.
+  if (json !== null) {
+    json = res.ok ? json.data : json.error;
+  }
   return { status: res.status, json, text };
 }
 

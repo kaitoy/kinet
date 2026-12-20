@@ -37,7 +37,7 @@ use crate::config::ATTACHMENT_MAX_PARTS;
 use crate::domain::comment::CommentVisibility;
 use crate::error::{ApiError, ErrorResponse};
 use crate::portal::routes::PORTAL_TICKET_TYPES;
-use crate::response::RequestContext;
+use crate::response::{ApiOk, ApiResponse, RequestContext};
 use crate::AppState;
 
 const WORKSPACE_OPS: &str = "ops";
@@ -170,7 +170,7 @@ impl UploadSessionRow {
     params(("id" = Uuid, Path, description = "Ticket UUID")),
     request_body = CreateUploadRequest,
     responses(
-        (status = 201, description = "Created multipart upload session", body = UploadSessionResponse),
+        (status = 201, description = "Created multipart upload session", body = ApiResponse<UploadSessionResponse>),
         (status = 400, description = "Validation error or blocked file type", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
@@ -201,7 +201,7 @@ pub async fn create_upload_session(
         req.size_bytes,
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(session)))
+    Ok((StatusCode::CREATED, ApiOk(session)))
 }
 
 /// Retrieve progress for an active operator multipart attachment upload session.
@@ -213,7 +213,7 @@ pub async fn create_upload_session(
     security(("bearer_auth" = [])),
     params(("upload_id" = Uuid, Path, description = "Upload session UUID")),
     responses(
-        (status = 200, description = "Active upload session progress", body = UploadSessionResponse),
+        (status = 200, description = "Active upload session progress", body = ApiResponse<UploadSessionResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
         (status = 404, description = "Upload session not found or expired", body = ErrorResponse),
@@ -229,7 +229,7 @@ pub async fn get_upload_session(
     let session = load_active_session(&state.pool, upload_id, operator.user_id, WORKSPACE_OPS)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok((StatusCode::OK, Json(session.into_response())))
+    Ok(ApiOk(session.into_response()))
 }
 
 /// Upload the next sequential raw binary part of an operator multipart upload session.
@@ -249,7 +249,7 @@ pub async fn get_upload_session(
         description = "Raw binary bytes for this part"
     ),
     responses(
-        (status = 200, description = "Updated upload session progress", body = UploadSessionResponse),
+        (status = 200, description = "Updated upload session progress", body = ApiResponse<UploadSessionResponse>),
         (status = 400, description = "Invalid part number or unexpected part length", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
@@ -275,7 +275,7 @@ pub async fn upload_part(
     security(("bearer_auth" = [])),
     params(("upload_id" = Uuid, Path, description = "Upload session UUID")),
     responses(
-        (status = 201, description = "Stored attachment metadata", body = TicketAttachmentRecord),
+        (status = 201, description = "Stored attachment metadata", body = ApiResponse<TicketAttachmentRecord>),
         (status = 400, description = "Upload incomplete or target validation failed", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
@@ -297,7 +297,7 @@ pub async fn complete_upload_session(
         &ctx.request_id,
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(record)))
+    Ok((StatusCode::CREATED, ApiOk(record)))
 }
 
 /// Abort an operator multipart upload session and discard uploaded parts on a best-effort basis.
@@ -334,7 +334,7 @@ pub async fn abort_upload_session(
     params(("id" = Uuid, Path, description = "Ticket UUID")),
     request_body = PortalCreateUploadRequest,
     responses(
-        (status = 201, description = "Created multipart upload session", body = UploadSessionResponse),
+        (status = 201, description = "Created multipart upload session", body = ApiResponse<UploadSessionResponse>),
         (status = 400, description = "Validation error, blocked file type, or closed ticket", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
@@ -364,7 +364,7 @@ pub async fn portal_create_upload_session(
         req.size_bytes,
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(session)))
+    Ok((StatusCode::CREATED, ApiOk(session)))
 }
 
 /// Retrieve progress for an active requester portal multipart attachment upload session.
@@ -376,7 +376,7 @@ pub async fn portal_create_upload_session(
     security(("bearer_auth" = [])),
     params(("upload_id" = Uuid, Path, description = "Upload session UUID")),
     responses(
-        (status = 200, description = "Active upload session progress", body = UploadSessionResponse),
+        (status = 200, description = "Active upload session progress", body = ApiResponse<UploadSessionResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
         (status = 404, description = "Upload session not found or expired", body = ErrorResponse),
@@ -392,7 +392,7 @@ pub async fn portal_get_upload_session(
     let session = load_active_session(&state.pool, upload_id, requester.user_id, WORKSPACE_PORTAL)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok((StatusCode::OK, Json(session.into_response())))
+    Ok(ApiOk(session.into_response()))
 }
 
 /// Upload the next sequential raw binary part of a requester portal multipart upload session.
@@ -412,7 +412,7 @@ pub async fn portal_get_upload_session(
         description = "Raw binary bytes for this part"
     ),
     responses(
-        (status = 200, description = "Updated upload session progress", body = UploadSessionResponse),
+        (status = 200, description = "Updated upload session progress", body = ApiResponse<UploadSessionResponse>),
         (status = 400, description = "Invalid part number or unexpected part length", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
@@ -438,7 +438,7 @@ pub async fn portal_upload_part(
     security(("bearer_auth" = [])),
     params(("upload_id" = Uuid, Path, description = "Upload session UUID")),
     responses(
-        (status = 201, description = "Stored public attachment metadata", body = TicketAttachmentRecord),
+        (status = 201, description = "Stored public attachment metadata", body = ApiResponse<TicketAttachmentRecord>),
         (status = 400, description = "Upload incomplete or ticket closed before completion", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
@@ -460,7 +460,7 @@ pub async fn portal_complete_upload_session(
         &ctx.request_id,
     )
     .await?;
-    Ok((StatusCode::CREATED, Json(record)))
+    Ok((StatusCode::CREATED, ApiOk(record)))
 }
 
 /// Abort a requester portal multipart upload session and discard uploaded parts on a best-effort basis.
@@ -603,7 +603,7 @@ async fn handle_part_upload_request(
     state: &AppState,
     workspace: &str,
     req: Request,
-) -> Result<(StatusCode, Json<UploadSessionResponse>), ApiError> {
+) -> Result<ApiOk<UploadSessionResponse>, ApiError> {
     let (mut parts, mut body) = req.into_parts();
     let result: Result<UploadSessionResponse, ApiError> = async {
         let actor_id = if workspace == WORKSPACE_OPS {
@@ -634,7 +634,7 @@ async fn handle_part_upload_request(
     .await;
 
     match result {
-        Ok(session) => Ok((StatusCode::OK, Json(session))),
+        Ok(session) => Ok(ApiOk(session)),
         Err(err) => {
             drain_unread_body(
                 &parts.headers,

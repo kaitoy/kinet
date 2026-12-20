@@ -42,16 +42,10 @@ import {
   useUsersDirectory,
 } from '../sync/queries';
 import { AppSchema } from '../sync/schema';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 const UUID_V7_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-function jsonResponse(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 function makeCrudEntry(overrides: Partial<CrudEntry>): CrudEntry {
   return {
@@ -138,15 +132,17 @@ describe('KinetPowerSyncConnector', () => {
       .mockResolvedValueOnce(
         jsonResponse(
           {
-            error: 'conflict',
+            code: 'conflict',
             message: 'Conflict',
-            conflicts: [
-              {
-                field: 'status',
-                server_value: 'mitigated',
-                client_value: 'resolved',
-              },
-            ],
+            details: {
+              conflicts: [
+                {
+                  field: 'status',
+                  server_value: 'mitigated',
+                  client_value: 'resolved',
+                },
+              ],
+            },
           },
           409,
         ),
@@ -199,7 +195,7 @@ describe('KinetPowerSyncConnector', () => {
         .mockResolvedValueOnce(
           jsonResponse(
             {
-              error: `err_${status}`,
+              code: `err_${status}`,
               message: `Rejected ${status}`,
             },
             status,
@@ -237,7 +233,7 @@ describe('KinetPowerSyncConnector', () => {
       ensureFreshToken: async () => 'op-jwt-token',
       onSyncError: onSyncError503,
       fetchImpl: vi.fn(async () =>
-        jsonResponse({ error: 'service_unavailable', message: 'Service Unavailable' }, 503),
+        jsonResponse({ code: 'service_unavailable', message: 'Service Unavailable' }, 503),
       ),
     });
 
@@ -341,7 +337,7 @@ describe('KinetPowerSyncConnector', () => {
       const auth = new Headers(init?.headers).get('Authorization');
       seenAuth.push(auth);
       if (auth === 'Bearer expired-token') {
-        return jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401);
+        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
       }
       return jsonResponse({ ok: true, ticket_keys: {} }, 200);
     });
@@ -362,7 +358,7 @@ describe('KinetPowerSyncConnector', () => {
     const failConnector = new KinetPowerSyncConnector({
       ensureFreshToken: vi.fn(async () => 'still-bad-token'),
       fetchImpl: vi.fn(async () =>
-        jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401),
+        jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401),
       ),
     });
 
@@ -397,7 +393,7 @@ describe('KinetPowerSyncConnector', () => {
     const subConnector = new KinetPowerSyncConnector({
       ensureFreshToken: async () => 'valid-token',
       fetchImpl: vi.fn(async () =>
-        jsonResponse({ error: 'validation_error', message: 'Bad title' }, 400),
+        jsonResponse({ code: 'validation_error', message: 'Bad title' }, 400),
       ),
     });
     const unsubscribe = subConnector.onSyncError((evt) => received.push(evt));
@@ -474,7 +470,7 @@ describe('KinetPowerSyncConnector', () => {
       },
     });
 
-    resolveUpload(jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401));
+    resolveUpload(jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401));
 
     await expect(uploadPromise).rejects.toMatchObject({
       name: 'ApiClientError',
@@ -524,7 +520,7 @@ describe('KinetPowerSyncConnector', () => {
       globalThis.fetch = refreshFetchMock as typeof fetch;
 
       const uploadFetchMock = vi.fn<typeof fetch>(async () =>
-        jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401),
+        jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401),
       );
       const connector = new KinetPowerSyncConnector({
         fetchImpl: uploadFetchMock,
@@ -981,7 +977,7 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
       if (url === '/api/v1/auth/logout') {
         return new Response(null, { status: 204 });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(
@@ -1122,7 +1118,7 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
           200,
         );
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(

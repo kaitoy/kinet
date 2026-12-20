@@ -119,7 +119,38 @@ pub async fn send_request(
     app.clone().oneshot(req).await.unwrap()
 }
 
+/// Reads a `{ meta, data, error }` envelope, asserting its invariants, and returns `data` on
+/// 2xx or the `error` object (`{ code, message, details? }`) otherwise.
+///
+/// Empty bodies (e.g. `204 No Content`) yield `Value::Null`.
 pub async fn read_response_json(resp: Response) -> (StatusCode, HeaderMap, Value) {
+    let (status, headers, mut body) = read_raw_json(resp).await;
+    if body.is_null() {
+        return (status, headers, body);
+    }
+    assert!(
+        body["meta"]["request_id"].is_string()
+            && body["meta"]["received_at"].is_string()
+            && body["meta"]["responded_at"].is_string(),
+        "expected {{ meta, data, error }} envelope, got {status}: {body}"
+    );
+    let payload = if status.is_success() {
+        assert!(body["error"].is_null(), "success with error: {body}");
+        body["data"].take()
+    } else {
+        assert!(body["data"].is_null(), "error with data: {body}");
+        assert!(
+            body["error"]["code"].is_string(),
+            "missing error.code: {body}"
+        );
+        body["error"].take()
+    };
+    (status, headers, payload)
+}
+
+/// Reads the raw JSON body without unwrapping the envelope (falls back to a JSON string for
+/// non-JSON bodies, and `Value::Null` for empty ones).
+pub async fn read_raw_json(resp: Response) -> (StatusCode, HeaderMap, Value) {
     let status = resp.status();
     let headers = resp.headers().clone();
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();

@@ -10,19 +10,13 @@ import PortalApp from '../PortalApp';
 import { PortalCreateTicket } from '../PortalCreateTicket';
 import { PortalTicketDetail } from '../PortalTicketDetail';
 import { PortalTicketList } from '../PortalTicketList';
+import { jsonResponse } from '@/test-utils/apiResponse';
 
 function selectRadixOption(label: RegExp | string, option: RegExp | string): void {
   const trigger = screen.getByRole('combobox', { name: label });
   fireEvent.click(trigger);
   const listbox = screen.getByRole('listbox');
   fireEvent.click(within(listbox).getByRole('option', { name: option }));
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
 }
 
 function makeInquiryTicket(overrides: Partial<TicketRecord<'inquiry'>> = {}): TicketRecord<'inquiry'> {
@@ -143,7 +137,7 @@ describe('Requester Portal UI', () => {
           201,
         );
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
     globalThis.fetch = fetchMock as typeof fetch;
 
@@ -217,7 +211,7 @@ describe('Requester Portal UI', () => {
       ) {
         return jsonResponse({ ticket: inProgressTicket, comments: [] });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
     globalThis.fetch = fetchMock as typeof fetch;
 
@@ -298,7 +292,7 @@ describe('Requester Portal UI', () => {
           201,
         );
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
     globalThis.fetch = fetchMock as typeof fetch;
 
@@ -399,7 +393,7 @@ describe('Requester Portal UI', () => {
       if (url === `/api/v1/portal/tickets/${created.id}`) {
         return jsonResponse({ ticket: created, comments: [] });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
     globalThis.fetch = fetchMock as typeof fetch;
 
@@ -461,7 +455,7 @@ describe('Requester Portal UI', () => {
       if (url === `/api/v1/portal/tickets/${ticketTwo.id}` && (!init?.method || init.method === 'GET')) {
         return jsonResponse({ ticket: ticketTwo, comments: [] });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
     globalThis.fetch = fetchMock as typeof fetch;
 
@@ -503,7 +497,7 @@ describe('Requester Portal UI', () => {
     expect(replyTextarea.value).toBe('');
 
     // Even if the aborted response later settles, the newly selected ticket stays enabled.
-    resolveInFlightReply(jsonResponse({ error: 'aborted', message: 'Aborted' }, 499));
+    resolveInFlightReply(jsonResponse({ code: 'aborted', message: 'Aborted' }, 499));
     await Promise.resolve();
     expect(cancelButton.disabled).toBe(false);
     expect(sendReplyButton.disabled).toBe(false);
@@ -538,7 +532,7 @@ describe('Requester Portal UI', () => {
       if (url === `/api/v1/portal/tickets/${encodedId}/cancel` && init?.method === 'POST') {
         return jsonResponse({ ...specialTicket, status: 'cancelled' });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
     globalThis.fetch = fetchMock as typeof fetch;
 
@@ -700,7 +694,7 @@ describe('Requester Portal UI', () => {
           comments: [],
         });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     const { unmount } = render(
@@ -802,7 +796,7 @@ describe('Requester Portal UI', () => {
           201,
         );
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     const { rerender } = render(
@@ -864,7 +858,7 @@ describe('Requester Portal UI', () => {
       if (url === '/api/v1/portal/tickets') {
         return jsonResponse({ items: [waitingTicket] });
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     const { container } = render(
@@ -1034,7 +1028,7 @@ describe('Requester Portal UI', () => {
           201,
         );
       }
-      return jsonResponse({ error: 'not_found', message: 'Not found' }, 404);
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
     render(

@@ -222,7 +222,7 @@ async fn requester_lifecycle_create_reply_auto_resume_and_cancel_new_only(pool: 
         StatusCode::BAD_REQUEST,
         "cancel in_progress: {cancel_err_body}"
     );
-    assert_eq!(cancel_err_body["error"], "validation_error");
+    assert_eq!(cancel_err_body["code"], "validation_error");
 
     // 6. Requester creates a 2nd ticket (request, status="new") -> REQ-1 -> cancels it -> 200
     let create_req_resp = common::send_request(
