@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -115,5 +115,5 @@ pub async fn handle_reopen(
 
     tx.commit().await?;
 
-    Ok((StatusCode::OK, ApiOk(updated_ticket)))
+    Ok(ApiOk(updated_ticket))
 }

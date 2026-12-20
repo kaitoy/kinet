@@ -374,16 +374,13 @@ pub async fn me(
     };
 
     let role = Role::parse(&row.role)?;
-    Ok((
-        StatusCode::OK,
-        ApiOk(UserProfileResponse {
-            id: row.id,
-            display_name: row.display_name,
-            email: row.email,
-            role: role.as_str(),
-            is_active: row.is_active,
-        }),
-    ))
+    Ok(ApiOk(UserProfileResponse {
+        id: row.id,
+        display_name: row.display_name,
+        email: row.email,
+        role: role.as_str(),
+        is_active: row.is_active,
+    }))
 }
 
 fn issue_session_response(

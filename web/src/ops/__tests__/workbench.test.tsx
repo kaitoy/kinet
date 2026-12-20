@@ -214,7 +214,6 @@ function selectRadixOption(label: RegExp | string, option: RegExp | string): voi
   fireEvent.click(within(listbox).getByRole('option', { name: option }));
 }
 
-
 function makeTicket<T extends TicketType>(
   ticketType: T,
   overrides: Partial<TicketRecord<T>> & { id: string; ticket_key: string; title: string; status: TicketRecord<T>['status'] },

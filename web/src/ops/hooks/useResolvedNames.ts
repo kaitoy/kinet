@@ -24,7 +24,7 @@ export async function resolveUserNames(
     body: JSON.stringify({ ids: unique }),
     ...(signal ? { signal } : {}),
   });
-  return new Map((rows ?? []).map((entry) => [entry.id, entry.display_name]));
+  return new Map(rows.map((entry) => [entry.id, entry.display_name]));
 }
 
 /**
@@ -47,7 +47,7 @@ export async function resolveTicketNames(
       ...(signal ? { signal } : {}),
     },
   );
-  return new Map((rows ?? []).map((entry) => [entry.id, entry]));
+  return new Map(rows.map((entry) => [entry.id, entry]));
 }
 
 /**

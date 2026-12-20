@@ -5,7 +5,6 @@ import App from '../../App';
 import { clearAuthSession, getAccessToken, refreshSession } from '../../shared/api';
 import { jsonResponse } from '@/test-utils/apiResponse';
 
-
 describe('AuthContext, LoginPage, and role-based route guards', () => {
   const originalFetch = globalThis.fetch;
 

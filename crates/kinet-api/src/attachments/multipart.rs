@@ -229,7 +229,7 @@ pub async fn get_upload_session(
     let session = load_active_session(&state.pool, upload_id, operator.user_id, WORKSPACE_OPS)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok((StatusCode::OK, ApiOk(session.into_response())))
+    Ok(ApiOk(session.into_response()))
 }
 
 /// Upload the next sequential raw binary part of an operator multipart upload session.
@@ -392,7 +392,7 @@ pub async fn portal_get_upload_session(
     let session = load_active_session(&state.pool, upload_id, requester.user_id, WORKSPACE_PORTAL)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok((StatusCode::OK, ApiOk(session.into_response())))
+    Ok(ApiOk(session.into_response()))
 }
 
 /// Upload the next sequential raw binary part of a requester portal multipart upload session.
@@ -603,7 +603,7 @@ async fn handle_part_upload_request(
     state: &AppState,
     workspace: &str,
     req: Request,
-) -> Result<(StatusCode, ApiOk<UploadSessionResponse>), ApiError> {
+) -> Result<ApiOk<UploadSessionResponse>, ApiError> {
     let (mut parts, mut body) = req.into_parts();
     let result: Result<UploadSessionResponse, ApiError> = async {
         let actor_id = if workspace == WORKSPACE_OPS {
@@ -634,7 +634,7 @@ async fn handle_part_upload_request(
     .await;
 
     match result {
-        Ok(session) => Ok((StatusCode::OK, ApiOk(session))),
+        Ok(session) => Ok(ApiOk(session)),
         Err(err) => {
             drain_unread_body(
                 &parts.headers,

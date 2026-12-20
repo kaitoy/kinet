@@ -72,9 +72,7 @@ impl From<sqlx::Error> for ApiError {
 
 impl ApiError {
     /// Split the error into `(status, code, message, details)`, logging `Internal` causes.
-    ///
-    /// This is the single status/code table behind the [`ErrorResponse`] envelope.
-    pub fn into_parts(self) -> (StatusCode, &'static str, String, Option<serde_json::Value>) {
+    fn into_parts(self) -> (StatusCode, &'static str, String, Option<serde_json::Value>) {
         match self {
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,

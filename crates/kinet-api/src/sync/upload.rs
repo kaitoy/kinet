@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::{DateTime, Utc};
@@ -99,13 +99,10 @@ pub async fn handle_upload(
 
     tx.commit().await?;
 
-    Ok((
-        StatusCode::OK,
-        ApiOk(SyncUploadResponse {
-            ok: true,
-            ticket_keys,
-        }),
-    ))
+    Ok(ApiOk(SyncUploadResponse {
+        ok: true,
+        ticket_keys,
+    }))
 }
 
 fn resolve_request_id(headers: &HeaderMap, req: &SyncUploadRequest) -> Option<String> {

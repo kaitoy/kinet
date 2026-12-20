@@ -77,12 +77,11 @@ pub fn current_meta() -> ApiMeta {
     CURRENT_REQUEST
         .try_with(RequestContext::build_meta)
         .unwrap_or_else(|_| {
-            let now = Utc::now();
-            ApiMeta {
+            RequestContext {
                 request_id: Uuid::new_v4().to_string(),
-                received_at: now,
-                responded_at: now,
+                received_at: Utc::now(),
             }
+            .build_meta()
         })
 }
 

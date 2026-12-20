@@ -24,7 +24,6 @@ function selectRadixOption(
   fireEvent.click(within(listbox).getByRole('option', { name: option }));
 }
 
-
 function makeManagedUser(
   overrides: Partial<ManagedUserRecord> & { id: string; display_name: string; email: string },
 ): ManagedUserRecord {

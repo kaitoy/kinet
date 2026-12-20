@@ -223,12 +223,9 @@ pub async fn get_schema(
     _operator: OperatorUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let snapshot = TicketSchemaSnapshot::load(&state.pool).await?;
-    Ok((
-        StatusCode::OK,
-        ApiOk(TicketSchemaResponse {
-            fields: snapshot.fields().to_vec(),
-        }),
-    ))
+    Ok(ApiOk(TicketSchemaResponse {
+        fields: snapshot.fields().to_vec(),
+    }))
 }
 
 /// Return the requester-safe subset of ticket field definitions and options for the Requester Portal.
@@ -249,12 +246,9 @@ pub async fn get_portal_schema(
     _requester: RequesterUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let snapshot = TicketSchemaSnapshot::load(&state.pool).await?;
-    Ok((
-        StatusCode::OK,
-        ApiOk(TicketSchemaResponse {
-            fields: snapshot.portal_fields(),
-        }),
-    ))
+    Ok(ApiOk(TicketSchemaResponse {
+        fields: snapshot.portal_fields(),
+    }))
 }
 
 /// Create a custom `tickets.details` field definition (and optional initial options for select fields).
@@ -584,13 +578,10 @@ pub async fn update_field(
 
     if diffs.is_empty() {
         tx.commit().await?;
-        return Ok((
-            StatusCode::OK,
-            ApiOk(FieldWithOptions {
-                definition: current,
-                options,
-            }),
-        ));
+        return Ok(ApiOk(FieldWithOptions {
+            definition: current,
+            options,
+        }));
     }
 
     let updated: FieldDefinitionRecord = sqlx::query_as(
@@ -640,13 +631,10 @@ pub async fn update_field(
 
     tx.commit().await?;
 
-    Ok((
-        StatusCode::OK,
-        ApiOk(FieldWithOptions {
-            definition: updated,
-            options,
-        }),
-    ))
+    Ok(ApiOk(FieldWithOptions {
+        definition: updated,
+        options,
+    }))
 }
 
 /// Reorder all field definitions belonging to a single scope.
@@ -718,12 +706,9 @@ pub async fn reorder_fields(
     let snapshot = TicketSchemaSnapshot::load_tx(&mut tx).await?;
     tx.commit().await?;
 
-    Ok((
-        StatusCode::OK,
-        ApiOk(TicketSchemaResponse {
-            fields: snapshot.fields().to_vec(),
-        }),
-    ))
+    Ok(ApiOk(TicketSchemaResponse {
+        fields: snapshot.fields().to_vec(),
+    }))
 }
 
 /// Permanently delete an unused non-system custom field definition.
@@ -1183,7 +1168,7 @@ pub async fn update_option(
 
     if diffs.is_empty() {
         tx.commit().await?;
-        return Ok((StatusCode::OK, ApiOk(current)));
+        return Ok(ApiOk(current));
     }
 
     let updated: FieldOptionRecord = sqlx::query_as(
@@ -1248,7 +1233,7 @@ pub async fn update_option(
     .await?;
 
     tx.commit().await?;
-    Ok((StatusCode::OK, ApiOk(updated)))
+    Ok(ApiOk(updated))
 }
 
 /// Reorder all options belonging to a single `select` or `multi_select` field.
@@ -1316,13 +1301,10 @@ pub async fn reorder_options(
     let updated_options = load_field_options(&mut tx, field_id).await?;
     tx.commit().await?;
 
-    Ok((
-        StatusCode::OK,
-        ApiOk(FieldWithOptions {
-            definition: parent,
-            options: updated_options,
-        }),
-    ))
+    Ok(ApiOk(FieldWithOptions {
+        definition: parent,
+        options: updated_options,
+    }))
 }
 
 /// Permanently delete an unused selectable option while preserving workflow invariants.
@@ -1663,15 +1645,12 @@ pub async fn list_schema_audit_logs(
 
     let items: Vec<SchemaAuditLogItem> = select_qb.build_query_as().fetch_all(&state.pool).await?;
 
-    Ok((
-        StatusCode::OK,
-        ApiOk(SchemaAuditLogsResponse {
-            items,
-            total,
-            limit: filters.limit,
-            offset: filters.offset,
-        }),
-    ))
+    Ok(ApiOk(SchemaAuditLogsResponse {
+        items,
+        total,
+        limit: filters.limit,
+        offset: filters.offset,
+    }))
 }
 
 async fn lock_field_definition(

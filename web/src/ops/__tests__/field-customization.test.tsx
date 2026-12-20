@@ -19,7 +19,6 @@ function activateRadixTab(tab: HTMLElement): void {
   fireEvent.click(tab);
 }
 
-
 function cloneSchema(): TicketSchemaBundle {
   return JSON.parse(JSON.stringify(DEFAULT_TICKET_SCHEMA)) as TicketSchemaBundle;
 }

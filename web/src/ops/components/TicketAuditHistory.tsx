@@ -123,13 +123,12 @@ export function TicketAuditHistory({
           action: opts.action || undefined,
           field: opts.field || undefined,
         });
-        const data = await apiFetch<TicketAuditLogRecord[]>(path, {
+        const page = await apiFetch<TicketAuditLogRecord[]>(path, {
           signal: controller.signal,
         });
         if (controller.signal.aborted || reqSeq !== requestSeqRef.current) {
           return;
         }
-        const page = Array.isArray(data) ? data : [];
         setEntries((prev) => {
           if (mode === 'replace') {
             return page;

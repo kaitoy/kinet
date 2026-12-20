@@ -262,15 +262,12 @@ pub async fn list_users(
         .map(UserRow::into_response)
         .collect::<Result<Vec<_>, _>>()?;
 
-    Ok((
-        StatusCode::OK,
-        ApiOk(ListUsersResponse {
-            items,
-            total,
-            limit: filters.limit,
-            offset: filters.offset,
-        }),
-    ))
+    Ok(ApiOk(ListUsersResponse {
+        items,
+        total,
+        limit: filters.limit,
+        offset: filters.offset,
+    }))
 }
 
 /// Create a new local user account, set its initial password, and link any matching shadow tickets.
@@ -449,7 +446,7 @@ pub async fn update_user(
 
     tx.commit().await?;
 
-    Ok((StatusCode::OK, ApiOk(updated.into_response()?)))
+    Ok(ApiOk(updated.into_response()?))
 }
 
 /// Replace a user's password and revoke all active refresh sessions.

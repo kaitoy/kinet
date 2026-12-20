@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use axum::extract::{Path, Query, RawQuery, State};
-use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::{DateTime, Utc};
@@ -300,15 +299,12 @@ pub async fn search_tickets(
 
     let items: Vec<TicketRecord> = select_qb.build_query_as().fetch_all(&state.pool).await?;
 
-    Ok((
-        StatusCode::OK,
-        ApiOk(TicketSearchResponse {
-            items,
-            total,
-            limit: filters.limit,
-            offset: filters.offset,
-        }),
-    ))
+    Ok(ApiOk(TicketSearchResponse {
+        items,
+        total,
+        limit: filters.limit,
+        offset: filters.offset,
+    }))
 }
 
 /// Fetch full ticket detail (including archived tickets), ordered comments, bidirectional links, and attachments.
@@ -386,15 +382,12 @@ pub async fn get_ticket_detail(
     )?;
     let ticket = ticket.ok_or(ApiError::NotFound)?;
 
-    Ok((
-        StatusCode::OK,
-        ApiOk(TicketDetailResponse {
-            ticket,
-            comments,
-            links,
-            attachments,
-        }),
-    ))
+    Ok(ApiOk(TicketDetailResponse {
+        ticket,
+        comments,
+        links,
+        attachments,
+    }))
 }
 
 /// Fetch paginated, filterable, sortable immutable audit history for a ticket in `{ meta, data, error }` format.

@@ -1,17 +1,12 @@
 import type { ApiEnvelope, ApiEnvelopeError } from '@/shared/types';
 
 /**
- * Builds a `kinet-api` `{ meta, data, error }` envelope `Response` for `fetch` mocks.
- *
- * On 2xx `body` becomes `data`; otherwise `body` is the `{ code, message, details? }` error
- * object. `204` yields an empty response.
+ * Builds a `kinet-api` `{ meta, data, error }` envelope: on 2xx `body` becomes `data`;
+ * otherwise `body` is the `{ code, message, details? }` error object.
  */
-export function jsonResponse(body: unknown, status = 200): Response {
-  if (status === 204) {
-    return new Response(null, { status });
-  }
+export function apiEnvelope(body: unknown, status = 200): ApiEnvelope<unknown> {
   const ok = status >= 200 && status < 300;
-  const envelope: ApiEnvelope<unknown> = {
+  return {
     meta: {
       request_id: 'test-request-id',
       received_at: '2026-01-01T00:00:00Z',
@@ -20,7 +15,14 @@ export function jsonResponse(body: unknown, status = 200): Response {
     data: ok ? body : null,
     error: ok ? null : (body as ApiEnvelopeError),
   };
-  return new Response(JSON.stringify(envelope), {
+}
+
+/** {@link apiEnvelope} as a JSON `Response` for `fetch` mocks (`204` yields an empty response). */
+export function jsonResponse(body: unknown, status = 200): Response {
+  if (status === 204) {
+    return new Response(null, { status });
+  }
+  return new Response(JSON.stringify(apiEnvelope(body, status)), {
     status,
     headers: { 'Content-Type': 'application/json' },
   });

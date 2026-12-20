@@ -19,7 +19,6 @@ function selectRadixOption(label: RegExp | string, option: RegExp | string): voi
   fireEvent.click(within(listbox).getByRole('option', { name: option }));
 }
 
-
 function makeInquiryTicket(overrides: Partial<TicketRecord<'inquiry'>> = {}): TicketRecord<'inquiry'> {
   return {
     id: '01950000-0000-7000-8000-000000000201',

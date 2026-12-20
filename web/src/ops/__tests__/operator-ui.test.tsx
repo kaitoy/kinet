@@ -111,7 +111,6 @@ function makeIncidentTicket(overrides: Partial<TicketRecord<'incident'>> = {}): 
   };
 }
 
-
 describe('Operator Workspace UI components', () => {
   const originalFetch = globalThis.fetch;
 

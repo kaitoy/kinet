@@ -124,7 +124,7 @@ pub async fn send_request(
 ///
 /// Empty bodies (e.g. `204 No Content`) yield `Value::Null`.
 pub async fn read_response_json(resp: Response) -> (StatusCode, HeaderMap, Value) {
-    let (status, headers, body) = read_raw_json(resp).await;
+    let (status, headers, mut body) = read_raw_json(resp).await;
     if body.is_null() {
         return (status, headers, body);
     }
@@ -136,14 +136,14 @@ pub async fn read_response_json(resp: Response) -> (StatusCode, HeaderMap, Value
     );
     let payload = if status.is_success() {
         assert!(body["error"].is_null(), "success with error: {body}");
-        body["data"].clone()
+        body["data"].take()
     } else {
         assert!(body["data"].is_null(), "error with data: {body}");
         assert!(
             body["error"]["code"].is_string(),
             "missing error.code: {body}"
         );
-        body["error"].clone()
+        body["error"].take()
     };
     (status, headers, payload)
 }

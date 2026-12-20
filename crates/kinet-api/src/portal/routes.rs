@@ -126,7 +126,7 @@ pub async fn list_tickets(
         }
     }
 
-    Ok((StatusCode::OK, ApiOk(PortalTicketListResponse { items })))
+    Ok(ApiOk(PortalTicketListResponse { items }))
 }
 
 /// Create a new `inquiry` or `request` ticket on behalf of the authenticated requester.
@@ -308,14 +308,11 @@ pub async fn get_ticket_detail(
         crate::attachments::list_ticket_attachments(&state.pool, ticket.id, true),
     )?;
 
-    Ok((
-        StatusCode::OK,
-        ApiOk(PortalTicketDetailResponse {
-            ticket,
-            comments,
-            attachments,
-        }),
-    ))
+    Ok(ApiOk(PortalTicketDetailResponse {
+        ticket,
+        comments,
+        attachments,
+    }))
 }
 
 /// Append a `public` comment to an open portal ticket, auto-resuming `waiting_on_requester` -> `in_progress`.
@@ -519,7 +516,7 @@ pub async fn cancel_ticket(
     tx.commit().await?;
 
     updated_ticket.details = schema.filter_portal_details(ticket_type, &updated_ticket.details);
-    Ok((StatusCode::OK, ApiOk(updated_ticket)))
+    Ok(ApiOk(updated_ticket))
 }
 
 fn parse_portal_ticket_type(raw: &str) -> Result<TicketType, ApiError> {

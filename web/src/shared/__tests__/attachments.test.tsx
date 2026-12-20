@@ -20,8 +20,7 @@ import type {
   TicketRecord,
   UploadSessionResponse,
 } from '../types';
-import { jsonResponse } from '@/test-utils/apiResponse';
-
+import { apiEnvelope, jsonResponse } from '@/test-utils/apiResponse';
 
 function makeAttachment(overrides: Partial<TicketAttachmentRecord> = {}): TicketAttachmentRecord {
   return {
@@ -1279,10 +1278,9 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
 
     // Synchronous-body stand-in for `jsonResponse` so resolution stays within a few microtasks.
     const fastJsonResponse = (body: unknown, status = 200): Response => {
-      const ok = status >= 200 && status < 300;
-      const envelope = { meta: {}, data: ok ? body : null, error: ok ? null : body };
+      const envelope = apiEnvelope(body, status);
       return {
-        ok,
+        ok: status >= 200 && status < 300,
         status,
         statusText: '',
         headers: new Headers({ 'Content-Type': 'application/json' }),

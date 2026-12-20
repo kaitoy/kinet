@@ -119,7 +119,6 @@ function makeAuthSession(userId: string): AuthSessionResponse {
   };
 }
 
-
 interface DeferredFetchCall {
   url: string;
   body: TicketSuggestionsRequest;
