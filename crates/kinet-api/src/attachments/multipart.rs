@@ -4,11 +4,13 @@
 //! forwarded to object storage, verified, and retried idempotently without holding PostgreSQL
 //! transactions or locks across object-storage network I/O.
 
+use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::{Body, HttpBody};
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::extract::{FromRequestParts, Path, Request, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
 use bytes::{Bytes, BytesMut};
@@ -40,6 +42,14 @@ use crate::AppState;
 
 const WORKSPACE_OPS: &str = "ops";
 const WORKSPACE_PORTAL: &str = "portal";
+
+/// Extra headroom above `attachment_part_bytes` drained on early error responses (matches Nginx's
+/// `6m` part body ceiling so `401`/`404`/`409`/`413` responses are never replaced by `502`).
+const EARLY_REJECT_DRAIN_OVERHEAD_BYTES: u64 = 1024 * 1024;
+/// Per-frame idle timeout when draining an unread request body before returning an early error.
+const EARLY_REJECT_DRAIN_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Maximum total time spent draining an unread request body before returning an early error.
+const EARLY_REJECT_DRAIN_TOTAL_TIMEOUT: Duration = Duration::from_secs(10);
 
 const SESSION_RESPONSE_COLUMNS: &str = "id AS upload_id, ticket_id, filename, content_type, \
      expected_size_bytes AS size_bytes, part_size_bytes, total_parts, \
@@ -251,20 +261,9 @@ pub async fn get_upload_session(
 )]
 pub async fn upload_part(
     State(state): State<AppState>,
-    OperatorUser(operator): OperatorUser,
-    Path((upload_id, part_number)): Path<(Uuid, i32)>,
-    body: Body,
+    req: Request,
 ) -> Result<impl IntoResponse, ApiError> {
-    let session = upload_part_inner(
-        &state,
-        upload_id,
-        part_number,
-        operator.user_id,
-        WORKSPACE_OPS,
-        body,
-    )
-    .await?;
-    Ok((StatusCode::OK, Json(session)))
+    handle_part_upload_request(&state, WORKSPACE_OPS, req).await
 }
 
 /// Finalize an operator multipart upload session into a stored ticket attachment.
@@ -425,20 +424,9 @@ pub async fn portal_get_upload_session(
 )]
 pub async fn portal_upload_part(
     State(state): State<AppState>,
-    RequesterUser(requester): RequesterUser,
-    Path((upload_id, part_number)): Path<(Uuid, i32)>,
-    body: Body,
+    req: Request,
 ) -> Result<impl IntoResponse, ApiError> {
-    let session = upload_part_inner(
-        &state,
-        upload_id,
-        part_number,
-        requester.user_id,
-        WORKSPACE_PORTAL,
-        body,
-    )
-    .await?;
-    Ok((StatusCode::OK, Json(session)))
+    handle_part_upload_request(&state, WORKSPACE_PORTAL, req).await
 }
 
 /// Finalize a requester portal multipart upload session into a stored `public` attachment.
@@ -608,13 +596,107 @@ async fn init_upload_session(
     }
 }
 
+/// Extract auth/path parameters and run `upload_part_inner`, draining any unread part body before
+/// returning early errors so reverse proxies with `proxy_request_buffering off` deliver the real
+/// `401`/`403`/`404`/`409`/`413`/`503` JSON error instead of turning a TCP reset into `502`.
+async fn handle_part_upload_request(
+    state: &AppState,
+    workspace: &str,
+    req: Request,
+) -> Result<(StatusCode, Json<UploadSessionResponse>), ApiError> {
+    let (mut parts, mut body) = req.into_parts();
+    let result: Result<UploadSessionResponse, ApiError> = async {
+        let actor_id = if workspace == WORKSPACE_OPS {
+            OperatorUser::from_request_parts(&mut parts, state)
+                .await?
+                .0
+                .user_id
+        } else {
+            RequesterUser::from_request_parts(&mut parts, state)
+                .await?
+                .0
+                .user_id
+        };
+        let Path((upload_id, part_number)) =
+            Path::<(Uuid, i32)>::from_request_parts(&mut parts, state)
+                .await
+                .map_err(|err| ApiError::Validation(err.body_text()))?;
+        upload_part_inner(
+            state,
+            upload_id,
+            part_number,
+            actor_id,
+            workspace,
+            &mut body,
+        )
+        .await
+    }
+    .await;
+
+    match result {
+        Ok(session) => Ok((StatusCode::OK, Json(session))),
+        Err(err) => {
+            drain_unread_body(
+                &parts.headers,
+                body,
+                state
+                    .config
+                    .attachment_part_bytes
+                    .saturating_add(EARLY_REJECT_DRAIN_OVERHEAD_BYTES),
+            )
+            .await;
+            Err(err)
+        }
+    }
+}
+
+async fn drain_unread_body(headers: &HeaderMap, body: Body, max_drain_bytes: u64) {
+    if body.is_end_stream() {
+        return;
+    }
+    if let Some(content_length) = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        if content_length > max_drain_bytes {
+            return;
+        }
+    }
+
+    let deadline = tokio::time::Instant::now() + EARLY_REJECT_DRAIN_TOTAL_TIMEOUT;
+    let mut body = std::pin::pin!(body);
+    let mut drained: u64 = 0;
+
+    while drained <= max_drain_bytes {
+        let now = tokio::time::Instant::now();
+        let Some(remaining) = deadline.checked_duration_since(now) else {
+            break;
+        };
+        let step_timeout = remaining.min(EARLY_REJECT_DRAIN_IDLE_TIMEOUT);
+        let next_frame = tokio::time::timeout(
+            step_timeout,
+            std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)),
+        )
+        .await;
+        match next_frame {
+            Ok(Some(Ok(frame))) => {
+                if let Ok(chunk) = frame.into_data() {
+                    drained = drained.saturating_add(chunk.len() as u64);
+                }
+            }
+            Ok(None) | Ok(Some(Err(_))) | Err(_) => break,
+        }
+    }
+}
+
 async fn upload_part_inner(
     state: &AppState,
     upload_id: Uuid,
     part_number: i32,
     actor_id: Uuid,
     workspace: &str,
-    body: Body,
+    body: &mut Body,
 ) -> Result<UploadSessionResponse, ApiError> {
     let store = storage(state)?;
     // Acquire the concurrency permit before buffering any bytes from the request body.
@@ -1057,14 +1139,15 @@ fn expected_part_len(session: &UploadSessionRow, part_number: i32) -> Result<usi
 }
 
 async fn read_part_body(
-    body: Body,
+    body: &mut Body,
     expected_len: usize,
     max_bytes: u64,
 ) -> Result<Bytes, ApiError> {
     let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-    let mut body = std::pin::pin!(body);
     let mut buf = BytesMut::with_capacity(expected_len.min(limit));
-    while let Some(frame_result) = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
+    while let Some(frame_result) =
+        std::future::poll_fn(|cx| Pin::new(&mut *body).poll_frame(cx)).await
+    {
         let frame = frame_result.map_err(|err| ApiError::Validation(err.to_string()))?;
         if let Ok(chunk) = frame.into_data() {
             if buf.len().saturating_add(chunk.len()) > limit {

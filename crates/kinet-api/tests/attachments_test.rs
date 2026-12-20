@@ -1698,3 +1698,125 @@ async fn upload_gc_sweep_aborts_and_deletes_only_expired_unleased_sessions(pool:
         "expected complete_multipart to fail for aborted upload"
     );
 }
+
+/// Send a raw HTTP/1.1 `PUT` request over TCP, writing the entire payload before reading the
+/// response (matching `nginx` with `proxy_request_buffering off` streaming a 5 MiB part).
+async fn raw_http_put(
+    addr: std::net::SocketAddr,
+    path: &str,
+    auth: &str,
+    body: &[u8],
+) -> (u16, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "PUT {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {auth}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream
+        .write_all(body)
+        .await
+        .expect("server must drain unread part body instead of resetting the TCP connection");
+    stream.flush().await.unwrap();
+
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.unwrap();
+    let response_text = String::from_utf8(response).unwrap();
+    let status_line = response_text.lines().next().unwrap_or_default();
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("0")
+        .parse()
+        .unwrap_or(0);
+    let body_text = response_text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_string())
+        .unwrap_or_default();
+    (status, body_text)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn part_upload_early_rejections_drain_request_body_over_http(pool: PgPool) {
+    let f = fixture(&pool, None).await;
+    let part_bytes = 5 * 1024 * 1024usize;
+
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &format!("/api/v1/tickets/{}/attachments/uploads", f.ticket_id),
+        Some(json!({
+            "filename": "large-capture.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": (part_bytes as u64) + 1024,
+            "visibility": "internal",
+            "comment_id": null
+        })),
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    let (status, _, session) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{session}");
+    let upload_id = session["upload_id"].as_str().unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, f.app).await;
+    });
+
+    let full_part = vec![0x5Au8; part_bytes];
+
+    // 1. Early 401 Unauthorized (auth extractor rejects before handler body read).
+    let (status, body) = raw_http_put(
+        addr,
+        &format!("/api/v1/attachments/uploads/{upload_id}/parts/1"),
+        "Bearer invalid.jwt.token",
+        &full_part,
+    )
+    .await;
+    assert_eq!(status, 401, "expected 401 JSON response, got body: {body}");
+    assert!(body.contains("\"unauthorized\""), "{body}");
+
+    // 2. Early 409 Conflict (out-of-order part 2 before part 1).
+    let (status, body) = raw_http_put(
+        addr,
+        &format!("/api/v1/attachments/uploads/{upload_id}/parts/2"),
+        &f.ops_auth,
+        &full_part,
+    )
+    .await;
+    assert_eq!(status, 409, "expected 409 JSON response, got body: {body}");
+    assert!(body.contains("\"conflict\""), "{body}");
+
+    // 3. Early 404 Not Found on portal part upload (missing/expired session).
+    let (status, body) = raw_http_put(
+        addr,
+        &format!(
+            "/api/v1/portal/attachments/uploads/{}/parts/1",
+            Uuid::now_v7()
+        ),
+        &f.alice_auth,
+        &full_part,
+    )
+    .await;
+    assert_eq!(status, 404, "expected 404 JSON response, got body: {body}");
+    assert!(body.contains("\"not_found\""), "{body}");
+
+    // 4. Oversized 413 Payload Too Large leaving 256 KiB unread past the 5 MiB cutoff.
+    let oversized_part = vec![0xA5u8; part_bytes + 256 * 1024];
+    let (status, body) = raw_http_put(
+        addr,
+        &format!("/api/v1/attachments/uploads/{upload_id}/parts/1"),
+        &f.ops_auth,
+        &oversized_part,
+    )
+    .await;
+    assert_eq!(status, 413, "expected 413 JSON response, got body: {body}");
+    assert!(body.contains("\"payload_too_large\""), "{body}");
+
+    server.abort();
+}

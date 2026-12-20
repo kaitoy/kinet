@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 const WEB_URL = (process.env.KINET_WEB_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 const API_URL = (process.env.KINET_API_URL ?? 'http://localhost:8080').replace(/\/+$/, '');
@@ -76,7 +76,12 @@ async function requestJson(url, options = {}) {
     headers.set('Authorization', `Bearer ${options.token}`);
   }
   let body = options.body;
-  if (body !== undefined && typeof body !== 'string' && !(body instanceof FormData)) {
+  if (
+    body !== undefined &&
+    typeof body !== 'string' &&
+    !(body instanceof FormData) &&
+    !(body instanceof Uint8Array)
+  ) {
     body = JSON.stringify(body);
     if (!headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
@@ -272,6 +277,21 @@ async function run() {
     adminLogin.json?.attachments?.enabled,
     true,
     'Login session must report attachments enabled with the bundled object storage',
+  );
+  const attachmentPartBytes = adminLogin.json?.attachments?.part_bytes;
+  assert.equal(
+    attachmentPartBytes,
+    5 * 1024 * 1024,
+    'Login session must advertise 5 MiB multipart chunk size',
+  );
+  assert.equal(
+    adminLogin.json?.attachments?.single_upload_max_bytes,
+    attachmentPartBytes,
+    'Login session must cap single-POST uploads at part_bytes',
+  );
+  assert.ok(
+    adminLogin.json?.attachments?.max_bytes > attachmentPartBytes,
+    'Login session max_bytes must exceed single-POST threshold for multipart uploads',
   );
   assert.ok(extractRefreshCookie(adminLogin.headers), 'Login must set HttpOnly kinet_refresh cookie');
 
@@ -830,8 +850,203 @@ async function run() {
   assert.equal(aliceUpload.status, 201, `Portal attachment upload failed: ${aliceUpload.text}`);
   assert.equal(aliceUpload.json.visibility, 'public');
 
+  // Chunked multipart attachments (> 5 MiB streamed through Nginx without request buffering).
+  const sha256Hex = (buf) => createHash('sha256').update(buf).digest('hex');
+  const putPart = (url, token, chunk) =>
+    requestJson(url, {
+      method: 'PUT',
+      token,
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: chunk,
+      signal: AbortSignal.timeout(30_000),
+    });
+
+  // Legacy single-POST must reject payloads exceeding single_upload_max_bytes with 413.
+  const overSinglePost = await uploadFile(
+    `${WEB_URL}/api/v1/tickets/${inquiryId}/attachments`,
+    operatorToken,
+    'too-large-single.bin',
+    Buffer.alloc(attachmentPartBytes + 1, 0x41),
+    { visibility: 'internal' },
+  );
+  assert.equal(overSinglePost.status, 413, 'Single-POST > 5 MiB must return 413');
+
+  // Operator 2-part internal upload (5 MiB + 123,456 bytes) + early-reject drain checks through Nginx.
+  const opsPart1 = randomBytes(attachmentPartBytes);
+  const opsPart2 = randomBytes(123_456);
+  const opsMultipartBytes = Buffer.concat([opsPart1, opsPart2]);
+  const opsMultipartSha = sha256Hex(opsMultipartBytes);
+
+  const opsSession = await requestJson(`${WEB_URL}/api/v1/tickets/${inquiryId}/attachments/uploads`, {
+    method: 'POST',
+    token: operatorToken,
+    body: {
+      filename: `ops-multipart-${runId}.bin`,
+      content_type: 'application/octet-stream',
+      size_bytes: opsMultipartBytes.length,
+      visibility: 'internal',
+    },
+  });
+  assert.equal(opsSession.status, 201, `Operator multipart init failed: ${opsSession.text}`);
+  const opsUploadId = opsSession.json.upload_id;
+  assert.equal(opsSession.json.total_parts, 2);
+
+  // Full 5 MiB early rejections through Nginx (proxy_request_buffering off) must return real JSON
+  // errors rather than 502 Bad Gateway or client write timeouts.
+  const badTokenPart = await putPart(
+    `${WEB_URL}/api/v1/attachments/uploads/${opsUploadId}/parts/1`,
+    'invalid.jwt.token',
+    opsPart1,
+  );
+  assert.equal(badTokenPart.status, 401, `Invalid token part must return 401, got ${badTokenPart.status}`);
+
+  const outOfOrderPart = await putPart(
+    `${WEB_URL}/api/v1/attachments/uploads/${opsUploadId}/parts/2`,
+    operatorToken,
+    opsPart1,
+  );
+  assert.equal(outOfOrderPart.status, 409, `Out-of-order part must return 409, got ${outOfOrderPart.status}`);
+
+  const oversizedPart = await putPart(
+    `${WEB_URL}/api/v1/attachments/uploads/${opsUploadId}/parts/1`,
+    operatorToken,
+    Buffer.alloc(attachmentPartBytes + 64 * 1024, 0x66),
+  );
+  assert.equal(oversizedPart.status, 413, `Oversized part must return 413, got ${oversizedPart.status}`);
+
+  const opsPut1 = await putPart(
+    `${WEB_URL}/api/v1/attachments/uploads/${opsUploadId}/parts/1`,
+    operatorToken,
+    opsPart1,
+  );
+  assert.equal(opsPut1.status, 200, `Operator part 1 failed: ${opsPut1.text}`);
+  assert.equal(opsPut1.json.next_part_number, 2);
+
+  // Idempotent retry of part 1 with identical bytes.
+  const opsPut1Retry = await putPart(
+    `${WEB_URL}/api/v1/attachments/uploads/${opsUploadId}/parts/1`,
+    operatorToken,
+    opsPart1,
+  );
+  assert.equal(opsPut1Retry.status, 200, `Operator part 1 retry failed: ${opsPut1Retry.text}`);
+  assert.equal(opsPut1Retry.json.next_part_number, 2);
+
+  const opsPut2 = await putPart(
+    `${WEB_URL}/api/v1/attachments/uploads/${opsUploadId}/parts/2`,
+    operatorToken,
+    opsPart2,
+  );
+  assert.equal(opsPut2.status, 200, `Operator part 2 failed: ${opsPut2.text}`);
+  assert.equal(opsPut2.json.next_part_number, 3);
+
+  const opsComplete = await requestJson(
+    `${WEB_URL}/api/v1/attachments/uploads/${opsUploadId}/complete`,
+    { method: 'POST', token: operatorToken },
+  );
+  assert.equal(opsComplete.status, 201, `Operator multipart complete failed: ${opsComplete.text}`);
+  assert.equal(opsComplete.json.id, opsUploadId);
+  assert.equal(opsComplete.json.sha256, opsMultipartSha);
+  assert.equal(opsComplete.json.visibility, 'internal');
+
+  const opsCompleteRetry = await requestJson(
+    `${WEB_URL}/api/v1/attachments/uploads/${opsUploadId}/complete`,
+    { method: 'POST', token: operatorToken },
+  );
+  assert.equal(opsCompleteRetry.status, 201, 'Idempotent complete retry must return 201');
+  assert.equal(opsCompleteRetry.json.sha256, opsMultipartSha);
+
+  const opsMultipartDl = await downloadBytes(
+    `${WEB_URL}/api/v1/attachments/${opsUploadId}/download`,
+    operatorToken,
+  );
+  assert.equal(opsMultipartDl.status, 200);
+  assert.ok(opsMultipartDl.bytes.equals(opsMultipartBytes), 'Operator multipart download bytes must match');
+  assert.equal(opsMultipartDl.headers.get('x-content-type-options'), 'nosniff');
+
+  const aliceInternalMultipart = await downloadBytes(portalDl(opsUploadId), aliceToken);
+  assert.equal(aliceInternalMultipart.status, 404, 'Requester must not download internal multipart attachment');
+
+  // Portal 2-part public upload (5 MiB + 777 bytes) + cross-workspace isolation.
+  const portalPart1 = randomBytes(attachmentPartBytes);
+  const portalPart2 = randomBytes(777);
+  const portalMultipartBytes = Buffer.concat([portalPart1, portalPart2]);
+  const portalMultipartSha = sha256Hex(portalMultipartBytes);
+
+  const portalSession = await requestJson(
+    `${WEB_URL}/api/v1/portal/tickets/${inquiryId}/attachments/uploads`,
+    {
+      method: 'POST',
+      token: aliceToken,
+      body: {
+        filename: `alice-multipart-${runId}.bin`,
+        content_type: 'application/octet-stream',
+        size_bytes: portalMultipartBytes.length,
+      },
+    },
+  );
+  assert.equal(portalSession.status, 201, `Portal multipart init failed: ${portalSession.text}`);
+  const portalUploadId = portalSession.json.upload_id;
+
+  const opCrossWorkspace = await requestJson(
+    `${WEB_URL}/api/v1/attachments/uploads/${portalUploadId}`,
+    { token: operatorToken },
+  );
+  assert.equal(opCrossWorkspace.status, 404, 'Operator must not access portal upload session');
+
+  const reqCrossWorkspace = await requestJson(
+    `${WEB_URL}/api/v1/attachments/uploads/${portalUploadId}`,
+    { token: aliceToken },
+  );
+  assert.equal(reqCrossWorkspace.status, 403, 'Requester must receive 403 on operator upload route');
+
+  assert.equal(
+    (await putPart(`${WEB_URL}/api/v1/portal/attachments/uploads/${portalUploadId}/parts/1`, aliceToken, portalPart1)).status,
+    200,
+  );
+  assert.equal(
+    (await putPart(`${WEB_URL}/api/v1/portal/attachments/uploads/${portalUploadId}/parts/2`, aliceToken, portalPart2)).status,
+    200,
+  );
+  const portalComplete = await requestJson(
+    `${WEB_URL}/api/v1/portal/attachments/uploads/${portalUploadId}/complete`,
+    { method: 'POST', token: aliceToken },
+  );
+  assert.equal(portalComplete.status, 201, `Portal multipart complete failed: ${portalComplete.text}`);
+  assert.equal(portalComplete.json.visibility, 'public');
+  assert.equal(portalComplete.json.sha256, portalMultipartSha);
+
+  const aliceMultipartDl = await downloadBytes(portalDl(portalUploadId), aliceToken);
+  assert.equal(aliceMultipartDl.status, 200);
+  assert.ok(aliceMultipartDl.bytes.equals(portalMultipartBytes), 'Portal multipart download bytes must match');
+
+  // Explicit abort cleans up session and S3 multipart upload.
+  const abortSession = await requestJson(`${WEB_URL}/api/v1/tickets/${inquiryId}/attachments/uploads`, {
+    method: 'POST',
+    token: operatorToken,
+    body: {
+      filename: 'abort-me.bin',
+      content_type: 'application/octet-stream',
+      size_bytes: attachmentPartBytes + 4096,
+      visibility: 'internal',
+    },
+  });
+  assert.equal(abortSession.status, 201);
+  const abortId = abortSession.json.upload_id;
+  assert.equal(
+    (await putPart(`${WEB_URL}/api/v1/attachments/uploads/${abortId}/parts/1`, operatorToken, opsPart1)).status,
+    200,
+  );
+  assert.equal(
+    (await requestJson(`${WEB_URL}/api/v1/attachments/uploads/${abortId}`, { method: 'DELETE', token: operatorToken })).status,
+    204,
+  );
+  assert.equal(
+    (await requestJson(`${WEB_URL}/api/v1/attachments/uploads/${abortId}`, { token: operatorToken })).status,
+    404,
+  );
+
   console.log(
-    '[PASS 6/8] Requester isolation (public-only comments & attachments, 403/404 boundaries) verified',
+    '[PASS 6/8] Requester isolation (public-only comments, single & multipart attachments, 403/404 boundaries) verified',
   );
 
   // ---------------------------------------------------------------------------
