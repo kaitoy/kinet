@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
-use axum::extract::{Extension, Path, Query, RawQuery, State};
+use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::IntoResponse;
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ use crate::error::{ApiError, ErrorResponse};
 use crate::query::{
     parse_list_query, validate_resolve_ids, FilterOp, FilterSpec, ResolveIdsRequest, SortSpec,
 };
-use crate::response::{enveloped_result, ApiEnvelopeError, ApiMeta, RequestContext};
+use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{FieldKind, TicketSchemaSnapshot};
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
@@ -162,17 +162,6 @@ pub struct TicketAuditLogsQuery {
     pub field: Option<Vec<String>>,
 }
 
-/// Enveloped audit log list response for `GET /api/v1/tickets/{id}/audit-logs`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct AuditLogsResponse {
-    /// Request correlation and timing metadata.
-    pub meta: ApiMeta,
-    /// Ordered page of audit log entries when the request succeeded.
-    pub data: Option<Vec<AuditLogItem>>,
-    /// Structured error payload when the request failed.
-    pub error: Option<ApiEnvelopeError>,
-}
-
 /// Resolved ticket summary returned by `POST /api/v1/tickets/resolve-names`.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct ResolvedTicketName {
@@ -182,17 +171,6 @@ pub struct ResolvedTicketName {
     pub ticket_key: String,
     /// Ticket title.
     pub title: String,
-}
-
-/// Enveloped response returned by `POST /api/v1/tickets/resolve-names`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct ResolvedTicketNamesResponse {
-    /// Request correlation and timing metadata.
-    pub meta: ApiMeta,
-    /// Resolved ticket keys and titles (unknown IDs are silently omitted).
-    pub data: Option<Vec<ResolvedTicketName>>,
-    /// Structured error payload when the request failed.
-    pub error: Option<ApiEnvelopeError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,7 +262,7 @@ impl ParsedSearchFilters {
     security(("bearer_auth" = [])),
     params(TicketSearchParams),
     responses(
-        (status = 200, description = "Paginated matching tickets", body = TicketSearchResponse),
+        (status = 200, description = "Paginated matching tickets", body = ApiResponse<TicketSearchResponse>),
         (status = 400, description = "Invalid filter or sort parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
@@ -324,7 +302,7 @@ pub async fn search_tickets(
 
     Ok((
         StatusCode::OK,
-        Json(TicketSearchResponse {
+        ApiOk(TicketSearchResponse {
             items,
             total,
             limit: filters.limit,
@@ -344,7 +322,7 @@ pub async fn search_tickets(
         ("id" = Uuid, Path, description = "Ticket UUID")
     ),
     responses(
-        (status = 200, description = "Full ticket detail including comments and links", body = TicketDetailResponse),
+        (status = 200, description = "Full ticket detail including comments and links", body = ApiResponse<TicketDetailResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
         (status = 404, description = "Ticket not found", body = ErrorResponse),
@@ -410,7 +388,7 @@ pub async fn get_ticket_detail(
 
     Ok((
         StatusCode::OK,
-        Json(TicketDetailResponse {
+        ApiOk(TicketDetailResponse {
             ticket,
             comments,
             links,
@@ -431,22 +409,22 @@ pub async fn get_ticket_detail(
         TicketAuditLogsQuery,
     ),
     responses(
-        (status = 200, description = "Enveloped ticket audit history page", body = AuditLogsResponse),
-        (status = 400, description = "Invalid query parameter", body = AuditLogsResponse),
+        (status = 200, description = "Enveloped ticket audit history page", body = ApiResponse<Vec<AuditLogItem>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
-        (status = 404, description = "Ticket not found", body = AuditLogsResponse),
+        (status = 404, description = "Ticket not found", body = ErrorResponse),
     )
 )]
 pub async fn get_ticket_audit_logs(
     State(state): State<AppState>,
     _operator: OperatorUser,
-    Extension(ctx): Extension<RequestContext>,
     Path(ticket_id): Path<Uuid>,
     RawQuery(raw_query): RawQuery,
-) -> Response {
-    let result = query_ticket_audit_logs(&state, ticket_id, raw_query.as_deref()).await;
-    enveloped_result(&ctx, StatusCode::OK, result)
+) -> Result<ApiOk<Vec<AuditLogItem>>, ApiError> {
+    query_ticket_audit_logs(&state, ticket_id, raw_query.as_deref())
+        .await
+        .map(ApiOk)
 }
 
 /// Resolve a batch of ticket UUIDs to their `ticket_key` and `title` (operator/admin only).
@@ -461,8 +439,8 @@ pub async fn get_ticket_audit_logs(
     security(("bearer_auth" = [])),
     request_body = ResolveIdsRequest,
     responses(
-        (status = 200, description = "Resolved ticket keys and titles", body = ResolvedTicketNamesResponse),
-        (status = 400, description = "Validation error (e.g. more than 1000 IDs)", body = ResolvedTicketNamesResponse),
+        (status = 200, description = "Resolved ticket keys and titles", body = ApiResponse<Vec<ResolvedTicketName>>),
+        (status = 400, description = "Validation error (e.g. more than 1000 IDs)", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
     )
@@ -470,26 +448,21 @@ pub async fn get_ticket_audit_logs(
 pub async fn resolve_ticket_names(
     State(state): State<AppState>,
     _operator: OperatorUser,
-    Extension(ctx): Extension<RequestContext>,
     Json(req): Json<ResolveIdsRequest>,
-) -> Response {
-    let result = async {
-        let unique_ids = validate_resolve_ids(&req.ids)?;
-        if unique_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let rows: Vec<ResolvedTicketName> = sqlx::query_as(
-            "SELECT id, ticket_key, title
-             FROM tickets
-             WHERE id = ANY($1)",
-        )
-        .bind(&unique_ids)
-        .fetch_all(&state.pool)
-        .await?;
-        Ok::<Vec<ResolvedTicketName>, ApiError>(rows)
+) -> Result<ApiOk<Vec<ResolvedTicketName>>, ApiError> {
+    let unique_ids = validate_resolve_ids(&req.ids)?;
+    if unique_ids.is_empty() {
+        return Ok(ApiOk(Vec::new()));
     }
-    .await;
-    enveloped_result(&ctx, StatusCode::OK, result)
+    let rows: Vec<ResolvedTicketName> = sqlx::query_as(
+        "SELECT id, ticket_key, title
+         FROM tickets
+         WHERE id = ANY($1)",
+    )
+    .bind(&unique_ids)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(ApiOk(rows))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

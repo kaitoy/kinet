@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
 
+use crate::response::{current_meta, ApiEnvelopeError, ApiMeta};
+
 /// Field-level optimistic locking collision reported on HTTP 409 responses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct FieldConflict {
@@ -13,19 +15,19 @@ pub struct FieldConflict {
     pub client_value: serde_json::Value,
 }
 
-/// Standard JSON error envelope returned by `kinet-api`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+/// `{ meta, data: null, error }` envelope body returned by every [`ApiError`] response.
+///
+/// Field-level optimistic locking collisions (HTTP 409) are reported as
+/// `error.details.conflicts: FieldConflict[]`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ErrorResponse {
-    pub error: String,
-    pub message: String,
-}
-
-/// JSON error envelope returned on HTTP 409 conflict responses with field-level collision details.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct ConflictErrorResponse {
-    pub error: String,
-    pub message: String,
-    pub conflicts: Vec<FieldConflict>,
+    /// Per-request timing and correlation metadata.
+    pub meta: ApiMeta,
+    /// Always `null` on error responses.
+    #[schema(value_type = Option<Object>)]
+    pub data: Option<serde_json::Value>,
+    /// Structured error code, message, and optional details.
+    pub error: ApiEnvelopeError,
 }
 
 /// Unified HTTP API error type converted into JSON error envelopes.
@@ -71,9 +73,7 @@ impl From<sqlx::Error> for ApiError {
 impl ApiError {
     /// Split the error into `(status, code, message, details)`, logging `Internal` causes.
     ///
-    /// This is the single status/code table shared by the legacy `{ error, message }` body
-    /// ([`IntoResponse`]) and the `{ meta, data, error }` envelope
-    /// ([`crate::response::enveloped_result`]).
+    /// This is the single status/code table behind the [`ErrorResponse`] envelope.
     pub fn into_parts(self) -> (StatusCode, &'static str, String, Option<serde_json::Value>) {
         match self {
             Self::Unauthorized => (
@@ -130,12 +130,15 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code, message, details) = self.into_parts();
-        let mut body = json!({ "error": code, "message": message });
-        // Legacy body keeps details (e.g. `conflicts`) at the top level.
-        if let (Some(serde_json::Value::Object(extra)), Some(obj)) = (details, body.as_object_mut())
-        {
-            obj.extend(extra);
-        }
+        let body = ErrorResponse {
+            meta: current_meta(),
+            data: None,
+            error: ApiEnvelopeError {
+                code: code.to_string(),
+                message,
+                details,
+            },
+        };
         (status, Json(body)).into_response()
     }
 }

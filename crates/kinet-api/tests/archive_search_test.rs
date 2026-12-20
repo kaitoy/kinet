@@ -307,7 +307,7 @@ async fn archive_sweep_keeps_link_active_while_one_endpoint_open_and_reopen_rest
         None,
     )
     .await;
-    let (audit_status, audit_headers, audit_body) = common::read_response_json(audit_resp).await;
+    let (audit_status, audit_headers, audit_body) = common::read_raw_json(audit_resp).await;
     assert_eq!(audit_status, StatusCode::OK, "audit body: {audit_body}");
     assert!(audit_body["error"].is_null(), "audit body: {audit_body}");
     assert_eq!(
@@ -1053,7 +1053,7 @@ async fn archive_sweep_respects_advisory_lock_retention_and_reopen_targets_all_t
         None,
     )
     .await;
-    let (audit_status, _, audit_body) = common::read_response_json(audit_resp).await;
+    let (audit_status, _, audit_body) = common::read_raw_json(audit_resp).await;
     assert_eq!(audit_status, StatusCode::OK);
     assert!(audit_body["error"].is_null());
     let logs = audit_body["data"].as_array().unwrap();
@@ -1460,7 +1460,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     }
 
     // 1. Paginate default newest-first (limit=2, offset=0 -> page 1; offset=2 -> page 2)
-    let (st, headers, page1) = common::read_response_json(
+    let (st, headers, page1) = common::read_raw_json(
         common::send_request(
             &app,
             Method::GET,
@@ -1485,7 +1485,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     assert_eq!(p1[0]["action"], "reopened");
     assert_eq!(p1[1]["action"], "status_changed");
 
-    let (st, _, page2) = common::read_response_json(
+    let (st, _, page2) = common::read_raw_json(
         common::send_request(
             &app,
             Method::GET,
@@ -1522,7 +1522,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
         .unwrap();
     }
 
-    let (st, _, asc_body) = common::read_response_json(
+    let (st, _, asc_body) = common::read_raw_json(
         common::send_request(
             &app,
             Method::GET,
@@ -1542,7 +1542,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     assert_eq!(asc_items[5]["id"], tie_second.to_string());
 
     // 3. Filter with repeatable q (action:in, actor_display_name:like, created_at:gte with encoded colons)
-    let (st, _, filtered) = common::read_response_json(
+    let (st, _, filtered) = common::read_raw_json(
         common::send_request(
             &app,
             Method::GET,
@@ -1562,7 +1562,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     assert_eq!(f_items[0]["action"], "status_changed");
 
     // 4. Filter with repeatable field (JSONB diffs key presence, conjunctive)
-    let (st, _, field_body) = common::read_response_json(
+    let (st, _, field_body) = common::read_raw_json(
         common::send_request(
             &app,
             Method::GET,
@@ -1579,7 +1579,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     assert_eq!(field_items.len(), 1);
     assert_eq!(field_items[0]["action"], "reopened");
 
-    let (st, _, nested_field_body) = common::read_response_json(
+    let (st, _, nested_field_body) = common::read_raw_json(
         common::send_request(
             &app,
             Method::GET,
@@ -1607,7 +1607,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
         "q=created_at:gte:not-a-timestamp",
         "s=unknown_col",
     ] {
-        let (st, _, err_body) = common::read_response_json(
+        let (st, _, err_body) = common::read_raw_json(
             common::send_request(
                 &app,
                 Method::GET,
@@ -1631,7 +1631,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
 
     // 6. Missing ticket returns 404 envelope
     let missing_id = Uuid::now_v7();
-    let (st, _, nf_body) = common::read_response_json(
+    let (st, _, nf_body) = common::read_raw_json(
         common::send_request(
             &app,
             Method::GET,
@@ -1729,7 +1729,7 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
     let unknown_id = Uuid::now_v7();
 
     // 1. POST /api/v1/users/resolve-names resolves active & inactive users, deduplicates, omits unknown
-    let (st, headers, body) = common::read_response_json(
+    let (st, headers, body) = common::read_raw_json(
         common::send_request(
             &app,
             Method::POST,
@@ -1757,7 +1757,7 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
         .any(|u| u["id"] == inactive_user.to_string() && u["display_name"] == "Former Colleague"));
 
     // Empty ids -> 200 with empty data array
-    let (st, _, empty_users) = common::read_response_json(
+    let (st, _, empty_users) = common::read_raw_json(
         common::send_request(
             &app,
             Method::POST,
@@ -1774,7 +1774,7 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
 
     // > 1000 ids -> 400 envelope
     let too_many: Vec<Uuid> = (0..1001).map(|_| Uuid::now_v7()).collect();
-    let (st, _, err_users) = common::read_response_json(
+    let (st, _, err_users) = common::read_raw_json(
         common::send_request(
             &app,
             Method::POST,
@@ -1803,7 +1803,7 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
     assert_eq!(req_users.status(), StatusCode::FORBIDDEN);
 
     // 2. POST /api/v1/tickets/resolve-names resolves active & archived tickets, deduplicates, omits unknown
-    let (st, _, body) = common::read_response_json(
+    let (st, _, body) = common::read_raw_json(
         common::send_request(
             &app,
             Method::POST,
@@ -1831,7 +1831,7 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
     }));
 
     // > 1000 ids -> 400 envelope
-    let (st, _, err_tickets) = common::read_response_json(
+    let (st, _, err_tickets) = common::read_raw_json(
         common::send_request(
             &app,
             Method::POST,

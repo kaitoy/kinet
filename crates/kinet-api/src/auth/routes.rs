@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AuthUser, Role};
 use crate::error::{ApiError, ErrorResponse, FieldConflict};
+use crate::response::{ApiOk, ApiResponse};
 use crate::AppState;
 
 pub const REFRESH_COOKIE_NAME: &str = "kinet_refresh";
@@ -135,7 +136,7 @@ pub async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
     tag = "auth",
     request_body = LoginRequest,
     responses(
-        (status = 200, description = "Authenticated session with Bearer access token", body = AuthTokenResponse),
+        (status = 200, description = "Authenticated session with Bearer access token", body = ApiResponse<AuthTokenResponse>),
         (status = 400, description = "Invalid input", body = ErrorResponse),
         (status = 401, description = "Invalid credentials", body = ErrorResponse),
         (status = 403, description = "Account is inactive", body = ErrorResponse),
@@ -229,7 +230,7 @@ pub async fn login(
     operation_id = "auth_refresh",
     tag = "auth",
     responses(
-        (status = 200, description = "Rotated session with fresh Bearer access token", body = AuthTokenResponse),
+        (status = 200, description = "Rotated session with fresh Bearer access token", body = ApiResponse<AuthTokenResponse>),
         (status = 401, description = "Missing, expired, or revoked refresh cookie", body = ErrorResponse),
     )
 )]
@@ -351,7 +352,7 @@ pub async fn logout(
     tag = "auth",
     security(("bearer_auth" = [])),
     responses(
-        (status = 200, description = "Authenticated user profile", body = UserProfileResponse),
+        (status = 200, description = "Authenticated user profile", body = ApiResponse<UserProfileResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
     )
 )]
@@ -375,7 +376,7 @@ pub async fn me(
     let role = Role::parse(&row.role)?;
     Ok((
         StatusCode::OK,
-        Json(UserProfileResponse {
+        ApiOk(UserProfileResponse {
             id: row.id,
             display_name: row.display_name,
             email: row.email,
@@ -399,7 +400,7 @@ fn issue_session_response(
     Ok((
         StatusCode::OK,
         [(header::SET_COOKIE, cookie)],
-        Json(AuthTokenResponse {
+        ApiOk(AuthTokenResponse {
             access_token,
             token_type: "Bearer",
             expires_in: state.config.jwt_access_ttl_secs,

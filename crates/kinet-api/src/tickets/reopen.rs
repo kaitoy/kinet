@@ -1,13 +1,13 @@
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::Json;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::auth::OperatorUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
+use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
@@ -30,7 +30,7 @@ struct ReopenLockRow {
         ("id" = Uuid, Path, description = "Ticket UUID")
     ),
     responses(
-        (status = 200, description = "Reopened ticket record", body = TicketRecord),
+        (status = 200, description = "Reopened ticket record", body = ApiResponse<TicketRecord>),
         (status = 400, description = "Ticket is already in an open status", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
@@ -115,5 +115,5 @@ pub async fn handle_reopen(
 
     tx.commit().await?;
 
-    Ok((StatusCode::OK, Json(updated_ticket)))
+    Ok((StatusCode::OK, ApiOk(updated_ticket)))
 }

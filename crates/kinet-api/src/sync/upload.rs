@@ -18,7 +18,8 @@ use crate::domain::link::validate_not_self_link;
 use crate::domain::{
     resolve_ticket_patch, CommentVisibility, LinkType, TicketPatch, TicketSnapshot, TicketType,
 };
-use crate::error::{ApiError, ConflictErrorResponse, ErrorResponse};
+use crate::error::{ApiError, ErrorResponse};
+use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::AppState;
 
@@ -64,13 +65,13 @@ pub struct SyncUploadResponse {
     security(("bearer_auth" = [])),
     request_body = SyncUploadRequest,
     responses(
-        (status = 200, description = "All operations committed atomically", body = SyncUploadResponse),
+        (status = 200, description = "All operations committed atomically", body = ApiResponse<SyncUploadResponse>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required or comment ownership violation", body = ErrorResponse),
         (status = 404, description = "Referenced record not found", body = ErrorResponse),
         (status = 405, description = "Delete operation not allowed on tickets or comments", body = ErrorResponse),
-        (status = 409, description = "Optimistic locking field conflict", body = ConflictErrorResponse),
+        (status = 409, description = "Optimistic locking field conflict", body = ErrorResponse),
     )
 )]
 pub async fn handle_upload(
@@ -100,7 +101,7 @@ pub async fn handle_upload(
 
     Ok((
         StatusCode::OK,
-        Json(SyncUploadResponse {
+        ApiOk(SyncUploadResponse {
             ok: true,
             ticket_keys,
         }),

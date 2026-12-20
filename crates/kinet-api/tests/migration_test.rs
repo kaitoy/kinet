@@ -360,29 +360,31 @@ async fn api_error_maps_variants_to_expected_http_responses() {
         let status = resp.status();
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let val: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(val["meta"]["request_id"].is_string(), "missing meta: {val}");
+        assert!(val["data"].is_null(), "error with data: {val}");
         (status, val)
     }
 
     let (status, body) = body_json(ApiError::Unauthorized).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body["error"], "unauthorized");
+    assert_eq!(body["error"]["code"], "unauthorized");
 
     let (status, body) = body_json(ApiError::Forbidden).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(body["error"], "forbidden");
+    assert_eq!(body["error"]["code"], "forbidden");
 
     let (status, body) = body_json(ApiError::NotFound).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["error"], "not_found");
+    assert_eq!(body["error"]["code"], "not_found");
 
     let (status, body) = body_json(ApiError::Validation("bad status".into())).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"], "validation_error");
-    assert_eq!(body["message"], "bad status");
+    assert_eq!(body["error"]["code"], "validation_error");
+    assert_eq!(body["error"]["message"], "bad status");
 
     let (status, body) = body_json(ApiError::MethodNotAllowed("cannot delete ticket".into())).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(body["error"], "method_not_allowed");
+    assert_eq!(body["error"]["code"], "method_not_allowed");
 
     let (status, body) = body_json(ApiError::Conflict {
         fields: vec![FieldConflict {
@@ -393,13 +395,22 @@ async fn api_error_maps_variants_to_expected_http_responses() {
     })
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(body["error"], "conflict");
-    assert_eq!(body["conflicts"][0]["field"], "details.severity");
-    assert_eq!(body["conflicts"][0]["server_value"], "sev1");
-    assert_eq!(body["conflicts"][0]["client_value"], "sev3");
+    assert_eq!(body["error"]["code"], "conflict");
+    assert_eq!(
+        body["error"]["details"]["conflicts"][0]["field"],
+        "details.severity"
+    );
+    assert_eq!(
+        body["error"]["details"]["conflicts"][0]["server_value"],
+        "sev1"
+    );
+    assert_eq!(
+        body["error"]["details"]["conflicts"][0]["client_value"],
+        "sev3"
+    );
 
     let (status, body) = body_json(ApiError::Internal(anyhow::anyhow!("secret db failure"))).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(body["error"], "internal_error");
+    assert_eq!(body["error"]["code"], "internal_error");
     assert!(!body.to_string().contains("secret db failure"));
 }

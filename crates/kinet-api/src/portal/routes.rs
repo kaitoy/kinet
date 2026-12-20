@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::auth::RequesterUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
+use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::search::TicketCommentItem;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
@@ -98,7 +99,7 @@ pub(crate) struct PortalTicketLockRow {
     tag = "portal",
     security(("bearer_auth" = [])),
     responses(
-        (status = 200, description = "Requester's own inquiry and request tickets", body = PortalTicketListResponse),
+        (status = 200, description = "Requester's own inquiry and request tickets", body = ApiResponse<PortalTicketListResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
     )
@@ -125,7 +126,7 @@ pub async fn list_tickets(
         }
     }
 
-    Ok((StatusCode::OK, Json(PortalTicketListResponse { items })))
+    Ok((StatusCode::OK, ApiOk(PortalTicketListResponse { items })))
 }
 
 /// Create a new `inquiry` or `request` ticket on behalf of the authenticated requester.
@@ -137,7 +138,7 @@ pub async fn list_tickets(
     security(("bearer_auth" = [])),
     request_body = CreatePortalTicketRequest,
     responses(
-        (status = 201, description = "Created portal ticket", body = TicketRecord),
+        (status = 201, description = "Created portal ticket", body = ApiResponse<TicketRecord>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required or inactive account", body = ErrorResponse),
@@ -238,7 +239,7 @@ pub async fn create_ticket(
     tx.commit().await?;
 
     ticket.details = schema.filter_portal_details(ticket_type, &ticket.details);
-    Ok((StatusCode::CREATED, Json(ticket)))
+    Ok((StatusCode::CREATED, ApiOk(ticket)))
 }
 
 /// Fetch one of the requester's own `inquiry`/`request` tickets with `public` comments only.
@@ -252,7 +253,7 @@ pub async fn create_ticket(
         ("id" = Uuid, Path, description = "Ticket UUID")
     ),
     responses(
-        (status = 200, description = "Portal ticket detail with public comments only", body = PortalTicketDetailResponse),
+        (status = 200, description = "Portal ticket detail with public comments only", body = ApiResponse<PortalTicketDetailResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
         (status = 404, description = "Ticket not found or not owned by requester", body = ErrorResponse),
@@ -309,7 +310,7 @@ pub async fn get_ticket_detail(
 
     Ok((
         StatusCode::OK,
-        Json(PortalTicketDetailResponse {
+        ApiOk(PortalTicketDetailResponse {
             ticket,
             comments,
             attachments,
@@ -329,7 +330,7 @@ pub async fn get_ticket_detail(
     ),
     request_body = CreatePortalCommentRequest,
     responses(
-        (status = 201, description = "Created public comment and resulting ticket status", body = PortalCommentResponse),
+        (status = 201, description = "Created public comment and resulting ticket status", body = ApiResponse<PortalCommentResponse>),
         (status = 400, description = "Validation error or ticket is closed", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
@@ -441,7 +442,7 @@ pub async fn add_comment(
 
     Ok((
         StatusCode::CREATED,
-        Json(PortalCommentResponse {
+        ApiOk(PortalCommentResponse {
             comment,
             ticket_status,
         }),
@@ -459,7 +460,7 @@ pub async fn add_comment(
         ("id" = Uuid, Path, description = "Ticket UUID")
     ),
     responses(
-        (status = 200, description = "Cancelled ticket record", body = TicketRecord),
+        (status = 200, description = "Cancelled ticket record", body = ApiResponse<TicketRecord>),
         (status = 400, description = "Ticket cannot be cancelled in its current status", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
@@ -518,7 +519,7 @@ pub async fn cancel_ticket(
     tx.commit().await?;
 
     updated_ticket.details = schema.filter_portal_details(ticket_type, &updated_ticket.details);
-    Ok((StatusCode::OK, Json(updated_ticket)))
+    Ok((StatusCode::OK, ApiOk(updated_ticket)))
 }
 
 fn parse_portal_ticket_type(raw: &str) -> Result<TicketType, ApiError> {

@@ -726,7 +726,7 @@ async fn handles_empty_context_invalid_details_and_upstream_failures(pool: sqlx:
     .await;
     let (bad_status, _, bad_json) = common::read_response_json(bad_details).await;
     assert_eq!(bad_status, StatusCode::BAD_REQUEST);
-    assert_eq!(bad_json["error"], "validation_error");
+    assert_eq!(bad_json["code"], "validation_error");
 
     // Blank title and description -> 200 enabled=true empty suggestions, 0 upstream calls
     let blank_resp = common::send_request(
@@ -776,7 +776,7 @@ async fn handles_empty_context_invalid_details_and_upstream_failures(pool: sqlx:
     .await;
     let (err_status, _, err_json) = common::read_response_json(upstream_err).await;
     assert_eq!(err_status, StatusCode::BAD_GATEWAY);
-    assert_eq!(err_json["error"], "bad_gateway");
+    assert_eq!(err_json["code"], "bad_gateway");
     let err_serialized = err_json.to_string();
     assert!(!err_serialized.contains("super-secret-api-key"));
     assert!(!err_serialized.contains("secret-leak-marker"));
@@ -815,7 +815,7 @@ async fn handles_empty_context_invalid_details_and_upstream_failures(pool: sqlx:
     .await;
     let (timeout_status, _, timeout_json) = common::read_response_json(timeout_resp).await;
     assert_eq!(timeout_status, StatusCode::GATEWAY_TIMEOUT);
-    assert_eq!(timeout_json["error"], "gateway_timeout");
+    assert_eq!(timeout_json["code"], "gateway_timeout");
     assert!(!timeout_json
         .to_string()
         .contains("super-secret-timeout-key"));

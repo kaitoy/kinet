@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::auth::routes::is_unique_violation;
 use crate::auth::{AdminUser, OperatorUser, RequesterUser};
 use crate::error::{ApiError, ErrorResponse};
+use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{
     validate_default_value, validate_field_key, validate_option_key, FieldDefinitionRecord,
     FieldKind, FieldOptionRecord, FieldScope, FieldWithOptions, TicketSchemaSnapshot,
@@ -212,7 +213,7 @@ pub struct SchemaAuditLogsResponse {
     tag = "schema",
     security(("bearer_auth" = [])),
     responses(
-        (status = 200, description = "Full ticket field and option schema", body = TicketSchemaResponse),
+        (status = 200, description = "Full ticket field and option schema", body = ApiResponse<TicketSchemaResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator or admin role required", body = ErrorResponse),
     )
@@ -224,7 +225,7 @@ pub async fn get_schema(
     let snapshot = TicketSchemaSnapshot::load(&state.pool).await?;
     Ok((
         StatusCode::OK,
-        Json(TicketSchemaResponse {
+        ApiOk(TicketSchemaResponse {
             fields: snapshot.fields().to_vec(),
         }),
     ))
@@ -238,7 +239,7 @@ pub async fn get_schema(
     tag = "schema",
     security(("bearer_auth" = [])),
     responses(
-        (status = 200, description = "Portal-visible ticket field and option schema", body = TicketSchemaResponse),
+        (status = 200, description = "Portal-visible ticket field and option schema", body = ApiResponse<TicketSchemaResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
     )
@@ -250,7 +251,7 @@ pub async fn get_portal_schema(
     let snapshot = TicketSchemaSnapshot::load(&state.pool).await?;
     Ok((
         StatusCode::OK,
-        Json(TicketSchemaResponse {
+        ApiOk(TicketSchemaResponse {
             fields: snapshot.portal_fields(),
         }),
     ))
@@ -265,7 +266,7 @@ pub async fn get_portal_schema(
     security(("bearer_auth" = [])),
     request_body = CreateFieldRequest,
     responses(
-        (status = 201, description = "Created field definition with options", body = FieldWithOptions),
+        (status = 201, description = "Created field definition with options", body = ApiResponse<FieldWithOptions>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -451,7 +452,7 @@ pub async fn create_field(
 
     Ok((
         StatusCode::CREATED,
-        Json(FieldWithOptions {
+        ApiOk(FieldWithOptions {
             definition,
             options: created_options,
         }),
@@ -468,7 +469,7 @@ pub async fn create_field(
     params(("id" = Uuid, Path, description = "Field definition UUID")),
     request_body = UpdateFieldRequest,
     responses(
-        (status = 200, description = "Updated field definition with options", body = FieldWithOptions),
+        (status = 200, description = "Updated field definition with options", body = ApiResponse<FieldWithOptions>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -585,7 +586,7 @@ pub async fn update_field(
         tx.commit().await?;
         return Ok((
             StatusCode::OK,
-            Json(FieldWithOptions {
+            ApiOk(FieldWithOptions {
                 definition: current,
                 options,
             }),
@@ -641,7 +642,7 @@ pub async fn update_field(
 
     Ok((
         StatusCode::OK,
-        Json(FieldWithOptions {
+        ApiOk(FieldWithOptions {
             definition: updated,
             options,
         }),
@@ -657,7 +658,7 @@ pub async fn update_field(
     security(("bearer_auth" = [])),
     request_body = ReorderFieldsRequest,
     responses(
-        (status = 200, description = "Updated schema after reordering fields", body = TicketSchemaResponse),
+        (status = 200, description = "Updated schema after reordering fields", body = ApiResponse<TicketSchemaResponse>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -719,7 +720,7 @@ pub async fn reorder_fields(
 
     Ok((
         StatusCode::OK,
-        Json(TicketSchemaResponse {
+        ApiOk(TicketSchemaResponse {
             fields: snapshot.fields().to_vec(),
         }),
     ))
@@ -813,7 +814,7 @@ pub async fn delete_field(
     params(("id" = Uuid, Path, description = "Parent field definition UUID")),
     request_body = CreateOptionRequest,
     responses(
-        (status = 201, description = "Created option record", body = FieldOptionRecord),
+        (status = 201, description = "Created option record", body = ApiResponse<FieldOptionRecord>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -949,7 +950,7 @@ pub async fn create_option(
 
     tx.commit().await?;
 
-    Ok((StatusCode::CREATED, Json(created)))
+    Ok((StatusCode::CREATED, ApiOk(created)))
 }
 
 /// Update an existing selectable option (label, description, active state, order, and status flags).
@@ -962,7 +963,7 @@ pub async fn create_option(
     params(("id" = Uuid, Path, description = "Option UUID")),
     request_body = UpdateOptionRequest,
     responses(
-        (status = 200, description = "Updated option record", body = FieldOptionRecord),
+        (status = 200, description = "Updated option record", body = ApiResponse<FieldOptionRecord>),
         (status = 400, description = "Validation or workflow invariant error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -1182,7 +1183,7 @@ pub async fn update_option(
 
     if diffs.is_empty() {
         tx.commit().await?;
-        return Ok((StatusCode::OK, Json(current)));
+        return Ok((StatusCode::OK, ApiOk(current)));
     }
 
     let updated: FieldOptionRecord = sqlx::query_as(
@@ -1247,7 +1248,7 @@ pub async fn update_option(
     .await?;
 
     tx.commit().await?;
-    Ok((StatusCode::OK, Json(updated)))
+    Ok((StatusCode::OK, ApiOk(updated)))
 }
 
 /// Reorder all options belonging to a single `select` or `multi_select` field.
@@ -1260,7 +1261,7 @@ pub async fn update_option(
     params(("id" = Uuid, Path, description = "Parent field definition UUID")),
     request_body = ReorderOptionsRequest,
     responses(
-        (status = 200, description = "Updated field with reordered options", body = FieldWithOptions),
+        (status = 200, description = "Updated field with reordered options", body = ApiResponse<FieldWithOptions>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -1317,7 +1318,7 @@ pub async fn reorder_options(
 
     Ok((
         StatusCode::OK,
-        Json(FieldWithOptions {
+        ApiOk(FieldWithOptions {
             definition: parent,
             options: updated_options,
         }),
@@ -1598,7 +1599,7 @@ fn apply_schema_audit_filters<'a>(
     security(("bearer_auth" = [])),
     params(SchemaAuditLogsQuery),
     responses(
-        (status = 200, description = "Paginated schema audit logs", body = SchemaAuditLogsResponse),
+        (status = 200, description = "Paginated schema audit logs", body = ApiResponse<SchemaAuditLogsResponse>),
         (status = 400, description = "Invalid filter or sort parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -1664,7 +1665,7 @@ pub async fn list_schema_audit_logs(
 
     Ok((
         StatusCode::OK,
-        Json(SchemaAuditLogsResponse {
+        ApiOk(SchemaAuditLogsResponse {
             items,
             total,
             limit: filters.limit,
