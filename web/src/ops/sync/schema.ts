@@ -131,6 +131,18 @@ const user_group_members = new Table(
   },
 );
 
+// Admin-defined saved list filters; read-only on the client (managed via admin REST endpoints).
+const ticket_queues = new Table({
+  name: column.text,
+  description: column.text,
+  group_id: column.text,
+  filter_definition: column.text,
+  display_order: column.integer,
+  is_active: column.integer,
+  created_at: column.text,
+  updated_at: column.text,
+});
+
 const ticket_field_definitions = new Table(
   {
     field_key: column.text,
@@ -188,6 +200,7 @@ export const AppSchema = new Schema({
   users,
   user_groups,
   user_group_members,
+  ticket_queues,
   ticket_field_definitions,
   ticket_field_options,
   ops_meta,
@@ -201,6 +214,7 @@ export type TicketAttachmentsRow = Database['ticket_attachments'];
 export type UsersRow = Database['users'];
 export type UserGroupsRow = Database['user_groups'];
 export type UserGroupMembersRow = Database['user_group_members'];
+export type TicketQueuesRow = Database['ticket_queues'];
 export type TicketFieldDefinitionsRow = Database['ticket_field_definitions'];
 export type TicketFieldOptionsRow = Database['ticket_field_options'];
 export type OpsMetaRow = Database['ops_meta'];

@@ -271,7 +271,7 @@ async function run() {
   assert.ok(typeof primaryJwk.kid === 'string' && primaryJwk.kid.length > 0);
   assert.ok(typeof primaryJwk.n === 'string' && primaryJwk.n.length > 100);
   assert.ok(typeof primaryJwk.e === 'string' && primaryJwk.e.length > 0);
-  console.log('[PASS 1/8] Health, readiness, and RSA JWKS verified');
+  console.log('[PASS 1/9] Health, readiness, and RSA JWKS verified');
 
   // ---------------------------------------------------------------------------
   // 2. Admin (& Optional Seeded Operator) Login + Live PowerSync Streaming
@@ -365,7 +365,7 @@ async function run() {
       `Operator checkpoint must include operator_active bucket; got ${JSON.stringify(opCheckpoint)}`,
     );
   }
-  console.log('[PASS 2/8] Admin RS256 login & live PowerSync streaming via Nginx verified');
+  console.log('[PASS 2/9] Admin RS256 login & live PowerSync streaming via Nginx verified');
 
   // ---------------------------------------------------------------------------
   // 3. Admin User Management API (/api/v1/users), RBAC & Password Reset Revocation
@@ -492,7 +492,7 @@ async function run() {
   assert.equal(newPwLogin.status, 200, `Login with reset password failed: ${newPwLogin.text}`);
   const operatorToken = seededOperatorToken ?? newPwLogin.json?.access_token;
   assert.ok(typeof operatorToken === 'string' && operatorToken.length > 0);
-  console.log('[PASS 3/8] Admin user management (/api/v1/users), RBAC & password reset revocation verified');
+  console.log('[PASS 3/9] Admin user management (/api/v1/users), RBAC & password reset revocation verified');
 
   // ---------------------------------------------------------------------------
   // 4. Concurrent Edit Check (Disjoint Auto-Merge + Same-Field 409 Conflict)
@@ -615,7 +615,7 @@ async function run() {
   assert.ok(priorityConflict, '409 payload must report priority field conflict');
   assert.equal(priorityConflict.server_value, 'high');
   assert.equal(priorityConflict.client_value, 'urgent');
-  console.log(`[PASS 4/8] Concurrent edits verified on ${incKey} (disjoint merge + 409 conflict)`);
+  console.log(`[PASS 4/9] Concurrent edits verified on ${incKey} (disjoint merge + 409 conflict)`);
 
   // ---------------------------------------------------------------------------
   // 5. Shadow-Requester Auto-Linking
@@ -722,7 +722,7 @@ async function run() {
     false,
     'Requester JWT must NEVER receive operator_active data rows',
   );
-  console.log(`[PASS 5/8] Shadow-requester auto-linking & sync isolation verified on ${inqKey}`);
+  console.log(`[PASS 5/9] Shadow-requester auto-linking & sync isolation verified on ${inqKey}`);
 
   // ---------------------------------------------------------------------------
   // 6. Requester Isolation (Public-only comments + 403 on operator endpoints)
@@ -1071,7 +1071,7 @@ async function run() {
   );
 
   console.log(
-    '[PASS 6/8] Requester isolation (public-only comments, single & multipart attachments, 403/404 boundaries) verified',
+    '[PASS 6/9] Requester isolation (public-only comments, single & multipart attachments, 403/404 boundaries) verified',
   );
 
   // ---------------------------------------------------------------------------
@@ -1157,10 +1157,95 @@ async function run() {
     replicatedIncident,
     `PowerSync operator_active stream must replicate reopened ticket ${incKey} (${incidentId})`,
   );
-  console.log('[PASS 7/8] Search (include_archived=true), close, reopen, audit log & live replication verified');
+  console.log('[PASS 7/9] Search (include_archived=true), close, reopen, audit log & live replication verified');
 
   // ---------------------------------------------------------------------------
-  // 8. Static SPA & Portal Bundle Isolation (Served by kinet-web Nginx)
+  // 8. Ticket queue sync isolation (global, own-group, and admin buckets)
+  // ---------------------------------------------------------------------------
+  async function createOperatorSession(label) {
+    const email = `e2e-queue-${label}-${runId}@example.com`;
+    const password = 'queue-e2e-password-123';
+    const created = await requestJson(`${WEB_URL}/api/v1/users`, {
+      method: 'POST',
+      token: adminToken,
+      body: { email, display_name: `E2E Queue ${label}`, password, role: 'operator' },
+    });
+    assert.equal(created.status, 201, `Creating ${label} operator failed: ${created.text}`);
+    const login = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
+      method: 'POST',
+      body: { email, password },
+    });
+    assert.equal(login.status, 200, `${label} operator login failed: ${login.text}`);
+    return { id: created.json.id, token: login.json.access_token };
+  }
+
+  async function syncedQueueIds(token) {
+    const stream = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, token, {
+      maxLines: 500,
+      timeoutMs: 8_000,
+    });
+    assert.equal(stream.status, 200, `PowerSync stream failed: ${stream.rawError}`);
+    return new Set(
+      stream.lines.flatMap((line) =>
+        (line.data?.data ?? [])
+          .filter((row) => row.object_type === 'ticket_queues' && row.op === 'PUT')
+          .map((row) => row.object_id),
+      ),
+    );
+  }
+
+  const queueMember = await createOperatorSession('member');
+  const queueOutsider = await createOperatorSession('outsider');
+  const queueGroupRes = await requestJson(`${WEB_URL}/api/v1/user-groups`, {
+    method: 'POST',
+    token: adminToken,
+    body: { name: `E2E Queue Group ${runId}`, slug: `e2e-queue-${runId}`.toLowerCase() },
+  });
+  assert.equal(queueGroupRes.status, 201, `Creating queue group failed: ${queueGroupRes.text}`);
+  const queueGroupId = queueGroupRes.json.id;
+  const addMemberRes = await requestJson(
+    `${WEB_URL}/api/v1/user-groups/${queueGroupId}/members/${queueMember.id}`,
+    { method: 'PUT', token: adminToken },
+  );
+  assert.equal(addMemberRes.status, 200, `Adding queue group member failed: ${addMemberRes.text}`);
+
+  const createQueue = async (body) => {
+    const res = await requestJson(`${WEB_URL}/api/v1/ticket-queues`, {
+      method: 'POST',
+      token: adminToken,
+      body,
+    });
+    assert.equal(res.status, 201, `Creating ticket queue failed: ${res.text}`);
+    return res.json.id;
+  };
+  const globalQueueId = await createQueue({ name: `E2E global ${runId}` });
+  const groupQueueId = await createQueue({ name: `E2E group ${runId}`, group_id: queueGroupId });
+
+  const expectedQueues = [
+    ['admin', adminToken, true],
+    ['member', queueMember.token, true],
+    ['outsider', queueOutsider.token, false],
+  ];
+  for (const [label, token, seesGroupQueue] of expectedQueues) {
+    let ids = new Set();
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      ids = await syncedQueueIds(token);
+      if (ids.has(globalQueueId) && (!seesGroupQueue || ids.has(groupQueueId))) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    assert.ok(ids.has(globalQueueId), `${label} must sync the global queue`);
+    assert.equal(
+      ids.has(groupQueueId),
+      seesGroupQueue,
+      `${label} ${seesGroupQueue ? 'must' : 'must not'} sync the group queue`,
+    );
+  }
+  console.log('[PASS 8/9] Ticket queue sync isolation (global, group member, outsider, admin) verified');
+
+  // ---------------------------------------------------------------------------
+  // 9. Static SPA & Portal Bundle Isolation (Served by kinet-web Nginx)
   // ---------------------------------------------------------------------------
   const rootRes = await fetch(`${WEB_URL}/`, { signal: AbortSignal.timeout(10_000) });
   assert.equal(rootRes.status, 200, 'GET / from kinet-web must return 200');
@@ -1203,9 +1288,9 @@ async function run() {
     }
   }
   console.log(
-    `[PASS 8/8] Static SPA (${entryAssetPath}) & portal bundle isolation (${portalAssetPath}) verified`,
+    `[PASS 9/9] Static SPA (${entryAssetPath}) & portal bundle isolation (${portalAssetPath}) verified`,
   );
-  console.log('ALL 8 E2E CHECKS PASSED');
+  console.log('ALL 9 E2E CHECKS PASSED');
 }
 
 run().catch((err) => {

@@ -25,6 +25,11 @@ bucket_definitions:
         FROM user_groups
       - SELECT id, group_id, user_id, created_at
         FROM user_group_members
+      # Queues shown to every operator; group queues sync through operator_group_queues.
+      - SELECT id, name, description, group_id, filter_definition,
+               display_order, is_active, created_at, updated_at
+        FROM ticket_queues
+        WHERE group_id IS NULL
       - SELECT id, field_key, label, scope, field_kind, storage_kind, is_system,
                is_required, default_value, placeholder, display_order,
                requester_visible, is_active, created_at, updated_at
@@ -33,3 +38,19 @@ bucket_definitions:
                display_order, is_active, is_closed, is_initial, is_reopen_target,
                created_at, updated_at
         FROM ticket_field_options
+  # Queues of the groups the user belongs to (members are operators and admins only).
+  operator_group_queues:
+    parameters: SELECT group_id FROM user_group_members WHERE user_id = request.user_id()
+    data:
+      - SELECT id, name, description, group_id, filter_definition,
+               display_order, is_active, created_at, updated_at
+        FROM ticket_queues
+        WHERE group_id = bucket.group_id
+  # Admins manage every queue, including those of groups they are not in.
+  admin_queues:
+    parameters: |
+      SELECT WHERE request.jwt() ->> 'kinet_role' = 'admin'
+    data:
+      - SELECT id, name, description, group_id, filter_definition,
+               display_order, is_active, created_at, updated_at
+        FROM ticket_queues

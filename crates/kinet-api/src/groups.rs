@@ -324,7 +324,7 @@ fn map_slug_conflict(err: sqlx::Error, slug: &str) -> ApiError {
     }
 }
 
-fn validate_name(raw: &str) -> Result<String, ApiError> {
+pub(crate) fn validate_name(raw: &str) -> Result<String, ApiError> {
     let name = raw.trim();
     let len = name.chars().count();
     if len == 0 || len > MAX_NAME_CHARS {
@@ -353,7 +353,7 @@ fn validate_slug(raw: &str) -> Result<String, ApiError> {
     Ok(slug.to_string())
 }
 
-fn validate_description(raw: &str) -> Result<String, ApiError> {
+pub(crate) fn validate_description(raw: &str) -> Result<String, ApiError> {
     let description = raw.trim();
     if description.chars().count() > MAX_DESCRIPTION_CHARS {
         return Err(ApiError::Validation(format!(

@@ -33,11 +33,17 @@ Each badge pairs a monochrome status icon with an explicit text label so connect
 - **Queues**:
   - `ALL` **All Tickets** — Every active (non-archived) ticket across all types, with a live count.
   - `INC-` **Incident**, `CHG-` **Change Request**, `INQ-` **Inquiry**, `PRB-` **Problem**, `REL-` **Release**, `REQ-` **Request** — Type-filtered queues with live counts.
+- **Views** — Each with a live count; selecting a view replaces the list filters with its own. Sorting and searching keep the view selected; changing any other filter, or **Clear**, turns it into an ordinary filtered list:
+  - `ME` **Assigned to Me** — Tickets assigned to you.
+  - `MYG` **My Groups** — Tickets assigned to any user group you belong to.
+  - `UNA` **Unassigned** — Tickets with neither an assignee nor a group.
+  - `Q` custom queues — Saved filters that an administrator created under **Queues**, shown to everyone or only to members of one group.
 - **History**:
   - `ARC` **Archive Search** — Full-history PostgreSQL search across active and archived tickets.
 - **Administration** *(visible to Admins only)*:
   - `USR` **Users** — User provisioning, roles, deactivation, and password resets.
   - `GRP` **User Groups** — Operator groups used for ticket assignment.
+  - `QUE` **Queues** — Custom queues shown under **Views**.
   - `FLD` **Ticket Fields** — Custom fields, status workflows, and priority options.
 
 ## Workspace tabs

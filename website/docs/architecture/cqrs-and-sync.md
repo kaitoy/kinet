@@ -34,7 +34,7 @@ flowchart LR
 
 ## Sync rules and active bucket scope
 
-PowerSync enforces a single operator bucket (`operator_active`) gated by the JWT `kinet_role` claim (`operator` or `admin`). Requesters are rejected at the sync boundary even if they attempt to connect directly.
+PowerSync enforces an operator bucket (`operator_active`) gated by the JWT `kinet_role` claim (`operator` or `admin`). Requesters are rejected at the sync boundary even if they attempt to connect directly. Two more buckets carry custom queues that are not for everyone: `operator_group_queues` holds the queues of each group the user belongs to, and `admin_queues` gives admins every queue.
 
 | Table | Replicated to Operator OPFS | Filter / Notes |
 |---|---|---|
@@ -47,6 +47,7 @@ PowerSync enforces a single operator bucket (`operator_active`) gated by the JWT
 | `ticket_field_options` | All rows | Keeps statuses, priorities, and select options available offline. |
 | `user_groups` | All rows | Includes inactive groups so existing assignments keep their names. |
 | `user_group_members` | All rows | Group membership for operators and admins. |
+| `ticket_queues` | Queues without a group | Group queues sync only to that group's members (`operator_group_queues`) and to admins (`admin_queues`). The workbench hides inactive queues. |
 | `ticket_audit_logs` | Never synced | Queried on demand via REST in the **Audit History** tab. |
 
 ## On-demand REST paths

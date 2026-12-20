@@ -39,6 +39,7 @@ import { useWorkspaceTheme } from '@/shared/theme';
 import { getDetailFields, getStatusOptions } from '@/shared/ticketSchema';
 import {
   TICKET_TYPE_LABELS,
+  TICKET_TYPES,
   isWorkbenchRole,
   type TicketRecord,
   type TicketType,
@@ -52,7 +53,9 @@ import { FieldCustomizationView } from './components/FieldCustomizationView';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
 import { TicketSidebar, type SidebarTicketView } from './components/TicketSidebar';
+import { QueuesView } from './components/QueuesView';
 import { UserGroupsView } from './components/UserGroupsView';
+import { useSidebarQueues, type SidebarQueueView } from './sidebarQueues';
 import { UserManagementView } from './components/UserManagementView';
 import {
   LIST_TAB_ID,
@@ -67,6 +70,7 @@ import {
   useTicketDetail,
   useTicketSchema,
   useTicketSummariesByIds,
+  useTicketQueues,
   useUserGroups,
   useUsersDirectory,
   type TicketListFilters,
@@ -258,6 +262,17 @@ export interface OpsWorkspaceShellProps {
   connector?: KinetPowerSyncConnector;
 }
 
+/** Compares list filters, treating unset, empty, and `'all'` values as absent. */
+function sameListFilters(a: TicketListFilters, b: TicketListFilters): boolean {
+  const normalize = (f: TicketListFilters) =>
+    JSON.stringify(
+      Object.entries(f)
+        .filter(([, v]) => v !== undefined && v !== null && v !== '' && v !== 'all')
+        .sort(([x], [y]) => x.localeCompare(y)),
+    );
+  return normalize(a) === normalize(b);
+}
+
 /**
  * Main Operator Workbench layout featuring the left ITSM ticket-type sidebar
  * and the tabbed main panel hosting the full-width virtualized Ticket List
@@ -271,6 +286,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
   const connector = connectorProp ?? contextConnector;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  // While a sidebar queue is selected, `filters` holds only the sort and search applied on top of it.
   const [filters, setFilters] = useState<TicketListFilters>({});
   const [highlightedTicketId, setHighlightedTicketId] = useState<string | null>(null);
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
@@ -280,28 +296,65 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
   const [reopenedFallbacks, setReopenedFallbacks] = useState<Record<string, TicketRecord>>({});
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
   const [activeView, setActiveView] = useState<
-    'tickets' | 'archive' | 'users' | 'groups' | 'fields'
+    'tickets' | 'archive' | 'users' | 'groups' | 'queues' | 'fields'
   >('tickets');
+  const [queueView, setQueueView] = useState<SidebarQueueView | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createInitialType, setCreateInitialType] = useState<TicketType>('incident');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const isAdmin = user?.role === 'admin';
 
   const { schema: ticketSchema } = useTicketSchema();
-  const { tickets, isLoading: listLoading } = useActiveTickets(filters, ticketSchema);
   const { total: totalActiveTickets, countsByType } = useActiveTicketCountsByType();
   const { summariesById } = useTicketSummariesByIds(openTabIds);
   const { users, usersById, operators } = useUsersDirectory();
   const { groups } = useUserGroups();
+  const { queues: allQueues } = useTicketQueues();
+  const sidebarQueues = useSidebarQueues(user?.id ?? '', groups, allQueues, ticketSchema);
+  const activeQueue = sidebarQueues.find((queue) => queue.view === queueView);
+  const activeQueueFilters = activeQueue?.filters;
+  // Derived live so queue edits and group membership changes apply without reselecting.
+  const listFilters = useMemo<TicketListFilters>(
+    () =>
+      activeQueueFilters
+        ? { ...activeQueueFilters, sort: filters.sort, search: filters.search }
+        : filters,
+    [activeQueueFilters, filters],
+  );
+  const { tickets, isLoading: listLoading } = useActiveTickets(listFilters, ticketSchema);
+
+  useEffect(() => {
+    // The selected queue was deleted, deactivated, or hidden: fall back to All Tickets.
+    if (queueView && !activeQueue) {
+      setQueueView(null);
+    }
+  }, [queueView, activeQueue]);
+
+  const handleListFiltersChange = useCallback(
+    (next: TicketListFilters) => {
+      if (activeQueueFilters) {
+        const { sort, search, ...rest } = next;
+        if (sameListFilters(rest, activeQueueFilters)) {
+          setFilters({ sort, search });
+          return;
+        }
+        // Any other filter change (or Clear) turns the queue into an ordinary filtered list.
+        setQueueView(null);
+      }
+      setFilters(next);
+    },
+    [activeQueueFilters],
+  );
 
   const activeDetailTicketId = activeTabId === LIST_TAB_ID ? null : activeTabId;
   const detail = useTicketDetail(activeDetailTicketId);
 
-  const selectedSidebarView: SidebarTicketView =
-    filters.ticketType && filters.ticketType !== 'all' ? filters.ticketType : 'all';
+  const listTicketType =
+    listFilters.ticketType && listFilters.ticketType !== 'all' ? listFilters.ticketType : null;
+  const selectedSidebarView: SidebarTicketView = activeQueue?.view ?? listTicketType ?? 'all';
 
   const activeQueueLabel =
-    selectedSidebarView === 'all' ? 'All Tickets' : TICKET_TYPE_LABELS[selectedSidebarView];
+    activeQueue?.label ?? (listTicketType ? TICKET_TYPE_LABELS[listTicketType] : 'All Tickets');
 
   useEffect(() => {
     const syncedTicket = detail.ticket;
@@ -410,17 +463,27 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
 
   const handleSelectSidebarView = useCallback(
     (view: SidebarTicketView) => {
+      setActiveView('tickets');
+      setActiveTabId(LIST_TAB_ID);
+      const queue = sidebarQueues.find((q) => q.view === view);
+      if (queue) {
+        setQueueView(queue.view);
+        setFilters({});
+        return;
+      }
+      const ticketType = TICKET_TYPES.find((type) => type === view);
+      setQueueView(null);
       setFilters((prev) => {
-        if (view === 'all') {
+        if (!ticketType) {
           return { ...prev, ticketType: 'all' };
         }
-        const validStatuses = getStatusOptions(ticketSchema, view).map((o) => o.option_key);
+        const validStatuses = getStatusOptions(ticketSchema, ticketType).map((o) => o.option_key);
         const nextStatus =
           prev.status && prev.status !== 'all' && !validStatuses.includes(prev.status)
             ? 'all'
             : prev.status;
         const validDetailKeys = new Set(
-          getDetailFields(ticketSchema, view).map((field) => field.field_key),
+          getDetailFields(ticketSchema, ticketType).map((field) => field.field_key),
         );
         let nextCustomFilters = prev.customFilters;
         if (prev.customFilters) {
@@ -439,20 +502,17 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
               : prev.sort;
         return {
           ...prev,
-          ticketType: view,
+          ticketType,
           status: nextStatus,
           customFilters: nextCustomFilters,
           sort: nextSort,
         };
       });
-      setActiveView('tickets');
-      setActiveTabId(LIST_TAB_ID);
     },
-    [ticketSchema],
+    [sidebarQueues, ticketSchema],
   );
 
-  const defaultCreateType: TicketType =
-    selectedSidebarView === 'all' ? 'incident' : selectedSidebarView;
+  const defaultCreateType: TicketType = listTicketType ?? 'incident';
 
   useEffect(() => {
     function handleWorkspaceShortcut(event: KeyboardEvent) {
@@ -633,14 +693,17 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                 usersOpen={activeView === 'users'}
                 fieldsOpen={activeView === 'fields'}
                 groupsOpen={activeView === 'groups'}
+                queuesOpen={activeView === 'queues'}
                 showUsersNav={isAdmin}
                 totalCount={totalActiveTickets}
                 countsByType={countsByType}
+                queues={sidebarQueues}
                 onSelectView={handleSelectSidebarView}
                 onOpenArchive={() => setActiveView('archive')}
                 onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
                 onOpenFields={isAdmin ? () => setActiveView('fields') : undefined}
                 onOpenGroups={isAdmin ? () => setActiveView('groups') : undefined}
+                onOpenQueues={isAdmin ? () => setActiveView('queues') : undefined}
               />
 
               <div
@@ -676,6 +739,14 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                     usersById={usersById}
                     onBackToActive={() => setActiveView('tickets')}
                   />
+                ) : activeView === 'queues' && isAdmin ? (
+                  <QueuesView
+                    queues={allQueues}
+                    groups={groups}
+                    operators={operators}
+                    schema={ticketSchema}
+                    onBackToActive={() => setActiveView('tickets')}
+                  />
                 ) : activeView === 'fields' && isAdmin ? (
                   <FieldCustomizationView onBackToActive={() => setActiveView('tickets')} />
                 ) : (
@@ -691,8 +762,8 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                         selectedTicketId={highlightedTicketId}
                         onSelectTicket={(id) => setHighlightedTicketId(id)}
                         onOpenTicket={(id) => openTicketTab(id)}
-                        filters={filters}
-                        onFiltersChange={setFilters}
+                        filters={listFilters}
+                        onFiltersChange={handleListFiltersChange}
                         operators={operators}
                         usersById={usersById}
                         groups={groups}

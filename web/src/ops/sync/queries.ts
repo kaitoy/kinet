@@ -26,6 +26,8 @@ import {
   type TicketSchemaBundle,
   type TicketStatus,
   type TicketType,
+  type TicketQueueFilter,
+  type TicketQueueRecord,
   type UserGroupRecord,
   type UserRecord,
   type UserRole,
@@ -44,8 +46,11 @@ export interface TicketListFilters {
   ticketType?: TicketType | 'all' | '';
   status?: string | 'all' | '';
   assigneeId?: string | 'unassigned' | 'all' | '';
-  /** Assignee group ID, `'unassigned'` for tickets without a group, or `'all'`/empty for no filter. */
-  assigneeGroupId?: string | 'unassigned' | 'all' | '';
+  /**
+   * Assignee group ID, `'unassigned'` for tickets without a group, `'all'`/empty for no filter,
+   * or a list of group IDs matching any of them (an empty list matches nothing).
+   */
+  assigneeGroupId?: string | 'unassigned' | 'all' | '' | readonly string[];
   priority?: Priority | 'all' | '';
   search?: string;
   /** Per-column substring filter for `ticket_key`. */
@@ -360,10 +365,12 @@ function buildOrderedCaseExpr(
 /**
  * Builds a parameterized local SQLite query for active synced tickets supporting
  * global search, built-in and dynamic custom-field column filters, and sorting.
+ * With `countOnly`, the query instead returns the matching row count (sort is ignored).
  */
 export function buildActiveTicketsQuery(
   filters: TicketListFilters = {},
   schema: TicketSchemaBundle = DEFAULT_TICKET_SCHEMA,
+  { countOnly = false }: { countOnly?: boolean } = {},
 ): {
   sql: string;
   params: string[];
@@ -372,7 +379,7 @@ export function buildActiveTicketsQuery(
   const params: string[] = [];
 
   const trimmedRequester = filters.requester?.trim();
-  const sortField = filters.sort?.field ?? null;
+  const sortField = countOnly ? null : (filters.sort?.field ?? null);
   const sortDir: 'ASC' | 'DESC' = filters.sort?.direction === 'asc' ? 'ASC' : 'DESC';
   const needsAssigneeJoin = sortField === 'assignee';
   const needsGroupJoin = sortField === 'assignee_group';
@@ -397,7 +404,12 @@ export function buildActiveTicketsQuery(
     ['t.assignee_id', filters.assigneeId],
     ['t.assignee_group_id', filters.assigneeGroupId],
   ] as const) {
-    if (value === 'unassigned') {
+    if (typeof value === 'object') {
+      clauses.push(
+        value.length > 0 ? `${column} IN (${value.map(() => '?').join(', ')})` : '0 = 1',
+      );
+      params.push(...value);
+    } else if (value === 'unassigned') {
       clauses.push(`${column} IS NULL`);
     } else if (value && value !== 'all') {
       clauses.push(`${column} = ?`);
@@ -502,6 +514,11 @@ export function buildActiveTicketsQuery(
   if (needsRequesterJoin) {
     joins.push('LEFT JOIN users requester_u ON requester_u.id = t.requester_id');
   }
+  const joinClause = joins.length > 0 ? ` ${joins.join(' ')}` : '';
+  const whereClause = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
+  if (countOnly) {
+    return { sql: `SELECT COUNT(*) FROM tickets t${joinClause}${whereClause}`, params };
+  }
 
   let orderExpr = `t.updated_at DESC, t.id DESC`;
   if (sortField) {
@@ -586,8 +603,6 @@ export function buildActiveTicketsQuery(
     }
   }
 
-  const joinClause = joins.length > 0 ? ` ${joins.join(' ')}` : '';
-  const whereClause = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
   return {
     sql: `SELECT ${QUALIFIED_TICKET_SELECT_COLUMNS} FROM tickets t${joinClause}${whereClause} ORDER BY ${orderExpr}`,
     params,
@@ -612,7 +627,7 @@ export function useActiveTickets(
       filters.status,
       filters.priority,
       filters.assigneeId,
-      filters.assigneeGroupId,
+      JSON.stringify(filters.assigneeGroupId ?? null),
       filters.search,
       filters.ticketKey,
       filters.title,
@@ -843,6 +858,94 @@ export function useUserGroups(): UserGroupsResult {
       error: result.error,
     };
   }, [result.data, result.isLoading, result.error]);
+}
+
+/** Raw `ticket_queues` row read from local SQLite. */
+interface SqliteTicketQueueRow {
+  id: string;
+  name: string;
+  description: string | null;
+  group_id: string | null;
+  filter_definition: string | null;
+  display_order: number | null;
+  is_active: number | boolean | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const TICKET_QUEUES_SQL = `
+  SELECT id, name, description, group_id, filter_definition, display_order, is_active,
+         created_at, updated_at
+  FROM ticket_queues
+  ORDER BY display_order ASC, LOWER(name) ASC, id ASC
+`;
+
+/** Subscribes reactively to all synced ticket queues (active and inactive) in sidebar order. */
+export function useTicketQueues(): { queues: TicketQueueRecord[]; isLoading: boolean } {
+  const result = useQuery<SqliteTicketQueueRow>(TICKET_QUEUES_SQL);
+  return useMemo(
+    () => ({
+      queues: result.data.map(
+        (row): TicketQueueRecord => ({
+          id: row.id,
+          name: row.name,
+          description: row.description ?? '',
+          group_id: row.group_id,
+          filter_definition: parseDetailsJson(row.filter_definition) as TicketQueueFilter,
+          display_order: Number(row.display_order ?? 0),
+          is_active: parseSqliteBool(row.is_active),
+          created_at: row.created_at,
+          updated_at: row.updated_at,
+        }),
+      ),
+      isLoading: result.isLoading,
+    }),
+    [result.data, result.isLoading],
+  );
+}
+
+/**
+ * Builds one SQLite query returning `(idx, count)` rows: the active ticket count for each filter
+ * set (non-empty), in input order. Each count reuses {@link buildActiveTicketsQuery}.
+ */
+export function buildTicketCountsQuery(
+  filterSets: readonly TicketListFilters[],
+  schema: TicketSchemaBundle,
+): { sql: string; params: string[] } {
+  // ponytail: one tickets scan per filter set; fold into COUNT(*) FILTER (WHERE ...) if queues grow large.
+  const params: string[] = [];
+  const parts = filterSets.map((filters, idx) => {
+    const query = buildActiveTicketsQuery(filters, schema, { countOnly: true });
+    params.push(...query.params);
+    return `SELECT ${idx} AS idx, (${query.sql}) AS count`;
+  });
+  return { sql: parts.join(' UNION ALL '), params };
+}
+
+const TICKET_COUNTS_ROW_COMPARATOR = {
+  keyBy: (row: { idx: number }) => String(row.idx),
+  compareBy: (row: { count: number }) => String(row.count),
+};
+
+/** Reactively counts active local tickets for each non-empty list of filter sets, in input order. */
+export function useTicketCounts(
+  filterSets: readonly TicketListFilters[],
+  schema: TicketSchemaBundle,
+): number[] {
+  const { sql, params } = useMemo(
+    () => buildTicketCountsQuery(filterSets, schema),
+    [filterSets, schema],
+  );
+  const result = useQuery<{ idx: number; count: number }>(sql, params, {
+    rowComparator: TICKET_COUNTS_ROW_COMPARATOR,
+  });
+  return useMemo(() => {
+    const counts = filterSets.map(() => 0);
+    for (const row of result.data) {
+      counts[Number(row.idx)] = Number(row.count);
+    }
+    return counts;
+  }, [filterSets, result.data]);
 }
 
 /** Raw SQLite row returned by grouping active tickets by `ticket_type`. */

@@ -7,9 +7,10 @@ import {
   TICKET_TYPE_LABELS,
   type TicketType,
 } from '@/shared/types';
+import type { SidebarQueue, SidebarQueueView } from '../sidebarQueues';
 
 /** Ticket queue selection in the Operator Workbench sidebar. */
-export type SidebarTicketView = 'all' | TicketType;
+export type SidebarTicketView = 'all' | TicketType | SidebarQueueView;
 
 /** Props for {@link TicketSidebar}. */
 export interface TicketSidebarProps {
@@ -23,12 +24,16 @@ export interface TicketSidebarProps {
   fieldsOpen?: boolean;
   /** Whether the User Groups management view is currently active. */
   groupsOpen?: boolean;
+  /** Whether the Queues management view is currently active. */
+  queuesOpen?: boolean;
   /** Whether the Administration navigation section should be shown (admin-only). */
   showUsersNav?: boolean;
   /** Total active ticket count across all types from local SQLite. */
   totalCount: number;
   /** Active ticket counts keyed by ITSM ticket type from local SQLite. */
   countsByType: Record<TicketType, number>;
+  /** Built-in shortcuts and visible custom queues with live counts. */
+  queues?: readonly SidebarQueue[];
   /** Called when the operator selects All Tickets or a specific ticket type. */
   onSelectView: (view: SidebarTicketView) => void;
   /** Called when the operator selects Archive Search in the sidebar. */
@@ -39,6 +44,8 @@ export interface TicketSidebarProps {
   onOpenFields?: () => void;
   /** Called when an admin selects User Groups in the sidebar. */
   onOpenGroups?: () => void;
+  /** Called when an admin selects Queues in the sidebar. */
+  onOpenQueues?: () => void;
 }
 
 const TICKET_TYPE_PREFIX_CLASSES: Record<TicketType, string> = {
@@ -115,8 +122,8 @@ function SidebarNavButton({
 
 /**
  * Left navigation sidebar for the Operator Workbench displaying All Tickets,
- * the six ITSM ticket types with live active counts, Archive Search access,
- * and admin-only User Management, User Groups & Ticket Fields navigation.
+ * the six ITSM ticket types and built-in/custom queues with live active counts,
+ * Archive Search access, and admin-only Users, User Groups, Queues & Ticket Fields navigation.
  */
 export function TicketSidebar({
   selectedView,
@@ -124,18 +131,22 @@ export function TicketSidebar({
   usersOpen = false,
   fieldsOpen = false,
   groupsOpen = false,
+  queuesOpen = false,
   showUsersNav = false,
   totalCount,
   countsByType,
+  queues = [],
   onSelectView,
   onOpenArchive,
   onOpenUsers,
   onOpenFields,
   onOpenGroups,
+  onOpenQueues,
 }: TicketSidebarProps) {
-  const showQueueSelection = !archiveOpen && !usersOpen && !fieldsOpen && !groupsOpen;
+  const showQueueSelection =
+    !archiveOpen && !usersOpen && !fieldsOpen && !groupsOpen && !queuesOpen;
   const showAdminSection = Boolean(
-    showUsersNav && (onOpenUsers || onOpenFields || onOpenGroups),
+    showUsersNav && (onOpenUsers || onOpenFields || onOpenGroups || onOpenQueues),
   );
 
   return (
@@ -173,6 +184,30 @@ export function TicketSidebar({
             ))}
           </ul>
         </div>
+
+        {queues.length > 0 && (
+          <>
+            <Separator />
+            <div className="flex flex-col gap-1.5">
+              <h2 className="px-2 text-[0.71875rem] font-bold tracking-[0.05em] text-muted-foreground uppercase">
+                Views
+              </h2>
+              <ul className="flex flex-col gap-1 max-[900px]:flex-row max-[900px]:flex-wrap">
+                {queues.map((queue) => (
+                  <li key={queue.view}>
+                    <SidebarNavButton
+                      active={showQueueSelection && selectedView === queue.view}
+                      prefix={queue.prefix}
+                      label={queue.label}
+                      count={queue.count}
+                      onClick={() => onSelectView(queue.view)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </>
+        )}
 
         <Separator />
 
@@ -217,6 +252,16 @@ export function TicketSidebar({
                       prefix="GRP"
                       label="User Groups"
                       onClick={onOpenGroups}
+                    />
+                  </li>
+                )}
+                {onOpenQueues && (
+                  <li>
+                    <SidebarNavButton
+                      active={queuesOpen}
+                      prefix="QUE"
+                      label="Queues"
+                      onClick={onOpenQueues}
                     />
                   </li>
                 )}

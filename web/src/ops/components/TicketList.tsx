@@ -125,8 +125,11 @@ export function TicketList({
       priority: filters.priority && filters.priority !== 'all' ? filters.priority : '',
       status: filters.status && filters.status !== 'all' ? filters.status : '',
       assignee: filters.assigneeId && filters.assigneeId !== 'all' ? filters.assigneeId : '',
+      // A group list (the My Groups view) has no single header value to show.
       assignee_group:
-        filters.assigneeGroupId && filters.assigneeGroupId !== 'all' ? filters.assigneeGroupId : '',
+        typeof filters.assigneeGroupId === 'string' && filters.assigneeGroupId !== 'all'
+          ? filters.assigneeGroupId
+          : '',
       requester: filters.requester ?? '',
     };
     if (!hideTypeFilter) {
