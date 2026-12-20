@@ -377,7 +377,13 @@ Resources:
               - Effect: Allow
                 Action:
                   - ec2:AssociateAddress
-                Resource: '*'
+                # Only this stack's EIP, and only onto this project's instances.
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/${Ec2Eip.AllocationId}'
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/Project': !Ref ProjectName
       Tags:
         - Key: Project
           Value: !Ref ProjectName
