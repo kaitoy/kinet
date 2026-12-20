@@ -242,6 +242,11 @@ export interface AttachmentSettings {
   max_bytes: number;
 }
 
+/** Response of the `.../download-link` endpoints: a short-lived URL that needs no bearer token. */
+export interface AttachmentDownloadLink {
+  url: string;
+}
+
 export interface TicketLinkRecord {
   id: string;
   source_ticket_id: string;

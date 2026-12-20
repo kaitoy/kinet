@@ -775,7 +775,7 @@ async function run() {
   };
   const downloadBytes = async (url, token) => {
     const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
       signal: AbortSignal.timeout(15_000),
     });
     return { status: res.status, headers: res.headers, bytes: Buffer.from(await res.arrayBuffer()) };
@@ -821,6 +821,16 @@ async function run() {
   assert.ok(alicePublic.bytes.equals(publicBytes), 'Portal download bytes must match');
   const aliceInternal = await downloadBytes(portalDl(internalUpload.json.id), aliceToken);
   assert.equal(aliceInternal.status, 404, 'Requester must never download internal attachments');
+  // Browser downloads go through a short-lived link that a plain <a href> opens without a bearer.
+  const aliceLink = await requestJson(`${portalDl(publicUpload.json.id)}-link`, {
+    method: 'POST',
+    token: aliceToken,
+  });
+  assert.equal(aliceLink.status, 200, `Portal download link failed: ${aliceLink.text}`);
+  const linkDownload = await downloadBytes(`${WEB_URL}${aliceLink.json.url}`);
+  assert.equal(linkDownload.status, 200, 'Download link must work without a bearer token');
+  assert.ok(linkDownload.bytes.equals(publicBytes), 'Download link bytes must match');
+  assert.match(linkDownload.headers.get('content-disposition') ?? '', /^attachment;/);
   const aliceUpload = await uploadFile(
     `${WEB_URL}/api/v1/portal/tickets/${inquiryId}/attachments`,
     aliceToken,

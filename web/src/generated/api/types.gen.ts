@@ -41,6 +41,16 @@ export type ApiMeta = {
 };
 
 /**
+ * Same-origin URL that downloads one attachment without an `Authorization` header.
+ */
+export type AttachmentDownloadLink = {
+    /**
+     * Relative URL (`/api/v1/attachments/download?token=...`), short-lived.
+     */
+    url: string;
+};
+
+/**
  * Attachment feature availability included in every login and refresh session response.
  */
 export type AttachmentSettings = {
@@ -982,6 +992,44 @@ export type AuthJwksResponses = {
 
 export type AuthJwksResponse = AuthJwksResponses[keyof AuthJwksResponses];
 
+export type AttachmentsDownloadWithTokenData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Token from a `download-link` endpoint.
+         */
+        token: string;
+    };
+    url: '/api/v1/attachments/download';
+};
+
+export type AttachmentsDownloadWithTokenErrors = {
+    /**
+     * Missing, invalid, or expired token
+     */
+    401: ErrorResponse;
+    /**
+     * Attachment not found
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsDownloadWithTokenError = AttachmentsDownloadWithTokenErrors[keyof AttachmentsDownloadWithTokenErrors];
+
+export type AttachmentsDownloadWithTokenResponses = {
+    /**
+     * File bytes
+     */
+    200: Blob | File;
+};
+
+export type AttachmentsDownloadWithTokenResponse = AttachmentsDownloadWithTokenResponses[keyof AttachmentsDownloadWithTokenResponses];
+
 export type AttachmentsDeleteData = {
     body?: never;
     path: {
@@ -1065,6 +1113,48 @@ export type AttachmentsDownloadResponses = {
 };
 
 export type AttachmentsDownloadResponse = AttachmentsDownloadResponses[keyof AttachmentsDownloadResponses];
+
+export type AttachmentsDownloadLinkData = {
+    body?: never;
+    path: {
+        /**
+         * Attachment UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/attachments/{id}/download-link';
+};
+
+export type AttachmentsDownloadLinkErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Attachment not found
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsDownloadLinkError = AttachmentsDownloadLinkErrors[keyof AttachmentsDownloadLinkErrors];
+
+export type AttachmentsDownloadLinkResponses = {
+    /**
+     * Download link
+     */
+    200: AttachmentDownloadLink;
+};
+
+export type AttachmentsDownloadLinkResponse = AttachmentsDownloadLinkResponses[keyof AttachmentsDownloadLinkResponses];
 
 export type AuthLoginData = {
     body: LoginRequest;
@@ -1389,6 +1479,52 @@ export type PortalDownloadAttachmentResponses = {
 };
 
 export type PortalDownloadAttachmentResponse = PortalDownloadAttachmentResponses[keyof PortalDownloadAttachmentResponses];
+
+export type PortalAttachmentDownloadLinkData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+        /**
+         * Attachment UUID
+         */
+        attachment_id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/tickets/{id}/attachments/{attachment_id}/download-link';
+};
+
+export type PortalAttachmentDownloadLinkErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Attachment not found, internal, or not owned by requester
+     */
+    404: ErrorResponse;
+    /**
+     * Attachment storage is not configured
+     */
+    503: ErrorResponse;
+};
+
+export type PortalAttachmentDownloadLinkError = PortalAttachmentDownloadLinkErrors[keyof PortalAttachmentDownloadLinkErrors];
+
+export type PortalAttachmentDownloadLinkResponses = {
+    /**
+     * Download link
+     */
+    200: AttachmentDownloadLink;
+};
+
+export type PortalAttachmentDownloadLinkResponse = PortalAttachmentDownloadLinkResponses[keyof PortalAttachmentDownloadLinkResponses];
 
 export type PortalCancelTicketData = {
     body?: never;

@@ -57,6 +57,8 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 
 認証情報には、対象バケットに対する `s3:PutObject`、`s3:GetObject`、`s3:DeleteObject` の権限が必要です。HTML、SVG、JavaScript、実行ファイルは常に拒否されます。ダウンロード時には `Content-Disposition`、`X-Content-Type-Options: nosniff`、およびサンドボックス化する `Content-Security-Policy` ヘッダーが付与されます。
 
+ダウンロードアイコンをクリックすると、ブラウザは 60 秒間だけ有効なダウンロード用リンクを受け取り、ブラウザ標準のダウンロード機能で開きます。そのため、非常に大きなファイルでも進捗を表示しながらディスクへ直接保存されます。このリンクには `token` クエリパラメーターが含まれるため、リバースプロキシやロードバランサーが URL 全体をログに記録する場合、そのログには短命のダウンロードトークンが残ります。また、ダウンロードの応答には `X-Accel-Buffering: no` が付与され、Nginx は一時ファイルに溜めずにそのまま中継します。
+
 ## Docker Compose 環境変数 {#docker-compose-variables}
 
 | 変数名 | デフォルト | 説明 |

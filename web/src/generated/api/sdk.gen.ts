@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AttachmentsDeleteData, AttachmentsDeleteErrors, AttachmentsDeleteResponses, AttachmentsDownloadData, AttachmentsDownloadErrors, AttachmentsDownloadResponses, AttachmentsUploadData, AttachmentsUploadErrors, AttachmentsUploadResponses, AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, HealthzData, HealthzResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalDownloadAttachmentData, PortalDownloadAttachmentErrors, PortalDownloadAttachmentResponses, PortalGetSchemaData, PortalGetSchemaErrors, PortalGetSchemaResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, PortalUploadAttachmentData, PortalUploadAttachmentErrors, PortalUploadAttachmentResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SchemaCreateFieldData, SchemaCreateFieldErrors, SchemaCreateFieldResponses, SchemaCreateOptionData, SchemaCreateOptionErrors, SchemaCreateOptionResponses, SchemaDeleteFieldData, SchemaDeleteFieldErrors, SchemaDeleteFieldResponses, SchemaDeleteOptionData, SchemaDeleteOptionErrors, SchemaDeleteOptionResponses, SchemaGetData, SchemaGetErrors, SchemaGetResponses, SchemaListAuditLogsData, SchemaListAuditLogsErrors, SchemaListAuditLogsResponses, SchemaReorderFieldsData, SchemaReorderFieldsErrors, SchemaReorderFieldsResponses, SchemaReorderOptionsData, SchemaReorderOptionsErrors, SchemaReorderOptionsResponses, SchemaUpdateFieldData, SchemaUpdateFieldErrors, SchemaUpdateFieldResponses, SchemaUpdateOptionData, SchemaUpdateOptionErrors, SchemaUpdateOptionResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsResolveNamesData, TicketsResolveNamesErrors, TicketsResolveNamesResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersResolveNamesData, UsersResolveNamesErrors, UsersResolveNamesResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
+import type { AttachmentsDeleteData, AttachmentsDeleteErrors, AttachmentsDeleteResponses, AttachmentsDownloadData, AttachmentsDownloadErrors, AttachmentsDownloadLinkData, AttachmentsDownloadLinkErrors, AttachmentsDownloadLinkResponses, AttachmentsDownloadResponses, AttachmentsDownloadWithTokenData, AttachmentsDownloadWithTokenErrors, AttachmentsDownloadWithTokenResponses, AttachmentsUploadData, AttachmentsUploadErrors, AttachmentsUploadResponses, AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, HealthzData, HealthzResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalAttachmentDownloadLinkData, PortalAttachmentDownloadLinkErrors, PortalAttachmentDownloadLinkResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalDownloadAttachmentData, PortalDownloadAttachmentErrors, PortalDownloadAttachmentResponses, PortalGetSchemaData, PortalGetSchemaErrors, PortalGetSchemaResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, PortalUploadAttachmentData, PortalUploadAttachmentErrors, PortalUploadAttachmentResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SchemaCreateFieldData, SchemaCreateFieldErrors, SchemaCreateFieldResponses, SchemaCreateOptionData, SchemaCreateOptionErrors, SchemaCreateOptionResponses, SchemaDeleteFieldData, SchemaDeleteFieldErrors, SchemaDeleteFieldResponses, SchemaDeleteOptionData, SchemaDeleteOptionErrors, SchemaDeleteOptionResponses, SchemaGetData, SchemaGetErrors, SchemaGetResponses, SchemaListAuditLogsData, SchemaListAuditLogsErrors, SchemaListAuditLogsResponses, SchemaReorderFieldsData, SchemaReorderFieldsErrors, SchemaReorderFieldsResponses, SchemaReorderOptionsData, SchemaReorderOptionsErrors, SchemaReorderOptionsResponses, SchemaUpdateFieldData, SchemaUpdateFieldErrors, SchemaUpdateFieldResponses, SchemaUpdateOptionData, SchemaUpdateOptionErrors, SchemaUpdateOptionResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsResolveNamesData, TicketsResolveNamesErrors, TicketsResolveNamesResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersResolveNamesData, UsersResolveNamesErrors, UsersResolveNamesResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -24,6 +24,13 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
 export const authJwks = <ThrowOnError extends boolean = false>(options?: Options<AuthJwksData, ThrowOnError>): RequestResult<AuthJwksResponses, unknown, ThrowOnError> => (options?.client ?? client).get<AuthJwksResponses, unknown, ThrowOnError>({ url: '/.well-known/jwks.json', ...options });
 
 /**
+ * Download an attachment authorized by a `download-link` token instead of a bearer token.
+ *
+ * Always served as `attachment` so the browser's download manager streams it to disk.
+ */
+export const attachmentsDownloadWithToken = <ThrowOnError extends boolean = false>(options: Options<AttachmentsDownloadWithTokenData, ThrowOnError>): RequestResult<AttachmentsDownloadWithTokenResponses, AttachmentsDownloadWithTokenErrors, ThrowOnError> => (options.client ?? client).get<AttachmentsDownloadWithTokenResponses, AttachmentsDownloadWithTokenErrors, ThrowOnError>({ url: '/api/v1/attachments/download', ...options });
+
+/**
  * Remove an attachment as an operator, recording `attachment_removed` in the audit log.
  */
 export const attachmentsDelete = <ThrowOnError extends boolean = false>(options: Options<AttachmentsDeleteData, ThrowOnError>): RequestResult<AttachmentsDeleteResponses, AttachmentsDeleteErrors, ThrowOnError> => (options.client ?? client).delete<AttachmentsDeleteResponses, AttachmentsDeleteErrors, ThrowOnError>({
@@ -38,6 +45,15 @@ export const attachmentsDelete = <ThrowOnError extends boolean = false>(options:
 export const attachmentsDownload = <ThrowOnError extends boolean = false>(options: Options<AttachmentsDownloadData, ThrowOnError>): RequestResult<AttachmentsDownloadResponses, AttachmentsDownloadErrors, ThrowOnError> => (options.client ?? client).get<AttachmentsDownloadResponses, AttachmentsDownloadErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/attachments/{id}/download',
+    ...options
+});
+
+/**
+ * Issue a short-lived link so the browser can stream an attachment straight to disk as an operator.
+ */
+export const attachmentsDownloadLink = <ThrowOnError extends boolean = false>(options: Options<AttachmentsDownloadLinkData, ThrowOnError>): RequestResult<AttachmentsDownloadLinkResponses, AttachmentsDownloadLinkErrors, ThrowOnError> => (options.client ?? client).post<AttachmentsDownloadLinkResponses, AttachmentsDownloadLinkErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/attachments/{id}/download-link',
     ...options
 });
 
@@ -132,6 +148,15 @@ export const portalUploadAttachment = <ThrowOnError extends boolean = false>(opt
 export const portalDownloadAttachment = <ThrowOnError extends boolean = false>(options: Options<PortalDownloadAttachmentData, ThrowOnError>): RequestResult<PortalDownloadAttachmentResponses, PortalDownloadAttachmentErrors, ThrowOnError> => (options.client ?? client).get<PortalDownloadAttachmentResponses, PortalDownloadAttachmentErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/portal/tickets/{id}/attachments/{attachment_id}/download',
+    ...options
+});
+
+/**
+ * Issue a short-lived link so the browser can stream a requester-visible attachment to disk.
+ */
+export const portalAttachmentDownloadLink = <ThrowOnError extends boolean = false>(options: Options<PortalAttachmentDownloadLinkData, ThrowOnError>): RequestResult<PortalAttachmentDownloadLinkResponses, PortalAttachmentDownloadLinkErrors, ThrowOnError> => (options.client ?? client).post<PortalAttachmentDownloadLinkResponses, PortalAttachmentDownloadLinkErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/portal/tickets/{id}/attachments/{attachment_id}/download-link',
     ...options
 });
 

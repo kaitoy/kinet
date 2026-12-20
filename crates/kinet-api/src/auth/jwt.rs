@@ -21,6 +21,10 @@ use crate::error::ApiError;
 pub const KINET_API_AUDIENCE: &str = "kinet-api";
 pub const KINET_POWERSYNC_AUDIENCE: &str = "kinet-powersync";
 pub const MAX_ACCESS_TTL_SECS: u64 = 900;
+/// Audience of single-attachment download tokens; never accepted as an access token.
+const KINET_DOWNLOAD_AUDIENCE: &str = "kinet-attachment-download";
+/// Lifetime of a download token: long enough to start the browser download, nothing more.
+const DOWNLOAD_TOKEN_TTL_SECS: u64 = 60;
 
 /// JWT claims embedded in RS256 access tokens issued by kinet.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +36,17 @@ pub struct AccessTokenClaims {
     pub iat: u64,
     pub exp: u64,
     pub jti: String,
+}
+
+/// JWT claims of a short-lived token that authorizes downloading one attachment via a plain URL.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DownloadTokenClaims {
+    /// Attachment UUID the token is bound to.
+    sub: String,
+    iss: String,
+    aud: String,
+    iat: u64,
+    exp: u64,
 }
 
 #[derive(Clone)]
@@ -167,14 +182,7 @@ impl JwtService {
 
     /// Sign a short-lived RS256 access token carrying both `kinet-api` and `kinet-powersync` audiences.
     pub fn issue_access_token(&self, user_id: Uuid, role: Role) -> Result<String, ApiError> {
-        let now = Utc::now().timestamp();
-        let iat = u64::try_from(now)
-            .map_err(|_| ApiError::Internal(anyhow!("system clock before unix epoch")))?;
-        let exp = iat + self.access_ttl_secs;
-
-        let mut header = Header::new(Algorithm::RS256);
-        header.kid = Some(self.primary.kid.clone());
-
+        let iat = now_secs()?;
         let claims = AccessTokenClaims {
             sub: user_id.to_string(),
             iss: self.issuer.clone(),
@@ -184,16 +192,45 @@ impl JwtService {
             ],
             kinet_role: role.as_str().to_string(),
             iat,
-            exp,
+            exp: iat + self.access_ttl_secs,
             jti: Uuid::now_v7().to_string(),
         };
-
-        encode(&header, &claims, &self.encoding_key)
-            .map_err(|err| ApiError::Internal(anyhow!("failed to sign access token: {err}")))
+        self.sign(&claims)
     }
 
-    /// Verify an RS256 access token's signature, expiry, issuer, and `kinet-api` audience.
-    pub fn verify_access_token(&self, token: &str) -> Result<AuthUser, ApiError> {
+    /// Sign a [`DOWNLOAD_TOKEN_TTL_SECS`] token that authorizes downloading `attachment_id` only.
+    pub fn issue_download_token(&self, attachment_id: Uuid) -> Result<String, ApiError> {
+        let iat = now_secs()?;
+        let claims = DownloadTokenClaims {
+            sub: attachment_id.to_string(),
+            iss: self.issuer.clone(),
+            aud: KINET_DOWNLOAD_AUDIENCE.to_string(),
+            iat,
+            exp: iat + DOWNLOAD_TOKEN_TTL_SECS,
+        };
+        self.sign(&claims)
+    }
+
+    /// Sign claims as an RS256 JWT with the primary key's `kid`.
+    fn sign<T: Serialize>(&self, claims: &T) -> Result<String, ApiError> {
+        let mut header = Header::new(Algorithm::RS256);
+        header.kid = Some(self.primary.kid.clone());
+        encode(&header, claims, &self.encoding_key)
+            .map_err(|err| ApiError::Internal(anyhow!("failed to sign token: {err}")))
+    }
+
+    /// Verify a download token and return the attachment UUID it is bound to.
+    pub fn verify_download_token(&self, token: &str) -> Result<Uuid, ApiError> {
+        let claims: DownloadTokenClaims = self.verify(token, KINET_DOWNLOAD_AUDIENCE)?;
+        Uuid::parse_str(&claims.sub).map_err(|_| ApiError::Unauthorized)
+    }
+
+    /// Verify an RS256 token's signature, expiry, issuer, and the given audience.
+    fn verify<T: serde::de::DeserializeOwned>(
+        &self,
+        token: &str,
+        audience: &str,
+    ) -> Result<T, ApiError> {
         let header = decode_header(token).map_err(|_| ApiError::Unauthorized)?;
         if header.alg != Algorithm::RS256 {
             return Err(ApiError::Unauthorized);
@@ -213,15 +250,19 @@ impl JwtService {
         validation.leeway = 0;
         validation.validate_exp = true;
         validation.set_issuer(&[&self.issuer]);
-        validation.set_audience(&[KINET_API_AUDIENCE]);
+        validation.set_audience(&[audience]);
 
-        let token_data = decode::<AccessTokenClaims>(token, decoding_key, &validation)
-            .map_err(|_| ApiError::Unauthorized)?;
+        decode::<T>(token, decoding_key, &validation)
+            .map(|data| data.claims)
+            .map_err(|_| ApiError::Unauthorized)
+    }
 
-        let user_id =
-            Uuid::parse_str(&token_data.claims.sub).map_err(|_| ApiError::Unauthorized)?;
-        let role =
-            Role::parse(&token_data.claims.kinet_role).map_err(|_| ApiError::Unauthorized)?;
+    /// Verify an RS256 access token's signature, expiry, issuer, and `kinet-api` audience.
+    pub fn verify_access_token(&self, token: &str) -> Result<AuthUser, ApiError> {
+        let claims: AccessTokenClaims = self.verify(token, KINET_API_AUDIENCE)?;
+
+        let user_id = Uuid::parse_str(&claims.sub).map_err(|_| ApiError::Unauthorized)?;
+        let role = Role::parse(&claims.kinet_role).map_err(|_| ApiError::Unauthorized)?;
 
         Ok(AuthUser { user_id, role })
     }
@@ -234,6 +275,11 @@ impl JwtService {
         }
         json!({ "keys": keys })
     }
+}
+
+fn now_secs() -> Result<u64, ApiError> {
+    u64::try_from(Utc::now().timestamp())
+        .map_err(|_| ApiError::Internal(anyhow!("system clock before unix epoch")))
 }
 
 fn normalize_pem(pem: &str) -> String {
@@ -314,6 +360,23 @@ mod tests {
         let wrong_aud_tok = encode(&header, &wrong_aud_claims, &svc.encoding_key).unwrap();
         assert!(matches!(
             svc.verify_access_token(&wrong_aud_tok),
+            Err(ApiError::Unauthorized)
+        ));
+    }
+
+    #[test]
+    fn download_and_access_tokens_are_not_interchangeable() {
+        let svc = JwtService::generate_ephemeral("kinet-api".into(), 900).unwrap();
+        let attachment_id = Uuid::now_v7();
+        let download = svc.issue_download_token(attachment_id).unwrap();
+        assert_eq!(svc.verify_download_token(&download).unwrap(), attachment_id);
+        assert!(matches!(
+            svc.verify_access_token(&download),
+            Err(ApiError::Unauthorized)
+        ));
+        let access = svc.issue_access_token(attachment_id, Role::Admin).unwrap();
+        assert!(matches!(
+            svc.verify_download_token(&access),
             Err(ApiError::Unauthorized)
         ));
     }
