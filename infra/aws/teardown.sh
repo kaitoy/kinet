@@ -52,7 +52,7 @@ if aws_cli cloudformation describe-stacks --stack-name "$PROJECT_NAME" >/dev/nul
       uploads="$(aws_cli s3api list-multipart-uploads \
         --bucket "$ATTACHMENT_BUCKET" \
         --query 'Uploads[].[Key,UploadId]' \
-        --output text 2>/dev/null || true)"
+        --output text)"
       if [ -n "$uploads" ] && [ "$uploads" != "None" ]; then
         while IFS=$'\t' read -r key upload_id; do
           upload_id="${upload_id%$'\r'}"

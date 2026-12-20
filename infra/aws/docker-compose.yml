@@ -92,6 +92,7 @@ services:
     env_file:
       - ./jwt.env
       - ./decision.env
+      - ./storage.env
     environment:
       DATABASE_URL: "postgres://kinet_app:${DB_APP_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/kinet"
       HOST: "0.0.0.0"
@@ -111,12 +112,11 @@ services:
       DECISION_API_AUTH_HEADER: "${DECISION_API_AUTH_HEADER:-}"
       DECISION_API_CONTEXT_FIELD: "${DECISION_API_CONTEXT_FIELD:-}"
       # Optional S3-compatible attachment storage (leave STORAGE_BUCKET empty to disable attachments).
-      # Credentials fall back to the instance role when STORAGE_ACCESS_KEY_ID is empty.
+      # Optional static credentials are loaded from ./storage.env; when empty, credentials fall back
+      # to the EC2 instance role via IMDSv2.
       STORAGE_ENDPOINT: "${STORAGE_ENDPOINT:-}"
       STORAGE_BUCKET: "${STORAGE_BUCKET:-}"
       STORAGE_REGION: "${STORAGE_REGION:-}"
-      STORAGE_ACCESS_KEY_ID: "${STORAGE_ACCESS_KEY_ID:-}"
-      STORAGE_SECRET_ACCESS_KEY: "${STORAGE_SECRET_ACCESS_KEY:-}"
       ATTACHMENT_MAX_BYTES: "${ATTACHMENT_MAX_BYTES:-1073741824}"
       ATTACHMENT_UPLOAD_CONCURRENCY: "${ATTACHMENT_UPLOAD_CONCURRENCY:-2}"
       RUST_LOG: "${RUST_LOG:-kinet_api=info,tower_http=info}"

@@ -82,7 +82,7 @@ bash infra/aws/deploy.sh
 2. Generates strong random passwords and a persistent RSA-2048 PKCS#8 private key in SSM Parameter Store under `/<PROJECT_NAME>/` (existing parameters are preserved on redeploys).
 3. Resolves a Free-Tier-eligible x86_64 EC2 instance type and the regional CloudFront origin-facing prefix list.
 4. Deploys `infra/aws/template.yaml` via CloudFormation (including the private `AttachmentBucket` S3 bucket and EC2 instance role permissions).
-5. Sends the Compose files, PowerSync config, PostgreSQL bootstrap/reset SQL, and daily reset systemd timer to EC2 via SSM Run Command, renders `/opt/kinet/.env` (`0600`, including `STORAGE_BUCKET`, `STORAGE_REGION`, `ATTACHMENT_MAX_BYTES=1073741824`, and `ATTACHMENT_UPLOAD_CONCURRENCY=2`), `/opt/kinet/jwt.env` (`0600`), `/opt/kinet/decision.env` (`0600`), and `/opt/kinet/demo.json` (`0644`), and runs `docker compose up -d`.
+5. Sends the Compose files, PowerSync config, PostgreSQL bootstrap/reset SQL, and daily reset systemd timer to EC2 via SSM Run Command, renders `/opt/kinet/.env` (`0600`, including `STORAGE_BUCKET`, `STORAGE_REGION`, `ATTACHMENT_MAX_BYTES=1073741824`, and `ATTACHMENT_UPLOAD_CONCURRENCY=2`), `/opt/kinet/jwt.env` (`0600`), `/opt/kinet/decision.env` (`0600`), `/opt/kinet/storage.env` (`0600`), and `/opt/kinet/demo.json` (`0644`), and runs `docker compose up -d`.
 6. Polls `https://<distribution>.cloudfront.net/readyz` until HTTP `200`.
 
 ### 4. Seed the administrator and public demo data

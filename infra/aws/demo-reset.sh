@@ -39,9 +39,22 @@ if [ -n "${STORAGE_BUCKET:-}" ]; then
     if [ -n "${STORAGE_ENDPOINT:-}" ]; then
       aws_args+=(--endpoint-url "${STORAGE_ENDPOINT}")
     fi
-    if [ -n "${STORAGE_ACCESS_KEY_ID:-}" ]; then
-      export AWS_ACCESS_KEY_ID="${STORAGE_ACCESS_KEY_ID}"
-      export AWS_SECRET_ACCESS_KEY="${STORAGE_SECRET_ACCESS_KEY:-}"
+
+    # Read optional static storage credentials literally (no shell expansion) from storage.env
+    s3_access_key="${STORAGE_ACCESS_KEY_ID:-}"
+    s3_secret_key="${STORAGE_SECRET_ACCESS_KEY:-}"
+    if [ -f "$APP_DIR/storage.env" ]; then
+      while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+        line="${raw_line%$'\r'}"
+        case "$line" in
+          STORAGE_ACCESS_KEY_ID=*) s3_access_key="${line#STORAGE_ACCESS_KEY_ID=}" ;;
+          STORAGE_SECRET_ACCESS_KEY=*) s3_secret_key="${line#STORAGE_SECRET_ACCESS_KEY=}" ;;
+        esac
+      done < "$APP_DIR/storage.env"
+    fi
+    if [ -n "$s3_access_key" ]; then
+      export AWS_ACCESS_KEY_ID="$s3_access_key"
+      export AWS_SECRET_ACCESS_KEY="$s3_secret_key"
     fi
 
     MSYS_NO_PATHCONV=1 aws "${aws_args[@]}" s3 rm "s3://${STORAGE_BUCKET}" --recursive
@@ -49,7 +62,7 @@ if [ -n "${STORAGE_BUCKET:-}" ]; then
     uploads="$(MSYS_NO_PATHCONV=1 aws "${aws_args[@]}" s3api list-multipart-uploads \
       --bucket "${STORAGE_BUCKET}" \
       --query 'Uploads[].[Key,UploadId]' \
-      --output text 2>/dev/null || true)"
+      --output text)"
     if [ -n "$uploads" ] && [ "$uploads" != "None" ]; then
       while IFS=$'\t' read -r key upload_id; do
         upload_id="${upload_id%$'\r'}"
