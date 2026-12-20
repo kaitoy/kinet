@@ -357,6 +357,33 @@ export interface UserGroupRecord {
   updated_at: string;
 }
 
+/** Saved list filters of a {@link TicketQueueRecord}; a subset of the workbench list filters. */
+export interface TicketQueueFilter {
+  ticketType?: TicketType;
+  status?: string;
+  priority?: string;
+  /** Assignee user ID or `'unassigned'`. */
+  assigneeId?: string;
+  /** Assignee group ID or `'unassigned'`. */
+  assigneeGroupId?: string;
+}
+
+/** Admin-defined ticket queue shown in the Operator Workbench sidebar. */
+export interface TicketQueueRecord {
+  id: string;
+  name: string;
+  description: string;
+  /** Group whose members see the queue; `null` shows it to every operator. */
+  group_id: string | null;
+  filter_definition: TicketQueueFilter;
+  /** Ascending sidebar position; ties are ordered by name. */
+  display_order: number;
+  /** Inactive queues are hidden from the sidebar. */
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface UserRecord {
   id: string;
   display_name: string;

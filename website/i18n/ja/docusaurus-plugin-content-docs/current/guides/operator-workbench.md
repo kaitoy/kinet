@@ -33,11 +33,17 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
 - **Queues**:
   - `ALL` **All Tickets** — 全種別のアクティブ（未アーカイブ）チケット一覧とリアルタイム件数。
   - `INC-` **Incident**、`CHG-` **Change Request**、`INQ-` **Inquiry**、`PRB-` **Problem**、`REL-` **Release**、`REQ-` **Request** — 種別ごとのキューとリアルタイム件数。
+- **Views** — どれもリアルタイム件数付きです。選ぶと、一覧のフィルタがそのビューの条件に置き換わります。並べ替えと検索ではビューは選ばれたままですが、それ以外のフィルタを変えるか **Clear** を押すと、通常のフィルタ付き一覧に切り替わります。
+  - `ME` **Assigned to Me** — 自分に割り当てられたチケット。
+  - `MYG` **My Groups** — 自分が所属するユーザーグループに割り当てられたチケット。
+  - `UNA` **Unassigned** — 担当者もグループも未設定のチケット。
+  - `Q` カスタムキュー — 管理者が **Queues** で作成した保存済みフィルタ。全員、または特定グループのメンバーにだけ表示されます。
 - **History**:
   - `ARC` **Archive Search** — アクティブおよびアーカイブ済みチケットを横断する PostgreSQL 全履歴検索。
 - **Administration** *(Admin ロールのみ表示)*:
   - `USR` **Users** — ユーザー作成、ロール変更、無効化、パスワードリセット。
   - `GRP` **User Groups** — チケットの割り当てに使うオペレーターグループの管理。
+  - `QUE` **Queues** — **Views** に表示するカスタムキューの管理。
   - `FLD` **Ticket Fields** — カスタム項目、ステータスワークフロー、優先度選択肢の管理。
 
 ## ワークスペースタブ {#workspace-tabs}

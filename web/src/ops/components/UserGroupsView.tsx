@@ -15,9 +15,9 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import { apiFetch, getErrorMessage } from '@/shared/api';
 import { UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
 import type { UserGroupRecord, UserRecord } from '@/shared/types';
+import { useAdminRequest } from '../useAdminRequest';
 
 /** Props for {@link UserGroupsView}. */
 export interface UserGroupsViewProps {
@@ -49,25 +49,7 @@ export function UserGroupsView({ groups, operators, usersById, onBackToActive }:
   const [createDraft, setCreateDraft] = useState<GroupDraft>(EMPTY_DRAFT);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<GroupDraft>(EMPTY_DRAFT);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function run(path: string, method: string, body?: unknown): Promise<boolean> {
-    setPending(true);
-    setError(null);
-    try {
-      await apiFetch(path, {
-        method,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      return true;
-    } catch (err) {
-      setError(getErrorMessage(err, 'The change could not be saved.'));
-      return false;
-    } finally {
-      setPending(false);
-    }
-  }
+  const { run, pending, error } = useAdminRequest();
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

@@ -1,11 +1,11 @@
 ---
 title: Administration
-description: Manage users, roles, password resets, user groups, and runtime custom ticket fields, statuses, and priorities.
+description: Manage users, roles, password resets, user groups, ticket queues, and runtime custom ticket fields, statuses, and priorities.
 ---
 
 # Administration
 
-Administrators (`admin` role) have access to three management views under **Administration** in the Operator Workbench sidebar: **Users**, **User Groups**, and **Ticket Fields**.
+Administrators (`admin` role) have access to four management views under **Administration** in the Operator Workbench sidebar: **Users**, **User Groups**, **Queues**, and **Ticket Fields**.
 
 ## User management
 
@@ -39,6 +39,20 @@ Open **Administration → User Groups** (`GRP`) to organize operators into group
 - **Edit**: Change a group's name, slug, or description.
 - **Add member / Remove**: Only `operator` and `admin` users can be members. Use **Add member** to pick an active operator or admin, and the `×` on a member to remove them.
 - **Deactivate / Activate**: Deactivated groups keep the tickets already assigned to them but no longer appear as a choice for new assignments.
+
+Changes appear in every connected workbench as soon as they sync.
+
+## Queues
+
+Open **Administration → Queues** (`QUE`) to save ticket list filters as named queues. Active queues appear under **Views** in every operator's sidebar, after the built-in **Assigned to Me**, **My Groups**, and **Unassigned** views, each with a live ticket count.
+
+- **New Queue**: Enter a **Name** (1–200 characters) and an optional **Description**, then choose:
+  - **Visible to**: **Everyone**, or one user group. A group queue appears only in the sidebar of that group's members.
+  - **Order**: Queues are listed by this number, lowest first, then by name.
+  - **Type**, **Status**, **Priority**, **Assignee**, **Group**: The filters the queue applies. **Any** leaves a filter out; **Unassigned** and **No group** match tickets without an assignee or group.
+- **Edit**: Change any of the settings above.
+- **Deactivate / Activate**: Deactivated queues disappear from the sidebar but keep their settings.
+- **Delete**: Removes the queue. Tickets are not affected.
 
 Changes appear in every connected workbench as soon as they sync.
 

@@ -1,11 +1,11 @@
 ---
 title: 管理機能
-description: ユーザー・ロール・パスワード・ユーザーグループの管理、および実行時のカスタムチケット項目・ステータス・優先度のカスタマイズ。
+description: ユーザー・ロール・パスワード・ユーザーグループ・チケットキューの管理、および実行時のカスタムチケット項目・ステータス・優先度のカスタマイズ。
 ---
 
 # 管理機能
 
-管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**User Groups**、**Ticket Fields** の 3 つの管理画面を利用できます。
+管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**User Groups**、**Queues**、**Ticket Fields** の 4 つの管理画面を利用できます。
 
 ## ユーザー管理 {#user-management}
 
@@ -39,6 +39,20 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 - **Edit**: グループの名前、スラッグ、説明を変更します。
 - **Add member / 削除**: メンバーにできるのは `operator` と `admin` のユーザーだけです。**Add member** で有効なオペレーターまたは管理者を選び、メンバー名の `×` で外します。
 - **Deactivate / Activate**: 無効化したグループは、すでに割り当て済みのチケットはそのまま残りますが、新しい割り当て先の選択肢には表示されなくなります。
+
+変更は同期が完了しだい、接続中のすべての Workbench に反映されます。
+
+## キュー {#queues}
+
+**Administration → Queues**（`QUE`）では、チケット一覧のフィルタに名前を付けてキューとして保存できます。有効なキューは、各オペレーターのサイドバーの **Views** に、組み込みの **Assigned to Me**、**My Groups**、**Unassigned** に続いて表示されます。どのキューにもリアルタイムの件数が付きます。
+
+- **New Queue**: **Name**（1〜200 文字）と任意の **Description** を入力し、次を選びます。
+  - **Visible to**: **Everyone** か、ユーザーグループ 1 つを選びます。グループを選んだキューは、そのグループのメンバーのサイドバーにだけ表示されます。
+  - **Order**: キューはこの数値の小さい順に並び、同じ値なら名前順になります。
+  - **Type**、**Status**、**Priority**、**Assignee**、**Group**: キューで絞り込む条件です。**Any** はその条件を使いません。**Unassigned** と **No group** は、担当者やグループが未設定のチケットに一致します。
+- **Edit**: 上の設定を変更します。
+- **Deactivate / Activate**: 無効化したキューはサイドバーから消えますが、設定は残ります。
+- **Delete**: キューを削除します。チケットには影響しません。
 
 変更は同期が完了しだい、接続中のすべての Workbench に反映されます。
 

@@ -34,7 +34,7 @@ flowchart LR
 
 ## 同期ルールとアクティブバケットの範囲 {#sync-rules-and-active-bucket-scope}
 
-PowerSync は JWT の `kinet_role` クレーム（`operator` または `admin`）で保護された単一のオペレーターバケット（`operator_active`）を定義します。リクエスターが直接接続を試みても同期境界で拒否されます。
+PowerSync は JWT の `kinet_role` クレーム（`operator` または `admin`）で保護されたオペレーターバケット（`operator_active`）を定義します。リクエスターが直接接続を試みても同期境界で拒否されます。全員向けでないカスタムキューは別の 2 つのバケットで同期します。`operator_group_queues` には所属グループごとのキューが入り、`admin_queues` は管理者にすべてのキューを渡します。
 
 | テーブル | オペレーター OPFS への同期 | フィルタ・備考 |
 |---|---|---|
@@ -47,6 +47,7 @@ PowerSync は JWT の `kinet_role` クレーム（`operator` または `admin`�
 | `ticket_field_options` | 全行 | ステータス・優先度・選択肢をオフラインでも利用可能にします。 |
 | `user_groups` | 全行 | 無効化したグループも含めるため、既存の割り当て先の名前を表示できます。 |
 | `user_group_members` | 全行 | オペレーターと管理者のグループ所属です。 |
+| `ticket_queues` | グループ指定のないキュー | グループ指定のあるキューは、そのグループのメンバー（`operator_group_queues`）と管理者（`admin_queues`）にだけ同期します。無効なキューは Workbench 側で非表示にします。 |
 | `ticket_audit_logs` | 同期しない | **Audit History** タブ表示時に REST でオンデマンド取得します。 |
 
 ## オンデマンド REST 経路 {#on-demand-rest-paths}

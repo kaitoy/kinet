@@ -13,6 +13,8 @@ pub mod openapi;
 pub mod portal;
 /// Reusable `a2flow`-style collection query parsing (`limit`, `offset`, `s`, `q`, `field`).
 pub mod query;
+/// Admin management of custom ticket queues (saved workbench list filters).
+pub mod queues;
 /// Per-request correlation middleware and `{ meta, data, error }` response envelopes.
 pub mod response;
 /// Runtime-customizable ticket field and selectable option metadata, validation, and admin routes.
@@ -76,6 +78,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(auth::routes::router())
         .merge(groups::router())
         .merge(portal::router())
+        .merge(queues::router())
         .merge(schema::router())
         .merge(sync::router())
         .merge(tickets::router())

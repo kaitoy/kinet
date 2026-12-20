@@ -406,6 +406,64 @@ export type ApiResponseTicketDetailResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseTicketQueueResponse = {
+    /**
+     * Ticket queue record returned by admin queue endpoints.
+     */
+    data?: {
+        /**
+         * Creation timestamp.
+         */
+        created_at: string;
+        /**
+         * Free-form description.
+         */
+        description: string;
+        /**
+         * Ascending sidebar position; ties are ordered by name.
+         */
+        display_order: number;
+        /**
+         * Saved list filters: any of `ticketType`, `status`, `priority`, `assigneeId`,
+         * `assigneeGroupId`, each a string (`assigneeId`/`assigneeGroupId` accept `unassigned`).
+         */
+        filter_definition: {
+            [key: string]: unknown;
+        };
+        /**
+         * User group whose members see the queue; `null` shows it to every operator.
+         */
+        group_id?: string | null;
+        /**
+         * Queue UUID.
+         */
+        id: string;
+        /**
+         * Whether the queue is shown in the sidebar.
+         */
+        is_active: boolean;
+        /**
+         * Display name.
+         */
+        name: string;
+        /**
+         * Last update timestamp.
+         */
+        updated_at: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseTicketRecord = {
     /**
      * Full ticket record returned by operator search, detail, and reopen endpoints.
@@ -732,6 +790,61 @@ export type ApiResponseVecResolvedUserName = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseVecTicketQueueResponse = {
+    data?: Array<{
+        /**
+         * Creation timestamp.
+         */
+        created_at: string;
+        /**
+         * Free-form description.
+         */
+        description: string;
+        /**
+         * Ascending sidebar position; ties are ordered by name.
+         */
+        display_order: number;
+        /**
+         * Saved list filters: any of `ticketType`, `status`, `priority`, `assigneeId`,
+         * `assigneeGroupId`, each a string (`assigneeId`/`assigneeGroupId` accept `unassigned`).
+         */
+        filter_definition: {
+            [key: string]: unknown;
+        };
+        /**
+         * User group whose members see the queue; `null` shows it to every operator.
+         */
+        group_id?: string | null;
+        /**
+         * Queue UUID.
+         */
+        id: string;
+        /**
+         * Whether the queue is shown in the sidebar.
+         */
+        is_active: boolean;
+        /**
+         * Display name.
+         */
+        name: string;
+        /**
+         * Last update timestamp.
+         */
+        updated_at: string;
+    }>;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseVecUserGroupResponse = {
     data?: Array<{
         /**
@@ -950,6 +1063,34 @@ export type CreatePortalTicketRequest = {
     priority?: string | null;
     ticket_type: string;
     title: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/ticket-queues`.
+ */
+export type CreateTicketQueueRequest = {
+    /**
+     * Optional description (up to 2000 characters).
+     */
+    description?: string | null;
+    /**
+     * Sidebar position (default 0).
+     */
+    display_order?: number | null;
+    /**
+     * Saved list filters (see [`TicketQueueResponse::filter_definition`]); defaults to `{}`.
+     */
+    filter_definition?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * User group whose members see the queue; omit or `null` to show it to every operator.
+     */
+    group_id?: string | null;
+    /**
+     * Display name (trimmed, 1..=200 characters).
+     */
+    name: string;
 };
 
 /**
@@ -1573,6 +1714,51 @@ export type TicketLinkItem = {
 };
 
 /**
+ * Ticket queue record returned by admin queue endpoints.
+ */
+export type TicketQueueResponse = {
+    /**
+     * Creation timestamp.
+     */
+    created_at: string;
+    /**
+     * Free-form description.
+     */
+    description: string;
+    /**
+     * Ascending sidebar position; ties are ordered by name.
+     */
+    display_order: number;
+    /**
+     * Saved list filters: any of `ticketType`, `status`, `priority`, `assigneeId`,
+     * `assigneeGroupId`, each a string (`assigneeId`/`assigneeGroupId` accept `unassigned`).
+     */
+    filter_definition: {
+        [key: string]: unknown;
+    };
+    /**
+     * User group whose members see the queue; `null` shows it to every operator.
+     */
+    group_id?: string | null;
+    /**
+     * Queue UUID.
+     */
+    id: string;
+    /**
+     * Whether the queue is shown in the sidebar.
+     */
+    is_active: boolean;
+    /**
+     * Display name.
+     */
+    name: string;
+    /**
+     * Last update timestamp.
+     */
+    updated_at: string;
+};
+
+/**
  * Full ticket record returned by operator search, detail, and reopen endpoints.
  */
 export type TicketRecord = {
@@ -1707,6 +1893,38 @@ export type UpdateOptionRequest = {
     is_initial?: boolean | null;
     is_reopen_target?: boolean | null;
     label?: string | null;
+};
+
+/**
+ * Request payload for `PATCH /api/v1/ticket-queues/{id}`.
+ */
+export type UpdateTicketQueueRequest = {
+    /**
+     * Updated description.
+     */
+    description?: string | null;
+    /**
+     * Updated sidebar position.
+     */
+    display_order?: number | null;
+    /**
+     * Replacement saved list filters.
+     */
+    filter_definition?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Updated visibility group; `null` shows the queue to every operator, omit to keep it.
+     */
+    group_id?: string | null;
+    /**
+     * Updated active status; inactive queues are hidden from the sidebar.
+     */
+    is_active?: boolean | null;
+    /**
+     * Updated display name.
+     */
+    name?: string | null;
 };
 
 /**
@@ -3387,6 +3605,148 @@ export type SyncUploadResponses = {
 };
 
 export type SyncUploadResponse2 = SyncUploadResponses[keyof SyncUploadResponses];
+
+export type TicketQueuesListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/ticket-queues';
+};
+
+export type TicketQueuesListErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type TicketQueuesListError = TicketQueuesListErrors[keyof TicketQueuesListErrors];
+
+export type TicketQueuesListResponses = {
+    /**
+     * All ticket queues
+     */
+    200: ApiResponseVecTicketQueueResponse;
+};
+
+export type TicketQueuesListResponse = TicketQueuesListResponses[keyof TicketQueuesListResponses];
+
+export type TicketQueuesCreateData = {
+    body: CreateTicketQueueRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/ticket-queues';
+};
+
+export type TicketQueuesCreateErrors = {
+    /**
+     * Validation error or unknown group
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type TicketQueuesCreateError = TicketQueuesCreateErrors[keyof TicketQueuesCreateErrors];
+
+export type TicketQueuesCreateResponses = {
+    /**
+     * Created ticket queue
+     */
+    201: ApiResponseTicketQueueResponse;
+};
+
+export type TicketQueuesCreateResponse = TicketQueuesCreateResponses[keyof TicketQueuesCreateResponses];
+
+export type TicketQueuesDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Queue UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/ticket-queues/{id}';
+};
+
+export type TicketQueuesDeleteErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Queue not found
+     */
+    404: ErrorResponse;
+};
+
+export type TicketQueuesDeleteError = TicketQueuesDeleteErrors[keyof TicketQueuesDeleteErrors];
+
+export type TicketQueuesDeleteResponses = {
+    /**
+     * Queue deleted
+     */
+    204: void;
+};
+
+export type TicketQueuesDeleteResponse = TicketQueuesDeleteResponses[keyof TicketQueuesDeleteResponses];
+
+export type TicketQueuesUpdateData = {
+    body: UpdateTicketQueueRequest;
+    path: {
+        /**
+         * Queue UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/ticket-queues/{id}';
+};
+
+export type TicketQueuesUpdateErrors = {
+    /**
+     * Validation error or unknown group
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Queue not found
+     */
+    404: ErrorResponse;
+};
+
+export type TicketQueuesUpdateError = TicketQueuesUpdateErrors[keyof TicketQueuesUpdateErrors];
+
+export type TicketQueuesUpdateResponses = {
+    /**
+     * Updated ticket queue
+     */
+    200: ApiResponseTicketQueueResponse;
+};
+
+export type TicketQueuesUpdateResponse = TicketQueuesUpdateResponses[keyof TicketQueuesUpdateResponses];
 
 export type TicketsResolveNamesData = {
     body: ResolveIdsRequest;

@@ -2910,6 +2910,263 @@
         ]
       }
     },
+    "/api/v1/ticket-queues": {
+      "get": {
+        "tags": [
+          "queues"
+        ],
+        "summary": "List all ticket queues in sidebar order.",
+        "operationId": "ticket_queues_list",
+        "responses": {
+          "200": {
+            "description": "All ticket queues",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Vec_TicketQueueResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "queues"
+        ],
+        "summary": "Create a ticket queue.",
+        "operationId": "ticket_queues_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTicketQueueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created ticket queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketQueueResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error or unknown group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ticket-queues/{id}": {
+      "delete": {
+        "tags": [
+          "queues"
+        ],
+        "summary": "Delete a ticket queue.",
+        "operationId": "ticket_queues_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Queue UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Queue deleted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Queue not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "queues"
+        ],
+        "summary": "Update a ticket queue's name, description, visibility group, filters, order, or active status.",
+        "operationId": "ticket_queues_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Queue UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTicketQueueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated ticket queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketQueueResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error or unknown group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Queue not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/tickets/resolve-names": {
       "post": {
         "tags": [
@@ -5433,6 +5690,90 @@
           }
         }
       },
+      "ApiResponse_TicketQueueResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Ticket queue record returned by admin queue endpoints.",
+            "required": [
+              "id",
+              "name",
+              "description",
+              "filter_definition",
+              "display_order",
+              "is_active",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Creation timestamp."
+              },
+              "description": {
+                "type": "string",
+                "description": "Free-form description."
+              },
+              "display_order": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Ascending sidebar position; ties are ordered by name."
+              },
+              "filter_definition": {
+                "type": "object",
+                "description": "Saved list filters: any of `ticketType`, `status`, `priority`, `assigneeId`,\n`assigneeGroupId`, each a string (`assigneeId`/`assigneeGroupId` accept `unassigned`)."
+              },
+              "group_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "User group whose members see the queue; `null` shows it to every operator."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Queue UUID."
+              },
+              "is_active": {
+                "type": "boolean",
+                "description": "Whether the queue is shown in the sidebar."
+              },
+              "name": {
+                "type": "string",
+                "description": "Display name."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Last update timestamp."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_TicketRecord": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -6106,6 +6447,93 @@
           }
         }
       },
+      "ApiResponse_Vec_TicketQueueResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Ticket queue record returned by admin queue endpoints.",
+              "required": [
+                "id",
+                "name",
+                "description",
+                "filter_definition",
+                "display_order",
+                "is_active",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Creation timestamp."
+                },
+                "description": {
+                  "type": "string",
+                  "description": "Free-form description."
+                },
+                "display_order": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Ascending sidebar position; ties are ordered by name."
+                },
+                "filter_definition": {
+                  "type": "object",
+                  "description": "Saved list filters: any of `ticketType`, `status`, `priority`, `assigneeId`,\n`assigneeGroupId`, each a string (`assigneeId`/`assigneeGroupId` accept `unassigned`)."
+                },
+                "group_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "User group whose members see the queue; `null` shows it to every operator."
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "Queue UUID."
+                },
+                "is_active": {
+                  "type": "boolean",
+                  "description": "Whether the queue is shown in the sidebar."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Display name."
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Last update timestamp."
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_Vec_UserGroupResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -6541,6 +6969,49 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "CreateTicketQueueRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/ticket-queues`.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional description (up to 2000 characters)."
+          },
+          "display_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Sidebar position (default 0)."
+          },
+          "filter_definition": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Saved list filters (see [`TicketQueueResponse::filter_definition`]); defaults to `{}`."
+          },
+          "group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "User group whose members see the queue; omit or `null` to show it to every operator."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name (trimmed, 1..=200 characters)."
           }
         }
       },
@@ -7690,6 +8161,66 @@
           }
         }
       },
+      "TicketQueueResponse": {
+        "type": "object",
+        "description": "Ticket queue record returned by admin queue endpoints.",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "filter_definition",
+          "display_order",
+          "is_active",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Creation timestamp."
+          },
+          "description": {
+            "type": "string",
+            "description": "Free-form description."
+          },
+          "display_order": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ascending sidebar position; ties are ordered by name."
+          },
+          "filter_definition": {
+            "type": "object",
+            "description": "Saved list filters: any of `ticketType`, `status`, `priority`, `assigneeId`,\n`assigneeGroupId`, each a string (`assigneeId`/`assigneeGroupId` accept `unassigned`)."
+          },
+          "group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "User group whose members see the queue; `null` shows it to every operator."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Queue UUID."
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "Whether the queue is shown in the sidebar."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last update timestamp."
+          }
+        }
+      },
       "TicketRecord": {
         "type": "object",
         "description": "Full ticket record returned by operator search, detail, and reopen endpoints.",
@@ -8024,6 +8555,56 @@
           }
         }
       },
+      "UpdateTicketQueueRequest": {
+        "type": "object",
+        "description": "Request payload for `PATCH /api/v1/ticket-queues/{id}`.",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated description."
+          },
+          "display_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Updated sidebar position."
+          },
+          "filter_definition": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Replacement saved list filters."
+          },
+          "group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Updated visibility group; `null` shows the queue to every operator, omit to keep it."
+          },
+          "is_active": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Updated active status; inactive queues are hidden from the sidebar."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Updated display name."
+          }
+        }
+      },
       "UpdateUserGroupRequest": {
         "type": "object",
         "description": "Request payload for `PATCH /api/v1/user-groups/{id}`.",
@@ -8284,6 +8865,10 @@
     {
       "name": "users",
       "description": "Admin user account and user group management"
+    },
+    {
+      "name": "queues",
+      "description": "Admin custom ticket queue management"
     }
   ]
 }

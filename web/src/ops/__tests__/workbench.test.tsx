@@ -4,7 +4,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
-import type { CurrentUser, TicketRecord, TicketType, UserRecord } from '../../shared/types';
+import type {
+  CurrentUser,
+  TicketQueueRecord,
+  TicketRecord,
+  TicketType,
+  UserRecord,
+} from '../../shared/types';
 import { isWorkbenchRole } from '../../shared/types';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
 import type { TicketLinkWithPeer, TicketListFilters, TicketTabSummary } from '../sync/queries';
@@ -15,6 +21,7 @@ const storeListeners = new Set<() => void>();
 let storeTickets: TicketRecord[] = [];
 let storeLinksByTicketId: Record<string, TicketLinkWithPeer[]> = {};
 let storeUsers: UserRecord[] = [];
+let storeQueues: TicketQueueRecord[] = [];
 let mockAuthUser: CurrentUser = {
   id: '01950000-0000-7000-8000-000000000010',
   display_name: 'Ops Alice',
@@ -152,6 +159,11 @@ vi.mock('../sync/queries', async (importOriginal) => {
       };
     },
     useUserGroups: () => ({ groups: [], isLoading: false }),
+    useTicketQueues: () => {
+      useStoreSnapshot();
+      return { queues: storeQueues, isLoading: false };
+    },
+    useTicketCounts: (filterSets: readonly unknown[]) => filterSets.map(() => 0),
     useUsersDirectory: () => {
       useStoreSnapshot();
       const usersById = new Map(storeUsers.map((u) => [u.id, u]));
@@ -296,6 +308,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     };
     storeUsers = [operatorUser];
     storeTickets = [inc1, prb1, chg1];
+    storeQueues = [];
     storeLinksByTicketId = {
       [inc1.id]: [
         {
@@ -373,6 +386,67 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       notifyStore();
     });
     expect(within(tablist).getByRole('tab', { name: /INC-101.*Database latency resolved/i })).toBeTruthy();
+  });
+
+  it('keeps queue views in step with live queue changes and leaves them on other filter edits', () => {
+    const queue: TicketQueueRecord = {
+      id: '01950000-0000-7000-8000-0000000000c1',
+      name: 'Hot work',
+      description: '',
+      group_id: null,
+      filter_definition: { priority: 'urgent' },
+      display_order: 0,
+      is_active: true,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-01T00:00:00Z',
+    };
+    storeQueues = [queue];
+    storeTickets = [inc1, { ...prb1, assignee_id: null }, { ...chg1, assignee_id: null }];
+    render(
+      <PowerSyncContext.Provider value={makeMockDb()}>
+        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+      </PowerSyncContext.Provider>,
+    );
+    const sidebar = screen.getByRole('navigation', { name: /ticket types/i });
+    const isCurrent = (name: RegExp) =>
+      within(sidebar).getByRole('button', { name }).getAttribute('aria-current') === 'page';
+    const listedKeys = () =>
+      ['INC-101', 'PRB-202', 'CHG-303'].filter((key) =>
+        screen.queryByRole('button', { name: new RegExp(key) }),
+      );
+
+    fireEvent.click(within(sidebar).getByRole('button', { name: /hot work/i }));
+    expect(screen.getAllByRole('region', { name: 'Hot work tickets' }).length).toBeGreaterThan(0);
+    expect(listedKeys()).toEqual(['INC-101']);
+
+    // Editing the queue applies without reselecting it; searching keeps the queue selected.
+    act(() => {
+      storeQueues = [{ ...queue, filter_definition: { priority: 'high' } }];
+      notifyStore();
+    });
+    expect(listedKeys()).toEqual(['PRB-202']);
+    fireEvent.change(screen.getByPlaceholderText(/search key/i), { target: { value: 'pool' } });
+    expect(isCurrent(/hot work/i)).toBe(true);
+    expect(listedKeys()).toEqual(['PRB-202']);
+    fireEvent.change(screen.getByPlaceholderText(/search key/i), { target: { value: '' } });
+
+    // Removing the queue falls back to an unfiltered All Tickets list.
+    act(() => {
+      storeQueues = [];
+      notifyStore();
+    });
+    expect(isCurrent(/all tickets/i)).toBe(true);
+    expect(screen.getAllByRole('region', { name: 'All Tickets tickets' }).length).toBeGreaterThan(0);
+    expect(listedKeys()).toEqual(['INC-101', 'PRB-202', 'CHG-303']);
+
+    // Changing a column filter turns a built-in view into an ordinary filtered list.
+    fireEvent.click(within(sidebar).getByRole('button', { name: /assigned to me/i }));
+    expect(listedKeys()).toEqual(['INC-101']);
+    fireEvent.click(screen.getByTestId('data-table-header-priority'));
+    selectRadixOption('Filter Priority', 'High');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(isCurrent(/assigned to me/i)).toBe(false);
+    expect(listedKeys()).toEqual([]);
   });
 
   it('deduplicates open tabs, opens linked tickets and Ctrl+K selections, and closes tabs with adjacent focus via button, middle-click, and Alt+W', async () => {
