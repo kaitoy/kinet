@@ -81,7 +81,9 @@ aws_cli cloudformation deploy \
 
 APP_URL="$(get_stack_output AppUrl)"
 INSTANCE_ID="$(get_stack_output InstanceId)"
-log "Stack ready: AppUrl=${APP_URL} | InstanceId=${INSTANCE_ID}"
+EFFECTIVE_STORAGE_BUCKET="${STORAGE_BUCKET:-$(get_stack_output AttachmentBucketName)}"
+EFFECTIVE_STORAGE_REGION="${STORAGE_REGION:-${AWS_REGION}}"
+log "Stack ready: AppUrl=${APP_URL} | InstanceId=${INSTANCE_ID} | AttachmentBucket=${EFFECTIVE_STORAGE_BUCKET}"
 
 log "=== Phase 5/6: Rolling out application stack to EC2 via SSM Run Command ==="
 wait_ssm_online "$INSTANCE_ID"
@@ -138,6 +140,13 @@ export DECISION_API_MODEL="${DECISION_API_MODEL}"
 export DECISION_API_TIMEOUT_MS="${DECISION_API_TIMEOUT_MS}"
 export DECISION_API_AUTH_HEADER="${DECISION_API_AUTH_HEADER}"
 export DECISION_API_CONTEXT_FIELD="${DECISION_API_CONTEXT_FIELD}"
+export STORAGE_ENDPOINT=$(printf '%q' "${STORAGE_ENDPOINT}")
+export STORAGE_BUCKET=$(printf '%q' "${EFFECTIVE_STORAGE_BUCKET}")
+export STORAGE_REGION=$(printf '%q' "${EFFECTIVE_STORAGE_REGION}")
+export STORAGE_ACCESS_KEY_ID=$(printf '%q' "${STORAGE_ACCESS_KEY_ID}")
+export STORAGE_SECRET_ACCESS_KEY=$(printf '%q' "${STORAGE_SECRET_ACCESS_KEY}")
+export ATTACHMENT_MAX_BYTES=$(printf '%q' "${ATTACHMENT_MAX_BYTES}")
+export ATTACHMENT_UPLOAD_CONCURRENCY=$(printf '%q' "${ATTACHMENT_UPLOAD_CONCURRENCY}")
 
 python3 - <<'PY'
 import json
@@ -199,6 +208,13 @@ env_lines = [
     f'DECISION_API_TIMEOUT_MS="{env_escape(os.environ["DECISION_API_TIMEOUT_MS"])}"',
     f'DECISION_API_AUTH_HEADER="{env_escape(os.environ["DECISION_API_AUTH_HEADER"])}"',
     f'DECISION_API_CONTEXT_FIELD="{env_escape(os.environ["DECISION_API_CONTEXT_FIELD"])}"',
+    f'STORAGE_ENDPOINT="{env_escape(os.environ["STORAGE_ENDPOINT"])}"',
+    f'STORAGE_BUCKET="{env_escape(os.environ["STORAGE_BUCKET"])}"',
+    f'STORAGE_REGION="{env_escape(os.environ["STORAGE_REGION"])}"',
+    f'STORAGE_ACCESS_KEY_ID="{env_escape(os.environ["STORAGE_ACCESS_KEY_ID"])}"',
+    f'STORAGE_SECRET_ACCESS_KEY="{env_escape(os.environ["STORAGE_SECRET_ACCESS_KEY"])}"',
+    f'ATTACHMENT_MAX_BYTES="{env_escape(os.environ["ATTACHMENT_MAX_BYTES"])}"',
+    f'ATTACHMENT_UPLOAD_CONCURRENCY="{env_escape(os.environ["ATTACHMENT_UPLOAD_CONCURRENCY"])}"',
 ]
 with open("/opt/kinet/.env", "w", encoding="utf-8") as f:
     f.write("\n".join(env_lines) + "\n")
