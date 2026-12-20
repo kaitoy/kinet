@@ -45,6 +45,7 @@ openssl pkey -in jwt-private.pem -pubout -out jwt-public.pem
 
 - **CloudFront** が OPFS と `COOKIE_SECURE=true` に必要な HTTPS 終端（`*.cloudfront.net`）を提供し、`/api/*`、`/.well-known/*`、`/powersync/*` をキャッシュなしで転送します。
 - **EC2**（Amazon Linux 2023 + 2 GB スワップの単一 `t3.micro`、SSH ポート非公開・AWS Systems Manager Session Manager で管理）上で Docker Compose により `kinet-web`、`kinet-api`、`powersync`、および省メモリ調整済みの **PostgreSQL 17** コンテナ（論理レプリケーション有効、`kinet` と `powersync_storage` を同居）を稼働させます。
+- **Amazon S3** が CloudFormation 管理のプライベート暗号化バケットとして添付ファイル（最大 1 GiB）を保存し、EC2 インスタンスロール経由で認証します（静的アクセスキー不要）。2 日のライフサイクルルール、日次リセット時のクリーンアップ、および `teardown.sh` 実行時の自動空化が含まれます。
 
 デプロイスクリプトは再現可能なライフサイクルで実行できます（詳細手順は `infra/aws/README.md` を参照）。
 

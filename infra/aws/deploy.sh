@@ -50,6 +50,14 @@ if [ -n "${DECISION_API_KEY:-}" ]; then
   upsert_ssm_secret "${SSM_PREFIX}/decision-api/key" "$DECISION_API_KEY" "Decision API key for kinet-api ticket suggestions"
 fi
 
+if [ -n "${STORAGE_ACCESS_KEY_ID:-}" ]; then
+  upsert_ssm_secret "${SSM_PREFIX}/storage/access-key-id" "$STORAGE_ACCESS_KEY_ID" "Optional S3 access key ID for kinet-api attachment storage"
+fi
+
+if [ -n "${STORAGE_SECRET_ACCESS_KEY:-}" ]; then
+  upsert_ssm_secret "${SSM_PREFIX}/storage/secret-access-key" "$STORAGE_SECRET_ACCESS_KEY" "Optional S3 secret access key for kinet-api attachment storage"
+fi
+
 log "=== Phase 3/6: Resolving regional AWS parameters ==="
 RESOLVED_INSTANCE_TYPE="$(resolve_free_tier_instance_type)"
 CF_PREFIX_LIST_ID="$(resolve_cf_prefix_list_id)"
@@ -81,7 +89,9 @@ aws_cli cloudformation deploy \
 
 APP_URL="$(get_stack_output AppUrl)"
 INSTANCE_ID="$(get_stack_output InstanceId)"
-log "Stack ready: AppUrl=${APP_URL} | InstanceId=${INSTANCE_ID}"
+EFFECTIVE_STORAGE_BUCKET="${STORAGE_BUCKET:-$(get_stack_output AttachmentBucketName)}"
+EFFECTIVE_STORAGE_REGION="${STORAGE_REGION:-${AWS_REGION}}"
+log "Stack ready: AppUrl=${APP_URL} | InstanceId=${INSTANCE_ID} | AttachmentBucket=${EFFECTIVE_STORAGE_BUCKET}"
 
 log "=== Phase 5/6: Rolling out application stack to EC2 via SSM Run Command ==="
 wait_ssm_online "$INSTANCE_ID"
@@ -117,7 +127,7 @@ printf '%s' '${SEED_MJS_B64}' | base64 -d > /opt/kinet/seed-demo.mjs
 chmod 700 /opt/kinet/demo-reset.sh
 chmod 644 /opt/kinet/docker-compose.yml /opt/kinet/powersync.yaml /opt/kinet/sync-rules.yaml /opt/kinet/db-init.sql /opt/kinet/demo-reset.sql /opt/kinet/seed-demo.mjs
 
-# Fetch secrets directly from SSM Parameter Store on EC2 and render .env, jwt.env, decision.env, and demo.json
+# Fetch secrets directly from SSM Parameter Store on EC2 and render .env, jwt.env, decision.env, storage.env, and demo.json
 export AWS_DEFAULT_REGION="${AWS_REGION}"
 export SSM_PREFIX="${SSM_PREFIX}"
 export DOCKERHUB_NAMESPACE="${DOCKERHUB_NAMESPACE}"
@@ -138,6 +148,11 @@ export DECISION_API_MODEL="${DECISION_API_MODEL}"
 export DECISION_API_TIMEOUT_MS="${DECISION_API_TIMEOUT_MS}"
 export DECISION_API_AUTH_HEADER="${DECISION_API_AUTH_HEADER}"
 export DECISION_API_CONTEXT_FIELD="${DECISION_API_CONTEXT_FIELD}"
+export STORAGE_ENDPOINT=$(printf '%q' "${STORAGE_ENDPOINT}")
+export STORAGE_BUCKET=$(printf '%q' "${EFFECTIVE_STORAGE_BUCKET}")
+export STORAGE_REGION=$(printf '%q' "${EFFECTIVE_STORAGE_REGION}")
+export ATTACHMENT_MAX_BYTES=$(printf '%q' "${ATTACHMENT_MAX_BYTES}")
+export ATTACHMENT_UPLOAD_CONCURRENCY=$(printf '%q' "${ATTACHMENT_UPLOAD_CONCURRENCY}")
 
 python3 - <<'PY'
 import json
@@ -169,6 +184,8 @@ demo_op_pw = get_param("demo/operator-password")
 demo_req_pw = get_param("demo/requester-password")
 dockerhub_token = get_param("dockerhub/token", required=False)
 decision_api_key = get_param("decision-api/key", required=False)
+storage_access_key_id = get_param("storage/access-key-id", required=False)
+storage_secret_access_key = get_param("storage/secret-access-key", required=False)
 
 def env_escape(val):
     return val.replace("\\\\", "\\\\\\\\").replace('"', '\\"').replace("\n", "\\n")
@@ -199,6 +216,11 @@ env_lines = [
     f'DECISION_API_TIMEOUT_MS="{env_escape(os.environ["DECISION_API_TIMEOUT_MS"])}"',
     f'DECISION_API_AUTH_HEADER="{env_escape(os.environ["DECISION_API_AUTH_HEADER"])}"',
     f'DECISION_API_CONTEXT_FIELD="{env_escape(os.environ["DECISION_API_CONTEXT_FIELD"])}"',
+    f'STORAGE_ENDPOINT="{env_escape(os.environ["STORAGE_ENDPOINT"])}"',
+    f'STORAGE_BUCKET="{env_escape(os.environ["STORAGE_BUCKET"])}"',
+    f'STORAGE_REGION="{env_escape(os.environ["STORAGE_REGION"])}"',
+    f'ATTACHMENT_MAX_BYTES="{env_escape(os.environ["ATTACHMENT_MAX_BYTES"])}"',
+    f'ATTACHMENT_UPLOAD_CONCURRENCY="{env_escape(os.environ["ATTACHMENT_UPLOAD_CONCURRENCY"])}"',
 ]
 with open("/opt/kinet/.env", "w", encoding="utf-8") as f:
     f.write("\n".join(env_lines) + "\n")
@@ -216,6 +238,13 @@ with open("/opt/kinet/decision.env", "w", encoding="utf-8") as f:
     else:
         f.write("DECISION_API_KEY=\n")
 os.chmod("/opt/kinet/decision.env", 0o600)
+
+with open("/opt/kinet/storage.env", "w", encoding="utf-8") as f:
+    clean_ak = (storage_access_key_id or "").replace("\r", "").replace("\n", "")
+    clean_sk = (storage_secret_access_key or "").replace("\r", "").replace("\n", "")
+    f.write(f"STORAGE_ACCESS_KEY_ID={clean_ak}\n")
+    f.write(f"STORAGE_SECRET_ACCESS_KEY={clean_sk}\n")
+os.chmod("/opt/kinet/storage.env", 0o600)
 
 demo_payload = {
     "notice": os.environ["DEMO_NOTICE"],

@@ -45,6 +45,7 @@ The repository includes a self-contained CloudFormation and Docker Compose deplo
 
 - **CloudFront** provides HTTPS termination (`*.cloudfront.net`) required for OPFS and `COOKIE_SECURE=true`, forwarding `/api/*`, `/.well-known/*`, and `/powersync/*` without caching.
 - **EC2** (single `t3.micro` running Amazon Linux 2023 with 2 GB swap, managed via AWS Systems Manager Session Manager with no SSH port exposed) runs `kinet-web`, `kinet-api`, `powersync`, and a memory-tuned **PostgreSQL 17** container (logical replication enabled, hosting both `kinet` and `powersync_storage`) via Docker Compose.
+- **Amazon S3** provides a private, encrypted attachment bucket managed by CloudFormation and accessed through the EC2 instance role (zero static access keys), supporting up to 1 GiB file uploads with a 2-day lifecycle rule, daily reset cleanup, and automatic bucket emptying during `teardown.sh`.
 
 The deployment scripts follow a repeatable lifecycle (`infra/aws/README.md` has the step-by-step commands):
 
