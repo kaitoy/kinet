@@ -9,6 +9,8 @@ pub mod domain;
 pub mod error;
 /// Admin management of operator user groups used as ticket assignment groups.
 pub mod groups;
+/// In-app system notifications for ticket assignments and status changes.
+pub mod notifications;
 pub mod openapi;
 pub mod portal;
 /// Reusable `a2flow`-style collection query parsing (`limit`, `offset`, `s`, `q`, `field`).

@@ -25,6 +25,7 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
     .unwrap();
 
     for expected in [
+        "notifications",
         "refresh_tokens",
         "ticket_audit_logs",
         "ticket_comments",
@@ -39,6 +40,39 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
             "missing table {expected}; found: {tables:?}"
         );
     }
+
+    let notification_indexes: Vec<String> = sqlx::query_scalar(
+        "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'notifications' ORDER BY indexname",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+
+    for expected in [
+        "idx_notifications_ticket_id",
+        "idx_notifications_user_created",
+        "idx_notifications_user_unread",
+    ] {
+        assert!(
+            notification_indexes.contains(&expected.to_string()),
+            "missing notification index {expected}; found: {notification_indexes:?}"
+        );
+    }
+
+    let in_powersync_pub: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1
+            FROM pg_publication_tables
+            WHERE pubname = 'powersync' AND tablename = 'notifications'
+        )",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        !in_powersync_pub,
+        "notifications table must not be included in the powersync publication"
+    );
 
     let sequences: Vec<String> = sqlx::query_scalar(
         "SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' ORDER BY sequencename",

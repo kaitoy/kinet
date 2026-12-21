@@ -669,6 +669,35 @@ impl TicketSchemaSnapshot {
             .is_some_and(|opt| opt.is_closed)
     }
 
+    /// Resolve the human-readable label for `status_key` on `ticket_type`, falling back to a
+    /// title-cased form of the snake_case key when no matching option is configured.
+    pub fn status_label(&self, ticket_type: TicketType, status_key: &str) -> String {
+        if let Some(opt) = self
+            .status_field(ticket_type)
+            .and_then(|f| f.options.iter().find(|opt| opt.option_key == status_key))
+        {
+            return opt.label.clone();
+        }
+
+        let title_cased: Vec<String> = status_key
+            .split('_')
+            .filter(|segment| !segment.is_empty())
+            .map(|segment| {
+                let mut chars = segment.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            })
+            .collect();
+
+        if title_cased.is_empty() {
+            status_key.to_string()
+        } else {
+            title_cased.join(" ")
+        }
+    }
+
     /// Return whether `status` is the active `is_initial = true` status for `ticket_type`.
     pub fn is_initial_status(&self, ticket_type: TicketType, status: &str) -> bool {
         self.status_field(ticket_type)
@@ -1603,6 +1632,48 @@ mod tests {
                 "customer_ref": "ACME-1",
                 "tags": ["billing"]
             })
+        );
+    }
+
+    #[test]
+    fn resolves_status_label_from_schema_or_falls_back_to_title_case() {
+        let req_status_id = Uuid::now_v7();
+        let snap = TicketSchemaSnapshot::from_parts(vec![make_field(
+            "status",
+            "request",
+            "select",
+            "status",
+            true,
+            true,
+            None,
+            true,
+            true,
+            vec![
+                make_opt(req_status_id, "new", "New", 0, true, false, true, false),
+                make_opt(
+                    req_status_id,
+                    "waiting_on_requester",
+                    "Waiting on Requester",
+                    1,
+                    true,
+                    false,
+                    false,
+                    false,
+                ),
+            ],
+        )]);
+
+        assert_eq!(
+            snap.status_label(TicketType::Request, "waiting_on_requester"),
+            "Waiting on Requester"
+        );
+        assert_eq!(
+            snap.status_label(TicketType::Request, "custom_wait"),
+            "Custom Wait"
+        );
+        assert_eq!(
+            snap.status_label(TicketType::Incident, "custom_wait"),
+            "Custom Wait"
         );
     }
 }
