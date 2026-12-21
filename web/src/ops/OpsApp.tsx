@@ -602,7 +602,7 @@ function OpsWorkspaceShellContent({
         };
       });
     },
-    [sidebarQueues, ticketSchema],
+    [navigateToView, sidebarQueues, ticketSchema],
   );
 
   const defaultCreateType: TicketType = listTicketType ?? 'incident';

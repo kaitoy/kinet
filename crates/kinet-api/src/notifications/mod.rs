@@ -165,12 +165,14 @@ pub(crate) fn format_notification_content(
                     obj.insert("to_status_label".to_string(), json!(to_status_label));
                 }
                 let title = format!("{ticket_key} status changed to {to_status_label}");
-                let raw_body = if trimmed_title.is_empty() {
-                    format!("{from_status_label} → {to_status_label}")
+                let body = if trimmed_title.is_empty() {
+                    Some(format!("{from_status_label} → {to_status_label}"))
                 } else {
-                    format!("{trimmed_title} ({from_status_label} → {to_status_label})")
+                    let truncated_title = truncate_chars(trimmed_title, MAX_BODY_CHARS);
+                    Some(format!(
+                        "{truncated_title} ({from_status_label} → {to_status_label})"
+                    ))
                 };
-                let body = Some(truncate_chars(&raw_body, MAX_BODY_CHARS));
                 (title, body, payload)
             } else {
                 let title = format!("{ticket_key} status changed");
@@ -288,6 +290,17 @@ mod tests {
         let expected = format!("{}…", "あ".repeat(200));
         assert_eq!(body.as_deref(), Some(expected.as_str()));
         assert_eq!(body.as_ref().unwrap().chars().count(), 201);
+
+        let (_, status_body, _) = format_notification_content(
+            NotificationType::TicketStatusChanged,
+            "INC-99",
+            TicketType::Incident,
+            &long_title,
+            None,
+            Some(("new", "in_progress", "New", "In Progress")),
+        );
+        let expected_status_body = format!("{}… (New → In Progress)", "あ".repeat(200));
+        assert_eq!(status_body.as_deref(), Some(expected_status_body.as_str()));
 
         assert_eq!(
             NotificationType::parse("ticket_assigned").unwrap(),

@@ -1,5 +1,5 @@
 import { Bell } from 'lucide-react';
-import { useCallback, useRef, useState, type JSX } from 'react';
+import { useCallback, useId, useRef, useState, type JSX } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Tooltip,
@@ -33,6 +33,7 @@ export function NotificationBell({
 }: NotificationBellProps): JSX.Element {
   const { unreadCount } = useNotifications();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const panelId = `kinet-notification-panel-${useId()}`;
   const [open, setOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
 
@@ -58,6 +59,7 @@ export function NotificationBell({
             aria-label={label}
             aria-haspopup="dialog"
             aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
             data-testid="notification-bell"
             className={cn(
               'relative shrink-0 p-0 has-[>svg]:px-0',
@@ -89,6 +91,7 @@ export function NotificationBell({
 
       <NotificationPanel
         open={open}
+        panelId={panelId}
         anchorRef={buttonRef}
         onClose={handleClose}
         onOpenTicket={onOpenTicket}

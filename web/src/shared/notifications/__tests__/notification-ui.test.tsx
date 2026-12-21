@@ -790,4 +790,107 @@ describe('NotificationHistoryView', () => {
       expect(screen.getByRole('alert').textContent).toContain('Cannot delete right now');
     });
   });
+
+  it('resets offset to 0 and disables Previous when Mark all read empties filtered page 2 with total=0', async () => {
+    const unreadRows = Array.from({ length: 21 }, (_, idx) =>
+      makeNotification({
+        id: `unread-${idx + 1}`,
+        title: `Unread ${idx + 1}`,
+        read: false,
+      }),
+    );
+
+    let allRows = [...unreadRows];
+    const historyRequests: string[] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET') {
+        const unread = allRows.filter((r) => !r.read);
+        if (url.includes('limit=50')) {
+          return jsonResponse(
+            makeListResponse(unread, { unread_count: unread.length, limit: 50 }),
+          );
+        }
+        historyRequests.push(url);
+        const parsed = new URL(url, 'http://localhost');
+        const offset = Number(parsed.searchParams.get('offset') ?? '0');
+        const limit = Number(parsed.searchParams.get('limit') ?? '20');
+        const filters = parsed.searchParams.getAll('q');
+        const filtered = filters.includes('read:eq:false') ? unread : allRows;
+        const slice = filtered.slice(offset, offset + limit);
+        return jsonResponse(
+          makeListResponse(slice, {
+            total: filtered.length,
+            unread_count: unread.length,
+            limit,
+            offset,
+          }),
+        );
+      }
+
+      if (method === 'POST' && url === '/api/v1/notifications/read-all') {
+        const updatedCount = allRows.filter((r) => !r.read).length;
+        allRows = allRows.map((r) => ({ ...r, read: true }));
+        return jsonResponse({ updated_count: updatedCount });
+      }
+
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(
+      <NotificationsProvider userId="user-a" pollRandom={() => 0}>
+        <NotificationHistoryView
+          workspaceKey="ops"
+          allowedTypes={OPS_TYPES}
+          backLabel="Back to Tickets"
+          onBack={vi.fn()}
+          onOpenTicket={vi.fn()}
+        />
+      </NotificationsProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Showing 1–20 of 21')).toBeTruthy();
+    });
+
+    // Filter Read = No.
+    fireEvent.click(screen.getByTestId('data-table-header-read'));
+    const readDialog = screen.getByRole('dialog', { name: 'Read column menu' });
+    fireEvent.click(within(readDialog).getByRole('combobox', { name: 'Filter Read' }));
+    const readListbox = screen.getByRole('listbox');
+    const noOption = within(readListbox).getByRole('option', { name: 'No' });
+    fireEvent.pointerDown(noOption);
+    fireEvent.click(noOption);
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(
+        historyRequests.some((u) => u.includes('offset=0') && u.includes('q=read%3Aeq%3Afalse')),
+      ).toBe(true);
+    });
+
+    // Navigate to page 2 (offset=20).
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => {
+      expect(screen.getByText('Showing 21–21 of 21')).toBeTruthy();
+    });
+    expect(screen.getByRole('button', { name: 'Previous' }).hasAttribute('disabled')).toBe(false);
+
+    const requestsBeforeMarkAll = historyRequests.length;
+
+    // Clicking Mark all read empties the filtered list (total === 0).
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Showing 0–0 of 0')).toBeTruthy();
+    });
+
+    const postMarkAllRequests = historyRequests.slice(requestsBeforeMarkAll);
+    expect(postMarkAllRequests.some((u) => u.includes('offset=0'))).toBe(true);
+    expect(screen.getByRole('button', { name: 'Previous' }).hasAttribute('disabled')).toBe(true);
+  });
 });

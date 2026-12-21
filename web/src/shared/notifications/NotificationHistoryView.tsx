@@ -185,11 +185,14 @@ export function NotificationHistoryView({
         if (controller.signal.aborted || requestSeq !== requestSeqRef.current) {
           return;
         }
-        // Defensive clamp if another session emptied the current tail page.
-        if (data.items.length === 0 && data.total > 0 && offset > 0) {
-          const clampedOffset = Math.max(0, Math.floor((data.total - 1) / PAGE_SIZE) * PAGE_SIZE);
-          setOffset(clampedOffset);
-          return;
+        // Defensive clamp if another session or bulk action emptied the current page.
+        if (data.items.length === 0 && offset > 0) {
+          const clampedOffset =
+            data.total > 0 ? Math.max(0, Math.floor((data.total - 1) / PAGE_SIZE) * PAGE_SIZE) : 0;
+          if (clampedOffset !== offset) {
+            setOffset(clampedOffset);
+            return;
+          }
         }
         setRows(data.items);
         setTotal(data.total);

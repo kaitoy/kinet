@@ -2,7 +2,6 @@ import { Check } from 'lucide-react';
 import {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -19,6 +18,8 @@ import { formatNotificationFullTimestamp, formatNotificationRelativeTime } from 
 export interface NotificationPanelProps {
   /** Whether the dropdown panel is currently visible. */
   open: boolean;
+  /** Stable DOM `id` linking the panel to the trigger button's `aria-controls`. */
+  panelId: string;
   /** Reference to the trigger button used for viewport-clamped positioning and focus return. */
   anchorRef: RefObject<HTMLElement | null>;
   /** Called when the panel should close (Escape, outside click, selection, or View all). */
@@ -64,6 +65,7 @@ function computePanelPosition(anchor: HTMLElement | null): PanelPosition {
  */
 export function NotificationPanel({
   open,
+  panelId,
   anchorRef,
   onClose,
   onOpenTicket,
@@ -71,10 +73,11 @@ export function NotificationPanel({
 }: NotificationPanelProps): JSX.Element | null {
   const { unreadItems, unreadCount, markRead, markAllRead } = useNotifications();
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const panelId = `kinet-notification-panel-${useId()}`;
-  const [position, setPosition] = useState<PanelPosition>(() =>
-    computePanelPosition(anchorRef.current),
-  );
+  const [position, setPosition] = useState<PanelPosition>({
+    top: 0,
+    left: VIEWPORT_PADDING,
+    width: MAX_PANEL_WIDTH,
+  });
 
   const updatePosition = useCallback(() => {
     setPosition(computePanelPosition(anchorRef.current));

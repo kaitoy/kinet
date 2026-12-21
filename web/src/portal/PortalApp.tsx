@@ -11,7 +11,7 @@ import { NotificationHistoryView } from '@/shared/notifications/NotificationHist
 import { NotificationsProvider } from '@/shared/notifications/NotificationsContext';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
-import type { TicketRecord, TicketSchemaBundle } from '@/shared/types';
+import type { NotificationType, TicketRecord, TicketSchemaBundle } from '@/shared/types';
 import { PortalCreateTicket } from './PortalCreateTicket';
 import { PortalTicketDetail } from './PortalTicketDetail';
 import { PortalTicketList } from './PortalTicketList';
@@ -20,6 +20,8 @@ import { getPortalErrorMessage, isAbortError } from './portalFormat';
 interface PortalTicketListResponse {
   items: TicketRecord[];
 }
+
+const PORTAL_NOTIFICATION_TYPES: readonly NotificationType[] = ['ticket_status_changed'];
 
 function PortalTicketDetailRoute({
   schema,
@@ -249,9 +251,9 @@ export default function PortalApp() {
                 element={
                   <NotificationHistoryView
                     workspaceKey="portal"
-                    allowedTypes={['ticket_status_changed']}
+                    allowedTypes={PORTAL_NOTIFICATION_TYPES}
                     backLabel="Back to My Tickets"
-                    onBack={() => navigate('/portal')}
+                    onBack={handleBackToList}
                     onOpenTicket={(notification) =>
                       navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)
                     }
