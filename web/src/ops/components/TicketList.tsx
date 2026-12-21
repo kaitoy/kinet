@@ -1,3 +1,5 @@
+import { usePowerSyncOrNull } from '@powersync/react';
+import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { Button } from '@/components/ui/button';
@@ -19,6 +21,7 @@ import type {
   UserRecord,
 } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
+import { updateTicketOptimistic, type UpdateTicketPatch } from '../sync/mutations';
 import type { TicketListFilters } from '../sync/queries';
 import {
   hasOpenMenuOverlay,
@@ -49,6 +52,11 @@ export interface TicketListProps {
   hideTypeFilter?: boolean;
   /** Optional heading displayed for the currently active queue view. */
   viewTitle?: string;
+  /**
+   * Optional PowerSync database override (defaults to `usePowerSyncOrNull()`).
+   * Inline cell editing is enabled only when a database is available.
+   */
+  db?: CommonPowerSyncDatabase;
 }
 
 function isInteractiveKeyboardControl(target: EventTarget | null): boolean {
@@ -63,7 +71,8 @@ function isInteractiveKeyboardControl(target: EventTarget | null): boolean {
 /**
  * Full-width virtualized ticket table backed by local SQLite with interactive
  * column header sort/filter menus, drag column resizing, column visibility
- * picker (including dynamic custom detail fields), and j/k/Enter navigation.
+ * picker (including dynamic custom detail fields), j/k/Enter navigation, and
+ * inline cell editing that writes optimistically to the local database.
  */
 export function TicketList({
   tickets,
@@ -80,9 +89,21 @@ export function TicketList({
   searchInputRef,
   hideTypeFilter = false,
   viewTitle,
+  db: dbProp,
 }: TicketListProps) {
   const scrollToIndexRef = useRef<((index: number) => void) | null>(null);
   const schema = useOpsTicketSchema();
+  const contextDb = usePowerSyncOrNull();
+  const db = dbProp ?? contextDb;
+
+  const updateTicket = useMemo(
+    () =>
+      db
+        ? (ticket: TicketRecord, patch: UpdateTicketPatch) =>
+            updateTicketOptimistic(db, ticket.id, patch, schema)
+        : undefined,
+    [db, schema],
+  );
 
   const selectedTicketType: TicketType | null =
     filters.ticketType && filters.ticketType !== 'all' ? filters.ticketType : null;
@@ -110,8 +131,18 @@ export function TicketList({
         includeInactiveOptions: false,
         showArchivedColumn: false,
         onActivateTicket: activateTicket,
+        onUpdateTicket: updateTicket,
       }),
-    [activateTicket, groups, hideTypeFilter, operators, schema, selectedTicketType, usersById],
+    [
+      activateTicket,
+      groups,
+      hideTypeFilter,
+      operators,
+      schema,
+      selectedTicketType,
+      updateTicket,
+      usersById,
+    ],
   );
 
   const storageKey = `ops-tickets.${selectedTicketType ?? 'all'}`;
@@ -324,7 +355,7 @@ export function TicketList({
             </span>
           </div>
           <span className="font-mono text-[0.71875rem] font-medium text-muted-foreground">
-            j / k navigate · Enter open · / search · c new
+            j / k navigate · Enter open · F2 edit · / search · c new
           </span>
         </div>
 

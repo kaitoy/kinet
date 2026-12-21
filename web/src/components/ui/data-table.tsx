@@ -701,7 +701,13 @@ export function DataTable<T>({
                       onClick={
                         onRowClick
                           ? (event) => {
-                              if (isInteractiveClickTarget(event.target)) {
+                              // React bubbles clicks from portaled overlays (e.g. a cell's
+                              // Select options) through the row; only real row clicks count.
+                              if (
+                                !(event.target instanceof Node) ||
+                                !event.currentTarget.contains(event.target) ||
+                                isInteractiveClickTarget(event.target)
+                              ) {
                                 return;
                               }
                               onRowClick(row);

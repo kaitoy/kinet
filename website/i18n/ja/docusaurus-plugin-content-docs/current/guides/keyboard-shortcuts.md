@@ -20,6 +20,17 @@ Operator Workbench はキーボード中心の高速トリアージを前提に�
 | `Alt+W` | 現在アクティブな **Ticket Detail** タブを閉じる |
 | `Escape` | 開いているモーダルまたは **Command Palette** を閉じる |
 
+## セル直接編集のショートカット {#inline-cell-editing-shortcuts}
+
+Ticket List の編集できるセルにフォーカスがある状態で利用できます（[セルの直接編集](operator-workbench.md#editing-cells-inline)を参照）。
+
+| ショートカット | 操作 |
+|---|---|
+| `Tab` / `Shift+Tab` | 次または前の編集できるセルへフォーカスを移動 |
+| `F2` | フォーカス中のセルの編集を始める |
+| `Enter` | ドロップダウン形式のセルではドロップダウンを開き、入力中の値は保存する |
+| `Escape` | 保存せずに編集を取り消す |
+
 ## ワークスペースタブバーのショートカット {#workspace-tab-bar-shortcuts}
 
 タブバーにフォーカスがある状態で利用できます。

@@ -20,6 +20,17 @@ The Operator Workbench is designed for keyboard-first triage. Shortcuts work acr
 | `Alt+W` | Close the currently active **Ticket Detail** tab |
 | `Escape` | Close an open modal or the **Command Palette** |
 
+## Inline cell editing shortcuts {#inline-cell-editing-shortcuts}
+
+When keyboard focus is on an editable cell in the Ticket List (see [Editing cells inline](operator-workbench.md#editing-cells-inline)):
+
+| Shortcut | Action |
+|---|---|
+| `Tab` / `Shift+Tab` | Move focus to the next or previous editable cell |
+| `F2` | Start editing the focused cell |
+| `Enter` | Open the dropdown of a focused dropdown cell, or save the value being typed |
+| `Escape` | Cancel the edit without saving |
+
 ## Workspace tab bar shortcuts
 
 When keyboard focus is on the tab bar:

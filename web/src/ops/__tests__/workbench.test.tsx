@@ -365,7 +365,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
 
     // Open INC-101 detail tab from the list.
-    fireEvent.click(screen.getByRole('button', { name: /INC-101/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'INC-101' }));
     const tablist = screen.getByRole('tablist', { name: /open workspace views/i });
     expect(
       within(tablist).getByRole('tab', { name: /INC-101.*Database latency spike/i }).getAttribute('aria-selected'),
@@ -381,7 +381,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       'All statuses',
     );
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.getByRole('button', { name: /PRB-202/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'PRB-202' })).toBeTruthy();
 
     // Live SQLite update to INC-101 title reflects immediately in the open tab even while Problem queue is active.
     act(() => {
@@ -417,7 +417,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       within(sidebar).getByRole('button', { name }).getAttribute('aria-current') === 'page';
     const listedKeys = () =>
       ['INC-101', 'PRB-202', 'CHG-303'].filter((key) =>
-        screen.queryByRole('button', { name: new RegExp(key) }),
+        screen.queryByRole('button', { name: key }),
       );
 
     fireEvent.click(within(sidebar).getByRole('button', { name: /hot work/i }));
@@ -610,7 +610,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
 
     // Open Archive Search from sidebar and reopen archived ticket -> exits archive and opens detail tab.
     fireEvent.click(within(sidebar).getByRole('button', { name: /archive search/i }));
-    const archivedRow = await screen.findByRole('button', { name: /INC-999/i });
+    const archivedRow = await screen.findByRole('button', { name: 'INC-999' });
     fireEvent.click(archivedRow);
 
     const reopenBtn = await screen.findByRole('button', { name: /reopen ticket/i });
@@ -705,7 +705,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(usersBtn).toBeTruthy();
 
     // Open INC-101 detail tab before switching to User Management.
-    fireEvent.click(screen.getByRole('button', { name: /INC-101/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'INC-101' }));
     expect(
       within(screen.getByRole('tablist', { name: /open workspace views/i })).getByRole('tab', {
         name: /INC-101/i,
@@ -773,8 +773,8 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
 
     expect(document.documentElement.dataset.workspace).toBe('ops');
 
-    const incRow = screen.getByRole('button', { name: /INC-101/i }).closest('tr')!;
-    const prbRow = screen.getByRole('button', { name: /PRB-202/i }).closest('tr')!;
+    const incRow = screen.getByRole('button', { name: 'INC-101' }).closest('tr')!;
+    const prbRow = screen.getByRole('button', { name: 'PRB-202' }).closest('tr')!;
     expect(incRow.getAttribute('data-state')).toBe('selected');
     expect(prbRow.getAttribute('data-state')).toBeNull();
 
