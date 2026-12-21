@@ -18,6 +18,10 @@ export interface TicketSidebarProps {
   selectedView: SidebarTicketView;
   /** Whether the Archive Search view is currently active. */
   archiveOpen: boolean;
+  /** Whether the Notifications history view is currently active. */
+  notificationsOpen?: boolean;
+  /** Unread system notification count displayed as a badge on the Notifications nav item. */
+  unreadNotificationCount?: number;
   /** Whether the User Management view is currently active. */
   usersOpen?: boolean;
   /** Whether the Ticket Fields customization view is currently active. */
@@ -38,6 +42,8 @@ export interface TicketSidebarProps {
   onSelectView: (view: SidebarTicketView) => void;
   /** Called when the operator selects Archive Search in the sidebar. */
   onOpenArchive: () => void;
+  /** Called when the operator selects Notifications in the sidebar. */
+  onOpenNotifications?: () => void;
   /** Called when an admin selects Users in the sidebar. */
   onOpenUsers?: () => void;
   /** Called when an admin selects Ticket Fields in the sidebar. */
@@ -123,11 +129,14 @@ function SidebarNavButton({
 /**
  * Left navigation sidebar for the Operator Workbench displaying All Tickets,
  * the six ITSM ticket types and built-in/custom queues with live active counts,
- * Archive Search access, and admin-only Users, User Groups, Queues & Ticket Fields navigation.
+ * Archive Search and Notifications history access, and admin-only Users,
+ * User Groups, Queues & Ticket Fields navigation.
  */
 export function TicketSidebar({
   selectedView,
   archiveOpen,
+  notificationsOpen = false,
+  unreadNotificationCount,
   usersOpen = false,
   fieldsOpen = false,
   groupsOpen = false,
@@ -138,13 +147,14 @@ export function TicketSidebar({
   queues = [],
   onSelectView,
   onOpenArchive,
+  onOpenNotifications,
   onOpenUsers,
   onOpenFields,
   onOpenGroups,
   onOpenQueues,
 }: TicketSidebarProps) {
   const showQueueSelection =
-    !archiveOpen && !usersOpen && !fieldsOpen && !groupsOpen && !queuesOpen;
+    !archiveOpen && !notificationsOpen && !usersOpen && !fieldsOpen && !groupsOpen && !queuesOpen;
   const showAdminSection = Boolean(
     showUsersNav && (onOpenUsers || onOpenFields || onOpenGroups || onOpenQueues),
   );
@@ -224,6 +234,21 @@ export function TicketSidebar({
                 onClick={onOpenArchive}
               />
             </li>
+            {onOpenNotifications && (
+              <li>
+                <SidebarNavButton
+                  active={notificationsOpen}
+                  prefix="NTF"
+                  label="Notifications"
+                  count={
+                    unreadNotificationCount && unreadNotificationCount > 0
+                      ? unreadNotificationCount
+                      : undefined
+                  }
+                  onClick={onOpenNotifications}
+                />
+              </li>
+            )}
           </ul>
         </div>
 

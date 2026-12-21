@@ -72,6 +72,10 @@ export interface ArchiveSearchViewProps {
   usersById: Map<string, UserRecord>;
   /** Currently signed-in operator user ID. */
   currentUserId?: string;
+  /** Optional ticket ID to auto-load into the read-only detail preview pane. */
+  initialTicketId?: string | null;
+  /** Optional monotonic sequence number paired with {@link initialTicketId} so re-selecting the same ticket reloads its detail. */
+  initialTicketSeq?: number;
   /** Callback invoked when an archived or closed ticket is reopened into the active queue. */
   onTicketReopened: (ticket: TicketRecord) => void;
   /** Optional callback to return to the active ticket queue. */
@@ -140,6 +144,8 @@ export function ArchiveSearchView({
   operators,
   usersById,
   currentUserId = '',
+  initialTicketId = null,
+  initialTicketSeq,
   onTicketReopened,
   onBackToActive,
 }: ArchiveSearchViewProps) {
@@ -291,6 +297,12 @@ export function ArchiveSearchView({
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (initialTicketId) {
+      void handleSelectRow(initialTicketId);
+    }
+  }, [handleSelectRow, initialTicketId, initialTicketSeq]);
 
   async function handleReopenSelected() {
     if (!selectedDetail) {

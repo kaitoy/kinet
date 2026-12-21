@@ -3,8 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { KineticLogoMark, RoleBadge, ThemeToggle } from '@/shared/DesignPrimitives';
 import { apiFetch } from '@/shared/api';
+import { NotificationBell } from '@/shared/notifications/NotificationBell';
+import { NotificationHistoryView } from '@/shared/notifications/NotificationHistoryView';
+import { NotificationsProvider } from '@/shared/notifications/NotificationsContext';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
 import type { TicketRecord, TicketSchemaBundle } from '@/shared/types';
@@ -137,104 +141,128 @@ export default function PortalApp() {
   }, [navigate, loadTickets]);
 
   return (
-    <div
-      className="flex min-h-dvh flex-col bg-background text-foreground"
-      data-workspace="portal"
-    >
-      <a
-        href="#portal-main"
-        className="skip-link sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-[100] focus:rounded-[var(--radius-control)] focus:bg-primary focus:px-4 focus:py-2.5 focus:font-semibold focus:text-primary-foreground focus:no-underline"
-      >
-        Skip to main content
-      </a>
-
-      <header className="sticky top-0 z-30 border-b border-border bg-card">
-        <div className="mx-auto flex w-full max-w-[60rem] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 py-3">
-          <div className="flex items-center gap-2.5">
-            <KineticLogoMark size={22} />
-            <span className="font-sans text-base font-bold tracking-tight text-foreground">
-              kinet
-            </span>
-            <RoleBadge role={user?.role ?? 'requester'} variant="header" />
-          </div>
-
-          <nav aria-label="Requester portal" className="flex flex-wrap items-center gap-2.5">
-            <span className="text-sm text-muted-foreground">
-              {user?.display_name} ({user?.email})
-            </span>
-            <ThemeToggle />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void logout().catch(() => undefined)}
-            >
-              <LogOut className="size-4" aria-hidden="true" focusable="false" />
-              <span>Sign Out</span>
-            </Button>
-          </nav>
-        </div>
-      </header>
-
-      <main
-        id="portal-main"
-        tabIndex={-1}
-        className="mx-auto flex w-full max-w-[60rem] flex-1 flex-col gap-5 px-6 py-8 focus:outline-none"
-      >
-        <div className="space-y-1">
-          <h1
-            id="portal-heading"
-            tabIndex={-1}
-            className="text-[1.625rem] leading-[1.3077] font-bold tracking-tight text-foreground"
+    <NotificationsProvider userId={user?.id ?? null}>
+      <TooltipProvider>
+        <div
+          className="flex min-h-dvh flex-col bg-background text-foreground"
+          data-workspace="portal"
+        >
+          <a
+            href="#portal-main"
+            className="skip-link sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-[100] focus:rounded-[var(--radius-control)] focus:bg-primary focus:px-4 focus:py-2.5 focus:font-semibold focus:text-primary-foreground focus:no-underline"
           >
-            Requester Portal
-          </h1>
-          <p className="text-[0.9375rem] leading-relaxed text-muted-foreground">
-            Submit and track your inquiries and service requests.
-          </p>
-        </div>
+            Skip to main content
+          </a>
 
-        <Routes>
-          <Route
-            index
-            element={
-              <PortalTicketList
-                tickets={tickets}
-                schema={schema}
-                loading={loading}
-                error={listError}
-                onSelectTicket={(ticketId) =>
-                  navigate(`/portal/tickets/${encodeURIComponent(ticketId)}`)
+          <header className="sticky top-0 z-30 border-b border-border bg-card">
+            <div className="mx-auto flex w-full max-w-[60rem] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 py-3">
+              <div className="flex items-center gap-2.5">
+                <KineticLogoMark size={22} />
+                <span className="font-sans text-base font-bold tracking-tight text-foreground">
+                  kinet
+                </span>
+                <RoleBadge role={user?.role ?? 'requester'} variant="header" />
+              </div>
+
+              <nav aria-label="Requester portal" className="flex flex-wrap items-center gap-2.5">
+                <span className="text-sm text-muted-foreground">
+                  {user?.display_name} ({user?.email})
+                </span>
+                <NotificationBell
+                  onOpenTicket={(notification) =>
+                    navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)
+                  }
+                  onOpenHistory={() => navigate('/portal/notifications')}
+                />
+                <ThemeToggle />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void logout().catch(() => undefined)}
+                >
+                  <LogOut className="size-4" aria-hidden="true" focusable="false" />
+                  <span>Sign Out</span>
+                </Button>
+              </nav>
+            </div>
+          </header>
+
+          <main
+            id="portal-main"
+            tabIndex={-1}
+            className="mx-auto flex w-full max-w-[60rem] flex-1 flex-col gap-5 px-6 py-8 focus:outline-none"
+          >
+            <div className="space-y-1">
+              <h1
+                id="portal-heading"
+                tabIndex={-1}
+                className="text-[1.625rem] leading-[1.3077] font-bold tracking-tight text-foreground"
+              >
+                Requester Portal
+              </h1>
+              <p className="text-[0.9375rem] leading-relaxed text-muted-foreground">
+                Submit and track your inquiries and service requests.
+              </p>
+            </div>
+
+            <Routes>
+              <Route
+                index
+                element={
+                  <PortalTicketList
+                    tickets={tickets}
+                    schema={schema}
+                    loading={loading}
+                    error={listError}
+                    onSelectTicket={(ticketId) =>
+                      navigate(`/portal/tickets/${encodeURIComponent(ticketId)}`)
+                    }
+                    onNewTicket={() => navigate('/portal/new')}
+                    onRetry={loadTickets}
+                    currentUserId={currentUserId}
+                  />
                 }
-                onNewTicket={() => navigate('/portal/new')}
-                onRetry={loadTickets}
-                currentUserId={currentUserId}
               />
-            }
-          />
-          <Route
-            path="new"
-            element={
-              <PortalCreateTicket
-                schema={schema}
-                onCreated={handleCreated}
-                onCancel={() => navigate('/portal')}
+              <Route
+                path="new"
+                element={
+                  <PortalCreateTicket
+                    schema={schema}
+                    onCreated={handleCreated}
+                    onCancel={() => navigate('/portal')}
+                  />
+                }
               />
-            }
-          />
-          <Route
-            path="tickets/:ticketId"
-            element={
-              <PortalTicketDetailRoute
-                schema={schema}
-                onBack={handleBackToList}
-                onTicketUpdated={handleTicketUpdated}
-                currentUserId={currentUserId}
+              <Route
+                path="tickets/:ticketId"
+                element={
+                  <PortalTicketDetailRoute
+                    schema={schema}
+                    onBack={handleBackToList}
+                    onTicketUpdated={handleTicketUpdated}
+                    currentUserId={currentUserId}
+                  />
+                }
               />
-            }
-          />
-          <Route path="*" element={<Navigate to="/portal" replace />} />
-        </Routes>
-      </main>
-    </div>
+              <Route
+                path="notifications"
+                element={
+                  <NotificationHistoryView
+                    workspaceKey="portal"
+                    allowedTypes={['ticket_status_changed']}
+                    backLabel="Back to My Tickets"
+                    onBack={() => navigate('/portal')}
+                    onOpenTicket={(notification) =>
+                      navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)
+                    }
+                  />
+                }
+              />
+              <Route path="*" element={<Navigate to="/portal" replace />} />
+            </Routes>
+          </main>
+        </div>
+      </TooltipProvider>
+    </NotificationsProvider>
   );
 }

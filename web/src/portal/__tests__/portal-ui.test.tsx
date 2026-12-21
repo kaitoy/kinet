@@ -393,6 +393,9 @@ describe('Requester Portal UI', () => {
       if (url === `/api/v1/portal/tickets/${created.id}`) {
         return jsonResponse({ ticket: created, comments: [] });
       }
+      if (url.startsWith('/api/v1/notifications')) {
+        return jsonResponse({ items: [], total: 0, unread_count: 0, limit: 50, offset: 0 });
+      }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
     globalThis.fetch = fetchMock as typeof fetch;
