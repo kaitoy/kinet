@@ -79,6 +79,7 @@ pub fn build_router(state: AppState) -> Router {
         ))
         .merge(auth::routes::router())
         .merge(groups::router())
+        .merge(notifications::router())
         .merge(portal::router())
         .merge(queues::router())
         .merge(schema::router())

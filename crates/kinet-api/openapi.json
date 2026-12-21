@@ -825,6 +825,258 @@
         }
       }
     },
+    "/api/v1/notifications": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List notifications for the authenticated user with optional filtering, sorting, and pagination.",
+        "operationId": "notifications_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields (`id`, `ticket_id`, `notification_type`, `title`, `read`, `created_at` and camelCase aliases); prefix `-` for descending (defaults to `-created_at`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of notifications for the authenticated user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_NotificationListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/read-all": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Mark all unread notifications belonging to the authenticated user as read.",
+        "operationId": "notifications_mark_all_read",
+        "responses": {
+          "200": {
+            "description": "Count of notifications marked read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_MarkAllReadResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/{id}": {
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Delete a single notification belonging to the authenticated user.",
+        "operationId": "notifications_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Notification UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Notification deleted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Notification not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Mark a single notification belonging to the authenticated user as read or unread.",
+        "operationId": "notifications_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Notification UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated notification record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_NotificationRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Notification not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/portal/attachments/uploads/{upload_id}": {
       "get": {
         "tags": [
@@ -5554,6 +5806,193 @@
           }
         }
       },
+      "ApiResponse_MarkAllReadResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Response body returned after marking all unread notifications as read.",
+            "required": [
+              "updated_count"
+            ],
+            "properties": {
+              "updated_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of notifications transitioned from unread to read."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_NotificationListResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Paginated list of notifications and unread badge count for the authenticated user.",
+            "required": [
+              "items",
+              "total",
+              "unread_count",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NotificationRecord"
+                },
+                "description": "Page of notifications ordered newest first."
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Maximum number of items requested for this page."
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Zero-based pagination offset."
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Total number of notifications matching the active filter."
+              },
+              "unread_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Total number of unread notifications for the recipient."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_NotificationRecord": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Serialized notification record returned by the notifications REST API.",
+            "required": [
+              "id",
+              "ticket_id",
+              "notification_type",
+              "title",
+              "payload",
+              "read",
+              "created_at"
+            ],
+            "properties": {
+              "actor_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Identifier of the user who triggered the notification, if any."
+              },
+              "body": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional secondary detail line (truncated to 200 Unicode scalar values plus ellipsis)."
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timestamp when the notification was created."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Unique identifier of the notification."
+              },
+              "notification_type": {
+                "$ref": "#/components/schemas/NotificationType",
+                "description": "Event category describing why this notification was emitted."
+              },
+              "payload": {
+                "type": "object",
+                "description": "Structured metadata describing the ticket, group, or status transition."
+              },
+              "read": {
+                "type": "boolean",
+                "description": "Whether the recipient has marked this notification as read."
+              },
+              "ticket_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Identifier of the ticket associated with this notification."
+              },
+              "title": {
+                "type": "string",
+                "description": "Short human-readable summary shown as the notification heading."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_PortalCommentResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -7931,6 +8370,130 @@
           }
         }
       },
+      "MarkAllReadResponse": {
+        "type": "object",
+        "description": "Response body returned after marking all unread notifications as read.",
+        "required": [
+          "updated_count"
+        ],
+        "properties": {
+          "updated_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of notifications transitioned from unread to read."
+          }
+        }
+      },
+      "NotificationListResponse": {
+        "type": "object",
+        "description": "Paginated list of notifications and unread badge count for the authenticated user.",
+        "required": [
+          "items",
+          "total",
+          "unread_count",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationRecord"
+            },
+            "description": "Page of notifications ordered newest first."
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Maximum number of items requested for this page."
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Zero-based pagination offset."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of notifications matching the active filter."
+          },
+          "unread_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of unread notifications for the recipient."
+          }
+        }
+      },
+      "NotificationRecord": {
+        "type": "object",
+        "description": "Serialized notification record returned by the notifications REST API.",
+        "required": [
+          "id",
+          "ticket_id",
+          "notification_type",
+          "title",
+          "payload",
+          "read",
+          "created_at"
+        ],
+        "properties": {
+          "actor_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Identifier of the user who triggered the notification, if any."
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional secondary detail line (truncated to 200 Unicode scalar values plus ellipsis)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the notification was created."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Unique identifier of the notification."
+          },
+          "notification_type": {
+            "$ref": "#/components/schemas/NotificationType",
+            "description": "Event category describing why this notification was emitted."
+          },
+          "payload": {
+            "type": "object",
+            "description": "Structured metadata describing the ticket, group, or status transition."
+          },
+          "read": {
+            "type": "boolean",
+            "description": "Whether the recipient has marked this notification as read."
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier of the ticket associated with this notification."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short human-readable summary shown as the notification heading."
+          }
+        }
+      },
+      "NotificationType": {
+        "type": "string",
+        "description": "Supported in-app system notification event types.",
+        "enum": [
+          "ticket_assigned",
+          "ticket_group_assigned",
+          "ticket_status_changed"
+        ]
+      },
       "PortalCommentResponse": {
         "type": "object",
         "description": "Response returned by `POST /api/v1/portal/tickets/{id}/comments`.",
@@ -8930,6 +9493,19 @@
           }
         }
       },
+      "UpdateNotificationRequest": {
+        "type": "object",
+        "description": "Request body for updating a single notification's read state.",
+        "required": [
+          "read"
+        ],
+        "properties": {
+          "read": {
+            "type": "boolean",
+            "description": "Target read state (`true` to mark read, `false` to mark unread)."
+          }
+        }
+      },
       "UpdateOptionRequest": {
         "type": "object",
         "description": "Request payload for `PATCH /api/v1/schema/options/{id}`.",
@@ -9293,6 +9869,10 @@
     {
       "name": "queues",
       "description": "Admin custom ticket queue management"
+    },
+    {
+      "name": "notifications",
+      "description": "In-app user notifications"
     }
   ]
 }

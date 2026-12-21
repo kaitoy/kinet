@@ -1,6 +1,9 @@
 //! In-app system notifications core types and formatting helpers.
 
 pub(crate) mod emit;
+pub mod routes;
+
+pub use routes::router;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
