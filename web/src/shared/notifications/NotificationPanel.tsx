@@ -105,6 +105,16 @@ export function NotificationPanel({
     if (!open) {
       return;
     }
+    const panel = panelRef.current;
+    if (panel && !(document.activeElement instanceof Node && panel.contains(document.activeElement))) {
+      panel.focus();
+    }
+  }, [open, unreadItems.length]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
@@ -133,12 +143,14 @@ export function NotificationPanel({
 
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      const insidePanel = active instanceof Node && panel.contains(active);
       if (event.shiftKey) {
-        if (document.activeElement === first || document.activeElement === panel) {
+        if (!insidePanel || active === first || active === panel) {
           event.preventDefault();
           last.focus();
         }
-      } else if (document.activeElement === last) {
+      } else if (!insidePanel || active === last || active === panel) {
         event.preventDefault();
         first.focus();
       }

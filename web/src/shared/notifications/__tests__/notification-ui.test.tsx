@@ -324,6 +324,70 @@ describe('NotificationBell and NotificationPanel', () => {
     expect(screen.queryByTestId('notification-panel')).toBeNull();
     expect(onOpenHistory).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps Tab and Shift+Tab focus trapped inside the panel after marking a focused item read', async () => {
+    const n1 = makeNotification({ id: 'n-1', title: 'First unread' });
+    const n2 = makeNotification({ id: 'n-2', title: 'Second unread' });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method === 'GET') {
+        return jsonResponse(makeListResponse([n1, n2], { unread_count: 2, limit: 50 }));
+      }
+      if (method === 'PATCH' && url === '/api/v1/notifications/n-1') {
+        return jsonResponse({ ...n1, read: true });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(
+      <div>
+        <button type="button" data-testid="outside-btn">
+          Outside control
+        </button>
+        <NotificationsProvider userId="user-a" pollRandom={() => 0}>
+          <NotificationBell onOpenTicket={vi.fn()} onOpenHistory={vi.fn()} />
+        </NotificationsProvider>
+      </div>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('notification-bell-badge').textContent).toBe('2');
+    });
+
+    fireEvent.click(screen.getByTestId('notification-bell'));
+    const panel = screen.getByTestId('notification-panel');
+    const markReadBtns = within(panel).getAllByTestId('notification-mark-read');
+
+    // Focus the first row's Mark as read button and activate it, removing that button from the DOM.
+    markReadBtns[0].focus();
+    expect(document.activeElement).toBe(markReadBtns[0]);
+    fireEvent.click(markReadBtns[0]);
+
+    // Focus remains contained inside the dialog (not escaped to outside page).
+    expect(panel.contains(document.activeElement)).toBe(true);
+
+    // Tab moves to the first focusable control inside the panel.
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(within(panel).getByTestId('notification-mark-all-read'));
+
+    // Even if focus somehow drops to document.body while open, Tab / Shift+Tab still traps inside.
+    (document.activeElement as HTMLElement).blur();
+    expect(panel.contains(document.activeElement)).toBe(false);
+
+    fireEvent.keyDown(window, { key: 'Shift', shiftKey: true });
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(within(panel).getByTestId('notification-view-all'));
+
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(within(panel).getByTestId('notification-mark-all-read'));
+  });
 });
 
 describe('NotificationHistoryView', () => {
