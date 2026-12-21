@@ -19,6 +19,9 @@ use crate::domain::{
     resolve_ticket_patch, CommentVisibility, LinkType, TicketPatch, TicketSnapshot, TicketType,
 };
 use crate::error::{ApiError, ErrorResponse};
+use crate::notifications::emit::{
+    emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
+};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::AppState;
@@ -303,6 +306,27 @@ async fn put_ticket(
             )
             .await?;
 
+            emit_ticket_notifications(
+                tx,
+                schema,
+                &TicketNotificationContext {
+                    ticket_id: op.id,
+                    ticket_key: &committed_key,
+                    ticket_type,
+                    title: &title,
+                    actor_id: operator_id,
+                    current_assignee_id: assignee_id,
+                    current_assignee_group_id: assignee_group_id,
+                    current_requester_id: requester_id,
+                },
+                &TicketNotificationChange {
+                    newly_assigned_user_id: assignee_id,
+                    newly_assigned_group_id: assignee_group_id,
+                    status_changed: None,
+                },
+            )
+            .await?;
+
             committed_key
         }
         None => {
@@ -319,6 +343,7 @@ async fn put_ticket(
 
 #[derive(Debug, sqlx::FromRow)]
 struct TicketLockRow {
+    ticket_key: String,
     ticket_type: String,
     version: i32,
     title: String,
@@ -345,7 +370,7 @@ async fn patch_ticket(
     let data = require_data(op)?;
 
     let row: TicketLockRow = sqlx::query_as(
-        "SELECT ticket_type, version, title, description, status, priority,
+        "SELECT ticket_key, ticket_type, version, title, description, status, priority,
                 assignee_id, assignee_group_id, requester_id, requester_email, requester_name,
                 details, is_archived, closed_at
          FROM tickets
@@ -486,6 +511,37 @@ async fn patch_ticket(
         action,
         &Value::Object(merged.field_diffs),
         request_id,
+    )
+    .await?;
+
+    let newly_assigned_user_id = if merged.assignee_id != row.assignee_id {
+        merged.assignee_id
+    } else {
+        None
+    };
+    let newly_assigned_group_id = if merged.assignee_group_id != row.assignee_group_id {
+        merged.assignee_group_id
+    } else {
+        None
+    };
+    emit_ticket_notifications(
+        tx,
+        schema,
+        &TicketNotificationContext {
+            ticket_id: op.id,
+            ticket_key: &row.ticket_key,
+            ticket_type,
+            title: &merged.title,
+            actor_id: operator_id,
+            current_assignee_id: merged.assignee_id,
+            current_assignee_group_id: merged.assignee_group_id,
+            current_requester_id: merged.requester_id,
+        },
+        &TicketNotificationChange {
+            newly_assigned_user_id,
+            newly_assigned_group_id,
+            status_changed: status_changed.then_some((row.status.as_str(), merged.status.as_str())),
+        },
     )
     .await?;
 

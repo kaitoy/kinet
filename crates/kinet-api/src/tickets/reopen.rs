@@ -7,6 +7,9 @@ use uuid::Uuid;
 use crate::auth::OperatorUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
+use crate::notifications::emit::{
+    emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
+};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
@@ -110,6 +113,27 @@ pub async fn handle_reopen(
         "reopened",
         &Value::Object(diffs),
         request_id.as_deref(),
+    )
+    .await?;
+
+    emit_ticket_notifications(
+        &mut tx,
+        &schema,
+        &TicketNotificationContext {
+            ticket_id,
+            ticket_key: &updated_ticket.ticket_key,
+            ticket_type,
+            title: &updated_ticket.title,
+            actor_id: operator.user_id,
+            current_assignee_id: updated_ticket.assignee_id,
+            current_assignee_group_id: updated_ticket.assignee_group_id,
+            current_requester_id: updated_ticket.requester_id,
+        },
+        &TicketNotificationChange {
+            newly_assigned_user_id: None,
+            newly_assigned_group_id: None,
+            status_changed: Some((&row.status, target_status)),
+        },
     )
     .await?;
 

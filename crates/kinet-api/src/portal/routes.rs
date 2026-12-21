@@ -12,6 +12,9 @@ use uuid::Uuid;
 use crate::auth::{normalize_email, RequesterUser};
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
+use crate::notifications::emit::{
+    emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
+};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::search::TicketCommentItem;
@@ -132,7 +135,11 @@ pub(crate) fn portal_access_predicate(alias: &str, param: usize) -> String {
 /// Access-checked ticket state returned by [`lock_portal_ticket`].
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct PortalTicketLockRow {
+    pub(crate) ticket_key: String,
+    pub(crate) title: String,
     pub(crate) requester_id: Option<Uuid>,
+    pub(crate) assignee_id: Option<Uuid>,
+    pub(crate) assignee_group_id: Option<Uuid>,
     pub(crate) ticket_type: String,
     pub(crate) status: String,
     pub(crate) is_archived: bool,
@@ -484,6 +491,27 @@ pub async fn add_comment(
         )
         .await?;
 
+        emit_ticket_notifications(
+            &mut tx,
+            &schema,
+            &TicketNotificationContext {
+                ticket_id,
+                ticket_key: &row.ticket_key,
+                ticket_type,
+                title: &row.title,
+                actor_id: requester.user_id,
+                current_assignee_id: row.assignee_id,
+                current_assignee_group_id: row.assignee_group_id,
+                current_requester_id: row.requester_id,
+            },
+            &TicketNotificationChange {
+                newly_assigned_user_id: None,
+                newly_assigned_group_id: None,
+                status_changed: Some((&row.status, next_status)),
+            },
+        )
+        .await?;
+
         next_status.to_string()
     } else {
         row.status
@@ -564,6 +592,27 @@ pub async fn cancel_ticket(
         "status_changed",
         &diffs,
         request_id.as_deref(),
+    )
+    .await?;
+
+    emit_ticket_notifications(
+        &mut tx,
+        &schema,
+        &TicketNotificationContext {
+            ticket_id,
+            ticket_key: &row.ticket_key,
+            ticket_type,
+            title: &row.title,
+            actor_id: requester.user_id,
+            current_assignee_id: row.assignee_id,
+            current_assignee_group_id: row.assignee_group_id,
+            current_requester_id: row.requester_id,
+        },
+        &TicketNotificationChange {
+            newly_assigned_user_id: None,
+            newly_assigned_group_id: None,
+            status_changed: Some((&row.status, &cancel_status)),
+        },
     )
     .await?;
 
@@ -790,7 +839,8 @@ pub(crate) async fn lock_portal_ticket<'e>(
     requester_id: Uuid,
 ) -> Result<PortalTicketLockRow, ApiError> {
     let sql = format!(
-        "SELECT requester_id, ticket_type, status, is_archived
+        "SELECT ticket_key, title, requester_id, assignee_id, assignee_group_id,
+                ticket_type, status, is_archived
          FROM tickets
          WHERE id = $1
            AND {}

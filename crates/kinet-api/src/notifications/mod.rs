@@ -1,5 +1,7 @@
 //! In-app system notifications core types and formatting helpers.
 
+pub(crate) mod emit;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -111,7 +113,6 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 }
 
 /// Build the `(title, body, payload)` tuple for a notification event.
-#[allow(dead_code)] // Consumed by transactional emission in Task 2.
 pub(crate) fn format_notification_content(
     kind: NotificationType,
     ticket_key: &str,
@@ -161,7 +162,11 @@ pub(crate) fn format_notification_content(
                     obj.insert("to_status_label".to_string(), json!(to_status_label));
                 }
                 let title = format!("{ticket_key} status changed to {to_status_label}");
-                let raw_body = format!("{ticket_title} ({from_status_label} → {to_status_label})");
+                let raw_body = if trimmed_title.is_empty() {
+                    format!("{from_status_label} → {to_status_label}")
+                } else {
+                    format!("{trimmed_title} ({from_status_label} → {to_status_label})")
+                };
                 let body = Some(truncate_chars(&raw_body, MAX_BODY_CHARS));
                 (title, body, payload)
             } else {
@@ -240,6 +245,29 @@ mod tests {
         assert_eq!(payload["to_status_label"], "In Progress");
         assert!(payload.get("group_id").is_none());
         assert!(payload.get("group_name").is_none());
+
+        let (_, trimmed_body, _) = format_notification_content(
+            NotificationType::TicketStatusChanged,
+            "REQ-18",
+            TicketType::Request,
+            "  VPN access  ",
+            None,
+            Some(("new", "in_progress", "New", "In Progress")),
+        );
+        assert_eq!(
+            trimmed_body.as_deref(),
+            Some("VPN access (New → In Progress)")
+        );
+
+        let (_, empty_title_body, _) = format_notification_content(
+            NotificationType::TicketStatusChanged,
+            "REQ-18",
+            TicketType::Request,
+            "   ",
+            None,
+            Some(("new", "in_progress", "New", "In Progress")),
+        );
+        assert_eq!(empty_title_body.as_deref(), Some("New → In Progress"));
     }
 
     #[test]
