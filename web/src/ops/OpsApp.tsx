@@ -308,6 +308,7 @@ function OpsWorkspaceShellContent({
   const connector = connectorProp ?? contextConnector;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
+  const notificationNavSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -332,6 +333,17 @@ function OpsWorkspaceShellContent({
     ticketId: string;
     seq: number;
   } | null>(null);
+
+  const navigateToView = useCallback(
+    (view: 'tickets' | 'archive' | 'notifications' | 'users' | 'groups' | 'queues' | 'fields') => {
+      notificationNavSeqRef.current += 1;
+      if (view !== 'archive') {
+        setArchiveTargetRequest(null);
+      }
+      setActiveView(view);
+    },
+    [],
+  );
   const [queueView, setQueueView] = useState<SidebarQueueView | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createInitialType, setCreateInitialType] = useState<TicketType>('incident');
@@ -450,6 +462,8 @@ function OpsWorkspaceShellContent({
         }));
       }
 
+      notificationNavSeqRef.current += 1;
+      setArchiveTargetRequest(null);
       setActiveView('tickets');
       setHighlightedTicketId(ticketId);
       setOpenTabIds((prev) => (prev.includes(ticketId) ? prev : [...prev, ticketId]));
@@ -460,6 +474,8 @@ function OpsWorkspaceShellContent({
 
   const handleOpenNotificationTicket = useCallback(
     async (notification: NotificationRecord) => {
+      const requestSeq = ++notificationNavSeqRef.current;
+
       const localTicket = tickets.find((t) => t.id === notification.ticket_id);
       if (localTicket) {
         openTicketTab(localTicket.id, localTicket);
@@ -479,7 +495,7 @@ function OpsWorkspaceShellContent({
         }
       }
 
-      if (!mountedRef.current) {
+      if (!mountedRef.current || requestSeq !== notificationNavSeqRef.current) {
         return;
       }
 
@@ -540,7 +556,7 @@ function OpsWorkspaceShellContent({
 
   const handleSelectSidebarView = useCallback(
     (view: SidebarTicketView) => {
-      setActiveView('tickets');
+      navigateToView('tickets');
       setActiveTabId(LIST_TAB_ID);
       const queue = sidebarQueues.find((q) => q.view === view);
       if (queue) {
@@ -754,7 +770,7 @@ function OpsWorkspaceShellContent({
                 onOpenTicket={(notification) => {
                   void handleOpenNotificationTicket(notification);
                 }}
-                onOpenHistory={() => setActiveView('notifications')}
+                onOpenHistory={() => navigateToView('notifications')}
               />
 
               <ThemeToggle />
@@ -788,13 +804,13 @@ function OpsWorkspaceShellContent({
                 onSelectView={handleSelectSidebarView}
                 onOpenArchive={() => {
                   setArchiveTargetRequest(null);
-                  setActiveView('archive');
+                  navigateToView('archive');
                 }}
-                onOpenNotifications={() => setActiveView('notifications')}
-                onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
-                onOpenFields={isAdmin ? () => setActiveView('fields') : undefined}
-                onOpenGroups={isAdmin ? () => setActiveView('groups') : undefined}
-                onOpenQueues={isAdmin ? () => setActiveView('queues') : undefined}
+                onOpenNotifications={() => navigateToView('notifications')}
+                onOpenUsers={isAdmin ? () => navigateToView('users') : undefined}
+                onOpenFields={isAdmin ? () => navigateToView('fields') : undefined}
+                onOpenGroups={isAdmin ? () => navigateToView('groups') : undefined}
+                onOpenQueues={isAdmin ? () => navigateToView('queues') : undefined}
               />
 
               <div
@@ -810,12 +826,8 @@ function OpsWorkspaceShellContent({
                     currentUserId={user?.id ?? ''}
                     initialTicketId={archiveTargetRequest?.ticketId ?? null}
                     initialTicketSeq={archiveTargetRequest?.seq}
-                    onBackToActive={() => {
-                      setArchiveTargetRequest(null);
-                      setActiveView('tickets');
-                    }}
+                    onBackToActive={() => navigateToView('tickets')}
                     onTicketReopened={(reopenedTicket) => {
-                      setArchiveTargetRequest(null);
                       setReopenedFallbacks((prev) => ({
                         ...prev,
                         [reopenedTicket.id]: reopenedTicket,
@@ -828,7 +840,7 @@ function OpsWorkspaceShellContent({
                     workspaceKey="ops"
                     allowedTypes={NOTIFICATION_TYPES}
                     backLabel="Back to Active Queue"
-                    onBack={() => setActiveView('tickets')}
+                    onBack={() => navigateToView('tickets')}
                     onOpenTicket={(notification) => {
                       void handleOpenNotificationTicket(notification);
                     }}
@@ -836,7 +848,7 @@ function OpsWorkspaceShellContent({
                 ) : activeView === 'users' && isAdmin ? (
                   <UserManagementView
                     currentUserId={user?.id ?? ''}
-                    onBackToActive={() => setActiveView('tickets')}
+                    onBackToActive={() => navigateToView('tickets')}
                     onSelfSessionRevoked={() => void onSignOut()}
                   />
                 ) : activeView === 'groups' && isAdmin ? (
@@ -844,7 +856,7 @@ function OpsWorkspaceShellContent({
                     groups={groups}
                     operators={operators}
                     usersById={usersById}
-                    onBackToActive={() => setActiveView('tickets')}
+                    onBackToActive={() => navigateToView('tickets')}
                   />
                 ) : activeView === 'queues' && isAdmin ? (
                   <QueuesView
@@ -852,15 +864,18 @@ function OpsWorkspaceShellContent({
                     groups={groups}
                     operators={operators}
                     schema={ticketSchema}
-                    onBackToActive={() => setActiveView('tickets')}
+                    onBackToActive={() => navigateToView('tickets')}
                   />
                 ) : activeView === 'fields' && isAdmin ? (
-                  <FieldCustomizationView onBackToActive={() => setActiveView('tickets')} />
+                  <FieldCustomizationView onBackToActive={() => navigateToView('tickets')} />
                 ) : (
                   <WorkspaceTabs
                     activeTabId={activeTabId}
                     openTabs={openTabEntries}
-                    onSelectTab={(tabId) => setActiveTabId(tabId)}
+                    onSelectTab={(tabId) => {
+                      notificationNavSeqRef.current += 1;
+                      setActiveTabId(tabId);
+                    }}
                     onCloseTab={closeTicketTab}
                     focusRequest={tabFocusRequest}
                     listPanel={
@@ -936,10 +951,10 @@ function OpsWorkspaceShellContent({
             }}
             onOpenArchive={() => {
               setArchiveTargetRequest(null);
-              setActiveView('archive');
+              navigateToView('archive');
             }}
-            onOpenUsers={isAdmin ? () => setActiveView('users') : undefined}
-            onOpenFields={isAdmin ? () => setActiveView('fields') : undefined}
+            onOpenUsers={isAdmin ? () => navigateToView('users') : undefined}
+            onOpenFields={isAdmin ? () => navigateToView('fields') : undefined}
           />
 
           <ConflictToast

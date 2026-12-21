@@ -1,6 +1,6 @@
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { PowerSyncContext } from '@powersync/react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, setAccessToken } from '@/shared/api';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
@@ -542,5 +542,75 @@ describe('Operator Workbench notifications integration', () => {
     fireEvent.keyDown(document.body, { key: 'c' });
     expect(screen.queryByRole('dialog', { name: /new ticket/i })).toBeNull();
     expect(screen.queryByRole('heading', { name: /create new ticket/i })).toBeNull();
+  });
+
+  it('ignores stale db.getOptional settlement when a newer notification click already navigated', async () => {
+    const { fetchedArchiveDetailIds } = installFetchMock([archivedNotif, activeNotif]);
+
+    let resolveArchivedLookup!: (row: { id: string } | null) => void;
+    const archivedLookupPromise = new Promise<{ id: string } | null>((resolve) => {
+      resolveArchivedLookup = resolve;
+    });
+
+    const db = makeMockDb();
+    const getOptional = vi.fn((_sql: string, params?: unknown[]) => {
+      if (params?.[0] === ARCHIVED_TICKET.id) {
+        return archivedLookupPromise;
+      }
+      return Promise.resolve(null);
+    });
+    (db as unknown as { getOptional: typeof getOptional }).getOptional = getOptional;
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+      </PowerSyncContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('notification-bell-badge').textContent).toBe('2');
+    });
+
+    // Open NotificationHistoryView so both rows remain visible and clickable concurrently.
+    const sidebar = screen.getByRole('navigation', { name: /ticket types/i });
+    fireEvent.click(within(sidebar).getByRole('button', { name: /NTF.*Notifications/i }));
+    const historyRegion = await screen.findByRole('region', { name: /^notifications$/i });
+
+    const archivedRowBtn = await within(historyRegion).findByRole('button', {
+      name: /INC-999 status changed to Closed/i,
+    });
+    const activeRowBtn = within(historyRegion).getByRole('button', {
+      name: /Assigned to INC-101/i,
+    });
+
+    // Click archived Notification A (in-flight db.getOptional), then immediately click active Notification B.
+    fireEvent.click(archivedRowBtn);
+    expect(getOptional).toHaveBeenCalledWith('SELECT id FROM tickets WHERE id = ?', [
+      ARCHIVED_TICKET.id,
+    ]);
+
+    fireEvent.click(activeRowBtn);
+
+    const tablist = screen.getByRole('tablist', { name: /open workspace views/i });
+    expect(
+      within(tablist)
+        .getByRole('tab', { name: /INC-101.*Checkout API 502 spike/i })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
+
+    // Now settle Notification A's delayed lookup as not-found (archived).
+    await act(async () => {
+      resolveArchivedLookup(null);
+      await Promise.resolve();
+    });
+
+    // Notification A's stale settlement must NOT switch to Archive Search or clobber Notification B's tab.
+    expect(screen.queryByRole('heading', { name: /archive & full history search/i })).toBeNull();
+    expect(fetchedArchiveDetailIds).toEqual([]);
+    expect(
+      within(screen.getByRole('tablist', { name: /open workspace views/i }))
+        .getByRole('tab', { name: /INC-101.*Checkout API 502 spike/i })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
   });
 });
