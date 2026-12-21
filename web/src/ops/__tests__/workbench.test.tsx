@@ -303,6 +303,13 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     vi.clearAllMocks();
     clearAuthSession();
     delete document.documentElement.dataset.workspace;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/v1/notifications')) {
+        return jsonResponse({ items: [], total: 0, unread_count: 0, limit: 50, offset: 0 });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
     mockAuthUser = {
       id: operatorUser.id,
       display_name: operatorUser.display_name,
@@ -569,6 +576,9 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       if (url === `/api/v1/tickets/${archivedTicket.id}/reopen` && init?.method === 'POST') {
         return jsonResponse(reopenedTicket);
       }
+      if (url.startsWith('/api/v1/notifications')) {
+        return jsonResponse({ items: [], total: 0, unread_count: 0, limit: 50, offset: 0 });
+      }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
@@ -690,6 +700,9 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
           limit: 25,
           offset: 0,
         });
+      }
+      if (url.startsWith('/api/v1/notifications')) {
+        return jsonResponse({ items: [], total: 0, unread_count: 0, limit: 50, offset: 0 });
       }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;

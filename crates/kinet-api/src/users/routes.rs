@@ -449,6 +449,11 @@ pub async fn update_user(
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
+        // Remove workbench-only and non-portal notifications so demoted users cannot retain internal visibility.
+        crate::notifications::emit::purge_workbench_notifications_for_demoted_user(
+            &mut tx, user_id,
+        )
+        .await?;
     }
 
     let deactivated = current.is_active && !final_is_active;

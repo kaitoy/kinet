@@ -240,6 +240,125 @@ export type ApiResponseManagedUserResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseMarkAllReadResponse = {
+    /**
+     * Response body returned after marking all unread notifications as read.
+     */
+    data?: {
+        /**
+         * Number of notifications transitioned from unread to read.
+         */
+        updated_count: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseNotificationListResponse = {
+    /**
+     * Paginated list of notifications and unread badge count for the authenticated user.
+     */
+    data?: {
+        /**
+         * Page of notifications ordered newest first.
+         */
+        items: Array<NotificationRecord>;
+        /**
+         * Maximum number of items requested for this page.
+         */
+        limit: number;
+        /**
+         * Zero-based pagination offset.
+         */
+        offset: number;
+        /**
+         * Total number of notifications matching the active filter.
+         */
+        total: number;
+        /**
+         * Total number of unread notifications for the recipient.
+         */
+        unread_count: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseNotificationRecord = {
+    /**
+     * Serialized notification record returned by the notifications REST API.
+     */
+    data?: {
+        /**
+         * Identifier of the user who triggered the notification, if any.
+         */
+        actor_id?: string | null;
+        /**
+         * Optional secondary detail line (truncated to 200 Unicode scalar values plus ellipsis).
+         */
+        body?: string | null;
+        /**
+         * Timestamp when the notification was created.
+         */
+        created_at: string;
+        /**
+         * Unique identifier of the notification.
+         */
+        id: string;
+        /**
+         * Event category describing why this notification was emitted.
+         */
+        notification_type: NotificationType;
+        /**
+         * Structured metadata describing the ticket, group, or status transition.
+         */
+        payload: {
+            [key: string]: unknown;
+        };
+        /**
+         * Whether the recipient has marked this notification as read.
+         */
+        read: boolean;
+        /**
+         * Identifier of the ticket associated with this notification.
+         */
+        ticket_id: string;
+        /**
+         * Short human-readable summary shown as the notification heading.
+         */
+        title: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponsePortalCommentResponse = {
     /**
      * Response returned by `POST /api/v1/portal/tickets/{id}/comments`.
@@ -1504,6 +1623,100 @@ export type ManagedUserResponse = {
 };
 
 /**
+ * Response body returned after marking all unread notifications as read.
+ */
+export type MarkAllReadResponse = {
+    /**
+     * Number of notifications transitioned from unread to read.
+     */
+    updated_count: number;
+};
+
+/**
+ * Paginated list of notifications and unread badge count for the authenticated user.
+ */
+export type NotificationListResponse = {
+    /**
+     * Page of notifications ordered newest first.
+     */
+    items: Array<NotificationRecord>;
+    /**
+     * Maximum number of items requested for this page.
+     */
+    limit: number;
+    /**
+     * Zero-based pagination offset.
+     */
+    offset: number;
+    /**
+     * Total number of notifications matching the active filter.
+     */
+    total: number;
+    /**
+     * Total number of unread notifications for the recipient.
+     */
+    unread_count: number;
+};
+
+/**
+ * Serialized notification record returned by the notifications REST API.
+ */
+export type NotificationRecord = {
+    /**
+     * Identifier of the user who triggered the notification, if any.
+     */
+    actor_id?: string | null;
+    /**
+     * Optional secondary detail line (truncated to 200 Unicode scalar values plus ellipsis).
+     */
+    body?: string | null;
+    /**
+     * Timestamp when the notification was created.
+     */
+    created_at: string;
+    /**
+     * Unique identifier of the notification.
+     */
+    id: string;
+    /**
+     * Event category describing why this notification was emitted.
+     */
+    notification_type: NotificationType;
+    /**
+     * Structured metadata describing the ticket, group, or status transition.
+     */
+    payload: {
+        [key: string]: unknown;
+    };
+    /**
+     * Whether the recipient has marked this notification as read.
+     */
+    read: boolean;
+    /**
+     * Identifier of the ticket associated with this notification.
+     */
+    ticket_id: string;
+    /**
+     * Short human-readable summary shown as the notification heading.
+     */
+    title: string;
+};
+
+/**
+ * Supported in-app system notification event types.
+ */
+export const NotificationType = {
+    TICKET_ASSIGNED: 'ticket_assigned',
+    TICKET_GROUP_ASSIGNED: 'ticket_group_assigned',
+    TICKET_STATUS_CHANGED: 'ticket_status_changed'
+} as const;
+
+/**
+ * Supported in-app system notification event types.
+ */
+export type NotificationType = typeof NotificationType[keyof typeof NotificationType];
+
+/**
  * Response returned by `POST /api/v1/portal/tickets/{id}/comments`.
  */
 export type PortalCommentResponse = {
@@ -1993,6 +2206,16 @@ export type UpdateFieldRequest = {
     label?: string | null;
     placeholder?: string | null;
     requester_visible?: boolean | null;
+};
+
+/**
+ * Request body for updating a single notification's read state.
+ */
+export type UpdateNotificationRequest = {
+    /**
+     * Target read state (`true` to mark read, `false` to mark unread).
+     */
+    read: boolean;
 };
 
 /**
@@ -2648,6 +2871,149 @@ export type AuthRefreshResponses = {
 };
 
 export type AuthRefreshResponse = AuthRefreshResponses[keyof AuthRefreshResponses];
+
+export type NotificationsListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields (`id`, `ticket_id`, `notification_type`, `title`, `read`, `created_at` and camelCase aliases); prefix `-` for descending (defaults to `-created_at`).
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters.
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/notifications';
+};
+
+export type NotificationsListErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+};
+
+export type NotificationsListError = NotificationsListErrors[keyof NotificationsListErrors];
+
+export type NotificationsListResponses = {
+    /**
+     * Paginated list of notifications for the authenticated user
+     */
+    200: ApiResponseNotificationListResponse;
+};
+
+export type NotificationsListResponse = NotificationsListResponses[keyof NotificationsListResponses];
+
+export type NotificationsMarkAllReadData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/notifications/read-all';
+};
+
+export type NotificationsMarkAllReadErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+};
+
+export type NotificationsMarkAllReadError = NotificationsMarkAllReadErrors[keyof NotificationsMarkAllReadErrors];
+
+export type NotificationsMarkAllReadResponses = {
+    /**
+     * Count of notifications marked read
+     */
+    200: ApiResponseMarkAllReadResponse;
+};
+
+export type NotificationsMarkAllReadResponse = NotificationsMarkAllReadResponses[keyof NotificationsMarkAllReadResponses];
+
+export type NotificationsDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Notification UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/notifications/{id}';
+};
+
+export type NotificationsDeleteErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Notification not found
+     */
+    404: ErrorResponse;
+};
+
+export type NotificationsDeleteError = NotificationsDeleteErrors[keyof NotificationsDeleteErrors];
+
+export type NotificationsDeleteResponses = {
+    /**
+     * Notification deleted
+     */
+    204: void;
+};
+
+export type NotificationsDeleteResponse = NotificationsDeleteResponses[keyof NotificationsDeleteResponses];
+
+export type NotificationsUpdateData = {
+    body: UpdateNotificationRequest;
+    path: {
+        /**
+         * Notification UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/notifications/{id}';
+};
+
+export type NotificationsUpdateErrors = {
+    /**
+     * Invalid request body
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Notification not found
+     */
+    404: ErrorResponse;
+};
+
+export type NotificationsUpdateError = NotificationsUpdateErrors[keyof NotificationsUpdateErrors];
+
+export type NotificationsUpdateResponses = {
+    /**
+     * Updated notification record
+     */
+    200: ApiResponseNotificationRecord;
+};
+
+export type NotificationsUpdateResponse = NotificationsUpdateResponses[keyof NotificationsUpdateResponses];
 
 export type PortalAbortAttachmentUploadData = {
     body?: never;

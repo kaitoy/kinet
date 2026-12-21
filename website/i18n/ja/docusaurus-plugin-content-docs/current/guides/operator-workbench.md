@@ -15,6 +15,7 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
 - **同期ステータスバッジ**: ブラウザと PowerSync 間のリアルタイム同期状態を示します。
 - **New Ticket**: チケット作成モーダルを開きます（ショートカット: `c`）。
 - **Commands (Ctrl+K)**: コマンドパレットを開きます（ショートカット: `Ctrl+K` / `Cmd+K`）。
+- **通知ベル**: 未読通知の件数を表示し、未読ドロップダウンと通知履歴へのリンクを開きます（[通知](./notifications.md) を参照）。
 - **アカウントとテーマ切替**: 表示名・メールアドレス、カラーテーマ切替（`Light`、`Dark`、`System`）、サインアウトボタンを配置しています。
 
 ### 同期ステータスバッジ {#sync-status-badge}
@@ -41,6 +42,7 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
   - `Q` カスタムキュー — 管理者が **Queues** で作成した保存済みフィルタ。全員、または特定グループのメンバーにだけ表示されます。
 - **History**:
   - `ARC` **Archive Search** — アクティブおよびアーカイブ済みチケットを横断する PostgreSQL 全履歴検索。
+  - `NTF` **Notifications** — 既読・未読を含む自分の通知履歴一覧（[通知履歴](./notifications.md#notification-history) を参照）。
 - **Administration** *(Admin ロールのみ表示)*:
   - `USR` **Users** — ユーザー作成、ロール変更、無効化、パスワードリセット。
   - `GRP` **User Groups** — チケットの割り当てに使うオペレーターグループの管理。

@@ -62,3 +62,7 @@ Participants see the ticket in **My Tickets** with a **Shared with me** badge. T
 ## Cancelling a ticket
 
 While one of your own tickets is still in its initial status (`New` by default), a **Cancel Ticket** button is available on the ticket detail page. Clicking **Cancel Ticket** moves the ticket to `Cancelled` and closes it. Once an operator has moved the ticket into active triage or work, cancellation is handled by contacting the operator via a reply.
+
+## Notifications
+
+The bell button in the top header bar alerts you when an Inquiry or Request you submitted—or one shared with you as a participant—changes status. Click the bell to view unread notifications, open a ticket, or mark items as read, and click **View all notifications** (or visit `/portal/notifications`) for your full [Notification history](./notifications.md#notification-history). See [Notifications](./notifications.md) for details.

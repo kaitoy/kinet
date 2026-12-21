@@ -47,7 +47,8 @@ impl Modify for SecurityAddon {
         (name = "attachments", description = "Operator ticket and comment file attachments"),
         (name = "schema", description = "Ticket field and selectable option schema management"),
         (name = "users", description = "Admin user account and user group management"),
-        (name = "queues", description = "Admin custom ticket queue management")
+        (name = "queues", description = "Admin custom ticket queue management"),
+        (name = "notifications", description = "In-app user notifications")
     ),
     paths(
         crate::healthz,
@@ -115,6 +116,10 @@ impl Modify for SecurityAddon {
         crate::queues::create_queue,
         crate::queues::update_queue,
         crate::queues::delete_queue,
+        crate::notifications::routes::list_notifications,
+        crate::notifications::routes::mark_all_read,
+        crate::notifications::routes::update_notification,
+        crate::notifications::routes::delete_notification,
     ),
     components(
         schemas(
@@ -194,6 +199,11 @@ impl Modify for SecurityAddon {
             crate::queues::TicketQueueResponse,
             crate::queues::CreateTicketQueueRequest,
             crate::queues::UpdateTicketQueueRequest,
+            crate::notifications::NotificationType,
+            crate::notifications::NotificationRecord,
+            crate::notifications::NotificationListResponse,
+            crate::notifications::UpdateNotificationRequest,
+            crate::notifications::MarkAllReadResponse,
         )
     )
 )]
@@ -282,6 +292,9 @@ mod tests {
             "/api/v1/user-groups/{id}/members/{user_id}",
             "/api/v1/ticket-queues",
             "/api/v1/ticket-queues/{id}",
+            "/api/v1/notifications",
+            "/api/v1/notifications/read-all",
+            "/api/v1/notifications/{id}",
         ];
 
         for expected in expected_paths {
