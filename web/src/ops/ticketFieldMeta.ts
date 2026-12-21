@@ -1,8 +1,74 @@
+import { formatDetailOptionLabel, getDetailFieldOptions } from '../shared/ticketSchema';
 import {
   TICKET_STATUSES,
   TICKET_TYPES,
+  type TicketFieldDefinition,
   type TicketType,
+  type UserGroupRecord,
+  type UserRecord,
 } from '../shared/types';
+
+/** A value offered by a ticket field select; `''` means unset. */
+export interface FieldSelectOption {
+  /** Stored value (`''` for unset). */
+  value: string;
+  /** Visible option label. */
+  label: string;
+}
+
+/**
+ * Assignee select options: Unassigned, then the current assignee when they are
+ * no longer an assignable operator, then the operators.
+ */
+export function buildAssigneeOptions(
+  operators: readonly UserRecord[],
+  usersById: Map<string, UserRecord>,
+  currentId: string | null,
+): FieldSelectOption[] {
+  const formerAssignee =
+    currentId && !operators.some((op) => op.id === currentId)
+      ? [{ value: currentId, label: usersById.get(currentId)?.display_name ?? currentId }]
+      : [];
+  return [
+    { value: '', label: 'Unassigned' },
+    ...formerAssignee,
+    ...operators.map((op) => ({ value: op.id, label: op.display_name })),
+  ];
+}
+
+/** Group select options: No group, then active groups plus the current one (marked inactive). */
+export function buildGroupOptions(
+  groups: readonly UserGroupRecord[],
+  currentId: string | null,
+): FieldSelectOption[] {
+  return [
+    { value: '', label: 'No group' },
+    ...groups
+      .filter((g) => g.is_active || g.id === currentId)
+      .map((g) => ({ value: g.id, label: g.is_active ? g.name : `${g.name} (Inactive)` })),
+  ];
+}
+
+/**
+ * Options for a `select` or `boolean` custom detail field: Not set, then Yes/No
+ * or the field's active options plus the current value (marked inactive).
+ */
+export function buildDetailSelectOptions(
+  field: TicketFieldDefinition,
+  currentValue: string,
+): FieldSelectOption[] {
+  const values =
+    field.field_kind === 'boolean'
+      ? [
+          { value: 'true', label: 'Yes' },
+          { value: 'false', label: 'No' },
+        ]
+      : getDetailFieldOptions(field, currentValue ? [currentValue] : []).map((opt) => ({
+          value: opt.option_key,
+          label: formatDetailOptionLabel(field, opt.option_key, { markInactive: true }),
+        }));
+  return [{ value: '', label: 'Not set' }, ...values];
+}
 
 export interface DetailFieldSpec {
   key: string;

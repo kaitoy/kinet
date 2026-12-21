@@ -20,6 +20,7 @@ import {
 } from '@/shared/ticketSchema';
 import type { FieldSuggestion, TicketFieldDefinition, TicketType } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
+import { buildDetailSelectOptions } from '../ticketFieldMeta';
 import { SuggestionChip } from './SuggestionChip';
 
 /**
@@ -176,16 +177,11 @@ export function TicketDetailsFields({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value={toSelectValue('')}>Not set</SelectItem>
-                        {getDetailFieldOptions(field, stringValue ? [stringValue] : []).map(
-                          (option) => (
-                            <SelectItem key={option.id} value={toSelectValue(option.option_key)}>
-                              {formatDetailOptionLabel(field, option.option_key, {
-                                markInactive: true,
-                              })}
-                            </SelectItem>
-                          ),
-                        )}
+                        {buildDetailSelectOptions(field, stringValue).map((opt) => (
+                          <SelectItem key={opt.value} value={toSelectValue(opt.value)}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                     {!fieldDisabled && suggestion && (
@@ -211,9 +207,11 @@ export function TicketDetailsFields({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={toSelectValue('')}>Not set</SelectItem>
-                      <SelectItem value="true">Yes</SelectItem>
-                      <SelectItem value="false">No</SelectItem>
+                      {buildDetailSelectOptions(field, stringValue).map((opt) => (
+                        <SelectItem key={opt.value} value={toSelectValue(opt.value)}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 ) : field.field_kind === 'textarea' ? (

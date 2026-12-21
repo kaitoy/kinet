@@ -95,7 +95,12 @@ import {
   watchTicketOptimistic,
 } from '../sync/mutations';
 import { querySyncedTicketCandidates } from '../sync/queries';
-import { formatSnakeLabel, formatTimestamp } from '../ticketFieldMeta';
+import {
+  buildAssigneeOptions,
+  buildGroupOptions,
+  formatSnakeLabel,
+  formatTimestamp,
+} from '../ticketFieldMeta';
 import { SuggestionChip, formatConfidencePercent } from './SuggestionChip';
 import { TicketAuditHistory } from './TicketAuditHistory';
 import { TicketDetailsFields } from './TicketDetailsFields';
@@ -566,11 +571,6 @@ export function TicketDetail({
     currentTicket.requester_email ??
     requesterUser?.email ??
     'Unknown requester';
-  const assignedFallbackUser =
-    currentTicket.assignee_id &&
-    !operators.some((op) => op.id === currentTicket.assignee_id)
-      ? (usersById.get(currentTicket.assignee_id)?.display_name ?? currentTicket.assignee_id)
-      : null;
 
   const canAttach = !readOnly && attachmentSettings?.enabled === true;
   const syncedAttachmentIds = new Set(attachments.map((item) => item.id));
@@ -1119,17 +1119,13 @@ export function TicketDetail({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={toSelectValue('')}>Unassigned</SelectItem>
-                {assignedFallbackUser && currentTicket.assignee_id && (
-                  <SelectItem value={toSelectValue(currentTicket.assignee_id)}>
-                    {assignedFallbackUser}
-                  </SelectItem>
+                {buildAssigneeOptions(operators, usersById, currentTicket.assignee_id).map(
+                  (opt) => (
+                    <SelectItem key={opt.value} value={toSelectValue(opt.value)}>
+                      {opt.label}
+                    </SelectItem>
+                  ),
                 )}
-                {operators.map((op) => (
-                  <SelectItem key={op.id} value={toSelectValue(op.id)}>
-                    {op.display_name}
-                  </SelectItem>
-                ))}
               </SelectContent>
             </Select>
           </div>
@@ -1158,14 +1154,11 @@ export function TicketDetail({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={toSelectValue('')}>No group</SelectItem>
-                  {groups
-                    .filter((g) => g.is_active || g.id === currentTicket.assignee_group_id)
-                    .map((g) => (
-                      <SelectItem key={g.id} value={toSelectValue(g.id)}>
-                        {g.is_active ? g.name : `${g.name} (Inactive)`}
-                      </SelectItem>
-                    ))}
+                  {buildGroupOptions(groups, currentTicket.assignee_group_id).map((opt) => (
+                    <SelectItem key={opt.value} value={toSelectValue(opt.value)}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
