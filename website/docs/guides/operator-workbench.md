@@ -15,6 +15,7 @@ The **Operator Workbench** (`/ops`) is the primary workspace for `Admin` and `Op
 - **Sync status badge**: Shows live replication status between your browser and PowerSync.
 - **New Ticket**: Opens the ticket creation modal (shortcut: `c`).
 - **Commands (Ctrl+K)**: Opens the Command Palette (shortcut: `Ctrl+K` / `Cmd+K`).
+- **Notifications bell**: Displays your unread notification count, opens the unread notifications dropdown, and links to full notification history (see [Notifications](./notifications.md)).
 - **Account & theme controls**: Shows your name and email, switches color theme (`Light`, `Dark`, `System`), and signs out.
 
 ### Sync status badge
@@ -41,6 +42,7 @@ Each badge pairs a monochrome status icon with an explicit text label so connect
   - `Q` custom queues — Saved filters that an administrator created under **Queues**, shown to everyone or only to members of one group.
 - **History**:
   - `ARC` **Archive Search** — Full-history PostgreSQL search across active and archived tickets.
+  - `NTF` **Notifications** — Full history of your read and unread notifications (see [Notification history](./notifications.md#notification-history)).
 - **Administration** *(visible to Admins only)*:
   - `USR` **Users** — User provisioning, roles, deactivation, and password resets.
   - `GRP` **User Groups** — Operator groups used for ticket assignment.

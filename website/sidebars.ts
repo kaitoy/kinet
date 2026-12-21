@@ -35,6 +35,7 @@ const sidebars: SidebarsConfig = {
         'guides/tickets',
         'guides/archive-search',
         'guides/requester-portal',
+        'guides/notifications',
         'guides/keyboard-shortcuts',
         'guides/administration',
       ],

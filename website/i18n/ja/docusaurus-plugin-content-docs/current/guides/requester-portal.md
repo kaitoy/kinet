@@ -62,3 +62,7 @@ description: Requester Portal での問い合わせ・申請の起票、進捗�
 ## チケットをキャンセルする {#cancelling-a-ticket}
 
 自分のチケットが初期ステータス（デフォルトでは `New`）のあいだは、詳細画面に **Cancel Ticket** ボタンが表示されます。**Cancel Ticket** をクリックするとステータスが `Cancelled` となりクローズされます。オペレーターが対応を開始した後のキャンセルは、返信コメントで担当者へ連絡してください。
+
+## 通知 {#notifications}
+
+トップヘッダーの通知ベルは、自分が起票した Inquiry や Request、または参加者として共有されたチケットのステータスが変わったときに知らせます。ベルをクリックすると未読通知の確認、チケットの閲覧、既読化ができ、**View all notifications**（または `/portal/notifications`）からすべての [通知履歴](./notifications.md#notification-history) を確認できます。詳しくは [通知](./notifications.md) を参照してください。
