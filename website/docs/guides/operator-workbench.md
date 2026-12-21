@@ -74,6 +74,19 @@ Each table column header provides interactive controls:
 
 The table body is virtualized so scrolling through thousands of active tickets stays smooth at `0ms` local SQLite latency.
 
+## Editing cells inline {#editing-cells-inline}
+
+You can change common fields straight from the **Ticket List** without opening the ticket. Changes appear immediately and sync in the background.
+
+- **Priority**, **Status**, **Assignee**, **Group**, and select or `Yes`/`No` custom columns: click the value to open a dropdown and pick a new one. **Status** lists only the statuses of that ticket's type. Choosing a closed status closes the ticket.
+- **Title** and text, number, or date custom columns: hover the cell (or `Tab` to it) and click the pencil button. Press `Enter` to save or `Escape` to cancel. Moving focus away also saves.
+- Press `F2` on a focused cell to start editing without the mouse. See [Keyboard shortcuts](keyboard-shortcuts.md#inline-cell-editing-shortcuts).
+- If a value is not allowed (for example, an empty title or a required field cleared), the cell keeps the editor open and shows a red marker with the reason.
+- If someone else changed the same field first, the change is undone and the conflict appears in the sync notification tray, as with edits in **Ticket Detail**.
+- Multi-select and multi-line custom fields stay read-only in the list. Edit them in **Ticket Detail**.
+
+Clicking the ticket key, the title text, or any cell that is not editable still opens the ticket in a **Ticket Detail** tab.
+
 ## Watchers and participants
 
 The **Watchers & Participants** card on the ticket detail **Overview** lists who follows the ticket:
