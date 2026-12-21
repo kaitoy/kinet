@@ -628,3 +628,78 @@ export interface SchemaAuditLogsResponse {
   limit: number;
   offset: number;
 }
+
+/** Supported system notification event categories. */
+export const NOTIFICATION_TYPES = [
+  'ticket_assigned',
+  'ticket_group_assigned',
+  'ticket_status_changed',
+] as const;
+
+/** Event category describing why a system notification was emitted. */
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+/** Structured metadata attached to a {@link NotificationRecord}. */
+export interface NotificationPayload {
+  /** Human-readable ticket key (e.g., `'INC-000001'`). */
+  ticket_key?: string;
+  /** Classification of the referenced ticket. */
+  ticket_type?: TicketType;
+  /** Title of the referenced ticket. */
+  ticket_title?: string;
+  /** Assigned operator group UUID, when applicable. */
+  group_id?: string;
+  /** Assigned operator group display name, when applicable. */
+  group_name?: string;
+  /** Previous workflow status key for status-change notifications. */
+  from_status?: string;
+  /** New workflow status key for status-change notifications. */
+  to_status?: string;
+  /** Human-readable label for {@link from_status}, when provided. */
+  from_status_label?: string;
+  /** Human-readable label for {@link to_status}, when provided. */
+  to_status_label?: string;
+  [key: string]: unknown;
+}
+
+/** System notification record returned by `/api/v1/notifications`. */
+export interface NotificationRecord {
+  /** Unique notification identifier (UUIDv7). */
+  id: string;
+  /** Identifier of the ticket associated with this notification. */
+  ticket_id: string;
+  /** Identifier of the user who triggered the notification, if any. */
+  actor_id: string | null;
+  /** Event category describing why this notification was emitted. */
+  notification_type: NotificationType;
+  /** Short human-readable summary shown as the notification heading. */
+  title: string;
+  /** Optional secondary detail line. */
+  body: string | null;
+  /** Structured metadata describing the ticket, group, or status transition. */
+  payload: NotificationPayload;
+  /** Whether the recipient has marked this notification as read. */
+  read: boolean;
+  /** ISO-8601 UTC timestamp when the notification was created. */
+  created_at: string;
+}
+
+/** Paginated notification list and unread count returned by `GET /api/v1/notifications`. */
+export interface NotificationListResponse {
+  /** Page of notifications matching the active query. */
+  items: NotificationRecord[];
+  /** Total number of notifications matching the active filter. */
+  total: number;
+  /** Total number of unread notifications for the authenticated user. */
+  unread_count: number;
+  /** Effective page size limit. */
+  limit: number;
+  /** Effective zero-based pagination offset. */
+  offset: number;
+}
+
+/** Response returned by `POST /api/v1/notifications/read-all`. */
+export interface MarkAllReadResponse {
+  /** Number of notifications transitioned from unread to read. */
+  updated_count: number;
+}
