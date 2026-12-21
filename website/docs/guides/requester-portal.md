@@ -13,12 +13,13 @@ Navigate to `/login` and sign in with a `Requester` account. kinet automatically
 
 ## Viewing your tickets
 
-The **My Tickets** screen lists all **Inquiry** (`INQ-`) and **Request** (`REQ-`) tickets that belong to your account, ordered newest-first. Each card displays:
+The **My Tickets** screen lists all **Inquiry** (`INQ-`) and **Request** (`REQ-`) tickets that belong to your account or that another requester shared with you, ordered newest-first. Each card displays:
 
 - Ticket key (for example, `REQ-000042`)
 - Ticket type badge (`Inquiry` or `Request`)
 - Current status and priority badges
 - Ticket title and last updated date
+- A **Shared with me** badge on tickets another requester shared with you
 
 If you previously contacted IT before your account existed and an operator logged a ticket with your email address, those Inquiries and Requests appear here automatically as soon as your account is created or signed in (see [Shadow-requester linking](../concepts/roles-and-permissions.md#shadow-requester-linking)).
 
@@ -49,6 +50,15 @@ When your organization has enabled attachments, the ticket detail page shows an 
 - Files larger than the size limit (1 GB by default) and active content such as HTML, SVG, JavaScript, or executables are rejected.
 - Closed tickets keep their attachments available for download but no longer accept new files.
 
+## Sharing a ticket
+
+On your own tickets, the **Shared With** card lets you share the ticket with colleagues by email address:
+
+1. Enter the colleague's email address under **Email address** and click **Add Participant**. The address is added to the list whether or not it already belongs to an account. The colleague can open the ticket whenever they sign in to the portal with a requester account that uses this address, including an account created later.
+2. To stop sharing, click the **×** next to the address.
+
+Participants see the ticket in **My Tickets** with a **Shared with me** badge. They can read public comments, download attachments, reply, and attach files, just like you. Only you can cancel the ticket or change who it is shared with; participants see **Shared with you by** followed by your name instead.
+
 ## Cancelling a ticket
 
-While a ticket is still in its initial status (`New` by default), a **Cancel Ticket** button is available on the ticket detail page. Clicking **Cancel Ticket** moves the ticket to `Cancelled` and closes it. Once an operator has moved the ticket into active triage or work, cancellation is handled by contacting the operator via a reply.
+While one of your own tickets is still in its initial status (`New` by default), a **Cancel Ticket** button is available on the ticket detail page. Clicking **Cancel Ticket** moves the ticket to `Cancelled` and closes it. Once an operator has moved the ticket into active triage or work, cancellation is handled by contacting the operator via a reply.

@@ -52,6 +52,10 @@ export const AUDIT_ACTION_OPTIONS: readonly { value: string; label: string }[] =
   { value: 'link_removed', label: 'Link Removed' },
   { value: 'attachment_added', label: 'Attachment Added' },
   { value: 'attachment_removed', label: 'Attachment Removed' },
+  { value: 'watcher_added', label: 'Watcher Added' },
+  { value: 'watcher_removed', label: 'Watcher Removed' },
+  { value: 'participant_added', label: 'Participant Added' },
+  { value: 'participant_removed', label: 'Participant Removed' },
 ];
 
 const ACTION_LABELS: Readonly<Record<string, string>> = Object.fromEntries(
@@ -70,6 +74,7 @@ const CORE_FIELD_LABELS: Readonly<Record<string, string>> = {
   requester_id: 'Requester',
   requester_email: 'Requester Email',
   requester_name: 'Requester Name',
+  user_id: 'User',
   is_archived: 'Archived',
   details: 'Details',
   comment_id: 'Comment ID',
@@ -85,7 +90,7 @@ const CORE_FIELD_LABELS: Readonly<Record<string, string>> = {
   sha256: 'SHA-256',
 };
 
-const USER_REFERENCE_FIELDS = new Set(['assignee_id', 'requester_id']);
+const USER_REFERENCE_FIELDS = new Set(['assignee_id', 'requester_id', 'user_id']);
 const TICKET_REFERENCE_FIELDS = new Set(['target_ticket_id']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -194,7 +199,7 @@ export function formatAuditDiffValue(
 }
 
 /**
- * Extract deduplicated user UUIDs (`assignee_id`, `requester_id`) and ticket UUIDs
+ * Extract deduplicated user UUIDs (`assignee_id`, `requester_id`, `user_id`) and ticket UUIDs
  * (`target_ticket_id`) appearing across `before`/`after` values of audit log entries.
  */
 export function extractAuditReferenceIds(entries: readonly TicketAuditLogRecord[]): {

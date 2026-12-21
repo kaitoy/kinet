@@ -339,7 +339,11 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
           return;
         }
         // Any other filter change (or Clear) turns the queue into an ordinary filtered list.
+        // The list has no Watching column filter, so drop it instead of hiding it there.
         setQueueView(null);
+        const { watcherId: _watcherId, ...visible } = next;
+        setFilters(visible);
+        return;
       }
       setFilters(next);
     },
@@ -785,6 +789,7 @@ export function OpsWorkspaceShell({ onSignOut, connector: connectorProp }: OpsWo
                         comments={detail.comments}
                         links={detail.links}
                         attachments={detail.attachments}
+                        watchers={detail.watchers}
                         currentUserId={user?.id ?? ''}
                         operators={operators}
                         usersById={usersById}

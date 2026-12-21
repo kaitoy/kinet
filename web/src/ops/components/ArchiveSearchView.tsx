@@ -38,6 +38,7 @@ import type {
   TicketLinkRecord,
   TicketRecord,
   TicketType,
+  TicketWatcherRecord,
   UserRecord,
 } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
@@ -59,6 +60,8 @@ export interface TicketDetailResponse {
   links: TicketLinkRecord[];
   /** All attachment metadata (public and internal), including archived files. */
   attachments: TicketAttachmentRecord[];
+  /** Watchers and request participants, including archived rows. */
+  watchers: TicketWatcherRecord[];
 }
 
 /** Props for {@link ArchiveSearchView}. */
@@ -606,6 +609,7 @@ export function ArchiveSearchView({
           comments={selectedDetail?.comments ?? []}
           links={selectedDetail?.links ?? []}
           attachments={selectedDetail?.attachments ?? []}
+          watchers={selectedDetail?.watchers}
           currentUserId={currentUserId}
           operators={operators}
           usersById={usersById}

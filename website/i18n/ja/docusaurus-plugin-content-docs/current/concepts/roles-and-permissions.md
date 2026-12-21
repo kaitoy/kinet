@@ -16,7 +16,9 @@ kinet は Web ルーター、API サーバー、PowerSync 同期ルールの 3 �
 | **全 6 種の ITSM チケット** | 可 | 可 | Inquiry と Request のみ |
 | **Internal コメント** | 可 | 可 | 不可（SQL レベルで除外） |
 | **アーカイブ検索と再オープン** | 可 | 可 | 不可 |
-| **Requester Portal (`/portal`)** | 不可（`/ops` を使用） | 不可（`/ops` を使用） | 可（自身のチケットのみ） |
+| **Requester Portal (`/portal`)** | 不可（`/ops` を使用） | 不可（`/ops` を使用） | 可（自身のチケットと共有されたチケットのみ） |
+| **チケットのウォッチ** | 可 | 可 | 不可 |
+| **メールアドレスでのチケット共有（参加者）** | 不可 | 不可 | 可（自身のチケットのみ） |
 | **対話型 API ドキュメント (`/api-doc`)** | 可 | 可 | 不可 |
 | **ユーザー管理 (`Users`)** | 可 | 不可 | 不可 |
 | **チケット項目カスタマイズ (`Ticket Fields`)** | 可 | 不可 | 不可 |
@@ -24,7 +26,7 @@ kinet は Web ルーター、API サーバー、PowerSync 同期ルールの 3 �
 ## ワークスペース分離 {#workspace-isolation}
 
 - **Admin と Operator** はサインイン後に `/ops` へ遷移します。ブラウザは Operator Workbench バンドルを読み込み、PowerSync に接続してアクティブチケットのローカル OPFS SQLite コピーを保持します。
-- **Requester** はサインイン後に `/portal` へ遷移します。ブラウザは Operator Workbench コード、PowerSync SDK、SQLite WebAssembly を一切ダウンロードせず、同期ストリームも開きません。すべての通信は専用の `/api/v1/portal/*` REST エンドポイント経由で行われ、本人が所有者かつ `Inquiry` または `Request` 種別のチケットのみに厳格に制限されます。
+- **Requester** はサインイン後に `/portal` へ遷移します。ブラウザは Operator Workbench コード、PowerSync SDK、SQLite WebAssembly を一切ダウンロードせず、同期ストリームも開きません。すべての通信は専用の `/api/v1/portal/*` REST エンドポイント経由で行われ、本人が所有者または参加者である `Inquiry` と `Request` のチケットのみに厳格に制限されます。チケットのキャンセルと参加者の管理は所有者だけが行えます。
 - リクエスター非公開のカスタム項目およびすべての `Internal` コメントは、レスポンスを返す前にサーバー側で除外されます。
 
 ## シャドウリクエスターの自動紐づけ {#shadow-requester-linking}

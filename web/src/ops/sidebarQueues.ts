@@ -3,7 +3,12 @@ import type { TicketQueueRecord, TicketSchemaBundle, UserGroupRecord } from '@/s
 import { useTicketCounts, type TicketListFilters } from './sync/queries';
 
 /** Sidebar entries beyond All Tickets and the ticket types: built-in shortcuts and custom queues. */
-export type SidebarQueueView = 'mine' | 'my_groups' | 'unassigned' | `queue:${string}`;
+export type SidebarQueueView =
+  | 'mine'
+  | 'my_groups'
+  | 'unassigned'
+  | 'watching'
+  | `queue:${string}`;
 
 /** A built-in shortcut or custom queue with its list filters and live active ticket count. */
 export interface SidebarQueue {
@@ -17,7 +22,7 @@ export interface SidebarQueue {
 type SidebarQueueEntry = Omit<SidebarQueue, 'count'>;
 
 /**
- * Returns the built-in "Assigned to Me", "My Groups", and "Unassigned" shortcuts followed by the
+ * Returns the built-in "Assigned to Me", "My Groups", "Unassigned", and "Watching" shortcuts followed by the
  * active `queues` visible to `userId` (global ones and those of groups the user belongs to),
  * each with a local active ticket count.
  */
@@ -51,6 +56,7 @@ export function useSidebarQueues(
         prefix: 'UNA',
         filters: { assigneeId: 'unassigned', assigneeGroupId: 'unassigned' },
       },
+      { view: 'watching', label: 'Watching', prefix: 'WAT', filters: { watcherId: userId } },
       ...custom,
     ];
   }, [groups, queues, userId]);

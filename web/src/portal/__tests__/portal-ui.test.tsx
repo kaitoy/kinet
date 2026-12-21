@@ -14,6 +14,9 @@ import { jsonResponse } from '@/test-utils/apiResponse';
 import { selectRadixOption } from '@/test-utils/radix';
 
 
+/** Signed-in requester who owns the fixture tickets. */
+const REQUESTER_ID = '01950000-0000-7000-8000-000000000020';
+
 function makeInquiryTicket(overrides: Partial<TicketRecord<'inquiry'>> = {}): TicketRecord<'inquiry'> {
   return {
     id: '01950000-0000-7000-8000-000000000201',
@@ -214,7 +217,7 @@ describe('Requester Portal UI', () => {
 
     const onTicketUpdated = vi.fn();
     const { rerender } = render(
-      <PortalTicketDetail
+      <PortalTicketDetail currentUserId={REQUESTER_ID}
         ticketId={inProgressTicket.id}
         onBack={vi.fn()}
         onTicketUpdated={onTicketUpdated}
@@ -225,7 +228,7 @@ describe('Requester Portal UI', () => {
     expect(screen.queryByRole('button', { name: /cancel ticket/i })).toBeNull();
 
     rerender(
-      <PortalTicketDetail
+      <PortalTicketDetail currentUserId={REQUESTER_ID}
         ticketId={newTicket.id}
         onBack={vi.fn()}
         onTicketUpdated={onTicketUpdated}
@@ -295,7 +298,7 @@ describe('Requester Portal UI', () => {
 
     const onTicketUpdated = vi.fn();
     render(
-      <PortalTicketDetail
+      <PortalTicketDetail currentUserId={REQUESTER_ID}
         ticketId={waitingTicket.id}
         onBack={vi.fn()}
         onTicketUpdated={onTicketUpdated}
@@ -325,7 +328,7 @@ describe('Requester Portal UI', () => {
     const onNewTicket = vi.fn();
 
     render(
-      <PortalTicketList
+      <PortalTicketList currentUserId={REQUESTER_ID}
         tickets={tickets}
         loading={false}
         error={null}
@@ -457,7 +460,7 @@ describe('Requester Portal UI', () => {
     globalThis.fetch = fetchMock as typeof fetch;
 
     const { rerender } = render(
-      <PortalTicketDetail ticketId={ticketOne.id} onBack={vi.fn()} />,
+      <PortalTicketDetail currentUserId={REQUESTER_ID} ticketId={ticketOne.id} onBack={vi.fn()} />,
     );
 
     await screen.findByRole('heading', { name: ticketOne.title });
@@ -479,7 +482,7 @@ describe('Requester Portal UI', () => {
     );
 
     // Switch ticketId while the reply request is still in flight.
-    rerender(<PortalTicketDetail ticketId={ticketTwo.id} onBack={vi.fn()} />);
+    rerender(<PortalTicketDetail currentUserId={REQUESTER_ID} ticketId={ticketTwo.id} onBack={vi.fn()} />);
 
     await screen.findByRole('heading', { name: ticketTwo.title });
     expect(replySignal?.aborted).toBe(true);
@@ -500,7 +503,7 @@ describe('Requester Portal UI', () => {
     expect(sendReplyButton.disabled).toBe(false);
   });
 
-  it('encodes ticketId route parameters with encodeURIComponent across detail, reply, and cancel requests', async () => {
+  it('encodes ticketId route parameters with encodeURIComponent across detail, participants, reply, and cancel requests', async () => {
     const specialId = 'ticket/with?special#chars';
     const encodedId = encodeURIComponent(specialId);
     const specialTicket = makeInquiryTicket({
@@ -529,11 +532,14 @@ describe('Requester Portal UI', () => {
       if (url === `/api/v1/portal/tickets/${encodedId}/cancel` && init?.method === 'POST') {
         return jsonResponse({ ...specialTicket, status: 'cancelled' });
       }
+      if (url === `/api/v1/portal/tickets/${encodedId}/participants`) {
+        return jsonResponse({ items: [] });
+      }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
     globalThis.fetch = fetchMock as typeof fetch;
 
-    render(<PortalTicketDetail ticketId={specialId} onBack={vi.fn()} />);
+    render(<PortalTicketDetail currentUserId={REQUESTER_ID} ticketId={specialId} onBack={vi.fn()} />);
 
     await screen.findByRole('heading', { name: specialTicket.title });
     fireEvent.change(screen.getByLabelText(/^reply$/i), { target: { value: 'Encoded reply' } });
@@ -547,6 +553,7 @@ describe('Requester Portal UI', () => {
 
     expect(requestedUrls).toEqual([
       `GET /api/v1/portal/tickets/${encodedId}`,
+      `GET /api/v1/portal/tickets/${encodedId}/participants`,
       `POST /api/v1/portal/tickets/${encodedId}/comments`,
       `POST /api/v1/portal/tickets/${encodedId}/cancel`,
     ]);
@@ -724,7 +731,7 @@ describe('Requester Portal UI', () => {
 
     // PortalTicketDetail renders configured labels, hides non-requester_visible keys, and locks replies on deactivated closed status
     render(
-      <PortalTicketDetail
+      <PortalTicketDetail currentUserId={REQUESTER_ID}
         ticketId="01950000-0000-7000-8000-000000000201"
         schema={customPortalSchema}
         onBack={vi.fn()}
@@ -797,7 +804,7 @@ describe('Requester Portal UI', () => {
     }) as typeof fetch;
 
     const { rerender } = render(
-      <PortalTicketDetail
+      <PortalTicketDetail currentUserId={REQUESTER_ID}
         ticketId={waitingTicket.id}
         schema={renamedSchema}
         onBack={vi.fn()}
@@ -810,7 +817,7 @@ describe('Requester Portal UI', () => {
 
     // When `in_progress` is deactivated, the auto-resume hint must not be rendered
     rerender(
-      <PortalTicketDetail
+      <PortalTicketDetail currentUserId={REQUESTER_ID}
         ticketId={waitingTicket.id}
         schema={deactivatedInProgressSchema}
         onBack={vi.fn()}
@@ -820,7 +827,7 @@ describe('Requester Portal UI', () => {
 
     // Switch back to renamedSchema and submit reply -> post-reply notice uses configured labels
     rerender(
-      <PortalTicketDetail
+      <PortalTicketDetail currentUserId={REQUESTER_ID}
         ticketId={waitingTicket.id}
         schema={renamedSchema}
         onBack={vi.fn()}
@@ -891,7 +898,7 @@ describe('Requester Portal UI', () => {
   it('keeps Portal controls at portal scale, exposes required/invalid feedback, and defaults datetime placeholders', () => {
     const onRetry = vi.fn();
     render(
-      <PortalTicketList
+      <PortalTicketList currentUserId={REQUESTER_ID}
         tickets={[]}
         loading={false}
         error="Temporary portal outage"
@@ -1079,7 +1086,7 @@ describe('Requester Portal UI', () => {
     vi.useFakeTimers();
 
     const { unmount } = render(
-      <PortalTicketList
+      <PortalTicketList currentUserId={REQUESTER_ID}
         tickets={[]}
         loading={true}
         error={null}
@@ -1106,7 +1113,7 @@ describe('Requester Portal UI', () => {
     unmount();
 
     globalThis.fetch = vi.fn(() => new Promise<Response>(() => {})) as typeof fetch;
-    render(<PortalTicketDetail ticketId="01950000-0000-7000-8000-000000000201" onBack={vi.fn()} />);
+    render(<PortalTicketDetail currentUserId={REQUESTER_ID} ticketId="01950000-0000-7000-8000-000000000201" onBack={vi.fn()} />);
 
     expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
     act(() => {
@@ -1133,11 +1140,13 @@ describe('Requester Portal UI', () => {
       body: 'Secret internal operator note.',
     });
 
-    globalThis.fetch = vi.fn(async () =>
-      jsonResponse({ ticket: closedTicket, comments: [publicComment, internalComment] }),
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith('/participants')
+        ? jsonResponse({ items: [] })
+        : jsonResponse({ ticket: closedTicket, comments: [publicComment, internalComment] }),
     ) as typeof fetch;
 
-    render(<PortalTicketDetail ticketId={closedTicket.id} onBack={vi.fn()} />);
+    render(<PortalTicketDetail currentUserId={REQUESTER_ID} ticketId={closedTicket.id} onBack={vi.fn()} />);
 
     await screen.findByRole('heading', { name: closedTicket.title });
     expect(screen.getByText('Public reply visible.')).toBeTruthy();

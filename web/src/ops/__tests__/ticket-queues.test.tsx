@@ -87,6 +87,14 @@ describe('Ticket queues', () => {
     expect(buildActiveTicketsQuery({ assigneeGroupId: [] }).sql).toContain('0 = 1');
   });
 
+  it('filters by watched tickets', () => {
+    const { sql, params } = buildActiveTicketsQuery({ watcherId: alice.id });
+    expect(sql).toContain(
+      "t.id IN (SELECT ticket_id FROM ticket_watchers WHERE user_id = ? AND role = 'watcher')",
+    );
+    expect(params).toEqual([alice.id]);
+  });
+
   it('counts several filter sets in one query with params in placeholder order', () => {
     const { sql, params } = buildTicketCountsQuery(
       [{ assigneeId: alice.id }, { ticketType: 'incident', priority: 'high' }],
@@ -112,6 +120,7 @@ describe('Ticket queues', () => {
       'Assigned to Me',
       'My Groups',
       'Unassigned',
+      'Watching',
       'High incidents',
       'Infra queue',
     ]);
@@ -122,11 +131,12 @@ describe('Ticket queues', () => {
       assigneeId: 'unassigned',
       assigneeGroupId: 'unassigned',
     });
+    expect(byView.watching.filters).toEqual({ watcherId: alice.id });
     expect(byView[`queue:${makeQueue({}).id}`].filters).toEqual({
       ticketType: 'incident',
       priority: 'high',
     });
-    expect(result.current.map((q) => q.count)).toEqual([1, 2, 3, 4, 5]);
+    expect(result.current.map((q) => q.count)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
   it('TicketSidebar lists views with counts and selects them', () => {

@@ -36,7 +36,7 @@ use crate::auth::{OperatorUser, RequesterUser};
 use crate::config::ATTACHMENT_MAX_PARTS;
 use crate::domain::comment::CommentVisibility;
 use crate::error::{ApiError, ErrorResponse};
-use crate::portal::routes::PORTAL_TICKET_TYPES;
+use crate::portal::routes::portal_access_predicate;
 use crate::response::{ApiOk, ApiResponse, RequestContext};
 use crate::AppState;
 
@@ -1105,8 +1105,9 @@ async fn fetch_existing_attachment(
                AND comment_id IS NULL
                AND ticket_id IN (
                    SELECT id FROM tickets
-                   WHERE requester_id = $2 AND {PORTAL_TICKET_TYPES}
-               )"
+                   WHERE {}
+               )",
+            portal_access_predicate("tickets", 2)
         )
     } else {
         format!(

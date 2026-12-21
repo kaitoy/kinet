@@ -85,6 +85,23 @@ const ticket_links = new Table(
   },
 );
 
+// Watchers and request participants; operators add and remove their own watcher rows.
+const ticket_watchers = new Table(
+  {
+    ticket_id: column.text,
+    user_id: column.text,
+    email: column.text,
+    role: column.text,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      idx_watchers_ticket: ['ticket_id'],
+      idx_watchers_user: ['user_id'],
+    },
+  },
+);
+
 const users = new Table(
   {
     display_name: column.text,
@@ -197,6 +214,7 @@ export const AppSchema = new Schema({
   ticket_comments,
   ticket_links,
   ticket_attachments,
+  ticket_watchers,
   users,
   user_groups,
   user_group_members,
@@ -211,6 +229,7 @@ export type TicketsRow = Database['tickets'];
 export type TicketCommentsRow = Database['ticket_comments'];
 export type TicketLinksRow = Database['ticket_links'];
 export type TicketAttachmentsRow = Database['ticket_attachments'];
+export type TicketWatchersRow = Database['ticket_watchers'];
 export type UsersRow = Database['users'];
 export type UserGroupsRow = Database['user_groups'];
 export type UserGroupMembersRow = Database['user_group_members'];

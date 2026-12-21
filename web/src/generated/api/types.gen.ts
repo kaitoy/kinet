@@ -5,6 +5,17 @@ export type ClientOptions = {
 };
 
 /**
+ * Request payload for `POST /api/v1/portal/tickets/{id}/participants`.
+ */
+export type AddPortalParticipantRequest = {
+    /**
+     * Email address to share the ticket with (case-insensitive). It need not belong to an
+     * account yet: a requester account with this email can open the ticket.
+     */
+    email: string;
+};
+
+/**
  * Structured error payload returned in the `error` field of an [`ApiResponse`].
  */
 export type ApiEnvelopeError = {
@@ -250,6 +261,55 @@ export type ApiResponsePortalCommentResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponsePortalParticipant = {
+    /**
+     * An email address a portal ticket is shared with. Whether an account uses it is never
+     * revealed, so requesters cannot probe for accounts.
+     */
+    data?: {
+        created_at: string;
+        /**
+         * Normalized (trimmed, lowercase) email address.
+         */
+        email: string;
+        /**
+         * Participant ID, used to stop sharing.
+         */
+        id: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePortalParticipantListResponse = {
+    /**
+     * List response returned by `GET /api/v1/portal/tickets/{id}/participants`.
+     */
+    data?: {
+        items: Array<PortalParticipant>;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponsePortalTicketDetailResponse = {
     /**
      * Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
@@ -392,6 +452,10 @@ export type ApiResponseTicketDetailResponse = {
         comments: Array<TicketCommentItem>;
         links: Array<TicketLinkItem>;
         ticket: TicketRecord;
+        /**
+         * Watchers and request participants, including archived rows.
+         */
+        watchers: Array<TicketWatcherItem>;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -1466,6 +1530,29 @@ export type PortalCreateUploadRequest = {
 };
 
 /**
+ * An email address a portal ticket is shared with. Whether an account uses it is never
+ * revealed, so requesters cannot probe for accounts.
+ */
+export type PortalParticipant = {
+    created_at: string;
+    /**
+     * Normalized (trimmed, lowercase) email address.
+     */
+    email: string;
+    /**
+     * Participant ID, used to stop sharing.
+     */
+    id: string;
+};
+
+/**
+ * List response returned by `GET /api/v1/portal/tickets/{id}/participants`.
+ */
+export type PortalParticipantListResponse = {
+    items: Array<PortalParticipant>;
+};
+
+/**
  * Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
  */
 export type PortalTicketDetailResponse = {
@@ -1692,6 +1779,10 @@ export type TicketDetailResponse = {
     comments: Array<TicketCommentItem>;
     links: Array<TicketLinkItem>;
     ticket: TicketRecord;
+    /**
+     * Watchers and request participants, including archived rows.
+     */
+    watchers: Array<TicketWatcherItem>;
 };
 
 /**
@@ -1868,6 +1959,28 @@ export const TicketType = {
  * The six supported ITSM ticket classifications in kinet.
  */
 export type TicketType = typeof TicketType[keyof typeof TicketType];
+
+/**
+ * A `ticket_watchers` row: an operator watching the ticket (`watcher`) or an email address
+ * it is shared with (`participant`).
+ */
+export type TicketWatcherItem = {
+    created_at: string;
+    /**
+     * The normalized email the ticket is shared with (`participant` rows only).
+     */
+    email?: string | null;
+    id: string;
+    /**
+     * `watcher` or `participant`.
+     */
+    role: string;
+    ticket_id: string;
+    /**
+     * The watching operator (`watcher` rows only).
+     */
+    user_id?: string | null;
+};
 
 /**
  * Request payload for `PATCH /api/v1/schema/fields/{id}`.
@@ -2778,7 +2891,7 @@ export type PortalListTicketsError = PortalListTicketsErrors[keyof PortalListTic
 
 export type PortalListTicketsResponses = {
     /**
-     * Requester's own inquiry and request tickets
+     * Inquiry and request tickets the requester owns or participates in
      */
     200: ApiResponsePortalTicketListResponse;
 };
@@ -2840,7 +2953,7 @@ export type PortalGetTicketDetailErrors = {
      */
     403: ErrorResponse;
     /**
-     * Ticket not found or not owned by requester
+     * Ticket not found or not accessible to the requester
      */
     404: ErrorResponse;
 };
@@ -3074,7 +3187,7 @@ export type PortalCancelTicketErrors = {
      */
     403: ErrorResponse;
     /**
-     * Ticket not found or not owned by requester
+     * Ticket not found or not accessible to the requester
      */
     404: ErrorResponse;
 };
@@ -3116,7 +3229,7 @@ export type PortalAddCommentErrors = {
      */
     403: ErrorResponse;
     /**
-     * Ticket not found or not owned by requester
+     * Ticket not found or not accessible to the requester
      */
     404: ErrorResponse;
 };
@@ -3131,6 +3244,128 @@ export type PortalAddCommentResponses = {
 };
 
 export type PortalAddCommentResponse = PortalAddCommentResponses[keyof PortalAddCommentResponses];
+
+export type PortalListParticipantsData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/tickets/{id}/participants';
+};
+
+export type PortalListParticipantsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found or not owned by requester
+     */
+    404: ErrorResponse;
+};
+
+export type PortalListParticipantsError = PortalListParticipantsErrors[keyof PortalListParticipantsErrors];
+
+export type PortalListParticipantsResponses = {
+    /**
+     * Participants of the ticket
+     */
+    200: ApiResponsePortalParticipantListResponse;
+};
+
+export type PortalListParticipantsResponse = PortalListParticipantsResponses[keyof PortalListParticipantsResponses];
+
+export type PortalAddParticipantData = {
+    body: AddPortalParticipantRequest;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/tickets/{id}/participants';
+};
+
+export type PortalAddParticipantErrors = {
+    /**
+     * Validation error, e.g. an invalid email or the requester's own email
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found or not owned by requester
+     */
+    404: ErrorResponse;
+};
+
+export type PortalAddParticipantError = PortalAddParticipantErrors[keyof PortalAddParticipantErrors];
+
+export type PortalAddParticipantResponses = {
+    /**
+     * Added (or already present) participant
+     */
+    201: ApiResponsePortalParticipant;
+};
+
+export type PortalAddParticipantResponse = PortalAddParticipantResponses[keyof PortalAddParticipantResponses];
+
+export type PortalRemoveParticipantData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+        /**
+         * Participant ID
+         */
+        participant_id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/tickets/{id}/participants/{participant_id}';
+};
+
+export type PortalRemoveParticipantErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not owned by requester, or no such participant
+     */
+    404: ErrorResponse;
+};
+
+export type PortalRemoveParticipantError = PortalRemoveParticipantErrors[keyof PortalRemoveParticipantErrors];
+
+export type PortalRemoveParticipantResponses = {
+    /**
+     * Participant removed
+     */
+    204: void;
+};
+
+export type PortalRemoveParticipantResponse = PortalRemoveParticipantResponses[keyof PortalRemoveParticipantResponses];
 
 export type SchemaGetData = {
     body?: never;
