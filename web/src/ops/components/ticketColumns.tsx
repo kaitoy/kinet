@@ -1,4 +1,5 @@
 import { Archive } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import {
   BOOL_FILTER_OPTIONS,
@@ -17,11 +18,7 @@ import {
   buildDynamicDetailsDraft,
   buildDynamicDetailsPayload,
   formatDetailDisplayValue,
-  formatDetailOptionLabel,
-  formatPriorityLabel,
-  formatStatusLabel,
   getAllStatusOptions,
-  getDetailFieldOptions,
   getDetailFields,
   getPriorityOptions,
   getStatusOptions,
@@ -30,6 +27,7 @@ import {
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
   type TicketFieldDefinition,
+  type TicketFieldOption,
   type TicketRecord,
   type TicketSchemaBundle,
   type TicketType,
@@ -37,11 +35,23 @@ import {
   type UserRecord,
 } from '@/shared/types';
 import type { UpdateTicketPatch } from '../sync/mutations';
-import { formatRelativeTime, formatTimestamp } from '../ticketFieldMeta';
-import { InlineEditCell, type InlineEditOption } from './InlineEditCell';
+import {
+  buildAssigneeOptions,
+  buildDetailSelectOptions,
+  buildGroupOptions,
+  formatRelativeTime,
+  formatTimestamp,
+  type FieldSelectOption,
+} from '../ticketFieldMeta';
+import { InlineEditCell } from './InlineEditCell';
 
 /** Detail field kinds that can be edited inline in a table cell. */
 const INLINE_DETAIL_KINDS = new Set(['select', 'boolean', 'text', 'number', 'datetime']);
+
+/** Maps a schema option to a filter/editor option, marking inactive ones. */
+function toOption(opt: TicketFieldOption): TableHeaderFilterOption {
+  return { value: opt.option_key, label: opt.is_active ? opt.label : `${opt.label} (Inactive)` };
+}
 
 /** Options for {@link buildTicketColumns}. */
 export interface BuildTicketColumnsOptions {
@@ -129,10 +139,7 @@ function buildDetailColumnFilter(
   const orderedOptions = [...field.options]
     .sort((a, b) => a.display_order - b.display_order || a.id.localeCompare(b.id))
     .filter((opt) => includeInactive || opt.is_active)
-    .map<TableHeaderFilterOption>((opt) => ({
-      value: opt.option_key,
-      label: opt.is_active ? opt.label : `${opt.label} (Inactive)`,
-    }));
+    .map(toOption);
 
   switch (field.field_kind) {
     case 'select':
@@ -199,17 +206,11 @@ export function buildTicketColumns({
     selectedTicketType
       ? getStatusOptions(schema, selectedTicketType, { includeInactive: includeInactiveOptions })
       : getAllStatusOptions(schema, { includeInactive: includeInactiveOptions })
-  ).map((opt) => ({
-    value: opt.option_key,
-    label: opt.is_active ? opt.label : `${opt.label} (Inactive)`,
-  }));
+  ).map(toOption);
 
   const priorityOptions: TableHeaderFilterOption[] = getPriorityOptions(schema, {
     includeInactive: includeInactiveOptions,
-  }).map((opt) => ({
-    value: opt.option_key,
-    label: opt.is_active ? opt.label : `${opt.label} (Inactive)`,
-  }));
+  }).map(toOption);
 
   const assigneeOptions: TableHeaderFilterOption[] = [
     { value: 'unassigned', label: 'Unassigned' },
@@ -222,13 +223,32 @@ export function buildTicketColumns({
   }));
 
   const editable = Boolean(onUpdateTicket);
-  async function saveEdit(ticket: TicketRecord, patch: UpdateTicketPatch): Promise<string | null> {
-    try {
-      await onUpdateTicket?.(ticket, patch);
-      return null;
-    } catch (error) {
-      return error instanceof Error ? error.message : 'Update failed.';
+  /** Column layout for cells that render their own truncation (see {@link InlineEditCell}). */
+  const editLayout = editable ? { noTruncate: true, shrinkable: true } : {};
+  /** Wraps `display` in an {@link InlineEditCell} when editing is enabled. */
+  function editCell(
+    ticket: TicketRecord,
+    display: ReactNode,
+    edit: {
+      field: string;
+      value: string;
+      /** Builds the patch for a new value; throwing rejects the value. */
+      toPatch: (value: string) => UpdateTicketPatch;
+      options?: () => readonly FieldSelectOption[];
+    },
+  ): ReactNode {
+    if (!onUpdateTicket) {
+      return display;
     }
+    return (
+      <InlineEditCell
+        label={`Edit ${edit.field} of ${ticket.ticket_key}`}
+        value={edit.value}
+        display={display}
+        options={edit.options}
+        onCommit={async (next) => onUpdateTicket(ticket, edit.toPatch(next))}
+      />
+    );
   }
 
   const columns: DataTableColumnDef<TicketRecord>[] = [
@@ -280,20 +300,13 @@ export function buildTicketColumns({
       filterKey: 'title',
       filter: { kind: 'text', placeholder: 'Filter title...' },
       className: 'font-semibold text-foreground',
-      noTruncate: editable,
-      shrinkable: editable,
+      ...editLayout,
       cell: (ticket) =>
-        editable ? (
-          <InlineEditCell
-            kind="text"
-            label={`Edit title of ${ticket.ticket_key}`}
-            value={ticket.title}
-            display={ticket.title}
-            onCommit={(title) => saveEdit(ticket, { title })}
-          />
-        ) : (
-          ticket.title
-        ),
+        editCell(ticket, ticket.title, {
+          field: 'title',
+          value: ticket.title,
+          toPatch: (title) => ({ title }),
+        }),
     },
     {
       id: 'priority',
@@ -307,27 +320,14 @@ export function buildTicketColumns({
         options: priorityOptions,
         allLabel: 'All priorities',
       },
-      cell: (ticket) => {
-        const display = <PriorityBadge schema={schema} priority={ticket.priority} />;
-        if (!editable) {
-          return display;
-        }
-        return (
-          <InlineEditCell
-            kind="select"
-            label={`Edit priority of ${ticket.ticket_key}`}
-            value={ticket.priority}
-            display={display}
-            options={getPriorityOptions(schema, { includeCurrentKey: ticket.priority }).map(
-              (opt) => ({
-                value: opt.option_key,
-                label: formatPriorityLabel(schema, opt.option_key, { markInactive: true }),
-              }),
-            )}
-            onCommit={(priority) => saveEdit(ticket, { priority })}
-          />
-        );
-      },
+      cell: (ticket) =>
+        editCell(ticket, <PriorityBadge schema={schema} priority={ticket.priority} />, {
+          field: 'priority',
+          value: ticket.priority,
+          toPatch: (priority) => ({ priority }),
+          options: () =>
+            getPriorityOptions(schema, { includeCurrentKey: ticket.priority }).map(toOption),
+        }),
     },
     {
       id: 'status',
@@ -341,34 +341,21 @@ export function buildTicketColumns({
         options: statusOptions,
         allLabel: 'All statuses',
       },
-      cell: (ticket) => {
-        const display = (
-          <StatusPill schema={schema} ticketType={ticket.ticket_type} status={ticket.status} />
-        );
-        if (!editable) {
-          return display;
-        }
-        // Only the statuses of this row's ticket type are offered.
-        return (
-          <InlineEditCell
-            kind="select"
-            label={`Edit status of ${ticket.ticket_key}`}
-            value={ticket.status}
-            display={display}
-            options={getStatusOptions(schema, ticket.ticket_type, {
-              includeCurrentKey: ticket.status,
-            }).map((opt) => ({
-              value: opt.option_key,
-              label: formatStatusLabel(schema, ticket.ticket_type, opt.option_key, {
-                markInactive: true,
-              }),
-            }))}
-            onCommit={(status) =>
-              saveEdit(ticket, { status, ticket_type: ticket.ticket_type })
-            }
-          />
-        );
-      },
+      cell: (ticket) =>
+        editCell(
+          ticket,
+          <StatusPill schema={schema} ticketType={ticket.ticket_type} status={ticket.status} />,
+          {
+            field: 'status',
+            value: ticket.status,
+            toPatch: (status) => ({ status, ticket_type: ticket.ticket_type }),
+            // Only the statuses of this row's ticket type are offered.
+            options: () =>
+              getStatusOptions(schema, ticket.ticket_type, {
+                includeCurrentKey: ticket.status,
+              }).map(toOption),
+          },
+        ),
     },
     {
       id: 'assignee',
@@ -382,31 +369,20 @@ export function buildTicketColumns({
         allLabel: 'Anyone',
       },
       className: 'text-muted-foreground',
-      noTruncate: editable,
-      shrinkable: editable,
-      cell: (ticket) => {
-        const display = ticket.assignee_id
-          ? (usersById.get(ticket.assignee_id)?.display_name ?? 'Assigned')
-          : 'Unassigned';
-        if (!editable) {
-          return display;
-        }
-        const options: InlineEditOption[] = [{ value: '', label: 'Unassigned' }];
-        if (ticket.assignee_id && !operators.some((op) => op.id === ticket.assignee_id)) {
-          options.push({ value: ticket.assignee_id, label: display });
-        }
-        options.push(...operators.map((op) => ({ value: op.id, label: op.display_name })));
-        return (
-          <InlineEditCell
-            kind="select"
-            label={`Edit assignee of ${ticket.ticket_key}`}
-            value={ticket.assignee_id ?? ''}
-            display={display}
-            options={options}
-            onCommit={(id) => saveEdit(ticket, { assignee_id: id || null })}
-          />
-        );
-      },
+      ...editLayout,
+      cell: (ticket) =>
+        editCell(
+          ticket,
+          ticket.assignee_id
+            ? (usersById.get(ticket.assignee_id)?.display_name ?? 'Assigned')
+            : 'Unassigned',
+          {
+            field: 'assignee',
+            value: ticket.assignee_id ?? '',
+            toPatch: (id) => ({ assignee_id: id || null }),
+            options: () => buildAssigneeOptions(operators, usersById, ticket.assignee_id),
+          },
+        ),
     },
   );
 
@@ -430,34 +406,20 @@ export function buildTicketColumns({
         allLabel: 'Any group',
       },
       className: 'text-muted-foreground',
-      noTruncate: editable,
-      shrinkable: editable,
-      cell: (ticket) => {
-        const display = ticket.assignee_group_id
-          ? (groupNames.get(ticket.assignee_group_id) ?? 'Assigned')
-          : 'No group';
-        if (!editable) {
-          return display;
-        }
-        return (
-          <InlineEditCell
-            kind="select"
-            label={`Edit group of ${ticket.ticket_key}`}
-            value={ticket.assignee_group_id ?? ''}
-            display={display}
-            options={[
-              { value: '', label: 'No group' },
-              ...groups
-                .filter((g) => g.is_active || g.id === ticket.assignee_group_id)
-                .map((g) => ({
-                  value: g.id,
-                  label: g.is_active ? g.name : `${g.name} (Inactive)`,
-                })),
-            ]}
-            onCommit={(id) => saveEdit(ticket, { assignee_group_id: id || null })}
-          />
-        );
-      },
+      ...editLayout,
+      cell: (ticket) =>
+        editCell(
+          ticket,
+          ticket.assignee_group_id
+            ? (groupNames.get(ticket.assignee_group_id) ?? 'Assigned')
+            : 'No group',
+          {
+            field: 'group',
+            value: ticket.assignee_group_id ?? '',
+            toPatch: (id) => ({ assignee_group_id: id || null }),
+            options: () => buildGroupOptions(groups, ticket.assignee_group_id),
+          },
+        ),
     });
   }
 
@@ -530,15 +492,16 @@ export function buildTicketColumns({
 
   const detailFields = collectTableDetailFields(schema, selectedTicketType);
   // A column merges same-key fields across types; editing uses the row's own type definition.
-  const rowDetailFields = new Map(
-    TICKET_TYPES.map((type) => [
-      type,
-      new Map(getDetailFields(schema, type).map((f) => [f.field_key, f])),
-    ]),
-  );
+  const rowDetailFields = editable
+    ? new Map(
+        TICKET_TYPES.map((type) => [
+          type,
+          new Map(getDetailFields(schema, type).map((f) => [f.field_key, f])),
+        ]),
+      )
+    : null;
   for (const field of detailFields) {
-    const renderDetail = (ticket: TicketRecord) => {
-      const raw = (ticket.details as Record<string, unknown> | undefined)?.[field.field_key];
+    const renderDetail = (raw: unknown) => {
       if (field.field_kind === 'boolean') {
         return boolCell(typeof raw === 'boolean' ? raw : null);
       }
@@ -565,61 +528,35 @@ export function buildTicketColumns({
           : field.field_kind === 'number' || field.field_kind === 'datetime'
             ? 'font-mono text-xs text-muted-foreground tabular-nums'
             : 'text-muted-foreground',
-      noTruncate: editable,
-      shrinkable: editable,
+      ...editLayout,
       cell: (ticket) => {
-        const display = renderDetail(ticket);
-        const rowField = rowDetailFields.get(ticket.ticket_type)?.get(field.field_key);
-        if (!editable || !rowField || !INLINE_DETAIL_KINDS.has(rowField.field_kind)) {
+        const details = (ticket.details as Record<string, unknown> | null) ?? {};
+        const display = renderDetail(details[field.field_key]);
+        const rowField = rowDetailFields?.get(ticket.ticket_type)?.get(field.field_key);
+        if (!rowField || !INLINE_DETAIL_KINDS.has(rowField.field_kind)) {
           return editable ? <TruncatedCell>{display}</TruncatedCell> : display;
         }
-        const existing = (ticket.details as Record<string, unknown> | null) ?? {};
-        const draftValue = buildDynamicDetailsDraft([rowField], existing)[field.field_key];
+        const draftValue = buildDynamicDetailsDraft([rowField], details)[field.field_key];
         const value = typeof draftValue === 'string' ? draftValue : '';
-        const commit = (next: string) => {
-          const { details, error } = buildDynamicDetailsPayload(
-            [rowField],
-            { [field.field_key]: next },
-            { mode: 'update', existingDetails: existing },
-          );
-          return error
-            ? Promise.resolve(error)
-            : saveEdit(ticket, { details: { ...existing, ...details } });
-        };
-        const label = `Edit ${field.label} of ${ticket.ticket_key}`;
-        if (rowField.field_kind === 'select' || rowField.field_kind === 'boolean') {
-          const options: InlineEditOption[] =
-            rowField.field_kind === 'boolean'
-              ? [
-                  { value: 'true', label: 'Yes' },
-                  { value: 'false', label: 'No' },
-                ]
-              : getDetailFieldOptions(rowField, value ? [value] : []).map((opt) => ({
-                  value: opt.option_key,
-                  label: formatDetailOptionLabel(rowField, opt.option_key, {
-                    markInactive: true,
-                  }),
-                }));
-          return (
-            <InlineEditCell
-              kind="select"
-              label={label}
-              value={value}
-              display={display}
-              options={[{ value: '', label: '—' }, ...options]}
-              onCommit={commit}
-            />
-          );
-        }
-        return (
-          <InlineEditCell
-            kind="text"
-            label={label}
-            value={value}
-            display={display}
-            onCommit={commit}
-          />
-        );
+        return editCell(ticket, display, {
+          field: field.label,
+          value,
+          toPatch: (next) => {
+            const { details: changed, error } = buildDynamicDetailsPayload(
+              [rowField],
+              { [field.field_key]: next },
+              { mode: 'update', existingDetails: details },
+            );
+            if (error) {
+              throw new Error(error);
+            }
+            return { details: { ...details, ...changed } };
+          },
+          options:
+            rowField.field_kind === 'boolean' || rowField.field_kind === 'select'
+              ? () => buildDetailSelectOptions(rowField, value)
+              : undefined,
+        });
       },
     });
   }
