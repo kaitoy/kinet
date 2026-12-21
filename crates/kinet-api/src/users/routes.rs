@@ -444,6 +444,11 @@ pub async fn update_user(
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
+        // So are watchers. Participants are stored by email, not user, and stay.
+        sqlx::query("DELETE FROM ticket_watchers WHERE user_id = $1 AND role = 'watcher'")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
     }
 
     let deactivated = current.is_active && !final_is_active;

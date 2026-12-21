@@ -1,5 +1,6 @@
 import { AlertCircle, Inbox, Plus, RotateCcw } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -29,10 +30,12 @@ export interface PortalTicketListProps {
   onNewTicket: () => void;
   /** Optional retry handler rendered inside the error alert. */
   onRetry?: () => void;
+  /** Signed-in requester ID; tickets requested by someone else get a "Shared with me" badge. */
+  currentUserId: string;
 }
 
 /**
- * Requester Portal ticket list displaying the user's Inquiries and Service Requests
+ * Requester Portal ticket list displaying the user's own and shared Inquiries and Service Requests
  * as tactile cards with semantic status, type, and priority pills.
  */
 export function PortalTicketList({
@@ -43,6 +46,7 @@ export function PortalTicketList({
   onSelectTicket,
   onNewTicket,
   onRetry,
+  currentUserId,
 }: PortalTicketListProps) {
   const showLoading = useDelayedPending(loading && tickets.length === 0);
 
@@ -146,6 +150,9 @@ export function PortalTicketList({
                       status={ticket.status}
                     />
                     <PriorityBadge schema={schema} priority={ticket.priority} />
+                    {ticket.requester_id !== currentUserId ? (
+                      <Badge variant="outline">Shared with me</Badge>
+                    ) : null}
                   </div>
                   <span className="text-base leading-snug font-semibold text-foreground">
                     {ticket.title}

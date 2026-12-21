@@ -44,6 +44,12 @@ impl TicketType {
         }
     }
 
+    /// Whether requesters can create and see this type in the Requester Portal
+    /// (`inquiry`/`request`; mirrored by the SQL `PORTAL_TICKET_TYPES` predicate).
+    pub const fn is_portal(&self) -> bool {
+        matches!(self, Self::Inquiry | Self::Request)
+    }
+
     pub const fn key_prefix(&self) -> &'static str {
         match self {
             Self::Incident => "INC-",

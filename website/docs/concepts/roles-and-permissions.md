@@ -16,7 +16,9 @@ kinet enforces role-based access control at three layers: the web router, the AP
 | **All 6 ITSM ticket types** | Yes | Yes | Inquiry & Request only |
 | **Internal comments** | Yes | Yes | No (filtered out in SQL) |
 | **Archive search & reopen** | Yes | Yes | No |
-| **Requester Portal (`/portal`)** | No (uses `/ops`) | No (uses `/ops`) | Yes (own tickets only) |
+| **Requester Portal (`/portal`)** | No (uses `/ops`) | No (uses `/ops`) | Yes (own and shared tickets only) |
+| **Watch tickets** | Yes | Yes | No |
+| **Share tickets by email address (participants)** | No | No | Yes (own tickets only) |
 | **Interactive API Docs (`/api-doc`)** | Yes | Yes | No |
 | **User Management (`Users`)** | Yes | No | No |
 | **Ticket Fields customization (`Ticket Fields`)** | Yes | No | No |
@@ -24,7 +26,7 @@ kinet enforces role-based access control at three layers: the web router, the AP
 ## Workspace isolation
 
 - **Administrators and Operators** sign in and are routed to `/ops`. Their browser downloads the Operator Workbench bundle, connects to PowerSync, and maintains a local OPFS SQLite copy of active tickets.
-- **Requesters** sign in and are routed to `/portal`. Their browser never downloads the Operator Workbench code, PowerSync SDK, or SQLite WebAssembly. Every request goes through dedicated `/api/v1/portal/*` REST endpoints scoped strictly to tickets where the requester is the owner and the type is `Inquiry` or `Request`.
+- **Requesters** sign in and are routed to `/portal`. Their browser never downloads the Operator Workbench code, PowerSync SDK, or SQLite WebAssembly. Every request goes through dedicated `/api/v1/portal/*` REST endpoints scoped strictly to `Inquiry` and `Request` tickets that the requester owns or participates in. Cancelling a ticket and managing its participants stay limited to the owner.
 - Non-requester-visible custom fields and all `Internal` comments are stripped on the server before any response leaves the API.
 
 ## Shadow-requester linking

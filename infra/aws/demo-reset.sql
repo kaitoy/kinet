@@ -15,6 +15,7 @@ BEGIN;
 -- 1. Delete ticket-scoped rows in FK-safe order
 DELETE FROM ticket_audit_logs;
 DELETE FROM ticket_links;
+DELETE FROM ticket_watchers;
 DELETE FROM attachment_upload_sessions;
 -- Attachment metadata only; demo-reset.sh purges S3 objects and incomplete multipart uploads
 -- in STORAGE_BUCKET (with the bucket's 2-day lifecycle rule as a safety net).

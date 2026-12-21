@@ -1,7 +1,7 @@
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -9,7 +9,7 @@ use sqlx::PgExecutor;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::RequesterUser;
+use crate::auth::{normalize_email, RequesterUser};
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
 use crate::response::{ApiOk, ApiResponse};
@@ -28,6 +28,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/portal/tickets/{id}", get(get_ticket_detail))
         .route("/api/v1/portal/tickets/{id}/comments", post(add_comment))
         .route("/api/v1/portal/tickets/{id}/cancel", post(cancel_ticket))
+        .route(
+            "/api/v1/portal/tickets/{id}/participants",
+            get(list_participants).post(add_participant),
+        )
+        .route(
+            "/api/v1/portal/tickets/{id}/participants/{participant_id}",
+            delete(remove_participant),
+        )
 }
 
 /// Request payload for `POST /api/v1/portal/tickets`.
@@ -48,6 +56,31 @@ pub struct CreatePortalTicketRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreatePortalCommentRequest {
     pub body: String,
+}
+
+/// Request payload for `POST /api/v1/portal/tickets/{id}/participants`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AddPortalParticipantRequest {
+    /// Email address to share the ticket with (case-insensitive). It need not belong to an
+    /// account yet: a requester account with this email can open the ticket.
+    pub email: String,
+}
+
+/// An email address a portal ticket is shared with. Whether an account uses it is never
+/// revealed, so requesters cannot probe for accounts.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
+pub struct PortalParticipant {
+    /// Participant ID, used to stop sharing.
+    pub id: Uuid,
+    /// Normalized (trimmed, lowercase) email address.
+    pub email: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// List response returned by `GET /api/v1/portal/tickets/{id}/participants`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PortalParticipantListResponse {
+    pub items: Vec<PortalParticipant>,
 }
 
 /// List response returned by `GET /api/v1/portal/tickets`.
@@ -83,15 +116,29 @@ struct RequesterProfileRow {
 /// parameters, so it can be spliced into any query regardless of its `$N` numbering.
 pub(crate) const PORTAL_TICKET_TYPES: &str = "ticket_type IN ('inquiry', 'request')";
 
-/// Ownership-checked ticket state returned by [`lock_own_portal_ticket`].
+/// SQL predicate letting the requester bound to `$param` reach the `tickets` row named `alias`:
+/// they are its requester or their account email is one of its participants, and it is an
+/// `inquiry`/`request`.
+pub(crate) fn portal_access_predicate(alias: &str, param: usize) -> String {
+    format!(
+        "({alias}.requester_id = ${param} OR EXISTS (
+             SELECT 1 FROM ticket_watchers pw
+             JOIN users pu ON pw.email = lower(trim(pu.email))
+             WHERE pw.ticket_id = {alias}.id AND pw.role = 'participant' AND pu.id = ${param}
+         )) AND {alias}.{PORTAL_TICKET_TYPES}"
+    )
+}
+
+/// Access-checked ticket state returned by [`lock_portal_ticket`].
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct PortalTicketLockRow {
+    pub(crate) requester_id: Option<Uuid>,
     pub(crate) ticket_type: String,
     pub(crate) status: String,
     pub(crate) is_archived: bool,
 }
 
-/// List the authenticated requester's own `inquiry` and `request` tickets newest-first.
+/// List the `inquiry` and `request` tickets the requester owns or participates in, newest-first.
 #[utoipa::path(
     get,
     path = "/api/v1/portal/tickets",
@@ -99,7 +146,7 @@ pub(crate) struct PortalTicketLockRow {
     tag = "portal",
     security(("bearer_auth" = [])),
     responses(
-        (status = 200, description = "Requester's own inquiry and request tickets", body = ApiResponse<PortalTicketListResponse>),
+        (status = 200, description = "Inquiry and request tickets the requester owns or participates in", body = ApiResponse<PortalTicketListResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
     )
@@ -112,7 +159,14 @@ pub async fn list_tickets(
     let sql = format!(
         "SELECT {TICKET_COLUMNS}
          FROM tickets
-         WHERE requester_id = $1
+         WHERE id IN (
+                 SELECT id FROM tickets WHERE requester_id = $1
+                 UNION ALL
+                 SELECT w.ticket_id
+                 FROM ticket_watchers w
+                 JOIN users u ON w.email = lower(trim(u.email))
+                 WHERE u.id = $1 AND w.role = 'participant'
+             )
            AND {PORTAL_TICKET_TYPES}
          ORDER BY created_at DESC, id DESC"
     );
@@ -242,7 +296,7 @@ pub async fn create_ticket(
     Ok((StatusCode::CREATED, ApiOk(ticket)))
 }
 
-/// Fetch one of the requester's own `inquiry`/`request` tickets with `public` comments only.
+/// Fetch an `inquiry`/`request` ticket the requester owns or participates in, with `public` comments only.
 #[utoipa::path(
     get,
     path = "/api/v1/portal/tickets/{id}",
@@ -256,7 +310,7 @@ pub async fn create_ticket(
         (status = 200, description = "Portal ticket detail with public comments only", body = ApiResponse<PortalTicketDetailResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
-        (status = 404, description = "Ticket not found or not owned by requester", body = ErrorResponse),
+        (status = 404, description = "Ticket not found or not accessible to the requester", body = ErrorResponse),
     )
 )]
 pub async fn get_ticket_detail(
@@ -268,8 +322,8 @@ pub async fn get_ticket_detail(
         "SELECT {TICKET_COLUMNS}
          FROM tickets
          WHERE id = $1
-           AND requester_id = $2
-           AND {PORTAL_TICKET_TYPES}"
+           AND {}",
+        portal_access_predicate("tickets", 2)
     );
     let (schema, ticket) = tokio::try_join!(TicketSchemaSnapshot::load(&state.pool), async {
         sqlx::query_as::<_, TicketRecord>(&ticket_sql)
@@ -331,7 +385,7 @@ pub async fn get_ticket_detail(
         (status = 400, description = "Validation error or ticket is closed", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
-        (status = 404, description = "Ticket not found or not owned by requester", body = ErrorResponse),
+        (status = 404, description = "Ticket not found or not accessible to the requester", body = ErrorResponse),
     )
 )]
 pub async fn add_comment(
@@ -349,7 +403,7 @@ pub async fn add_comment(
 
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
-    let row = lock_own_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
+    let row = lock_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
     let ticket_type = TicketType::parse(&row.ticket_type)?;
     if schema.is_closed_status(ticket_type, &row.status) {
         return Err(ApiError::Validation(format!(
@@ -461,7 +515,7 @@ pub async fn add_comment(
         (status = 400, description = "Ticket cannot be cancelled in its current status", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
-        (status = 404, description = "Ticket not found or not owned by requester", body = ErrorResponse),
+        (status = 404, description = "Ticket not found or not accessible to the requester", body = ErrorResponse),
     )
 )]
 pub async fn cancel_ticket(
@@ -519,9 +573,173 @@ pub async fn cancel_ticket(
     Ok(ApiOk(updated_ticket))
 }
 
+/// List the participants of one of the requester's own portal tickets.
+#[utoipa::path(
+    get,
+    path = "/api/v1/portal/tickets/{id}/participants",
+    operation_id = "portal_list_participants",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID")
+    ),
+    responses(
+        (status = 200, description = "Participants of the ticket", body = ApiResponse<PortalParticipantListResponse>),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found or not owned by requester", body = ErrorResponse),
+    )
+)]
+pub async fn list_participants(
+    State(state): State<AppState>,
+    RequesterUser(requester): RequesterUser,
+    Path(ticket_id): Path<Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    lock_own_portal_ticket(&state.pool, ticket_id, requester.user_id).await?;
+    let items = fetch_participants(&state.pool, ticket_id).await?;
+    Ok(ApiOk(PortalParticipantListResponse { items }))
+}
+
+/// Share one of the requester's own portal tickets with an email address.
+///
+/// The response is the same whether or not an account uses the address.
+#[utoipa::path(
+    post,
+    path = "/api/v1/portal/tickets/{id}/participants",
+    operation_id = "portal_add_participant",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID")
+    ),
+    request_body = AddPortalParticipantRequest,
+    responses(
+        (status = 201, description = "Added (or already present) participant", body = ApiResponse<PortalParticipant>),
+        (status = 400, description = "Validation error, e.g. an invalid email or the requester's own email", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found or not owned by requester", body = ErrorResponse),
+    )
+)]
+pub async fn add_participant(
+    State(state): State<AppState>,
+    RequesterUser(requester): RequesterUser,
+    Path(ticket_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(req): Json<AddPortalParticipantRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let email = normalize_email(&req.email);
+    if !email.contains('@') {
+        return Err(ApiError::Validation(
+            "'email' must be a valid email address".to_string(),
+        ));
+    }
+    let request_id = extract_request_id(&headers);
+
+    let mut tx = state.pool.begin().await?;
+    let ticket = lock_own_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
+    let own_email: String =
+        sqlx::query_scalar("SELECT lower(trim(email)) FROM users WHERE id = $1")
+            .bind(requester.user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if email == own_email {
+        return Err(ApiError::Validation(
+            "you cannot add your own email as a participant".to_string(),
+        ));
+    }
+
+    let id = crate::tickets::watchers::add_ticket_participant(
+        &mut tx,
+        ticket_id,
+        ticket.is_archived,
+        &email,
+        requester.user_id,
+        request_id.as_deref(),
+    )
+    .await?;
+    let participant: PortalParticipant =
+        sqlx::query_as("SELECT id, email, created_at FROM ticket_watchers WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+
+    Ok((StatusCode::CREATED, ApiOk(participant)))
+}
+
+/// Stop sharing one of the requester's own portal tickets with a participant.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/portal/tickets/{id}/participants/{participant_id}",
+    operation_id = "portal_remove_participant",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID"),
+        ("participant_id" = Uuid, Path, description = "Participant ID")
+    ),
+    responses(
+        (status = 204, description = "Participant removed"),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not owned by requester, or no such participant", body = ErrorResponse),
+    )
+)]
+pub async fn remove_participant(
+    State(state): State<AppState>,
+    RequesterUser(requester): RequesterUser,
+    Path((ticket_id, participant_id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    let request_id = extract_request_id(&headers);
+
+    let mut tx = state.pool.begin().await?;
+    lock_own_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
+    let found: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM ticket_watchers
+             WHERE id = $1 AND ticket_id = $2 AND role = 'participant'
+         )",
+    )
+    .bind(participant_id)
+    .bind(ticket_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !found {
+        return Err(ApiError::NotFound);
+    }
+    crate::tickets::watchers::delete_ticket_watcher(
+        &mut tx,
+        participant_id,
+        requester.user_id,
+        request_id.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Participants of `ticket_id` oldest-first.
+async fn fetch_participants<'e>(
+    executor: impl PgExecutor<'e>,
+    ticket_id: Uuid,
+) -> Result<Vec<PortalParticipant>, ApiError> {
+    Ok(sqlx::query_as(
+        "SELECT id, email, created_at
+         FROM ticket_watchers
+         WHERE ticket_id = $1 AND role = 'participant'
+         ORDER BY created_at ASC, id ASC",
+    )
+    .bind(ticket_id)
+    .fetch_all(executor)
+    .await?)
+}
+
 fn parse_portal_ticket_type(raw: &str) -> Result<TicketType, ApiError> {
     let parsed = TicketType::parse(raw)?;
-    if matches!(parsed, TicketType::Inquiry | TicketType::Request) {
+    if parsed.is_portal() {
         Ok(parsed)
     } else {
         Err(ApiError::Validation(format!(
@@ -560,23 +778,24 @@ fn normalize_and_validate_details(
     Ok(Value::Object(normalized))
 }
 
-/// Fetch a ticket only if it is the requester's own `inquiry`/`request`, else
-/// [`ApiError::NotFound`]. This is the single portal ownership check.
+/// Fetch a portal ticket the requester owns or participates in, else [`ApiError::NotFound`].
+/// This is the single portal access check for writes; owner-only actions go through
+/// [`lock_own_portal_ticket`].
 ///
 /// The row is locked `FOR UPDATE` when `executor` is a transaction; on a pool the lock is
-/// released immediately, so it doubles as a plain ownership check.
-pub(crate) async fn lock_own_portal_ticket<'e>(
+/// released immediately, so it doubles as a plain access check.
+pub(crate) async fn lock_portal_ticket<'e>(
     executor: impl PgExecutor<'e>,
     ticket_id: Uuid,
     requester_id: Uuid,
 ) -> Result<PortalTicketLockRow, ApiError> {
     let sql = format!(
-        "SELECT ticket_type, status, is_archived
+        "SELECT requester_id, ticket_type, status, is_archived
          FROM tickets
          WHERE id = $1
-           AND requester_id = $2
-           AND {PORTAL_TICKET_TYPES}
-         FOR UPDATE"
+           AND {}
+         FOR UPDATE",
+        portal_access_predicate("tickets", 2)
     );
     sqlx::query_as(&sql)
         .bind(ticket_id)
@@ -584,6 +803,21 @@ pub(crate) async fn lock_own_portal_ticket<'e>(
         .fetch_optional(executor)
         .await?
         .ok_or(ApiError::NotFound)
+}
+
+/// [`lock_portal_ticket`] limited to the ticket's own requester (cancelling and managing
+/// participants); participants get [`ApiError::NotFound`] like any other stranger.
+async fn lock_own_portal_ticket<'e>(
+    executor: impl PgExecutor<'e>,
+    ticket_id: Uuid,
+    requester_id: Uuid,
+) -> Result<PortalTicketLockRow, ApiError> {
+    let row = lock_portal_ticket(executor, ticket_id, requester_id).await?;
+    if row.requester_id == Some(requester_id) {
+        Ok(row)
+    } else {
+        Err(ApiError::NotFound)
+    }
 }
 
 fn extract_request_id(headers: &HeaderMap) -> Option<String> {

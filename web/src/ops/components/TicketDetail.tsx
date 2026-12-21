@@ -3,6 +3,8 @@ import type { CommonPowerSyncDatabase } from '@powersync/web';
 import {
   AlertTriangle,
   Archive,
+  Eye,
+  EyeOff,
   Link2,
   Lock,
   Pencil,
@@ -77,6 +79,7 @@ import {
   type TicketLinkRecord,
   type TicketRecord,
   type TicketType,
+  type TicketWatcherRecord,
   type UserGroupRecord,
   type UserRecord,
 } from '@/shared/types';
@@ -86,8 +89,10 @@ import {
   addCommentOptimistic,
   addLinkOptimistic,
   deleteLinkOptimistic,
+  deleteWatcherOptimistic,
   editCommentOptimistic,
   updateTicketOptimistic,
+  watchTicketOptimistic,
 } from '../sync/mutations';
 import { querySyncedTicketCandidates } from '../sync/queries';
 import { formatSnakeLabel, formatTimestamp } from '../ticketFieldMeta';
@@ -107,6 +112,8 @@ export interface TicketDetailProps {
   links: TicketLinkRecord[];
   /** Attachment metadata for the ticket and its comments (defaults to none). */
   attachments?: TicketAttachmentRecord[];
+  /** Watchers and request participants of the ticket (defaults to none). */
+  watchers?: readonly TicketWatcherRecord[];
   /** Authenticated operator user ID used for new comments and links. */
   currentUserId: string;
   /** Assignable operator directory records. */
@@ -138,6 +145,7 @@ function isSameDraftValue(a: DetailDraftValue | undefined, b: DetailDraftValue |
 
 /** Stable default so memoized consumers do not recompute on every render. */
 const NO_GROUPS: readonly UserGroupRecord[] = [];
+const NO_WATCHERS: readonly TicketWatcherRecord[] = [];
 
 const SUB_TAB_CLASS =
   "relative flex-none cursor-pointer border-0 bg-transparent px-3.5 py-2 text-sm font-semibold text-muted-foreground hover:text-foreground aria-selected:text-primary aria-selected:after:content-[''] aria-selected:after:absolute aria-selected:after:inset-x-0 aria-selected:after:bottom-0 aria-selected:after:border-b-[3px] aria-selected:after:border-b-primary focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring";
@@ -147,13 +155,14 @@ const PANE_SHELL_CLASS =
 
 /**
  * Operator Workbench ticket detail view supporting local-first editing, inline Decision API
- * suggestions, linked tickets, comments, and on-demand audit history.
+ * suggestions, watchers, linked tickets, comments, and on-demand audit history.
  */
 export function TicketDetail({
   ticket,
   comments,
   links,
   attachments = [],
+  watchers = NO_WATCHERS,
   currentUserId,
   operators,
   usersById,
@@ -539,6 +548,7 @@ export function TicketDetail({
 
   const currentTicket = ticket;
   const closed = isClosedStatusFromSchema(schema, currentTicket.ticket_type, currentTicket.status);
+  const myWatch = watchers.find((w) => w.role === 'watcher' && w.user_id === currentUserId);
   const statusOptions = getStatusOptions(schema, currentTicket.ticket_type, {
     includeCurrentKey: currentTicket.status,
   });
@@ -1405,6 +1415,54 @@ export function TicketDetail({
                   </div>
                 )}
               </form>
+            </CardContent>
+          </Card>
+
+          <Card className="gap-3 py-4">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 py-0">
+              <CardTitle>
+                <h3 className="text-[0.9375rem] font-semibold text-foreground">
+                  Watchers &amp; Participants
+                </h3>
+              </CardTitle>
+              {!readOnly && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  onClick={() =>
+                    void requireDbAndRun((database) =>
+                      myWatch
+                        ? deleteWatcherOptimistic(database, myWatch.id)
+                        : watchTicketOptimistic(database, currentTicket.id, currentUserId),
+                    )
+                  }
+                >
+                  {myWatch ? (
+                    <EyeOff className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                  ) : (
+                    <Eye className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                  )}
+                  <span>{myWatch ? 'Unwatch' : 'Watch'}</span>
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent className="flex flex-col gap-1 px-4 text-sm text-foreground">
+              {(['watcher', 'participant'] as const).map((role) => {
+                const names = watchers
+                  .filter((w) => w.role === role)
+                  .map((w) =>
+                    w.user_id ? (usersById.get(w.user_id)?.display_name ?? w.user_id) : (w.email ?? w.id),
+                  );
+                return (
+                  <p key={role}>
+                    <span className="font-semibold text-muted-foreground">
+                      {role === 'watcher' ? 'Watchers' : 'Participants'}:
+                    </span>{' '}
+                    {names.length > 0 ? names.join(', ') : 'None'}
+                  </p>
+                );
+              })}
             </CardContent>
           </Card>
 

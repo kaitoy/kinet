@@ -22,6 +22,7 @@ import {
   type TicketFieldDefinition,
   type TicketFieldOption,
   type TicketLinkRecord,
+  type TicketWatcherRecord,
   type TicketRecord,
   type TicketSchemaBundle,
   type TicketStatus,
@@ -51,6 +52,8 @@ export interface TicketListFilters {
    * or a list of group IDs matching any of them (an empty list matches nothing).
    */
   assigneeGroupId?: string | 'unassigned' | 'all' | '' | readonly string[];
+  /** Only tickets this user ID watches. */
+  watcherId?: string;
   priority?: Priority | 'all' | '';
   search?: string;
   /** Per-column substring filter for `ticket_key`. */
@@ -86,6 +89,8 @@ export interface TicketDetailResult {
   links: TicketLinkWithPeer[];
   /** Synced attachment metadata for the ticket and its comments. */
   attachments: TicketAttachmentRecord[];
+  /** Watchers and request participants of the ticket, oldest first. */
+  watchers: TicketWatcherRecord[];
   isLoading: boolean;
   error?: Error;
 }
@@ -417,6 +422,13 @@ export function buildActiveTicketsQuery(
     }
   }
 
+  if (filters.watcherId) {
+    clauses.push(
+      `t.id IN (SELECT ticket_id FROM ticket_watchers WHERE user_id = ? AND role = 'watcher')`,
+    );
+    params.push(filters.watcherId);
+  }
+
   const trimmedTicketKey = filters.ticketKey?.trim();
   if (trimmedTicketKey) {
     clauses.push(`LOWER(t.ticket_key) LIKE ? ESCAPE '\\'`);
@@ -628,6 +640,7 @@ export function useActiveTickets(
       filters.priority,
       filters.assigneeId,
       JSON.stringify(filters.assigneeGroupId ?? null),
+      filters.watcherId,
       filters.search,
       filters.ticketKey,
       filters.title,
@@ -713,6 +726,13 @@ const TICKET_ATTACHMENTS_SQL = `
   ORDER BY created_at ASC, id ASC
 `;
 
+const TICKET_WATCHERS_SQL = `
+  SELECT id, ticket_id, user_id, email, role, created_at
+  FROM ticket_watchers
+  WHERE ticket_id = ?
+  ORDER BY created_at ASC, id ASC
+`;
+
 const TICKET_LINKS_SQL = `
   SELECT
     l.id,
@@ -748,6 +768,9 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
   const attachmentsResult = useQuery<SqliteAttachmentRow>(TICKET_ATTACHMENTS_SQL, singleParams, {
     active,
   });
+  const watchersResult = useQuery<TicketWatcherRecord>(TICKET_WATCHERS_SQL, singleParams, {
+    active,
+  });
 
   const ticket = useMemo(
     () => (active && ticketResult.data.length > 0 ? mapTicketRow(ticketResult.data[0]) : null),
@@ -765,12 +788,17 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
     () => (active ? attachmentsResult.data.map(mapAttachmentRow) : []),
     [active, attachmentsResult.data],
   );
+  const watchers = useMemo(
+    () => (active ? watchersResult.data : []),
+    [active, watchersResult.data],
+  );
 
   return {
     ticket,
     comments,
     links,
     attachments,
+    watchers,
     isLoading:
       active && (ticketResult.isLoading || commentsResult.isLoading || linksResult.isLoading),
     error: ticketResult.error ?? commentsResult.error ?? linksResult.error,

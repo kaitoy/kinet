@@ -3,6 +3,7 @@ pub mod reopen;
 pub mod search;
 /// Operator ticket field and linked-ticket suggestions backed by the Decision API.
 pub mod suggestions;
+pub(crate) mod watchers;
 
 use axum::routing::{get, post};
 use axum::Router;
@@ -46,7 +47,7 @@ pub struct TicketRecord {
     pub closed_at: Option<DateTime<Utc>>,
 }
 
-/// Un-archive a ticket's comments, attachments, and connected links inside an active transaction.
+/// Un-archive a ticket's comments, attachments, watchers, and connected links inside an active transaction.
 pub(crate) async fn unarchive_ticket_relations(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ticket_id: Uuid,
@@ -59,6 +60,11 @@ pub(crate) async fn unarchive_ticket_relations(
          ),
          attachments AS (
              UPDATE ticket_attachments
+             SET is_archived = FALSE
+             WHERE ticket_id = $1 AND is_archived = TRUE
+         ),
+         watchers AS (
+             UPDATE ticket_watchers
              SET is_archived = FALSE
              WHERE ticket_id = $1 AND is_archived = TRUE
          )

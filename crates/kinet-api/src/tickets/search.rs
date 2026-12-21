@@ -127,6 +127,23 @@ pub struct TicketDetailResponse {
     pub links: Vec<TicketLinkItem>,
     /// All attachment metadata (public and internal) for the ticket and its comments.
     pub attachments: Vec<crate::attachments::TicketAttachmentRecord>,
+    /// Watchers and request participants, including archived rows.
+    pub watchers: Vec<TicketWatcherItem>,
+}
+
+/// A `ticket_watchers` row: an operator watching the ticket (`watcher`) or an email address
+/// it is shared with (`participant`).
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
+pub struct TicketWatcherItem {
+    pub id: Uuid,
+    pub ticket_id: Uuid,
+    /// The watching operator (`watcher` rows only).
+    pub user_id: Option<Uuid>,
+    /// The normalized email the ticket is shared with (`participant` rows only).
+    pub email: Option<String>,
+    /// `watcher` or `participant`.
+    pub role: String,
+    pub created_at: DateTime<Utc>,
 }
 
 /// Audit log entry enriched with actor display name for `GET /api/v1/tickets/{id}/audit-logs`.
@@ -334,7 +351,7 @@ pub async fn get_ticket_detail(
     Path(ticket_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
     let ticket_sql = format!("SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1");
-    let (ticket, comments, links, attachments) = tokio::try_join!(
+    let (ticket, comments, links, attachments, watchers) = tokio::try_join!(
         sqlx::query_as::<_, TicketRecord>(&ticket_sql)
             .bind(ticket_id)
             .fetch_optional(&state.pool),
@@ -383,6 +400,14 @@ pub async fn get_ticket_detail(
         .bind(ticket_id)
         .fetch_all(&state.pool),
         crate::attachments::list_ticket_attachments(&state.pool, ticket_id, false),
+        sqlx::query_as::<_, TicketWatcherItem>(
+            "SELECT id, ticket_id, user_id, email, role, created_at
+             FROM ticket_watchers
+             WHERE ticket_id = $1
+             ORDER BY created_at ASC, id ASC",
+        )
+        .bind(ticket_id)
+        .fetch_all(&state.pool),
     )?;
     let ticket = ticket.ok_or(ApiError::NotFound)?;
 
@@ -391,6 +416,7 @@ pub async fn get_ticket_detail(
         comments,
         links,
         attachments,
+        watchers,
     }))
 }
 

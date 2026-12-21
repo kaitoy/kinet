@@ -17,7 +17,7 @@ Operator Workbench では読み取り経路と書き込み経路を分離（CQRS
 
 ## 書き込み経路（楽観的アップロードと検証） {#write-path-optimistic-upload--validation}
 
-1. オペレーターがチケットの編集、リンク追加、コメント投稿を行うと、ローカル SQLite に楽観適用され、PowerSync のクライアントアップロードキューに入ります。
+1. オペレーターがチケットの編集、リンク追加、ウォッチ、コメント投稿を行うと、ローカル SQLite に楽観適用され、PowerSync のクライアントアップロードキューに入ります。
 2. ワークベンチのコネクタがキュー内の操作を `POST /api/v1/sync/upload` へ送信します。
 3. `kinet-api` は JWT 認証、ロール権限、動的項目スキーマ、楽観ロックバージョンを検証し、別項目の同時編集があれば 3-way マージを行ったうえで PostgreSQL へ書き込み、`ticket_audit_logs` に追記します。
 4. コミットされた PostgreSQL トランザクションは論理レプリケーションと PowerSync 経由で返送され、送信元クライアントの整合と他の接続中オペレーターへの配信が完了します。
@@ -41,6 +41,7 @@ PowerSync は JWT の `kinet_role` クレーム（`operator` または `admin`�
 | `tickets` | アクティブ行のみ | `is_archived = false` |
 | `ticket_comments` | アクティブ行のみ | `is_archived = false` |
 | `ticket_links` | アクティブ行のみ | `is_archived = false` |
+| `ticket_watchers` | アクティブ行のみ | `is_archived = false`。ウォッチャー（オペレーターと管理者）と参加者（チケットを共有されたメールアドレス）です。ウォッチャーを外すと行を削除し、チケットをアーカイブすると行もアーカイブします。 |
 | `ticket_attachments` | アクティブ行のメタデータのみ | `is_archived = false`。ファイル本体はオブジェクトストレージに残り、必要なときに `kinet-api` 経由でダウンロードします。 |
 | `users` | ディレクトリ項目のみ | 非機密カラム（`id`、`display_name`、`email`、`role`、`is_active`、`updated_at`）のみ。パスワードハッシュは同期されません。 |
 | `ticket_field_definitions` | 全行 | 実行時カスタム項目スキーマをオフラインでも利用可能にします。 |

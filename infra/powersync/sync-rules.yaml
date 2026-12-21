@@ -14,6 +14,10 @@ bucket_definitions:
       - SELECT id, source_ticket_id, target_ticket_id, link_type, created_by, created_at
         FROM ticket_links
         WHERE is_archived = false
+      # Watchers and request participants of active tickets.
+      - SELECT id, ticket_id, user_id, email, role, created_at
+        FROM ticket_watchers
+        WHERE is_archived = false
       # Attachment metadata only; binary payloads stay in S3-compatible object storage.
       - SELECT id, ticket_id, comment_id, uploaded_by, visibility, filename,
                content_type, size_bytes, sha256, created_at

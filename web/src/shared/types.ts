@@ -293,6 +293,21 @@ export interface TicketLinkRecord {
   peer_status?: string;
 }
 
+/** `watcher` (operator following a ticket) or `participant` (email the ticket is shared with). */
+export type TicketWatcherRole = 'watcher' | 'participant';
+
+/** Synced `ticket_watchers` row in the Operator Workbench. */
+export interface TicketWatcherRecord {
+  id: string;
+  ticket_id: string;
+  /** The watching operator (`watcher` rows only). */
+  user_id: string | null;
+  /** The email address the ticket is shared with (`participant` rows only). */
+  email: string | null;
+  role: TicketWatcherRole;
+  created_at: string;
+}
+
 export interface AuditFieldDiff {
   before: unknown;
   after: unknown;

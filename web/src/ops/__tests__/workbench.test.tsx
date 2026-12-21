@@ -22,6 +22,7 @@ let storeTickets: TicketRecord[] = [];
 let storeLinksByTicketId: Record<string, TicketLinkWithPeer[]> = {};
 let storeUsers: UserRecord[] = [];
 let storeQueues: TicketQueueRecord[] = [];
+let storeWatchedTicketIds: string[] = [];
 let mockAuthUser: CurrentUser = {
   id: '01950000-0000-7000-8000-000000000010',
   display_name: 'Ops Alice',
@@ -87,6 +88,9 @@ vi.mock('../sync/queries', async (importOriginal) => {
           return false;
         }
         if (filters.priority && filters.priority !== 'all' && ticket.priority !== filters.priority) {
+          return false;
+        }
+        if (filters.watcherId && !storeWatchedTicketIds.includes(ticket.id)) {
           return false;
         }
         if (filters.assigneeId === 'unassigned' && ticket.assignee_id !== null) {
@@ -309,6 +313,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     storeUsers = [operatorUser];
     storeTickets = [inc1, prb1, chg1];
     storeQueues = [];
+    storeWatchedTicketIds = [];
     storeLinksByTicketId = {
       [inc1.id]: [
         {
@@ -447,6 +452,16 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(isCurrent(/assigned to me/i)).toBe(false);
     expect(listedKeys()).toEqual([]);
+
+    // Leaving Watching through a column filter drops the watch filter the list cannot show.
+    storeWatchedTicketIds = [chg1.id];
+    fireEvent.click(within(sidebar).getByRole('button', { name: /watching/i }));
+    expect(listedKeys()).toEqual(['CHG-303']);
+    fireEvent.click(screen.getByTestId('data-table-header-priority'));
+    selectRadixOption('Filter Priority', 'High');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(isCurrent(/watching/i)).toBe(false);
+    expect(listedKeys()).toEqual(['PRB-202']);
   });
 
   it('deduplicates open tabs, opens linked tickets and Ctrl+K selections, and closes tabs with adjacent focus via button, middle-click, and Alt+W', async () => {

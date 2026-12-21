@@ -15,10 +15,11 @@ pub struct ArchiveStats {
     pub archived_comments: u64,
     pub archived_links: u64,
     pub archived_attachments: u64,
+    pub archived_watchers: u64,
 }
 
 /// Archive tickets closed longer than `retention_days`, along with their comments, attachments,
-/// and fully-archived links, inside one transaction guarded by a PostgreSQL advisory lock.
+/// watchers, and fully-archived links, inside one transaction guarded by a PostgreSQL advisory lock.
 pub async fn run_archive_sweep(
     pool: &PgPool,
     retention_days: i64,
@@ -38,6 +39,7 @@ pub async fn run_archive_sweep(
             archived_comments: 0,
             archived_links: 0,
             archived_attachments: 0,
+            archived_watchers: 0,
         });
     }
 
@@ -93,6 +95,16 @@ pub async fn run_archive_sweep(
     .await?
     .rows_affected();
 
+    let archived_watchers = sqlx::query(
+        "UPDATE ticket_watchers
+         SET is_archived = TRUE
+         WHERE is_archived = FALSE
+           AND ticket_id IN (SELECT id FROM tickets WHERE is_archived = TRUE)",
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+
     tx.commit().await?;
 
     Ok(ArchiveStats {
@@ -101,6 +113,7 @@ pub async fn run_archive_sweep(
         archived_comments,
         archived_links,
         archived_attachments,
+        archived_watchers,
     })
 }
 
@@ -120,6 +133,7 @@ pub fn spawn_archive_scheduler(pool: PgPool, retention_days: i64) -> tokio::task
                             archived_comments = stats.archived_comments,
                             archived_links = stats.archived_links,
                             archived_attachments = stats.archived_attachments,
+                            archived_watchers = stats.archived_watchers,
                             retention_days,
                             "daily archive sweep completed"
                         );

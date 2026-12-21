@@ -17,7 +17,7 @@ In the Operator Workbench, reads and writes follow two separate paths (CQRS) so 
 
 ## Write path (optimistic upload & validation)
 
-1. An operator edits a ticket, adds a link, or posts a comment. The change writes optimistically to local SQLite and enters PowerSync's client upload queue.
+1. An operator edits a ticket, adds a link, watches a ticket, or posts a comment. The change writes optimistically to local SQLite and enters PowerSync's client upload queue.
 2. The workbench connector sends queued operations to `POST /api/v1/sync/upload`.
 3. `kinet-api` authenticates the JWT, verifies role permissions and dynamic field schemas, checks optimistic-lock versions, performs 3-way field-level merging if another operator edited disjoint fields, writes the change to PostgreSQL, and appends an immutable entry to `ticket_audit_logs`.
 4. The committed PostgreSQL transaction flows back through logical replication and PowerSync to reconcile the authoring client and update all other connected operators.
@@ -41,6 +41,7 @@ PowerSync enforces an operator bucket (`operator_active`) gated by the JWT `kine
 | `tickets` | Active rows only | `is_archived = false` |
 | `ticket_comments` | Active rows only | `is_archived = false` |
 | `ticket_links` | Active rows only | `is_archived = false` |
+| `ticket_watchers` | Active rows only | `is_archived = false`; watchers (operators and admins) and participants (email addresses a ticket is shared with). Removing a watcher deletes the row; archiving a ticket archives its rows. |
 | `ticket_attachments` | Active rows only, metadata only | `is_archived = false`; file contents stay in object storage and are downloaded on demand through `kinet-api`. |
 | `users` | Directory subset | Non-sensitive columns only (`id`, `display_name`, `email`, `role`, `is_active`, `updated_at`); password hashes are never replicated. |
 | `ticket_field_definitions` | All rows | Keeps runtime custom field schemas available offline. |

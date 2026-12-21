@@ -35,7 +35,7 @@ use crate::auth::{OperatorUser, RequesterUser};
 use crate::config::StorageConfig;
 use crate::domain::comment::CommentVisibility;
 use crate::error::{ApiError, ErrorResponse};
-use crate::portal::routes::PORTAL_TICKET_TYPES;
+use crate::portal::routes::portal_access_predicate;
 use crate::response::{ApiOk, ApiResponse, RequestContext};
 use crate::AppState;
 
@@ -611,8 +611,9 @@ async fn find_requester_attachment(
            AND {REQUESTER_VISIBLE_FILTER}
            AND ticket_id IN (
                SELECT id FROM tickets
-               WHERE requester_id = $3 AND {PORTAL_TICKET_TYPES}
-           )"
+               WHERE {}
+           )",
+        portal_access_predicate("tickets", 3)
     );
     sqlx::query_as(&sql)
         .bind(attachment_id)
@@ -746,8 +747,8 @@ pub(super) async fn validate_portal_target(
            ON o.field_definition_id = f.id
           AND o.option_key = t.status
          WHERE t.id = $1
-           AND t.requester_id = $2
-           AND t.{PORTAL_TICKET_TYPES}"
+           AND {}",
+        portal_access_predicate("t", 2)
     );
     let row: Option<(String, bool)> = sqlx::query_as(&sql)
         .bind(ticket_id)

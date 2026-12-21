@@ -22,6 +22,9 @@ import type {
 } from '../types';
 import { apiEnvelope, jsonResponse } from '@/test-utils/apiResponse';
 
+/** Signed-in requester who owns the fixture tickets. */
+const REQUESTER_ID = 'r1';
+
 function makeAttachment(overrides: Partial<TicketAttachmentRecord> = {}): TicketAttachmentRecord {
   return {
     id: '01950000-0000-7000-8000-00000000a001',
@@ -329,17 +332,20 @@ describe('PortalTicketDetail attachments', () => {
           finishUpload = resolve;
         });
       }
+      if (url.endsWith('/participants')) {
+        return Promise.resolve(jsonResponse({ items: [] }));
+      }
       const id = url.split('/').at(-1)!;
       return Promise.resolve(jsonResponse({ ticket: makeTicket(id), comments: [], attachments: [] }));
     }) as typeof fetch;
 
-    const { rerender } = render(<PortalTicketDetail ticketId="t1" onBack={vi.fn()} />);
+    const { rerender } = render(<PortalTicketDetail currentUserId={REQUESTER_ID} ticketId="t1" onBack={vi.fn()} />);
     fireEvent.change(await screen.findByLabelText('Attach files'), {
       target: { files: [new File(['a'], 'late.txt')] },
     });
     await waitFor(() => expect(finishUpload).not.toBeNull());
 
-    rerender(<PortalTicketDetail ticketId="t2" onBack={vi.fn()} />);
+    rerender(<PortalTicketDetail currentUserId={REQUESTER_ID} ticketId="t2" onBack={vi.fn()} />);
     expect(await screen.findByText('Ticket t2')).toBeTruthy();
     await act(async () => {
       finishUpload!(jsonResponse(makeAttachment({ ticket_id: 't1', filename: 'late.txt' }), 201));
@@ -390,7 +396,7 @@ describe('PortalTicketDetail attachments', () => {
       return jsonResponse({}, 404);
     }) as typeof fetch;
 
-    render(<PortalTicketDetail ticketId="t1" onBack={vi.fn()} />);
+    render(<PortalTicketDetail currentUserId={REQUESTER_ID} ticketId="t1" onBack={vi.fn()} />);
 
     expect(await screen.findByText('public.txt')).toBeTruthy();
     expect(screen.queryByText('Public')).toBeNull();
@@ -458,6 +464,9 @@ describe('PortalTicketDetail attachments', () => {
       if (method === 'GET' && url === '/api/v1/portal/tickets/t1') {
         return jsonResponse({ ticket, comments: [], attachments: [] });
       }
+      if (method === 'GET' && url === '/api/v1/portal/tickets/t1/participants') {
+        return jsonResponse({ items: [] });
+      }
       if (method === 'POST' && url === '/api/v1/portal/tickets/t1/attachments/uploads') {
         expect(JSON.parse(String(init?.body))).toEqual({
           filename: 'bundle.tar.gz',
@@ -514,7 +523,7 @@ describe('PortalTicketDetail attachments', () => {
       return jsonResponse({}, 404);
     }) as typeof fetch;
 
-    render(<PortalTicketDetail ticketId="t1" onBack={vi.fn()} />);
+    render(<PortalTicketDetail currentUserId={REQUESTER_ID} ticketId="t1" onBack={vi.fn()} />);
 
     const picker = await screen.findByLabelText('Attach files');
     fireEvent.change(picker, {
@@ -551,6 +560,7 @@ describe('PortalTicketDetail attachments', () => {
     expect(screen.queryByRole('list', { name: 'Attachment uploads' })).toBeNull();
     expect(calls).toEqual([
       'GET /api/v1/portal/tickets/t1',
+      'GET /api/v1/portal/tickets/t1/participants',
       'POST /api/v1/portal/tickets/t1/attachments/uploads',
       'PUT /api/v1/portal/attachments/uploads/portal-upload-1/parts/1',
       'PUT /api/v1/portal/attachments/uploads/portal-upload-1/parts/2',

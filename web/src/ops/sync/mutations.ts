@@ -274,6 +274,27 @@ export async function addLinkOptimistic(
   return id;
 }
 
+/** Optimistically adds `userId` as a watcher of `ticketId`. */
+export async function watchTicketOptimistic(
+  db: CommonPowerSyncDatabase,
+  ticketId: string,
+  userId: string,
+): Promise<void> {
+  await db.execute(
+    `INSERT INTO ticket_watchers (id, ticket_id, user_id, role, created_at)
+     VALUES (?, ?, ?, 'watcher', ?)`,
+    [generateUuidV7(), ticketId, userId, new Date().toISOString()],
+  );
+}
+
+/** Optimistically removes the operator's own watch, the `ticket_watchers` row `id`. */
+export async function deleteWatcherOptimistic(
+  db: CommonPowerSyncDatabase,
+  id: string,
+): Promise<void> {
+  await db.execute('DELETE FROM ticket_watchers WHERE id = ?', [id]);
+}
+
 export async function deleteLinkOptimistic(
   db: CommonPowerSyncDatabase,
   id: string,

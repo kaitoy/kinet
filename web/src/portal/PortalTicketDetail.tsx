@@ -57,6 +57,7 @@ import {
   getPortalErrorMessage,
   isAbortError,
 } from './portalFormat';
+import { PortalParticipants } from './PortalParticipants';
 
 interface PortalTicketDetailResponse {
   ticket: TicketRecord;
@@ -79,17 +80,24 @@ export interface PortalTicketDetailProps {
   onBack: () => void;
   /** Optional callback notified whenever the ticket changes via reply or cancellation. */
   onTicketUpdated?: (ticket: TicketRecord) => void;
+  /**
+   * Signed-in requester ID. Participants (non-owners) lose the cancel action; owners get the
+   * participant management card.
+   */
+  currentUserId: string;
 }
 
 /**
  * Requester Portal ticket detail view showing metadata, requester-visible fields,
- * public-only comments, auto-resuming replies, and conditional initial-status cancellation.
+ * public-only comments, auto-resuming replies, conditional initial-status cancellation, and
+ * (for the owner) participant management.
  */
 export function PortalTicketDetail({
   ticketId,
   schema = DEFAULT_TICKET_SCHEMA,
   onBack,
   onTicketUpdated,
+  currentUserId,
 }: PortalTicketDetailProps) {
   const replyInputId = useId();
   const detailControllerRef = useRef<AbortController | null>(null);
@@ -350,7 +358,9 @@ export function PortalTicketDetail({
   }
 
   const closed = isClosedStatusFromSchema(schema, ticket.ticket_type, ticket.status);
-  const canCancel = isInitialStatusFromSchema(schema, ticket.ticket_type, ticket.status);
+  const isShared = ticket.requester_id !== currentUserId;
+  const canCancel =
+    !isShared && isInitialStatusFromSchema(schema, ticket.ticket_type, ticket.status);
   const canAutoResume =
     ticket.status === 'waiting_on_requester' &&
     getStatusOptions(schema, ticket.ticket_type).some(
@@ -416,6 +426,11 @@ export function PortalTicketDetail({
             <StatusPill schema={schema} ticketType={ticket.ticket_type} status={ticket.status} />
             <PriorityBadge schema={schema} priority={ticket.priority} />
           </div>
+          {isShared ? (
+            <p className="text-sm text-muted-foreground">
+              Shared with you by {ticket.requester_name || ticket.requester_email || 'the requester'}
+            </p>
+          ) : null}
           <CardTitle>
             <h2
               id="portal-detail-title"
@@ -519,6 +534,8 @@ export function PortalTicketDetail({
           ) : null}
         </CardContent>
       </Card>
+
+      {isShared ? null : <PortalParticipants ticketId={ticket.id} />}
 
       <Card aria-labelledby="portal-comments-heading">
         <CardHeader>

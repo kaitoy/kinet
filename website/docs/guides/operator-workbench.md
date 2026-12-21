@@ -37,6 +37,7 @@ Each badge pairs a monochrome status icon with an explicit text label so connect
   - `ME` **Assigned to Me** — Tickets assigned to you.
   - `MYG` **My Groups** — Tickets assigned to any user group you belong to.
   - `UNA` **Unassigned** — Tickets with neither an assignee nor a group.
+  - `WAT` **Watching** — Tickets you watch (see [Watchers and participants](#watchers-and-participants)).
   - `Q` custom queues — Saved filters that an administrator created under **Queues**, shown to everyone or only to members of one group.
 - **History**:
   - `ARC` **Archive Search** — Full-history PostgreSQL search across active and archived tickets.
@@ -72,6 +73,15 @@ Each table column header provides interactive controls:
 - **Resizable columns & overflow tooltips**: Drag the divider on the right edge of any column header to resize it. Single-line cells clipped with an ellipsis reveal their full text in a tooltip on hover or focus.
 
 The table body is virtualized so scrolling through thousands of active tickets stays smooth at `0ms` local SQLite latency.
+
+## Watchers and participants
+
+The **Watchers & Participants** card on the ticket detail **Overview** lists who follows the ticket:
+
+- **Watchers** are admins and operators. Click **Watch** to follow a ticket and **Unwatch** to stop; watched tickets appear under **Watching** in the sidebar. You can only add or remove your own watch.
+- **Participants** are the email addresses a ticket's requester shared the ticket with from the Requester Portal (see [Sharing a ticket](./requester-portal.md#sharing-a-ticket)). Participants can see public comments and attachments and reply, but never internal comments.
+
+Adding and removing watchers and participants is recorded in **Audit History** as **Watcher Added**, **Watcher Removed**, **Participant Added**, and **Participant Removed**.
 
 ## AI triage suggestions (optional)
 

@@ -37,6 +37,7 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
   - `ME` **Assigned to Me** — 自分に割り当てられたチケット。
   - `MYG` **My Groups** — 自分が所属するユーザーグループに割り当てられたチケット。
   - `UNA` **Unassigned** — 担当者もグループも未設定のチケット。
+  - `WAT` **Watching** — 自分がウォッチしているチケット（[ウォッチャーと参加者](#watchers-and-participants) を参照）。
   - `Q` カスタムキュー — 管理者が **Queues** で作成した保存済みフィルタ。全員、または特定グループのメンバーにだけ表示されます。
 - **History**:
   - `ARC` **Archive Search** — アクティブおよびアーカイブ済みチケットを横断する PostgreSQL 全履歴検索。
@@ -72,6 +73,15 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
 - **列幅リサイズと省略ツールチップ**: 列ヘッダー右端の境界をドラッグして列幅を調整できます。1 行に収まらず省略記号（`...`）で表示されたセルは、ホバーまたはフォーカス時にツールチップで全文を確認できます。
 
 テーブル本体は仮想化されているため、数千件のアクティブチケットがあってもローカル SQLite の `0ms` 応答で滑らかにスクロールできます。
+
+## ウォッチャーと参加者 {#watchers-and-participants}
+
+チケット詳細の **Overview** にある **Watchers & Participants** カードに、チケットを追っている人が表示されます。
+
+- **ウォッチャー**は管理者とオペレーターです。**Watch** をクリックするとチケットをウォッチし、**Unwatch** で解除します。ウォッチ中のチケットはサイドバーの **Watching** に表示されます。追加・解除できるのは自分のウォッチだけです。
+- **参加者**は、チケットのリクエスターが Requester Portal から共有した相手のメールアドレスです（[チケットを共有する](./requester-portal.md#sharing-a-ticket) を参照）。参加者は public コメントと添付ファイルを閲覧して返信できますが、Internal コメントは見えません。
+
+ウォッチャーと参加者の追加・削除は **Audit History** に **Watcher Added**、**Watcher Removed**、**Participant Added**、**Participant Removed** として記録されます。
 
 ## AI トリアージ提案（任意） {#ai-triage-suggestions-optional}
 

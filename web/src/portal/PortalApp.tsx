@@ -21,10 +21,12 @@ function PortalTicketDetailRoute({
   schema,
   onBack,
   onTicketUpdated,
+  currentUserId,
 }: {
   schema: TicketSchemaBundle;
   onBack: () => void;
   onTicketUpdated: (ticket: TicketRecord) => void;
+  currentUserId: string;
 }) {
   const { ticketId } = useParams<{ ticketId: string }>();
   if (!ticketId) {
@@ -36,6 +38,7 @@ function PortalTicketDetailRoute({
       schema={schema}
       onBack={onBack}
       onTicketUpdated={onTicketUpdated}
+      currentUserId={currentUserId}
     />
   );
 }
@@ -48,6 +51,8 @@ export default function PortalApp() {
   useWorkspaceTheme('portal');
 
   const { user, logout } = useAuth();
+  // `RequireRole` only renders the portal for a signed-in requester.
+  const currentUserId = user?.id ?? '';
   const navigate = useNavigate();
   const listControllerRef = useRef<AbortController | null>(null);
 
@@ -202,6 +207,7 @@ export default function PortalApp() {
                 }
                 onNewTicket={() => navigate('/portal/new')}
                 onRetry={loadTickets}
+                currentUserId={currentUserId}
               />
             }
           />
@@ -222,6 +228,7 @@ export default function PortalApp() {
                 schema={schema}
                 onBack={handleBackToList}
                 onTicketUpdated={handleTicketUpdated}
+                currentUserId={currentUserId}
               />
             }
           />

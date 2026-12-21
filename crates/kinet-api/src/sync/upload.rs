@@ -148,9 +148,18 @@ async fn process_op(
         ("ticket_links", "PATCH") => Err(ApiError::Validation(
             "PATCH is not supported on ticket_links; delete and re-create instead".to_string(),
         )),
-        (table, verb) if matches!(table, "tickets" | "ticket_comments" | "ticket_links") => Err(
-            ApiError::Validation(format!("unsupported sync op '{verb}' for table '{table}'")),
-        ),
+        ("ticket_watchers", "PUT") => put_watcher(tx, operator_id, request_id, op).await,
+        ("ticket_watchers", "DELETE") => delete_watcher(tx, operator_id, request_id, op).await,
+        (table, verb)
+            if matches!(
+                table,
+                "tickets" | "ticket_comments" | "ticket_links" | "ticket_watchers"
+            ) =>
+        {
+            Err(ApiError::Validation(format!(
+                "unsupported sync op '{verb}' for table '{table}'"
+            )))
+        }
         (table, _) => Err(ApiError::Validation(format!(
             "unknown sync table '{table}'"
         ))),
@@ -840,6 +849,62 @@ async fn put_link(
     }
 
     Ok(())
+}
+
+async fn put_watcher(
+    tx: &mut Transaction<'_, Postgres>,
+    operator_id: Uuid,
+    request_id: Option<&str>,
+    op: &CrudOp,
+) -> Result<(), ApiError> {
+    // Replayed uploads keep their client-generated ID: treat them as already applied.
+    let exists_by_id: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ticket_watchers WHERE id = $1)")
+            .bind(op.id)
+            .fetch_one(&mut **tx)
+            .await?;
+    if exists_by_id {
+        return Ok(());
+    }
+
+    // Operators only watch tickets themselves: participants are managed by the ticket's
+    // requester in the portal, and other operators' watches are theirs to change.
+    let data = require_data(op)?;
+    if require_str(data, "role")? != "watcher" || require_uuid(data, "user_id")? != operator_id {
+        return Err(ApiError::Forbidden);
+    }
+    crate::tickets::watchers::add_ticket_watcher(
+        tx,
+        op.id,
+        require_uuid(data, "ticket_id")?,
+        operator_id,
+        operator_id,
+        request_id,
+    )
+    .await
+}
+
+/// Remove the operator's own watch; any other `ticket_watchers` row is forbidden.
+async fn delete_watcher(
+    tx: &mut Transaction<'_, Postgres>,
+    operator_id: Uuid,
+    request_id: Option<&str>,
+    op: &CrudOp,
+) -> Result<(), ApiError> {
+    let row: Option<(Option<Uuid>, String)> =
+        sqlx::query_as("SELECT user_id, role FROM ticket_watchers WHERE id = $1 FOR UPDATE")
+            .bind(op.id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    match row {
+        // Already gone (replayed upload): nothing to do.
+        None => Ok(()),
+        Some((user_id, role)) if user_id == Some(operator_id) && role == "watcher" => {
+            crate::tickets::watchers::delete_ticket_watcher(tx, op.id, operator_id, request_id)
+                .await
+        }
+        Some(_) => Err(ApiError::Forbidden),
+    }
 }
 
 #[derive(Debug, sqlx::FromRow)]

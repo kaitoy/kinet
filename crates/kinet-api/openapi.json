@@ -1242,11 +1242,11 @@
         "tags": [
           "portal"
         ],
-        "summary": "List the authenticated requester's own `inquiry` and `request` tickets newest-first.",
+        "summary": "List the `inquiry` and `request` tickets the requester owns or participates in, newest-first.",
         "operationId": "portal_list_tickets",
         "responses": {
           "200": {
-            "description": "Requester's own inquiry and request tickets",
+            "description": "Inquiry and request tickets the requester owns or participates in",
             "content": {
               "application/json": {
                 "schema": {
@@ -1352,7 +1352,7 @@
         "tags": [
           "portal"
         ],
-        "summary": "Fetch one of the requester's own `inquiry`/`request` tickets with `public` comments only.",
+        "summary": "Fetch an `inquiry`/`request` ticket the requester owns or participates in, with `public` comments only.",
         "operationId": "portal_get_ticket_detail",
         "parameters": [
           {
@@ -1398,7 +1398,7 @@
             }
           },
           "404": {
-            "description": "Ticket not found or not owned by requester",
+            "description": "Ticket not found or not accessible to the requester",
             "content": {
               "application/json": {
                 "schema": {
@@ -1868,7 +1868,7 @@
             }
           },
           "404": {
-            "description": "Ticket not found or not owned by requester",
+            "description": "Ticket not found or not accessible to the requester",
             "content": {
               "application/json": {
                 "schema": {
@@ -1956,7 +1956,233 @@
             }
           },
           "404": {
+            "description": "Ticket not found or not accessible to the requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/portal/tickets/{id}/participants": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "List the participants of one of the requester's own portal tickets.",
+        "operationId": "portal_list_participants",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Participants of the ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_PortalParticipantListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
             "description": "Ticket not found or not owned by requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Share one of the requester's own portal tickets with an email address.",
+        "description": "The response is the same whether or not an account uses the address.",
+        "operationId": "portal_add_participant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddPortalParticipantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added (or already present) participant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_PortalParticipant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, e.g. an invalid email or the requester's own email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found or not owned by requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/portal/tickets/{id}/participants/{participant_id}": {
+      "delete": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Stop sharing one of the requester's own portal tickets with a participant.",
+        "operationId": "portal_remove_participant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "participant_id",
+            "in": "path",
+            "description": "Participant ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Participant removed"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not owned by requester, or no such participant",
             "content": {
               "application/json": {
                 "schema": {
@@ -4916,6 +5142,19 @@
   },
   "components": {
     "schemas": {
+      "AddPortalParticipantRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/portal/tickets/{id}/participants`.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Email address to share the ticket with (case-insensitive). It need not belong to an\naccount yet: a requester account with this email can open the ticket."
+          }
+        }
+      },
       "ApiEnvelopeError": {
         "type": "object",
         "description": "Structured error payload returned in the `error` field of an [`ApiResponse`].",
@@ -5355,6 +5594,93 @@
           }
         }
       },
+      "ApiResponse_PortalParticipant": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "An email address a portal ticket is shared with. Whether an account uses it is never\nrevealed, so requesters cannot probe for accounts.",
+            "required": [
+              "id",
+              "email",
+              "created_at"
+            ],
+            "properties": {
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "email": {
+                "type": "string",
+                "description": "Normalized (trimmed, lowercase) email address."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Participant ID, used to stop sharing."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_PortalParticipantListResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "List response returned by `GET /api/v1/portal/tickets/{id}/participants`.",
+            "required": [
+              "items"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PortalParticipant"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_PortalTicketDetailResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -5646,7 +5972,8 @@
               "ticket",
               "comments",
               "links",
-              "attachments"
+              "attachments",
+              "watchers"
             ],
             "properties": {
               "attachments": {
@@ -5670,6 +5997,13 @@
               },
               "ticket": {
                 "$ref": "#/components/schemas/TicketRecord"
+              },
+              "watchers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketWatcherItem"
+                },
+                "description": "Watchers and request participants, including archived rows."
               }
             }
           },
@@ -7640,6 +7974,45 @@
           }
         }
       },
+      "PortalParticipant": {
+        "type": "object",
+        "description": "An email address a portal ticket is shared with. Whether an account uses it is never\nrevealed, so requesters cannot probe for accounts.",
+        "required": [
+          "id",
+          "email",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": "string",
+            "description": "Normalized (trimmed, lowercase) email address."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Participant ID, used to stop sharing."
+          }
+        }
+      },
+      "PortalParticipantListResponse": {
+        "type": "object",
+        "description": "List response returned by `GET /api/v1/portal/tickets/{id}/participants`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalParticipant"
+            }
+          }
+        }
+      },
       "PortalTicketDetailResponse": {
         "type": "object",
         "description": "Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.",
@@ -8068,7 +8441,8 @@
           "ticket",
           "comments",
           "links",
-          "attachments"
+          "attachments",
+          "watchers"
         ],
         "properties": {
           "attachments": {
@@ -8092,6 +8466,13 @@
           },
           "ticket": {
             "$ref": "#/components/schemas/TicketRecord"
+          },
+          "watchers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketWatcherItem"
+            },
+            "description": "Watchers and request participants, including archived rows."
           }
         }
       },
@@ -8461,6 +8842,49 @@
           "release",
           "request"
         ]
+      },
+      "TicketWatcherItem": {
+        "type": "object",
+        "description": "A `ticket_watchers` row: an operator watching the ticket (`watcher`) or an email address\nit is shared with (`participant`).",
+        "required": [
+          "id",
+          "ticket_id",
+          "role",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The normalized email the ticket is shared with (`participant` rows only)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "description": "`watcher` or `participant`."
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The watching operator (`watcher` rows only)."
+          }
+        }
       },
       "UpdateFieldRequest": {
         "type": "object",

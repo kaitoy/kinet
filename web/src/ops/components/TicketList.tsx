@@ -226,6 +226,7 @@ export function TicketList({
       (filters.priority && filters.priority !== 'all') ||
       (filters.assigneeId && filters.assigneeId !== 'all') ||
       (filters.assigneeGroupId && filters.assigneeGroupId !== 'all') ||
+      filters.watcherId ||
       filters.search?.trim() ||
       filters.ticketKey?.trim() ||
       filters.title?.trim() ||
