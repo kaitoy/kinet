@@ -809,7 +809,7 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
 }
 
 const USERS_DIRECTORY_SQL = `
-  SELECT id, display_name, email, role, is_active, updated_at
+  SELECT id, display_name, email, role, is_active, avatar_style, updated_at
   FROM users
   ORDER BY display_name ASC, email ASC
 `;

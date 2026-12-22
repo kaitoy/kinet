@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '@/shared/api';
+import { normalizeAvatarStyle } from '@/shared/avatarGenerator';
 import type {
   ResolvedTicketName,
   ResolvedUserName,
@@ -8,13 +9,13 @@ import type {
 } from '@/shared/types';
 
 /**
- * Resolve a batch of user UUIDs to display names via `POST /api/v1/users/resolve-names`.
- * Unknown IDs are silently omitted by the API so callers can fall back to the raw ID.
+ * Resolve a batch of user UUIDs to `{ id, display_name, avatar_style }` via
+ * `POST /api/v1/users/resolve-names`. Unknown IDs are silently omitted by the API.
  */
-export async function resolveUserNames(
+export async function resolveUsers(
   ids: Iterable<string>,
   signal?: AbortSignal,
-): Promise<Map<string, string>> {
+): Promise<Map<string, ResolvedUserName>> {
   const unique = [...new Set([...ids].filter(Boolean))];
   if (unique.length === 0) {
     return new Map();
@@ -24,7 +25,28 @@ export async function resolveUserNames(
     body: JSON.stringify({ ids: unique }),
     ...(signal ? { signal } : {}),
   });
-  return new Map(rows.map((entry) => [entry.id, entry.display_name]));
+  return new Map(
+    rows.map((entry) => [
+      entry.id,
+      {
+        id: entry.id,
+        display_name: entry.display_name,
+        avatar_style: normalizeAvatarStyle(entry.avatar_style),
+      },
+    ]),
+  );
+}
+
+/**
+ * Resolve a batch of user UUIDs to display names via `POST /api/v1/users/resolve-names`.
+ * Unknown IDs are silently omitted by the API so callers can fall back to the raw ID.
+ */
+export async function resolveUserNames(
+  ids: Iterable<string>,
+  signal?: AbortSignal,
+): Promise<Map<string, string>> {
+  const resolved = await resolveUsers(ids, signal);
+  return new Map(Array.from(resolved.entries(), ([id, entry]) => [id, entry.display_name]));
 }
 
 /**
@@ -51,16 +73,15 @@ export async function resolveTicketNames(
 }
 
 /**
- * Resolve user IDs referenced in audit history diffs to display names, preferring already-known
+ * Resolve user IDs to `{ id, display_name, avatar_style }`, preferring already-known
  * `usersById` entries and batch-fetching only missing IDs via `POST /api/v1/users/resolve-names`.
- * Best-effort: failures leave unresolved IDs absent so callers fall back to raw UUIDs.
  */
-export function useResolvedUserNames(
+export function useResolvedUsers(
   ids: Iterable<string | null | undefined>,
   knownUsersById?: Map<string, UserRecord>,
-): Map<string, string> {
+): Map<string, ResolvedUserName> {
   // Store `null` for IDs the server silently omitted so they are not re-fetched in a loop.
-  const [fetched, setFetched] = useState<Map<string, string | null>>(() => new Map());
+  const [fetched, setFetched] = useState<Map<string, ResolvedUserName | null>>(() => new Map());
 
   const missingKey = useMemo(() => {
     const missing: string[] = [];
@@ -82,7 +103,7 @@ export function useResolvedUserNames(
     }
     const requestedIds = missingKey.split(',');
     const controller = new AbortController();
-    void resolveUserNames(requestedIds, controller.signal)
+    void resolveUsers(requestedIds, controller.signal)
       .then((resolved) => {
         if (controller.signal.aborted) {
           return;
@@ -104,19 +125,39 @@ export function useResolvedUserNames(
   }, [missingKey]);
 
   return useMemo(() => {
-    const merged = new Map<string, string>();
-    for (const [id, name] of fetched) {
-      if (name !== null) {
-        merged.set(id, name);
+    const merged = new Map<string, ResolvedUserName>();
+    for (const [id, entry] of fetched) {
+      if (entry !== null) {
+        merged.set(id, entry);
       }
     }
     if (knownUsersById) {
       for (const [id, user] of knownUsersById) {
-        merged.set(id, user.display_name);
+        merged.set(id, {
+          id: user.id,
+          display_name: user.display_name,
+          avatar_style: normalizeAvatarStyle(user.avatar_style),
+        });
       }
     }
     return merged;
   }, [fetched, knownUsersById]);
+}
+
+/**
+ * Resolve user IDs referenced in audit history diffs to display names, preferring already-known
+ * `usersById` entries and batch-fetching only missing IDs via `POST /api/v1/users/resolve-names`.
+ * Best-effort: failures leave unresolved IDs absent so callers fall back to raw UUIDs.
+ */
+export function useResolvedUserNames(
+  ids: Iterable<string | null | undefined>,
+  knownUsersById?: Map<string, UserRecord>,
+): Map<string, string> {
+  const resolvedUsers = useResolvedUsers(ids, knownUsersById);
+  return useMemo(
+    () => new Map(Array.from(resolvedUsers.entries(), ([id, entry]) => [id, entry.display_name])),
+    [resolvedUsers],
+  );
 }
 
 /**

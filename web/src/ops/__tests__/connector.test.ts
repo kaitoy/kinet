@@ -655,6 +655,7 @@ describe('AppSchema', () => {
       'email',
       'role',
       'is_active',
+      'avatar_style',
       'updated_at',
     ]);
     expect(users.columns.find((c) => c.name === 'is_active')?.type).toBe('INTEGER');

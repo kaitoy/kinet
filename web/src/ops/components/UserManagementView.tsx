@@ -32,6 +32,7 @@ import {
   WorkspaceViewHeader,
   useDelayedPending,
 } from '@/shared/DesignPrimitives';
+import { UserAvatar } from '@/shared/UserAvatar';
 import { apiFetch } from '@/shared/api';
 import {
   USER_ROLES,
@@ -270,7 +271,8 @@ export function UserManagementView({
         cell: (entry) => {
           const isSelf = entry.id === currentUserId;
           return (
-            <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-2">
+              <UserAvatar seed={entry.id} variant={entry.avatar_style} size={24} />
               <span>{entry.display_name}</span>
               {isSelf && (
                 <Badge

@@ -53,6 +53,7 @@ vi.mock('../../auth/AuthContext', () => ({
   useAuth: () => ({
     user: mockAuthUser,
     logout: vi.fn(async () => undefined),
+    updateAvatarStyle: vi.fn(async (style) => ({ ...mockAuthUser, avatar_style: style })),
     ensureFreshToken: vi.fn(async () => 'ops-token'),
   }),
 }));
@@ -770,6 +771,10 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#ops-main');
     expect(document.getElementById('ops-main')?.getAttribute('tabindex')).toBe('-1');
     expect(container.querySelector('header .kinet-logo-mark')).toBeTruthy();
+    const profileBtn = screen.getByRole('button', {
+      name: /Ops Alice \(ops-alice@kinet\.local\)/i,
+    });
+    expect(profileBtn.querySelector('svg[data-avatar-variant="emblem"][width="20"]')).not.toBeNull();
     expect(screen.getByRole('button', { name: /color theme/i })).toBeTruthy();
 
     const syncBadge = container.querySelector('[data-sync-state]');

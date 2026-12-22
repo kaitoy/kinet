@@ -30,10 +30,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { ApiClientError, apiFetch } from '@/shared/api';
+import { UserAvatar } from '@/shared/UserAvatar';
+import { ApiClientError, apiFetch, updateCurrentUser } from '@/shared/api';
+import { normalizeAvatarStyle } from '@/shared/avatarGenerator';
 import {
+  AVATAR_STYLES,
+  AVATAR_STYLE_LABELS,
   USER_ROLES,
   USER_ROLE_LABELS,
+  type AvatarStyle,
   type ManagedUserRecord,
   type UserRole,
 } from '@/shared/types';
@@ -349,6 +354,7 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('operator');
+  const [avatarStyle, setAvatarStyle] = useState<AvatarStyle>('emblem');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
@@ -370,6 +376,7 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
       setDisplayName('');
       setEmail('');
       setRole('operator');
+      setAvatarStyle('emblem');
       setPassword('');
       setShowPassword(false);
       setDisplayNameError(null);
@@ -417,6 +424,7 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
           display_name: displayName.trim(),
           email: email.trim().toLowerCase(),
           role,
+          avatar_style: avatarStyle,
           password,
         }),
       });
@@ -568,6 +576,37 @@ export function CreateUserDialog({ open, onClose, onCreated }: CreateUserDialogP
           </Select>
         </div>
 
+        <div className="flex flex-col gap-1.5">
+          <Label
+            htmlFor={`${idPrefix}-avatar-style`}
+            className="text-[0.78125rem] font-semibold text-muted-foreground"
+          >
+            Avatar Style
+          </Label>
+          <div className="flex items-center gap-3">
+            <UserAvatar
+              seed={email.trim().toLowerCase() || displayName.trim() || 'new-user'}
+              variant={avatarStyle}
+              size={36}
+            />
+            <Select
+              value={avatarStyle}
+              onValueChange={(nextValue) => setAvatarStyle(normalizeAvatarStyle(nextValue))}
+            >
+              <SelectTrigger id={`${idPrefix}-avatar-style`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {AVATAR_STYLES.map((style) => (
+                  <SelectItem key={style} value={style}>
+                    {AVATAR_STYLE_LABELS[style]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
         <PasswordInputWithToggle
           id={`${idPrefix}-password`}
           label="Initial Password"
@@ -640,6 +679,7 @@ export function EditUserDialog({
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('operator');
+  const [avatarStyle, setAvatarStyle] = useState<AvatarStyle>('emblem');
 
   const [displayNameError, setDisplayNameError] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -655,6 +695,7 @@ export function EditUserDialog({
       setDisplayName(user.display_name);
       setEmail(user.email);
       setRole(user.role);
+      setAvatarStyle(normalizeAvatarStyle(user.avatar_style));
       setDisplayNameError(null);
       setEmailError(null);
       setSubmitError(null);
@@ -694,6 +735,7 @@ export function EditUserDialog({
       display_name?: string;
       email?: string;
       role?: UserRole;
+      avatar_style?: AvatarStyle;
     } = {};
 
     if (trimmedName !== user.display_name) {
@@ -704,6 +746,9 @@ export function EditUserDialog({
     }
     if (role !== user.role) {
       patchPayload.role = role;
+    }
+    if (avatarStyle !== normalizeAvatarStyle(user.avatar_style)) {
+      patchPayload.avatar_style = avatarStyle;
     }
 
     if (Object.keys(patchPayload).length === 0) {
@@ -726,6 +771,14 @@ export function EditUserDialog({
       }
       const sessionRevokedForSelf =
         isSelf && ROLE_PRIVILEGE_RANK[updated.role] < ROLE_PRIVILEGE_RANK[user.role];
+      if (isSelf && !sessionRevokedForSelf) {
+        updateCurrentUser({
+          display_name: updated.display_name,
+          email: updated.email,
+          role: updated.role,
+          avatar_style: normalizeAvatarStyle(updated.avatar_style),
+        });
+      }
       onUpdated(updated, sessionRevokedForSelf);
       onClose();
     } catch (error) {
@@ -876,6 +929,36 @@ export function EditUserDialog({
                 ))}
               </SelectContent>
             </Select>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label
+              htmlFor={`${idPrefix}-avatar-style`}
+              className="text-[0.78125rem] font-semibold text-muted-foreground"
+            >
+              Avatar Style
+            </Label>
+            <div className="flex items-center gap-3">
+              <UserAvatar seed={user.id} variant={avatarStyle} size={36} />
+              <Select
+                value={avatarStyle}
+                onValueChange={(nextValue) => {
+                  setAvatarStyle(normalizeAvatarStyle(nextValue));
+                  setSubmitError(null);
+                }}
+              >
+                <SelectTrigger id={`${idPrefix}-avatar-style`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {AVATAR_STYLES.map((style) => (
+                    <SelectItem key={style} value={style}>
+                      {AVATAR_STYLE_LABELS[style]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           {isRoleDowngrade && (
