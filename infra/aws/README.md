@@ -1,6 +1,6 @@
 # Deploying a `kinet` Public Demo on AWS (EC2 Spot ASG + CloudFront)
 
-This directory contains a self-contained CloudFormation template, runtime Docker Compose configuration, and bash scripts to launch a publicly reachable `kinet` demo environment on a self-healing single-node AWS Auto Scaling Group (`Desired=1`, `MixedInstancesPolicy` with Spot across `t3.micro` / `t3a.micro` / `t2.micro` and 2 AZs by default, or On-Demand via `USE_SPOT=false`) behind CloudFront, and tear it down cleanly when finished.
+This directory contains a self-contained CloudFormation template, runtime Docker Compose configuration, and bash scripts to launch a publicly reachable `kinet` demo environment on a self-healing single-node AWS Auto Scaling Group (`Desired=1`, `MixedInstancesPolicy` with Spot across `t3.micro` / `t3a.micro` / `t2.micro` by default, or On-Demand via `USE_SPOT=false`) behind CloudFront, and tear it down cleanly when finished.
 
 ## Architecture
 
@@ -9,12 +9,12 @@ Browser (HTTPS)
    │
    ▼
 Amazon CloudFront (*.cloudfront.net, Always Free tier)
-   │  HTTP :80 (EC2 security group restricted to CloudFront origin-facing prefix list)
+   │  HTTP :80 over IPv6 (EC2 security group restricted to CloudFront origin-facing prefix list)
    ▼
-Elastic IP (auto-associated by EC2 UserData on every boot/Spot replacement)
+Origin ENI with a stable IPv6 address (auto-attached by EC2 UserData on every Spot replacement)
    │
    ▼
-Auto Scaling Group (Desired=1, 2 AZs, MixedInstancesPolicy: t3.micro / t3a.micro / t2.micro Spot)
+Auto Scaling Group (Desired=1, single AZ, MixedInstancesPolicy: t3.micro / t3a.micro / t2.micro Spot)
    └── Amazon EC2 (AL2023, 1 GB RAM + 2 GB swap, Docker Compose, self-bootstraps from deploy S3 bucket)
        ├── kinet-web   (Nginx reverse proxy + React SPA + /demo.json, 64m limit)
        ├── kinet-api   (Rust / Axum API + migrations, persistent RS256 key, 192m limit)
@@ -27,8 +27,13 @@ Auto Scaling Group (Desired=1, 2 AZs, MixedInstancesPolicy: t3.micro / t3a.micro
 
 ### Design choices & trade-offs
 
-- **Self-healing Spot Auto Scaling Group (`MixedInstancesPolicy`) + Elastic IP (default):** By default (`USE_SPOT=true`), `template.yaml` runs a `MinSize=1 / MaxSize=1 / DesiredCapacity=1` Auto Scaling Group across two public subnets (2 AZs) using `SpotAllocationStrategy: price-capacity-optimized` over `SPOT_INSTANCE_TYPES` (default: `t3.micro,t3a.micro,t2.micro`). If AWS reclaims a Spot instance, the ASG automatically launches a replacement in an available instance type / AZ. On boot, `UserData` re-associates the fixed Elastic IP (`Ec2Eip`), pulls the deployment bundle from the private `DeployBundleBucket`, runs `bootstrap.sh` to start Docker Compose, and idempotently seeds the admin and demo accounts/tickets—restoring the public demo automatically within a few minutes with zero manual intervention. Set `USE_SPOT=false` in `demo.env` to run On-Demand instead.
+- **Self-healing Spot Auto Scaling Group (`MixedInstancesPolicy`) + stable origin ENI (default):** By default (`USE_SPOT=true`), `template.yaml` runs a `MinSize=1 / MaxSize=1 / DesiredCapacity=1` Auto Scaling Group in one public subnet using `SpotAllocationStrategy: price-capacity-optimized` over `SPOT_INSTANCE_TYPES` (default: `t3.micro,t3a.micro,t2.micro`). If AWS reclaims a Spot instance, the ASG automatically launches a replacement in an available instance type. On boot, `UserData` attaches the stable origin network interface (`OriginNetworkInterface`), pulls the deployment bundle from the private `DeployBundleBucket`, runs `bootstrap.sh` to start Docker Compose, and idempotently seeds the admin and demo accounts/tickets—restoring the public demo automatically within a few minutes with zero manual intervention. Set `USE_SPOT=false` in `demo.env` to run On-Demand instead.
 
+- **No public IPv4 address:** A public IPv4 address costs ~$3.60/month, more than the Spot instance itself, so the instance has only a free private IPv4 and public IPv6 addresses. Visitors are unaffected: browsers connect to CloudFront over IPv4 or IPv6, and only the CloudFront-to-EC2 leg is IPv6-only. The consequences are:
+  - The origin ENI cannot leave its Availability Zone, so the stack runs in a single AZ. If no candidate Spot type has capacity there, the demo stays down until capacity returns or you redeploy with `USE_SPOT=false`.
+  - Everything the instance reaches on the internet must support IPv6. GitHub does not, so `deploy.sh` mirrors the Docker Compose plugin through `DeployBundleBucket`. S3 in the stack's own region also works over IPv4 through a free gateway endpoint.
+  - A custom `DECISION_API_BASE_URL` or `STORAGE_ENDPOINT` must point to an IPv6-capable host, and a custom `STORAGE_BUCKET` must be in the stack's region.
+  - CloudFormation does not expose the ENI's public DNS name, so a small Lambda-backed custom resource looks it up during stack updates.
 - **Prebuilt images from Docker Hub (`kaitoy/kinet-api`, `kaitoy/kinet-web`):** A 1 GB RAM Free Tier EC2 instance cannot build Rust or Vite bundles without OOM-ing. `build-push.sh` builds `linux/amd64` images locally and pushes them; EC2 only pulls.
 - **Single memory-tuned PostgreSQL 17 container on EC2 (no RDS):** Running one `postgres:17` container hosting both `kinet` and `powersync_storage` eliminates RDS costs and cuts stack provisioning/teardown time. To fit comfortably on a 1 GB `t3.micro` alongside `powersync`, `kinet-api`, and `kinet-web`, Postgres is constrained with `mem_limit: 256m`, `shm_size: 96m`, `shared_buffers=48MB`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `max_connections=60`, `max_parallel_workers=2`, and `max_slot_wal_keep_size=512MB`, backed by a 2 GB `/swapfile`. The trade-off is that DB state lives on EC2 EBS (acceptable for a demo that resets daily) and shares host resources.
 - **HTTPS via CloudFront without a custom domain:** The Operator Workbench stores WA-SQLite in browser OPFS, which requires a secure HTTPS context, and `kinet-api` sets `Secure` on the refresh cookie (`COOKIE_SECURE=true`). CloudFront provides HTTPS on `*.cloudfront.net` inside the Always Free allowance without requiring a custom domain or Route 53 hosted zone.
@@ -38,12 +43,12 @@ Auto Scaling Group (Desired=1, 2 AZs, MixedInstancesPolicy: t3.micro / t3a.micro
 ## AWS Spot, Free Tier & Cost Control Notes
 
 - **Spot vs. Legacy Free Tier:**
-  - **After Free Tier (or on the post-July-15-2025 $200 Free Plan credits):** Spot via ASG `MixedInstancesPolicy` (`USE_SPOT=true`, default) typically cuts EC2 compute costs by 60–70% compared to On-Demand (e.g. `t3.micro`/`t3a.micro` drops from ~$7.6/mo to ~$2.3–3.0/mo; `t3.small`/`t3a.small` drops from ~$15.2/mo to ~$4.5/mo). Note that fixed infrastructure costs—the public IPv4 / Elastic IP (~$3.60/mo) and the 20 GB `gp3` EBS volume (~$1.60/mo)—are unaffected by Spot pricing. The Auto Scaling Group itself has no additional charge.
+  - **After Free Tier (or on the post-July-15-2025 $200 Free Plan credits):** Spot via ASG `MixedInstancesPolicy` (`USE_SPOT=true`, default) typically cuts EC2 compute costs by 60–70% compared to On-Demand (e.g. `t3.micro`/`t3a.micro` drops from ~$7.6/mo to ~$2.3–3.0/mo; `t3.small`/`t3a.small` drops from ~$15.2/mo to ~$4.5/mo). Note that fixed infrastructure costs—the 20 GB `gp3` EBS volume (~$1.60/mo)—are unaffected by Spot pricing. The Auto Scaling Group itself has no additional charge.
   - **Accounts on Legacy Free Tier (created before July 15, 2025, within first 12 months):** The 750 hours/month `t2.micro`/`t3.micro` EC2 Free Tier allowance applies **only to On-Demand instances**, not Spot. Set `USE_SPOT=false` in `demo.env` if you want to use your Legacy Free Tier EC2 hours.
-- **Always Free components used here:** CloudFormation, CloudFront (1 TB data transfer out + 10M requests/month), SSM Parameter Store (Standard tier), SSM Session Manager / Run Command, and AWS Budgets (first 2 budgets).
+- **Always Free components used here:** CloudFormation, CloudFront (1 TB data transfer out + 10M requests/month), SSM Parameter Store (Standard tier), SSM Session Manager / Run Command, Lambda (one short lookup per stack create or origin change), S3 gateway endpoint, and AWS Budgets (first 2 budgets).
 - **Attachment storage cost guardrails:** The S3 attachment bucket expires objects after 2 days and aborts incomplete multipart uploads after 1 day; the daily reset job also purges uploaded objects and in-progress multipart uploads every night.
 - **Paid components intentionally avoided:** No RDS, no NAT Gateway, no ALB/NLB, no Secrets Manager, no customer-managed KMS keys, no Route 53 hosted zones, and no CloudWatch Logs ingestion.
-- **Watch out for public IPv4 / Elastic IP charges:** Outside Free Tier / credits, a public IPv4 address (including an Elastic IP, whether attached to a running or stopped instance) costs $0.005/hr (~$3.60/month). Always configure `BUDGET_EMAIL` and `BUDGET_LIMIT_USD` in `demo.env`, and run `teardown.sh` when you no longer need the demo.
+- **Set a cost alert:** Always configure `BUDGET_EMAIL` and `BUDGET_LIMIT_USD` in `demo.env`, and run `teardown.sh` when you no longer need the demo.
 
 ## Prerequisites
 
@@ -86,9 +91,9 @@ bash infra/aws/deploy.sh
 `deploy.sh` performs six phases:
 1. Verifies AWS credentials and checks that both images exist on Docker Hub.
 2. Generates strong random passwords and a persistent RSA-2048 PKCS#8 private key in SSM Parameter Store under `/<PROJECT_NAME>/` (existing parameters are preserved on redeploys).
-3. Resolves regional x86_64 candidate instance types from `SPOT_INSTANCE_TYPES` (or `INSTANCE_TYPE`) and the regional CloudFront origin-facing prefix list.
-4. Deploys `infra/aws/template.yaml` via CloudFormation (VPC across 2 AZs, `Ec2AutoScalingGroup` with `MixedInstancesPolicy`, `Ec2Eip`, `DeployBundleBucket`, `AttachmentBucket`, and CloudFront).
-5. Uploads the deployment bundle (`docker-compose.yml`, PowerSync config, PostgreSQL SQL, daily reset timer, `seed-demo.mjs`, `config.env`, and `bootstrap.sh`) to `DeployBundleBucket`, triggers an ASG instance refresh automatically if `USE_SPOT` or candidate instance types changed, and invokes `bootstrap.sh` on the active EC2 instance via SSM Run Command to pull images, start containers, and idempotently seed admin + demo data.
+3. Resolves regional x86_64 candidate instance types from `SPOT_INSTANCE_TYPES` (or `INSTANCE_TYPE`) and the regional CloudFront IPv6 origin-facing prefix list.
+4. Deploys `infra/aws/template.yaml` via CloudFormation (dual-stack VPC, `Ec2AutoScalingGroup` with `MixedInstancesPolicy`, `OriginNetworkInterface`, `DeployBundleBucket`, `AttachmentBucket`, and CloudFront).
+5. Uploads the deployment bundle (`docker-compose.yml`, PowerSync config, PostgreSQL SQL, daily reset timer, `seed-demo.mjs`, `config.env`, `bootstrap.sh`, and the Docker Compose plugin) to `DeployBundleBucket`, triggers an ASG instance refresh automatically if `USE_SPOT` or candidate instance types changed (or the running instance has no IPv6 address), and invokes `bootstrap.sh` on the active EC2 instance via SSM Run Command to pull images, start containers, and idempotently seed admin + demo data.
 6. Polls `https://<distribution>.cloudfront.net/readyz` until HTTP `200`.
 
 ### 4. *(Optional)* Re-seed administrator and demo data manually
@@ -136,21 +141,22 @@ aws ssm send-command --region us-east-1 --instance-ids "$INSTANCE_ID" \
 - **Deploy a new image tag:** Push with `bash infra/aws/build-push.sh <tag>` and roll out with `bash infra/aws/deploy.sh <tag>`. Existing SSM secrets and the `postgres_data` Docker volume on the running EC2 instance are preserved, and the S3 deploy bundle is updated so future Spot replacements boot directly onto `<tag>`.
 - **Interactive shell (no SSH):** Resolve the active instance ID from `AutoScalingGroupName` (above) and run `aws ssm start-session --target <InstanceId> --region <region>`.
 - **View container logs:** Inside Session Manager, run `sudo docker compose -f /opt/kinet/docker-compose.yml logs -f --tail=100`.
-- **After Spot interruption:** The Auto Scaling Group automatically launches a replacement EC2 instance using an available candidate type/AZ (`price-capacity-optimized`), re-associates the fixed Elastic IP, runs `bootstrap.sh` from `DeployBundleBucket`, and restores the seeded demo state with zero manual intervention.
-- **Switching between Spot and On-Demand (or changing `SPOT_INSTANCE_TYPES` / `INSTANCE_TYPE`):** Update `demo.env` and re-run `bash infra/aws/deploy.sh`. When the running instance no longer matches the requested purchase mode or candidate types, `deploy.sh` automatically triggers an ASG Instance Refresh (`MinHealthyPercentage: 0`) while keeping the same Elastic IP and CloudFront distribution.
+- **After Spot interruption:** The Auto Scaling Group automatically launches a replacement EC2 instance using an available candidate type (`price-capacity-optimized`), attaches the stable origin ENI, runs `bootstrap.sh` from `DeployBundleBucket`, and restores the seeded demo state with zero manual intervention.
+- **Switching between Spot and On-Demand (or changing `SPOT_INSTANCE_TYPES` / `INSTANCE_TYPE`):** Update `demo.env` and re-run `bash infra/aws/deploy.sh`. When the running instance no longer matches the requested purchase mode or candidate types, `deploy.sh` automatically triggers an ASG Instance Refresh (`MinHealthyPercentage: 0`) while keeping the same origin address and CloudFront distribution.
+- **Upgrading a stack that still uses an Elastic IP:** Re-run `bash infra/aws/deploy.sh`. The CloudFront URL stays the same, but the instance is replaced: the demo is down for several minutes and its database is re-seeded.
 
 ## Troubleshooting
 
 - **`wal_level=logical` / replication slot errors:** Check `docker compose logs postgres` and `docker compose logs db-init` on EC2. `db-init.sql` must complete before `kinet-api` runs migrations so `kinet_app` owns the `powersync` publication and `powersync_repl` has the `REPLICATION` attribute and `SELECT` privileges.
 - **Disk usage / WAL growth:** `postgres` caps unconsumed replication WAL via `max_slot_wal_keep_size=512MB` and `max_wal_size=256MB`. Check free space on EC2 with `df -h` and replication slots via `docker compose exec postgres psql -U kinet_master -d kinet -c "SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) FROM pg_replication_slots;"`.
-- **CloudFront `502` or `504`:** Check that `kinet-web` is healthy on port 80 (`docker compose ps`), that `Ec2SecurityGroup` allows TCP 80 from the region's `com.amazonaws.global.cloudfront.origin-facing` prefix list, and that the CloudFront origin matches the current `Ec2Instance.PublicDnsName`.
+- **CloudFront `502` or `504`:** Check that `kinet-web` is healthy on port 80 (`docker compose ps`), that `Ec2SecurityGroup` allows TCP 80 from the region's `com.amazonaws.global.ipv6.cloudfront.origin-facing` prefix list, that the CloudFront origin matches the `OriginDomainName` stack output, and that the origin ENI is attached to the running instance (`aws ec2 describe-network-interfaces --filters Name=tag:Name,Values=<PROJECT_NAME>-origin-eni`).
 - **Out-of-memory (OOM) on 1 GB RAM:** Confirm the 2 GB `/swapfile` is active (`swapon --show`) and container memory limits are applied (`docker stats --no-stream`). If traffic outgrows `t3.micro`, set `INSTANCE_TYPE=t3.small` in `demo.env` for 2 GB RAM.
 - **Docker Hub rate limits or private repos:** Create `/<PROJECT_NAME>/dockerhub/token` as an SSM SecureString containing a Docker Hub access token; `deploy.sh` will automatically run `docker login` on EC2.
 - **AI field & link suggestions (Decision API / Jev):** Set `DECISION_API_PROVIDER` (e.g. `jev`, `microsoft`, or `gemini`) and any optional `DECISION_API_*` overrides in `infra/aws/demo.env`, then store the API key in SSM Parameter Store at `/<PROJECT_NAME>/decision-api/key` (or run `DECISION_API_KEY=<key> bash infra/aws/deploy.sh` once to upsert it into SSM). `deploy.sh` reads the key directly on EC2 into `/opt/kinet/decision.env` (`0600`).
 
 ## Teardown
 
-To delete every AWS resource (Auto Scaling Group, EC2 instance, Elastic IP, VPC, security group, S3 attachment and deploy-bundle buckets, CloudFront distribution, Budget) and all SSM parameters under `/<PROJECT_NAME>/`:
+To delete every AWS resource (Auto Scaling Group, EC2 instance, origin network interface, VPC, security group, S3 attachment and deploy-bundle buckets, CloudFront distribution, Budget) and all SSM parameters under `/<PROJECT_NAME>/`:
 
 ```bash
 bash infra/aws/teardown.sh

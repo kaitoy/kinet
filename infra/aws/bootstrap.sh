@@ -61,6 +61,15 @@ set -a
 source /opt/kinet/config.env
 set +a
 
+COMPOSE_PLUGIN="/usr/local/lib/docker/cli-plugins/docker-compose"
+if [ "$(docker compose version --short 2>/dev/null || true)" != "${COMPOSE_VERSION#v}" ]; then
+  echo "[kinet-bootstrap] Installing Docker Compose ${COMPOSE_VERSION}..."
+  mkdir -p "$(dirname "$COMPOSE_PLUGIN")"
+  aws s3 cp --region "${AWS_DEFAULT_REGION}" --only-show-errors \
+    "s3://${DEPLOY_BUNDLE_BUCKET}/bundle/docker-compose-${COMPOSE_VERSION}" "$COMPOSE_PLUGIN"
+  chmod 755 "$COMPOSE_PLUGIN"
+fi
+
 export DB_HOST="${DB_HOST:-postgres}"
 export STORAGE_BUCKET="${STORAGE_BUCKET:-${ATTACHMENT_BUCKET}}"
 export STORAGE_REGION="${STORAGE_REGION:-${AWS_DEFAULT_REGION}}"

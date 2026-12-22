@@ -120,6 +120,13 @@ services:
       ATTACHMENT_MAX_BYTES: "${ATTACHMENT_MAX_BYTES:-1073741824}"
       ATTACHMENT_UPLOAD_CONCURRENCY: "${ATTACHMENT_UPLOAD_CONCURRENCY:-2}"
       RUST_LOG: "${RUST_LOG:-kinet_api=info,tower_http=info}"
+      # Return large Argon2 and upload buffers to the OS right away: glibc otherwise keeps
+      # them in per-thread arenas until the container hits mem_limit and is OOM-killed.
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_MMAP_THRESHOLD_: "131072"
+    networks:
+      - default
+      - egress
     depends_on:
       postgres:
         condition: service_healthy
@@ -176,6 +183,16 @@ services:
       timeout: 5s
       retries: 10
       start_period: 5s
+
+networks:
+  # IPv6 internet access for the Decision API (the host has no public IPv4).
+  # Kept off kinet-web so its published port 80 stays on Docker's userland proxy,
+  # which replies through the ENI that CloudFront connected to.
+  egress:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd42:6b69:6e65::/64
 
 volumes:
   postgres_data:

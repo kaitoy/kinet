@@ -2,10 +2,10 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   kinet AWS demo stack: single-node Auto Scaling Group (Desired=1) with
   MixedInstancesPolicy (Spot by default across multiple equivalent x86_64
-  instance types and 2 AZs via price-capacity-optimized, or On-Demand via
+  instance types via price-capacity-optimized, or On-Demand via
   UseSpot=false), Amazon Linux 2023 + Docker Compose running kinet-web,
   kinet-api, powersync, and memory-tuned PostgreSQL 17, self-healing bootstrap
-  from a private deploy S3 bucket, stable Elastic IP auto-associated on boot,
+  from a private deploy S3 bucket, stable IPv6 origin ENI auto-attached on boot,
   private S3 attachment bucket, CloudFront HTTPS front-end, SSM Session Manager
   access, and optional AWS Budgets alert.
 
@@ -62,7 +62,7 @@ Parameters:
     Type: String
     AllowedPattern: '^pl-[a-z0-9]+$'
     Description: >
-      Managed prefix list ID for com.amazonaws.global.cloudfront.origin-facing
+      Managed prefix list ID for com.amazonaws.global.ipv6.cloudfront.origin-facing
       in the target region (resolved automatically by deploy.sh).
 
   SsmPrefix:
@@ -82,11 +82,6 @@ Parameters:
     MinValue: 1
     Description: Monthly cost budget threshold in USD (used when BudgetEmail is set).
 
-  ComposePluginVersion:
-    Type: String
-    Default: v2.32.4
-    Description: Pinned Docker Compose v2 CLI plugin release installed on EC2.
-
 Conditions:
   HasBudgetEmail: !Not [!Equals [!Ref BudgetEmail, '']]
   UseSpotInstance: !Equals [!Ref UseSpot, 'true']
@@ -96,11 +91,12 @@ Conditions:
   HasFallbackType1: !Not [!Equals [!Ref FallbackInstanceType1, '']]
   HasFallbackType2: !Not [!Equals [!Ref FallbackInstanceType2, '']]
   HasFallbackType3: !Not [!Equals [!Ref FallbackInstanceType3, '']]
-  IsUsEast1: !Equals [!Ref 'AWS::Region', 'us-east-1']
 
 Resources:
   # ---------------------------------------------------------------------------
-  # Dedicated VPC (two public subnets across 2 AZs, IGW, no NAT Gateway)
+  # Dedicated VPC (one dual-stack public subnet, IGW, no NAT Gateway).
+  # Instances get a free private IPv4 but no billed public IPv4: internet traffic
+  # is IPv6-only. Single AZ because the stable origin ENI cannot leave its AZ.
   # ---------------------------------------------------------------------------
   Vpc:
     Type: AWS::EC2::VPC
@@ -113,6 +109,12 @@ Resources:
           Value: !Sub '${ProjectName}-vpc'
         - Key: Project
           Value: !Ref ProjectName
+
+  VpcIpv6Cidr:
+    Type: AWS::EC2::VPCCidrBlock
+    Properties:
+      VpcId: !Ref Vpc
+      AmazonProvidedIpv6CidrBlock: true
 
   InternetGateway:
     Type: AWS::EC2::InternetGateway
@@ -131,27 +133,16 @@ Resources:
 
   PublicSubnetA:
     Type: AWS::EC2::Subnet
+    DependsOn: VpcIpv6Cidr
     Properties:
       VpcId: !Ref Vpc
       CidrBlock: 10.42.1.0/24
+      Ipv6CidrBlock: !Select [0, !Cidr [!Select [0, !GetAtt Vpc.Ipv6CidrBlocks], 1, 64]]
       AvailabilityZone: !Select [0, !GetAZs '']
-      MapPublicIpOnLaunch: true
+      MapPublicIpOnLaunch: false
       Tags:
         - Key: Name
           Value: !Sub '${ProjectName}-subnet-a'
-        - Key: Project
-          Value: !Ref ProjectName
-
-  PublicSubnetB:
-    Type: AWS::EC2::Subnet
-    Properties:
-      VpcId: !Ref Vpc
-      CidrBlock: 10.42.2.0/24
-      AvailabilityZone: !Select [1, !GetAZs '']
-      MapPublicIpOnLaunch: true
-      Tags:
-        - Key: Name
-          Value: !Sub '${ProjectName}-subnet-b'
         - Key: Project
           Value: !Ref ProjectName
 
@@ -165,12 +156,12 @@ Resources:
         - Key: Project
           Value: !Ref ProjectName
 
-  PublicDefaultRoute:
+  PublicDefaultIpv6Route:
     Type: AWS::EC2::Route
     DependsOn: VpcGatewayAttachment
     Properties:
       RouteTableId: !Ref PublicRouteTable
-      DestinationCidrBlock: 0.0.0.0/0
+      DestinationIpv6CidrBlock: '::/0'
       GatewayId: !Ref InternetGateway
 
   SubnetARouteAssociation:
@@ -179,25 +170,102 @@ Resources:
       SubnetId: !Ref PublicSubnetA
       RouteTableId: !Ref PublicRouteTable
 
-  SubnetBRouteAssociation:
-    Type: AWS::EC2::SubnetRouteTableAssociation
+  # Free gateway endpoint: lets IPv4-only S3 clients (kinet-api attachments)
+  # reach regional S3 over the instance's private IPv4 address.
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
     Properties:
-      SubnetId: !Ref PublicSubnetB
-      RouteTableId: !Ref PublicRouteTable
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      RouteTableIds:
+        - !Ref PublicRouteTable
 
   # ---------------------------------------------------------------------------
-  # Stable Elastic IP (auto-associated by EC2 UserData on every boot/replacement)
+  # Stable IPv6 origin ENI (attached by EC2 UserData on every replacement), plus
+  # a lookup of its public DNS name, which CloudFormation does not expose
   # ---------------------------------------------------------------------------
-  Ec2Eip:
-    Type: AWS::EC2::EIP
-    DependsOn: VpcGatewayAttachment
+  OriginNetworkInterface:
+    Type: AWS::EC2::NetworkInterface
     Properties:
-      Domain: vpc
+      Description: !Sub '${ProjectName} stable CloudFront origin'
+      SubnetId: !Ref PublicSubnetA
+      GroupSet:
+        - !Ref Ec2SecurityGroup
+      Ipv6AddressCount: 1
+      PublicIpDnsHostnameTypeSpecification: public-ipv6-dns-name
       Tags:
         - Key: Name
-          Value: !Sub '${ProjectName}-eip'
+          Value: !Sub '${ProjectName}-origin-eni'
         - Key: Project
           Value: !Ref ProjectName
+
+  OriginDnsLookupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DescribeNetworkInterfaces
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # Describe calls do not support resource-level permissions.
+              - Effect: Allow
+                Action: ec2:DescribeNetworkInterfaces
+                Resource: '*'
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+
+  OriginDnsLookupFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Returns the public IPv6 DNS name of the origin ENI to CloudFormation
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 120
+      Role: !GetAtt OriginDnsLookupRole.Arn
+      Code:
+        ZipFile: |
+          import time
+          import boto3
+          import cfnresponse
+
+          def lookup(eni_id):
+              ec2 = boto3.client("ec2")
+              for _ in range(18):
+                  eni = ec2.describe_network_interfaces(NetworkInterfaceIds=[eni_id])["NetworkInterfaces"][0]
+                  name = eni.get("PublicIpDnsNameOptions", {}).get("PublicIpv6DnsName")
+                  if name:
+                      return name
+                  time.sleep(5)
+              raise RuntimeError(f"{eni_id} has no public IPv6 DNS name")
+
+          def handler(event, context):
+              physical_id = event.get("PhysicalResourceId", "origin-dns")
+              try:
+                  data = {}
+                  if event["RequestType"] != "Delete":
+                      data["DomainName"] = lookup(event["ResourceProperties"]["NetworkInterfaceId"])
+                  cfnresponse.send(event, context, cfnresponse.SUCCESS, data, physical_id)
+              except Exception as err:
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, physical_id, reason=str(err))
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+
+  OriginDns:
+    Type: Custom::OriginDnsLookup
+    Properties:
+      ServiceToken: !GetAtt OriginDnsLookupFunction.Arn
+      ServiceTimeout: 180
+      NetworkInterfaceId: !Ref OriginNetworkInterface
 
   # ---------------------------------------------------------------------------
   # Security Group (HTTP 80 from CloudFront only; no SSH, no public DB port)
@@ -212,11 +280,14 @@ Resources:
           FromPort: 80
           ToPort: 80
           SourcePrefixListId: !Ref CloudFrontPrefixListId
-          Description: CloudFront origin-facing HTTP
+          Description: CloudFront origin-facing HTTP over IPv6
       SecurityGroupEgress:
         - IpProtocol: '-1'
           CidrIp: 0.0.0.0/0
-          Description: Allow outbound traffic (Docker Hub, SSM, S3, OS updates)
+          Description: Allow outbound IPv4 (S3 gateway endpoint)
+        - IpProtocol: '-1'
+          CidrIpv6: '::/0'
+          Description: Allow outbound IPv6 (Docker Hub, SSM, S3, OS updates)
       Tags:
         - Key: Name
           Value: !Sub '${ProjectName}-ec2-sg'
@@ -309,7 +380,7 @@ Resources:
                 aws:SecureTransport: 'false'
 
   # ---------------------------------------------------------------------------
-  # EC2 IAM Role & Instance Profile (SSM, Secrets, Attachment S3, Deploy S3, EIP)
+  # EC2 IAM Role & Instance Profile (SSM, Secrets, Attachment S3, Deploy S3, ENI)
   # ---------------------------------------------------------------------------
   Ec2Role:
     Type: AWS::IAM::Role
@@ -370,16 +441,16 @@ Resources:
                 Action:
                   - s3:GetObject
                 Resource: !Sub '${DeployBundleBucket.Arn}/*'
-        - PolicyName: AssociateDemoElasticIp
+        - PolicyName: AttachOriginNetworkInterface
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
                 Action:
-                  - ec2:AssociateAddress
-                # Only this stack's EIP, and only onto this project's instances.
+                  - ec2:AttachNetworkInterface
+                # Only this stack's origin ENI, and only onto this project's instances.
                 Resource:
-                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/${Ec2Eip.AllocationId}'
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/${OriginNetworkInterface}'
                   - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
                 Condition:
                   StringEquals:
@@ -409,7 +480,8 @@ Resources:
           - DeviceIndex: 0
             Groups:
               - !Ref Ec2SecurityGroup
-            AssociatePublicIpAddress: true
+            AssociatePublicIpAddress: false
+            Ipv6AddressCount: 1
         BlockDeviceMappings:
           - DeviceName: /dev/xvda
             Ebs:
@@ -439,19 +511,27 @@ Resources:
             #!/bin/bash
             set -euxo pipefail
 
-            # 1. Associate the stack's stable Elastic IP with this instance first (IMDSv2)
+            # The instance has no public IPv4: use the IPv6-capable AWS endpoints.
+            export AWS_USE_DUALSTACK_ENDPOINT=true
+            cat > /etc/amazon/ssm/amazon-ssm-agent.json <<'SSMAGENT'
+            {"Agent": {"Region": "${AWS::Region}", "UseDualStackEndpoint": true}}
+            SSMAGENT
+            systemctl restart amazon-ssm-agent
+
+            # 1. Attach the stack's stable origin ENI (IMDSv2). Retry for up to 5 minutes
+            #    while a terminating predecessor still holds it.
             IMDS_TOKEN="$(curl -fsS -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600')"
             INSTANCE_ID="$(curl -fsS -H "X-aws-ec2-metadata-token: ${!IMDS_TOKEN}" 'http://169.254.169.254/latest/meta-data/instance-id')"
-            for attempt in 1 2 3 4 5; do
-              if aws ec2 associate-address \
+            for attempt in $(seq 1 30); do
+              if aws ec2 attach-network-interface \
                 --region "${AWS::Region}" \
-                --allocation-id "${Ec2Eip.AllocationId}" \
+                --network-interface-id "${OriginNetworkInterface}" \
                 --instance-id "${!INSTANCE_ID}" \
-                --allow-reassociation; then
+                --device-index 1; then
                 break
               fi
-              [ "$attempt" -lt 5 ] || exit 1
-              sleep 5
+              [ "$attempt" -lt 30 ] || exit 1
+              sleep 10
             done
 
             # 2. Configure 2 GB swap to protect 1 GB RAM instances
@@ -463,7 +543,9 @@ Resources:
               echo '/swapfile swap swap defaults 0 0' >> /etc/fstab
             fi
 
-            # 3. Install Docker Engine and pinned Docker Compose v2 CLI plugin
+            # 3. Install Docker Engine (bootstrap.sh installs the Compose plugin from S3).
+            #    ip6tables provides IPv6 NAT for the kinet-api egress network; Docker < 27
+            #    only accepts it together with the experimental flag.
             for attempt in 1 2 3; do
               if dnf install -y docker; then
                 break
@@ -471,18 +553,16 @@ Resources:
               [ "$attempt" -lt 3 ] || exit 1
               sleep 5
             done
+            mkdir -p /etc/docker
+            echo '{"experimental": true, "ip6tables": true}' > /etc/docker/daemon.json
             systemctl enable --now docker
-            mkdir -p /usr/local/lib/docker/cli-plugins
-            curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
-              "https://github.com/docker/compose/releases/download/${ComposePluginVersion}/docker-compose-linux-x86_64" \
-              -o /usr/local/lib/docker/cli-plugins/docker-compose
-            chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 
             # 4. Persist stack metadata for bootstrap.sh
             mkdir -p /opt/kinet
             chmod 700 /opt/kinet
             cat > /opt/kinet/stack.env <<'STACKENV'
             AWS_DEFAULT_REGION=${AWS::Region}
+            AWS_USE_DUALSTACK_ENDPOINT=true
             SSM_PREFIX=${SsmPrefix}
             DEPLOY_BUNDLE_BUCKET=${DeployBundleBucket}
             ATTACHMENT_BUCKET=${AttachmentBucket}
@@ -507,9 +587,9 @@ Resources:
   Ec2AutoScalingGroup:
     Type: AWS::AutoScaling::AutoScalingGroup
     DependsOn:
-      - PublicDefaultRoute
+      - PublicDefaultIpv6Route
+      - S3GatewayEndpoint
       - SubnetARouteAssociation
-      - SubnetBRouteAssociation
     Properties:
       MinSize: '1'
       MaxSize: '1'
@@ -519,7 +599,6 @@ Resources:
       CapacityRebalance: false
       VPCZoneIdentifier:
         - !Ref PublicSubnetA
-        - !Ref PublicSubnetB
       MixedInstancesPolicy:
         InstancesDistribution:
           OnDemandBaseCapacity: !If [UseSpotInstance, 0, 1]
@@ -570,16 +649,10 @@ Resources:
           CloudFrontDefaultCertificate: true
         Origins:
           - Id: ec2-origin
-            DomainName: !Join
-              - ''
-              - - 'ec2-'
-                - !Join ['-', !Split ['.', !Ref Ec2Eip]]
-                - !If
-                  - IsUsEast1
-                  - '.compute-1.amazonaws.com'
-                  - !Sub '.${AWS::Region}.compute.amazonaws.com'
+            DomainName: !GetAtt OriginDns.DomainName
             CustomOriginConfig:
               HTTPPort: 80
+              IpAddressType: ipv6
               OriginProtocolPolicy: http-only
               OriginReadTimeout: 60
               OriginKeepaliveTimeout: 60
@@ -664,20 +737,9 @@ Outputs:
     Description: CloudFront distribution ID
     Value: !Ref CloudFrontDistribution
 
-  Ec2PublicIp:
-    Description: Stable Elastic IPv4 address auto-associated with the active EC2 instance
-    Value: !Ref Ec2Eip
-
-  Ec2PublicDnsName:
-    Description: Stable Elastic IP public DNS name configured as the CloudFront origin
-    Value: !Join
-      - ''
-      - - 'ec2-'
-        - !Join ['-', !Split ['.', !Ref Ec2Eip]]
-        - !If
-          - IsUsEast1
-          - '.compute-1.amazonaws.com'
-          - !Sub '.${AWS::Region}.compute.amazonaws.com'
+  OriginDomainName:
+    Description: Stable public IPv6 DNS name of the origin ENI used by CloudFront
+    Value: !GetAtt OriginDns.DomainName
 
   AttachmentBucketName:
     Description: Private S3 bucket storing ticket and comment attachments
