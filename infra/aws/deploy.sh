@@ -14,6 +14,11 @@ require_cmd docker
 require_cmd openssl
 require_cmd node
 require_cmd curl
+require_cmd sha256sum
+
+# Docker Compose CLI plugin release installed on EC2. Mirrored through the deploy
+# bucket because GitHub is unreachable from the IPv6-only instance.
+COMPOSE_VERSION="v2.32.4"
 
 TAG="${1:-${IMAGE_TAG:-latest}}"
 API_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-api:${TAG}"
@@ -111,11 +116,11 @@ aws_cli cloudformation deploy \
 
 APP_URL="$(get_stack_output AppUrl)"
 ASG_NAME="$(get_stack_output AutoScalingGroupName)"
-EC2_PUBLIC_IP="$(get_stack_output Ec2PublicIp)"
+ORIGIN_DOMAIN="$(get_stack_output OriginDomainName)"
 DEPLOY_BUNDLE_BUCKET="$(get_stack_output DeployBundleBucketName)"
 EFFECTIVE_STORAGE_BUCKET="${STORAGE_BUCKET:-$(get_stack_output AttachmentBucketName)}"
 EFFECTIVE_STORAGE_REGION="${STORAGE_REGION:-${AWS_REGION}}"
-log "Stack ready: AppUrl=${APP_URL} | ASG=${ASG_NAME} | ElasticIp=${EC2_PUBLIC_IP} | DeployBucket=${DEPLOY_BUNDLE_BUCKET} | AttachmentBucket=${EFFECTIVE_STORAGE_BUCKET}"
+log "Stack ready: AppUrl=${APP_URL} | ASG=${ASG_NAME} | Origin=${ORIGIN_DOMAIN} | DeployBucket=${DEPLOY_BUNDLE_BUCKET} | AttachmentBucket=${EFFECTIVE_STORAGE_BUCKET}"
 
 # If migrating from an older non-ASG persistent Spot stack, cancel any leftover persistent Spot request.
 if [ -n "$PREV_LEGACY_INSTANCE_ID" ]; then
@@ -130,6 +135,7 @@ AWS_REGION="$AWS_REGION" \
 DOCKERHUB_NAMESPACE="$DOCKERHUB_NAMESPACE" \
 IMAGE_TAG="$TAG" \
 POWERSYNC_TAG="$POWERSYNC_TAG" \
+COMPOSE_VERSION="$COMPOSE_VERSION" \
 APP_URL="$APP_URL" \
 ADMIN_EMAIL="$ADMIN_EMAIL" \
 ADMIN_NAME="$ADMIN_NAME" \
@@ -158,6 +164,7 @@ AUTO_SEED_DEMO="$AUTO_SEED_DEMO" \
       "DOCKERHUB_NAMESPACE",
       "IMAGE_TAG",
       "POWERSYNC_TAG",
+      "COMPOSE_VERSION",
       "APP_URL",
       "ADMIN_EMAIL",
       "ADMIN_NAME",
@@ -196,6 +203,19 @@ upload_bundle_file() {
   aws_cli s3 cp --only-show-errors "$path_arg" "s3://${DEPLOY_BUNDLE_BUCKET}/bundle/${remote_name}"
 }
 
+COMPOSE_KEY="docker-compose-${COMPOSE_VERSION}"
+if ! aws_cli s3api head-object --bucket "$DEPLOY_BUNDLE_BUCKET" --key "bundle/${COMPOSE_KEY}" >/dev/null 2>&1; then
+  log "Mirroring Docker Compose ${COMPOSE_VERSION} to the deployment bundle..."
+  COMPOSE_TMP="$(mktemp -d)"
+  COMPOSE_ASSET="docker-compose-linux-x86_64"
+  COMPOSE_URL="https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/${COMPOSE_ASSET}"
+  curl -fsSL --retry 5 --retry-delay 3 "$COMPOSE_URL" -o "${COMPOSE_TMP}/${COMPOSE_ASSET}"
+  curl -fsSL --retry 5 --retry-delay 3 "${COMPOSE_URL}.sha256" -o "${COMPOSE_TMP}/${COMPOSE_ASSET}.sha256"
+  (cd "$COMPOSE_TMP" && sha256sum -c "${COMPOSE_ASSET}.sha256") || die "Docker Compose checksum mismatch"
+  upload_bundle_file "${COMPOSE_TMP}/${COMPOSE_ASSET}" "$COMPOSE_KEY"
+  rm -rf "$COMPOSE_TMP"
+fi
+
 upload_bundle_file "${SCRIPT_DIR}/docker-compose.yml" "docker-compose.yml"
 upload_bundle_file "${SCRIPT_DIR}/powersync.yaml" "powersync.yaml"
 upload_bundle_file "${REPO_ROOT}/infra/powersync/sync-rules.yaml" "sync-rules.yaml"
@@ -212,18 +232,22 @@ INSTANCE_ID="$(wait_asg_instance_id "$ASG_NAME")"
 
 # Check whether the currently running ASG instance matches the requested purchase mode
 # (Spot vs On-Demand) and candidate instance types. If not (e.g. user toggled USE_SPOT
-# or switched instance tiers), trigger an ASG Instance Refresh to replace it cleanly.
+# or switched instance tiers), or if it predates the IPv6-only network, trigger an ASG Instance Refresh to replace it cleanly.
 INST_META="$(aws_cli ec2 describe-instances \
   --instance-ids "$INSTANCE_ID" \
-  --query 'Reservations[0].Instances[0].[InstanceType,InstanceLifecycle]' \
+  --query 'Reservations[0].Instances[0].[InstanceType,InstanceLifecycle,Ipv6Address]' \
   --output text 2>/dev/null || true)"
-IFS=$'\t' read -r CURRENT_TYPE CURRENT_LIFECYCLE <<< "$INST_META"
+IFS=$'\t' read -r CURRENT_TYPE CURRENT_LIFECYCLE CURRENT_IPV6 <<< "$INST_META"
 CURRENT_TYPE="${CURRENT_TYPE%$'\r'}"
 CURRENT_LIFECYCLE="${CURRENT_LIFECYCLE%$'\r'}"
+CURRENT_IPV6="${CURRENT_IPV6%$'\r'}"
 [ "$CURRENT_LIFECYCLE" = "None" ] && CURRENT_LIFECYCLE="on-demand"
 
 NEEDS_REFRESH=0
-if [ "$USE_SPOT" = "true" ] && [ "$CURRENT_LIFECYCLE" != "spot" ]; then
+if [ -z "$CURRENT_IPV6" ] || [ "$CURRENT_IPV6" = "None" ]; then
+  log "Running instance ${INSTANCE_ID} has no IPv6 address; refreshing ASG instance..."
+  NEEDS_REFRESH=1
+elif [ "$USE_SPOT" = "true" ] && [ "$CURRENT_LIFECYCLE" != "spot" ]; then
   log "Running instance ${INSTANCE_ID} is '${CURRENT_LIFECYCLE}', but USE_SPOT=true; refreshing ASG instance..."
   NEEDS_REFRESH=1
 elif [ "$USE_SPOT" = "false" ] && [ "$CURRENT_LIFECYCLE" = "spot" ]; then
@@ -283,7 +307,7 @@ fi
 
 log "Deployment complete!"
 log "  Public Demo URL: ${APP_URL}"
-log "  Active Instance: ${INSTANCE_ID} (Elastic IP: ${EC2_PUBLIC_IP})"
+log "  Active Instance: ${INSTANCE_ID} (origin: ${ORIGIN_DOMAIN})"
 log "  Next steps:"
 log "    1. (Optional) Re-seed manually: bash infra/aws/seed.sh --demo-data"
 log "    2. Run full verification:       bash infra/aws/verify.sh"

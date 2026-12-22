@@ -426,11 +426,11 @@ resolve_free_tier_instance_type() {
 resolve_cf_prefix_list_id() {
   local pl_id
   pl_id="$(aws_cli ec2 describe-managed-prefix-lists \
-    --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing \
+    --filters Name=prefix-list-name,Values=com.amazonaws.global.ipv6.cloudfront.origin-facing \
     --query 'PrefixLists[0].PrefixListId' \
     --output text)"
   if [ -z "$pl_id" ] || [ "$pl_id" = "None" ]; then
-    die "Could not resolve com.amazonaws.global.cloudfront.origin-facing prefix list in ${AWS_REGION}"
+    die "Could not resolve com.amazonaws.global.ipv6.cloudfront.origin-facing prefix list in ${AWS_REGION}"
   fi
   printf '%s' "$pl_id"
 }

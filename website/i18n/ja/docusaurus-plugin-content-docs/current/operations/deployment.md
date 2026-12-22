@@ -43,9 +43,11 @@ openssl pkey -in jwt-private.pem -pubout -out jwt-public.pem
 
 リポジトリの `infra/aws/` には、AWS Free Tier デモや単一ノードクラウド展開向けの完結した CloudFormation と Docker Compose デプロイ構成が含まれています。
 
-- **CloudFront** が OPFS と `COOKIE_SECURE=true` に必要な HTTPS 終端（`*.cloudfront.net`）を提供し、`/api/*`、`/.well-known/*`、`/powersync/*` をキャッシュなしで転送します。
-- **EC2 Auto Scaling Group + Elastic IP**（2 AZ にまたがる単一ノード `Desired=1` の Auto Scaling Group、Amazon Linux 2023 + 2 GB スワップ、デフォルトでは `MixedInstancesPolicy`（`price-capacity-optimized`）で `t3.micro` / `t3a.micro` / `t2.micro` の候補から最適なスポットインスタンスを選択し `USE_SPOT=false` でオンデマンド切替可、中断時は別タイプ・別 AZ で自動再起動して固定 Elastic IP 再アタッチおよびデプロイ用 S3 バケットからの自動起動・初期データ投入まで完結、SSH ポート非公開・AWS Systems Manager Session Manager で管理）上で Docker Compose により `kinet-web`、`kinet-api`、`powersync`、および省メモリ調整済みの **PostgreSQL 17** コンテナ（論理レプリケーション有効、`kinet` と `powersync_storage` を同居）を稼働させます。
+- **CloudFront** が OPFS と `COOKIE_SECURE=true` に必要な HTTPS 終端（`*.cloudfront.net`）を提供し、`/api/*`、`/.well-known/*`、`/powersync/*` をキャッシュなしで転送します。ブラウザは IPv4 と IPv6 のどちらでも接続できます。CloudFront から EC2 への接続は IPv6 のみで、パブリック IPv4 アドレスの料金はかかりません。
+- **EC2 Auto Scaling Group + 固定 IPv6 オリジン**（単一 AZ・単一ノード `Desired=1` の Auto Scaling Group、Amazon Linux 2023 + 2 GB スワップ、デフォルトでは `MixedInstancesPolicy`（`price-capacity-optimized`）で `t3.micro` / `t3a.micro` / `t2.micro` の候補から最適なスポットインスタンスを選択し `USE_SPOT=false` でオンデマンド切替可、中断時は別タイプで自動再起動して固定 IPv6 アドレスを持つネットワークインターフェイスのアタッチおよびデプロイ用 S3 バケットからの自動起動・初期データ投入まで完結、SSH ポート非公開・AWS Systems Manager Session Manager で管理）上で Docker Compose により `kinet-web`、`kinet-api`、`powersync`、および省メモリ調整済みの **PostgreSQL 17** コンテナ（論理レプリケーション有効、`kinet` と `powersync_storage` を同居）を稼働させます。
 - **Amazon S3** が CloudFormation 管理のプライベート暗号化バケットとして添付ファイル（最大 1 GiB）を保存し、EC2 インスタンスロール経由で認証します（静的アクセスキー不要）。2 日のライフサイクルルール、日次リセット時のクリーンアップ、および `teardown.sh` 実行時の自動空化が含まれます。
+
+インスタンスはパブリック IPv4 アドレスを持たないため、独自の Decision API やストレージエンドポイントなど、設定する外部サービスには IPv6 で接続できる必要があります。
 
 デプロイスクリプトは再現可能なライフサイクルで実行できます（詳細手順は `infra/aws/README.md` を参照）。
 
