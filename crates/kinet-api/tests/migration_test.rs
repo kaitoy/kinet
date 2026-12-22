@@ -137,6 +137,24 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
     .await
     .unwrap();
 
+    let default_avatar_style: String =
+        sqlx::query_scalar("SELECT avatar_style FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(default_avatar_style, "emblem");
+
+    let bad_avatar_err = sqlx::query("UPDATE users SET avatar_style = 'invalid' WHERE id = $1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert!(
+        bad_avatar_err.to_string().contains("avatar_style"),
+        "expected avatar_style CHECK constraint error, got: {bad_avatar_err}"
+    );
+
     let self_link_err = sqlx::query(
         "INSERT INTO ticket_links (id, source_ticket_id, target_ticket_id, link_type, created_by)
          VALUES ($1, $2, $2, 'related_to', $3)",

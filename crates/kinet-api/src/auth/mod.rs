@@ -77,6 +77,53 @@ impl FromStr for Role {
     }
 }
 
+/// Visual seed-avatar variant persisted per user account (`"emblem"` default or `"critter"`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AvatarStyle {
+    /// Symmetric geometric chevron-and-node crest inspired by the Kinetic K emblem.
+    #[default]
+    Emblem,
+    /// Bilateral-symmetric 9x9 coarse-grid geometric creature.
+    Critter,
+}
+
+impl AvatarStyle {
+    /// Return the wire and database string representation of this avatar style.
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Emblem => "emblem",
+            Self::Critter => "critter",
+        }
+    }
+
+    /// Parse a case-insensitive avatar style identifier (`"emblem"` or `"critter"`).
+    pub fn parse(s: &str) -> Result<Self, ApiError> {
+        let normalized = s.trim().to_ascii_lowercase();
+        match normalized.as_str() {
+            "emblem" => Ok(Self::Emblem),
+            "critter" => Ok(Self::Critter),
+            _ => Err(ApiError::Validation(format!(
+                "invalid avatar_style '{s}'; expected 'emblem' or 'critter'"
+            ))),
+        }
+    }
+}
+
+impl fmt::Display for AvatarStyle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for AvatarStyle {
+    type Err = ApiError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+    }
+}
+
 /// Normalize an email address for case-insensitive matching and storage.
 pub fn normalize_email(email: &str) -> String {
     email.trim().to_lowercase()
@@ -206,4 +253,25 @@ async fn seed_user_with_role(
     tx.commit().await?;
 
     Ok(user_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn avatar_style_parses_and_defaults_to_emblem() {
+        assert_eq!(AvatarStyle::default(), AvatarStyle::Emblem);
+        assert_eq!(AvatarStyle::parse("emblem").unwrap(), AvatarStyle::Emblem);
+        assert_eq!(
+            AvatarStyle::parse("  CRITTER ").unwrap(),
+            AvatarStyle::Critter
+        );
+        assert_eq!(AvatarStyle::Emblem.as_str(), "emblem");
+        assert_eq!(AvatarStyle::Critter.as_str(), "critter");
+        assert!(matches!(
+            AvatarStyle::parse("bauhaus"),
+            Err(ApiError::Validation(_))
+        ));
+    }
 }
