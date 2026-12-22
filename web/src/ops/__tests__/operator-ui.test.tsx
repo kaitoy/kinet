@@ -2520,14 +2520,20 @@ describe('Operator Workspace UI components', () => {
     const assignedRow = screen.getByText('INC-501').closest('tr')!;
     const unassignedRow = screen.getByText('INC-502').closest('tr')!;
 
-    // Assigned operator gets an 18px critter avatar; Unassigned row gets zero avatar SVGs
+    // Assigned operator gets an 18px critter avatar inside a full-width truncating flex wrapper; Unassigned row gets zero avatar SVGs
     const assigneeAvatar = assignedRow.querySelector('svg[data-avatar-variant="critter"][width="18"]');
     expect(assigneeAvatar).not.toBeNull();
+    expect(assigneeAvatar?.parentElement?.className).toContain('flex');
+    expect(assigneeAvatar?.parentElement?.className).toContain('w-full');
+    expect(assigneeAvatar?.parentElement?.className).toContain('min-w-0');
     expect(unassignedRow.querySelectorAll('svg[data-avatar-variant]')).toHaveLength(0);
 
-    // External requester avatar palette & path in table
+    // External requester avatar palette & path in table inside a full-width truncating flex wrapper
     const requesterTableAvatar = assignedRow.querySelector('svg[data-avatar-variant="emblem"][width="18"]');
     expect(requesterTableAvatar).not.toBeNull();
+    expect(requesterTableAvatar?.parentElement?.className).toContain('flex');
+    expect(requesterTableAvatar?.parentElement?.className).toContain('w-full');
+    expect(requesterTableAvatar?.parentElement?.className).toContain('min-w-0');
     const tablePalette = requesterTableAvatar?.getAttribute('data-avatar-palette');
     const tableMarkup = requesterTableAvatar?.innerHTML;
     listView.unmount();

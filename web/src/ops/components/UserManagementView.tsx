@@ -271,13 +271,13 @@ export function UserManagementView({
         cell: (entry) => {
           const isSelf = entry.id === currentUserId;
           return (
-            <span className="inline-flex items-center gap-2">
+            <span className="flex w-full min-w-0 items-center gap-2">
               <UserAvatar seed={entry.id} variant={entry.avatar_style} size={24} />
-              <span>{entry.display_name}</span>
+              <span className="min-w-0 truncate">{entry.display_name}</span>
               {isSelf && (
                 <Badge
                   variant="outline"
-                  className="border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.71875rem] text-[var(--color-on-accent-soft)]"
+                  className="shrink-0 border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.71875rem] text-[var(--color-on-accent-soft)]"
                 >
                   (You)
                 </Badge>

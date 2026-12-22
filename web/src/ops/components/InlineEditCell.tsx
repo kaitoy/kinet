@@ -134,7 +134,7 @@ export function InlineEditCell({ label, value, display, onCommit, options }: Inl
           aria-label={label}
           className={cn(SELECT_CELL_TRIGGER_CLASS, 'border-border bg-transparent')}
         >
-          <span className="min-w-0 truncate">{display}</span>
+          <span className="min-w-0 flex-1 truncate text-start">{display}</span>
         </SelectTrigger>
         <SelectContent>
           {options().map((opt) => (
@@ -163,7 +163,7 @@ export function InlineEditCell({ label, value, display, onCommit, options }: Inl
           'group/cell flex cursor-pointer items-center border-transparent hover:border-border focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-ring',
         )}
       >
-        <span className="min-w-0 truncate">{display}</span>
+        <span className="min-w-0 flex-1 truncate text-start">{display}</span>
         <ChevronDown
           className="size-4 shrink-0 text-muted-foreground opacity-0 group-hover/cell:opacity-60 group-focus-visible/cell:opacity-60 [@media(pointer:coarse)]:opacity-60"
           aria-hidden="true"

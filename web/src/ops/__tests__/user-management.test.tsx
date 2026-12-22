@@ -1222,7 +1222,11 @@ describe('UserManagementView and accessible dialogs', () => {
 
     await screen.findByText('Bob Operator');
     const bobRow = screen.getByText('Bob Operator').closest('tr')!;
-    expect(bobRow.querySelector('svg[data-avatar-variant="critter"][width="24"]')).not.toBeNull();
+    const bobAvatar = bobRow.querySelector('svg[data-avatar-variant="critter"][width="24"]');
+    expect(bobAvatar).not.toBeNull();
+    expect(bobAvatar?.parentElement?.className).toContain('w-full');
+    expect(bobAvatar?.parentElement?.className).toContain('min-w-0');
+    expect(screen.getByText('Bob Operator').className).toContain('truncate');
 
     // CreateUserDialog: pick Kinetic Critter and verify 36px preview + POST payload
     fireEvent.click(screen.getByRole('button', { name: /new user/i }));

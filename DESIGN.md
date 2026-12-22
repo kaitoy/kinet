@@ -303,7 +303,7 @@ Status, priority, severity, and ticket-type badges never paint saturated solid f
 
 ### User Avatar Palettes (`--avatar-{0..7}-*`)
 
-User avatars consume 8 dedicated sRGB-safe Light/Dark OKLCH palette slots (`--avatar-{0..7}-{bg,border,primary,secondary,eye}` in [web/src/styles.css](web/src/styles.css)) covering cobalt, teal, plum, emerald, indigo, pine, slate-blue, and berry-mauve. Hue bands reserved for alarm semantics (`H ∈ [15, 65]` crimson and burnt orange) are intentionally excluded so avatars never compete with `Urgent`/`Sev1` or `High`/`Sev2` triage badges. Under `@media (forced-colors: active)`, `.kinet-avatar-frame` overrides its border stroke to `CanvasText` so avatar boundaries remain legible in Windows High Contrast mode.
+User avatars consume 8 dedicated sRGB-safe Light/Dark OKLCH palette slots (`--avatar-{0..7}-{bg,border,primary,secondary,eye}` in [web/src/styles.css](web/src/styles.css)) covering cobalt, teal, plum, emerald, indigo, sky, ochre, and mauve. Hue bands reserved for alarm semantics (`H ∈ [15, 65]` crimson and burnt orange) are intentionally excluded so avatars never compete with `Urgent`/`Sev1` or `High`/`Sev2` triage badges. Under `@media (forced-colors: active)`, `.kinet-avatar-frame` overrides its border stroke to `CanvasText` so avatar boundaries remain legible in Windows High Contrast mode.
 
 ### Verified WCAG 2.1 Contrast Matrix
 
@@ -524,7 +524,7 @@ To prevent visual alarm fatigue in dense 50-row queues, **routine `Medium` and `
   - **Variants**: Defaults to **`emblem`** (*Kinet Emblem* — symmetric geometric chevron-and-node crest inspired by the Kinetic K mark) with an optional **`critter`** (*Kinetic Critter* — 9×9 coarse-grid bilateral-symmetric blocky creature built from horizontal-run merged `<path>` shapes).
   - **Deterministic seeding & palette stability**: Registered users seed from their immutable `user.id` UUID (unregistered external requesters fall back to normalized email/name). Palette slot (`0..7`) derives solely from the seed (`--avatar-{0..7}-*`), while motif geometry derives from `${seed}:${variant}`, so switching between **Kinet Emblem** and **Kinetic Critter** preserves the user's signature color.
   - **Accessibility & empty-slot rules**: Always decorative (`aria-hidden="true"`, `focusable="false"`) when paired beside a visible user name (switching to `role="img"` + `aria-label` only when rendered standalone via `label`). Never render a placeholder avatar for `Unassigned` assignees or empty (`—`) requester slots.
-- **`UserProfileMenu` (`web/src/shared/UserProfileMenu.tsx`)**: Shared header account trigger (`compact` in `/ops/*`, full name + email in `/portal/*`) displaying the signed-in user's `UserAvatar` and opening a portaled Radix `DropdownMenu` with a `DropdownMenuRadioGroup` (`Avatar style`: **Kinet Emblem** and **Kinetic Critter**, each with a live `UserAvatar` preview). Changes persist via `PATCH /api/v1/auth/me` without revoking active refresh tokens.
+- **`UserProfileMenu` (`web/src/shared/UserProfileMenu.tsx`)**: Shared header account trigger (`compact` in `/ops/*` with `20px` avatar and `text-xs` button sizing; default in `/portal/*` with `22px` avatar and `text-sm`) displaying the signed-in user's `UserAvatar` alongside `display_name (email)` and opening a portaled Radix `DropdownMenu` with a `DropdownMenuRadioGroup` (`Avatar style`: **Kinet Emblem** and **Kinetic Critter**, each with a live `UserAvatar` preview). Changes persist via `PATCH /api/v1/auth/me` without revoking active refresh tokens, keeping the menu open to surface any `role="alert"` save error inline.
 
 ---
 
@@ -541,7 +541,7 @@ All Operator Workbench views mount inside `data-workspace="ops"` (`OpsApp` / `Op
   - `Syncing` (`data-sync-state="syncing"`): `RefreshCw` (`motion-safe:animate-spin`) with `accent-soft` / `accent-border` / `on-accent-soft` when actively uploading/downloading past `200ms` (`useDelayedPending`).
   - `Connecting` (`data-sync-state="connecting"`): `Loader2` (`motion-safe:animate-spin`) with `waiting-bg` / `waiting-border` / `waiting-fg`.
   - `Offline Ready` (`data-sync-state="offline"`): `CloudOff` with `bg-muted border-border text-muted-foreground` — reassures the operator that local OPFS SQLite reads and optimistic writes continue working offline.
-- **End cluster**: `Commands` (`Ctrl+K` `<kbd>` hint, `outline` `Button`), `New Ticket` (default cobalt `Button`), Notifications bell, `UserProfileMenu` (`compact`, displaying the operator's `20px` `UserAvatar` + `display_name` and opening the self-service `Avatar style` dropdown), `ThemeToggle`, and `Sign Out`.
+- **End cluster**: `Commands` (`Ctrl+K` `<kbd>` hint, `outline` `Button`), `New Ticket` (default cobalt `Button`), Notifications bell, `UserProfileMenu` (`compact`, displaying the operator's `20px` `UserAvatar` + `display_name (email)` and opening the self-service `Avatar style` dropdown), `ThemeToggle`, and `Sign Out`.
 
 #### Ticket-Type Sidebar (`TicketSidebar`)
 

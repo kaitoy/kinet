@@ -48,7 +48,16 @@ describe('avatarGenerator', () => {
     expect(hashAvatarSeed('')).toBe(hashAvatarSeed('   '));
     expect(hashAvatarSeed('')).toBe(hashAvatarSeed('kinet'));
 
-    for (const edgeSeed of ['', '   ', '山田 太郎', '🚀', '佐藤 健二 🌟']) {
+    const sampleSeeds = [
+      '',
+      '   ',
+      '山田 太郎',
+      '🚀',
+      '佐藤 健二 🌟',
+      ...Array.from({ length: 120 }, (_, i) => `01950000-0000-7000-8000-${String(i).padStart(12, '0')}`),
+    ];
+
+    for (const edgeSeed of sampleSeeds) {
       const idx = resolveAvatarPaletteIndex(edgeSeed);
       expect(idx).toBeGreaterThanOrEqual(0);
       expect(idx).toBeLessThanOrEqual(7);
@@ -66,20 +75,35 @@ describe('avatarGenerator', () => {
       expect(critter.accentPath).not.toContain('NaN');
       expect(critter.eyePath).not.toContain('NaN');
 
-      // Verify bilateral horizontal symmetry & solid face margin around every eye cell on the 9x9 grid
+      // Verify exact bilateral symmetry and solid primary body neighbors around every eye cell on the 9x9 grid
       expect(critter.grid).toHaveLength(9);
       for (let r = 0; r < 9; r++) {
         expect(critter.grid[r]).toHaveLength(9);
         for (let c = 0; c < 9; c++) {
           const cell = critter.grid[r][c];
           if (cell !== 'eye') {
-            // Body & accent silhouette is horizontally symmetric (gaze may shift eyes within solid face)
             const mirror = critter.grid[r][8 - c];
-            expect(mirror !== 'empty').toBe(cell !== 'empty');
+            if (mirror === 'eye') {
+              // Gaze-shifted eye overwrote a primary body cell on the opposite side.
+              expect(cell).toBe('body');
+            } else {
+              expect(mirror).toBe(cell);
+            }
           } else {
-            // Every eye cell sits inside a row where adjacent outer face boundary is non-empty
             expect(r).toBeGreaterThanOrEqual(3);
             expect(r).toBeLessThanOrEqual(4);
+            expect(c).toBeGreaterThanOrEqual(2);
+            expect(c).toBeLessThanOrEqual(6);
+            // Every non-eye orthogonal neighbor of an eye cell must be a primary body cell
+            for (const [nr, nc] of [
+              [r - 1, c],
+              [r + 1, c],
+              [r, c - 1],
+              [r, c + 1],
+            ]) {
+              const neighbor = critter.grid[nr][nc];
+              expect(neighbor === 'body' || neighbor === 'eye').toBe(true);
+            }
           }
         }
       }

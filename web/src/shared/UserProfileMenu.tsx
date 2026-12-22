@@ -32,6 +32,7 @@ export interface UserProfileMenuProps {
  */
 export function UserProfileMenu({ compact = false, className }: UserProfileMenuProps) {
   const { user, updateAvatarStyle } = useAuth();
+  const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,14 +44,20 @@ export function UserProfileMenu({ compact = false, className }: UserProfileMenuP
   const avatarSize = compact ? 20 : 22;
 
   async function handleSelectStyle(nextValue: string) {
+    if (saving) {
+      return;
+    }
     const nextStyle = normalizeAvatarStyle(nextValue);
-    if (nextStyle === currentStyle || saving) {
+    if (nextStyle === currentStyle) {
+      setError(null);
+      setOpen(false);
       return;
     }
     setSaving(true);
     setError(null);
     try {
       await updateAvatarStyle(nextStyle);
+      setOpen(false);
     } catch (err) {
       setError(getErrorMessage(err, 'Unable to update avatar style.'));
     } finally {
@@ -60,10 +67,12 @@ export function UserProfileMenu({ compact = false, className }: UserProfileMenuP
 
   return (
     <DropdownMenu
-      onOpenChange={(open) => {
-        if (!open) {
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) {
           setError(null);
         }
+        setOpen(nextOpen);
       }}
     >
       <DropdownMenuTrigger asChild>
@@ -98,7 +107,15 @@ export function UserProfileMenu({ compact = false, className }: UserProfileMenuP
           }}
         >
           {AVATAR_STYLES.map((style) => (
-            <DropdownMenuRadioItem key={style} value={style} disabled={saving}>
+            <DropdownMenuRadioItem
+              key={style}
+              value={style}
+              disabled={saving}
+              onSelect={(event) => {
+                // Keep the menu open while saving so API errors remain visible inside role="alert".
+                event.preventDefault();
+              }}
+            >
               <UserAvatar seed={user.id} variant={style} size={24} className="size-6" />
               <span>{AVATAR_STYLE_LABELS[style]}</span>
             </DropdownMenuRadioItem>

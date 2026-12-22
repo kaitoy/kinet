@@ -375,13 +375,13 @@ export function buildTicketColumns({
       cell: (ticket) => {
         const assignedUser = ticket.assignee_id ? usersById.get(ticket.assignee_id) : undefined;
         const assigneeDisplay = ticket.assignee_id ? (
-          <span className="inline-flex min-w-0 items-center gap-1.5">
+          <span className="flex w-full min-w-0 items-center gap-1.5">
             <UserAvatar
               seed={ticket.assignee_id}
               variant={assignedUser?.avatar_style}
               size={18}
             />
-            <span className="truncate">{assignedUser?.display_name ?? 'Assigned'}</span>
+            <span className="min-w-0 truncate">{assignedUser?.display_name ?? 'Assigned'}</span>
           </span>
         ) : (
           'Unassigned'
@@ -493,9 +493,9 @@ export function buildTicketColumns({
           return display;
         }
         return (
-          <span className="inline-flex min-w-0 items-center gap-1.5">
+          <span className="flex w-full min-w-0 items-center gap-1.5">
             <UserAvatar seed={seed} variant={linked?.avatar_style} size={18} />
-            <span className="truncate">{display}</span>
+            <span className="min-w-0 truncate">{display}</span>
           </span>
         );
       },
