@@ -929,5 +929,29 @@ async fn portal_validates_inputs_handles_open_closed_states_and_forbids_deletes(
     let sd_comments = sd_body["comments"].as_array().unwrap();
     assert_eq!(sd_comments.len(), 1);
     assert_eq!(sd_comments[0]["body"], "Logged from call center");
+    assert_eq!(sd_comments[0]["author_avatar_style"], "emblem");
     assert!(!sd_body.to_string().contains("SHADOW_INTERNAL_SECRET"));
+
+    // Updating requester avatar_style to critter reflects in portal add_comment & get_ticket_detail
+    sqlx::query("UPDATE users SET avatar_style = 'critter' WHERE id = $1")
+        .bind(alice_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let minimal_inq_id = min_body["id"].as_str().expect("minimal inquiry id");
+    let (ac_st, _, ac_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/portal/tickets/{minimal_inq_id}/comments"),
+            Some(json!({ "body": "Critter reply" })),
+            Some(&alice_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(ac_st, StatusCode::CREATED, "critter comment: {ac_body}");
+    assert_eq!(ac_body["comment"]["author_avatar_style"], "critter");
 }

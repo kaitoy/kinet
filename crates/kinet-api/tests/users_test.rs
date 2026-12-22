@@ -1394,3 +1394,93 @@ async fn list_users_supports_column_filters_and_sorting_and_rejects_invalid_para
         );
     }
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn admin_create_update_and_resolve_users_with_avatar_style(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-av@example.com",
+        "Admin Avatar",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+
+    // Create user with avatar_style = "critter"
+    let (cr_st, _, created) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/users",
+            Some(json!({
+                "display_name": "Critter Ops",
+                "email": "critter-ops@example.com",
+                "role": "operator",
+                "password": "StrongPassword123!",
+                "avatar_style": "critter"
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(cr_st, StatusCode::CREATED, "create: {created}");
+    assert_eq!(created["avatar_style"], "critter");
+    let target_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+
+    // Sign in as target user so an active refresh token exists
+    let (login_st, _, _) =
+        login_and_get_refresh_cookie(&app, "critter-ops@example.com", "StrongPassword123!").await;
+    assert_eq!(login_st, StatusCode::OK);
+    assert_eq!(count_active_refresh_tokens(&pool, target_id).await, 1);
+
+    // Review Focus #2: PATCH with only avatar_style succeeds without revoking refresh tokens
+    let (up_st, _, updated) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/users/{target_id}"),
+            Some(json!({ "avatar_style": "emblem" })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(up_st, StatusCode::OK, "update: {updated}");
+    assert_eq!(updated["avatar_style"], "emblem");
+    assert_eq!(count_active_refresh_tokens(&pool, target_id).await, 1);
+
+    // Review Focus #2: Empty PATCH payload {} still fails with 400 Bad Request
+    let empty_resp = common::send_request(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{target_id}"),
+        Some(json!({})),
+        Some(&admin_auth),
+        None,
+    )
+    .await;
+    assert_eq!(empty_resp.status(), StatusCode::BAD_REQUEST);
+
+    // POST /api/v1/users/resolve-names includes avatar_style
+    let (res_st, _, resolved) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/users/resolve-names",
+            Some(json!({ "ids": [target_id] })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(res_st, StatusCode::OK, "resolve: {resolved}");
+    assert_eq!(resolved[0]["id"], target_id.to_string());
+    assert_eq!(resolved[0]["avatar_style"], "emblem");
+}

@@ -199,6 +199,10 @@ export type ApiResponseManagedUserResponse = {
      */
     data?: {
         /**
+         * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+         */
+        avatar_style: string;
+        /**
          * Timestamp when the user account was created.
          */
         created_at: string;
@@ -873,9 +877,13 @@ export type ApiResponseUserGroupResponse = {
  */
 export type ApiResponseUserProfileResponse = {
     /**
-     * User profile returned by `GET /api/v1/auth/me`.
+     * User profile returned by `GET /api/v1/auth/me` and `PATCH /api/v1/auth/me`.
      */
     data?: {
+        /**
+         * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+         */
+        avatar_style: string;
         display_name: string;
         email: string;
         id: string;
@@ -898,6 +906,10 @@ export type ApiResponseUserProfileResponse = {
 export type ApiResponseVecAuditLogItem = {
     data?: Array<{
         action: string;
+        /**
+         * Persisted seed-avatar variant of the actor (`"emblem"` or `"critter"`).
+         */
+        actor_avatar_style: string;
         actor_display_name: string;
         actor_id: string;
         created_at: string;
@@ -951,6 +963,10 @@ export type ApiResponseVecResolvedTicketName = {
  */
 export type ApiResponseVecResolvedUserName = {
     data?: Array<{
+        /**
+         * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+         */
+        avatar_style: string;
         /**
          * User display name (includes inactive accounts so historical references stay readable).
          */
@@ -1121,10 +1137,14 @@ export type AttachmentUploadForm = {
 };
 
 /**
- * Audit log entry enriched with actor display name for `GET /api/v1/tickets/{id}/audit-logs`.
+ * Audit log entry enriched with actor display name and avatar style for `GET /api/v1/tickets/{id}/audit-logs`.
  */
 export type AuditLogItem = {
     action: string;
+    /**
+     * Persisted seed-avatar variant of the actor (`"emblem"` or `"critter"`).
+     */
+    actor_avatar_style: string;
     actor_display_name: string;
     actor_id: string;
     created_at: string;
@@ -1154,11 +1174,25 @@ export type AuthTokenResponse = {
  * Authenticated user summary embedded in login and refresh responses.
  */
 export type AuthUserSummary = {
+    /**
+     * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+     */
+    avatar_style: string;
     display_name: string;
     email: string;
     id: string;
     role: string;
 };
+
+/**
+ * Visual seed-avatar variant persisted per user account (`"emblem"` default or `"critter"`).
+ */
+export const AvatarStyle = { EMBLEM: 'emblem', CRITTER: 'critter' } as const;
+
+/**
+ * Visual seed-avatar variant persisted per user account (`"emblem"` default or `"critter"`).
+ */
+export type AvatarStyle = typeof AvatarStyle[keyof typeof AvatarStyle];
 
 /**
  * Audience visibility of a ticket comment (immutable once created).
@@ -1198,6 +1232,10 @@ export type CreateInitialOptionInput = {
  * Request payload for `POST /api/v1/users`.
  */
 export type CreateManagedUserRequest = {
+    /**
+     * Optional seed-avatar variant (`"emblem"` or `"critter"`; defaults to `"emblem"`).
+     */
+    avatar_style?: string | null;
     /**
      * User display name (trimmed, 1..=200 characters).
      */
@@ -1593,6 +1631,10 @@ export type LoginRequest = {
  */
 export type ManagedUserResponse = {
     /**
+     * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+     */
+    avatar_style: string;
+    /**
      * Timestamp when the user account was created.
      */
     created_at: string;
@@ -1853,9 +1895,13 @@ export type ResolvedTicketName = {
 };
 
 /**
- * Resolved user ID and display name returned by `POST /api/v1/users/resolve-names`.
+ * Resolved user ID, display name, and avatar style returned by `POST /api/v1/users/resolve-names`.
  */
 export type ResolvedUserName = {
+    /**
+     * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+     */
+    avatar_style: string;
     /**
      * User display name (includes inactive accounts so historical references stay readable).
      */
@@ -1967,9 +2013,13 @@ export type TicketAttachmentRecord = {
 };
 
 /**
- * Comment record returned inside `GET /api/v1/tickets/{id}`.
+ * Comment record returned inside `GET /api/v1/tickets/{id}` and portal ticket detail/comment responses.
  */
 export type TicketCommentItem = {
+    /**
+     * Persisted seed-avatar variant of the comment author (`"emblem"` or `"critter"`).
+     */
+    author_avatar_style: string;
     author_display_name: string;
     author_id: string;
     body: string;
@@ -2209,6 +2259,16 @@ export type UpdateFieldRequest = {
 };
 
 /**
+ * Request payload for `PATCH /api/v1/auth/me`.
+ */
+export type UpdateMyProfileRequest = {
+    /**
+     * Selected seed-avatar variant (`"emblem"` or `"critter"`).
+     */
+    avatar_style: string;
+};
+
+/**
  * Request body for updating a single notification's read state.
  */
 export type UpdateNotificationRequest = {
@@ -2289,6 +2349,10 @@ export type UpdateUserGroupRequest = {
  * Request payload for `PATCH /api/v1/users/{id}`.
  */
 export type UpdateUserRequest = {
+    /**
+     * Updated seed-avatar variant (`"emblem"` or `"critter"`).
+     */
+    avatar_style?: string | null;
     /**
      * Updated display name (trimmed, 1..=200 characters).
      */
@@ -2392,9 +2456,13 @@ export type UserGroupResponse = {
 };
 
 /**
- * User profile returned by `GET /api/v1/auth/me`.
+ * User profile returned by `GET /api/v1/auth/me` and `PATCH /api/v1/auth/me`.
  */
 export type UserProfileResponse = {
+    /**
+     * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+     */
+    avatar_style: string;
     display_name: string;
     email: string;
     id: string;
@@ -2846,6 +2914,39 @@ export type AuthMeResponses = {
 };
 
 export type AuthMeResponse = AuthMeResponses[keyof AuthMeResponses];
+
+export type AuthUpdateMeData = {
+    body: UpdateMyProfileRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/me';
+};
+
+export type AuthUpdateMeErrors = {
+    /**
+     * Invalid avatar_style value
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Account is inactive
+     */
+    403: ErrorResponse;
+};
+
+export type AuthUpdateMeError = AuthUpdateMeErrors[keyof AuthUpdateMeErrors];
+
+export type AuthUpdateMeResponses = {
+    /**
+     * Updated authenticated user profile
+     */
+    200: ApiResponseUserProfileResponse;
+};
+
+export type AuthUpdateMeResponse = AuthUpdateMeResponses[keyof AuthUpdateMeResponses];
 
 export type AuthRefreshData = {
     body?: never;

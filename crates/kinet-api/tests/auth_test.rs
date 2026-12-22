@@ -849,3 +849,117 @@ async fn seed_admin_is_idempotent_and_allows_admin_login(pool: sqlx::PgPool) {
     assert_eq!(body["user"]["display_name"], "Admin Updated");
     assert_eq!(body["user"]["role"], "admin");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn patch_auth_me_updates_avatar_style_without_revoking_refresh_and_blocks_inactive(
+    pool: sqlx::PgPool,
+) {
+    let (app, _state) = common::test_app(pool.clone());
+    let req_id = common::create_local_user(
+        &pool,
+        "avatar-req@example.com",
+        "Avatar Requester",
+        "ReqPassword123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let login_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "email": "avatar-req@example.com",
+            "password": "ReqPassword123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, headers, login_body) = common::read_response_json(login_resp).await;
+    assert_eq!(status, StatusCode::OK, "login: {login_body}");
+    assert_eq!(login_body["user"]["avatar_style"], "emblem");
+
+    let access_token = login_body["access_token"].as_str().unwrap().to_string();
+    let bearer = format!("Bearer {access_token}");
+    let refresh_cookie = common::extract_cookie_value(&headers, "kinet_refresh").unwrap();
+
+    let (me_st, _, me_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            "/api/v1/auth/me",
+            None,
+            Some(&bearer),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(me_st, StatusCode::OK, "me: {me_body}");
+    assert_eq!(me_body["avatar_style"], "emblem");
+
+    // Self-service PATCH /api/v1/auth/me updates avatar_style to critter
+    let (patch_st, _, patch_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            "/api/v1/auth/me",
+            Some(json!({ "avatar_style": "critter" })),
+            Some(&bearer),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(patch_st, StatusCode::OK, "patch me: {patch_body}");
+    assert_eq!(patch_body["id"], req_id.to_string());
+    assert_eq!(patch_body["avatar_style"], "critter");
+
+    // Review Focus #1: Refresh cookie remains valid (not revoked) and reflects new avatar_style
+    let (ref_st, _, ref_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/auth/refresh",
+            None,
+            None,
+            Some(&format!("kinet_refresh={refresh_cookie}")),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(ref_st, StatusCode::OK, "refresh: {ref_body}");
+    assert_eq!(ref_body["user"]["avatar_style"], "critter");
+
+    // Unknown avatar_style -> 400 Bad Request
+    let bad_resp = common::send_request(
+        &app,
+        Method::PATCH,
+        "/api/v1/auth/me",
+        Some(json!({ "avatar_style": "unknown" })),
+        Some(&bearer),
+        None,
+    )
+    .await;
+    assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+
+    // Review Focus #1: Deactivated user holding unexpired JWT gets 403 Forbidden
+    sqlx::query("UPDATE users SET is_active = FALSE WHERE id = $1")
+        .bind(req_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let inactive_resp = common::send_request(
+        &app,
+        Method::PATCH,
+        "/api/v1/auth/me",
+        Some(json!({ "avatar_style": "emblem" })),
+        Some(&bearer),
+        None,
+    )
+    .await;
+    assert_eq!(inactive_resp.status(), StatusCode::FORBIDDEN);
+}

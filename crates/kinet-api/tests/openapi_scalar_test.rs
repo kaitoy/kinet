@@ -73,9 +73,13 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
             op_count += 1;
         }
     }
+    assert!(
+        op_ids.contains("auth_update_me"),
+        "expected auth_update_me operationId in OpenAPI spec"
+    );
     assert_eq!(
-        op_count, 69,
-        "expected all 69 REST operations in OpenAPI spec"
+        op_count, 70,
+        "expected all 70 REST operations in OpenAPI spec"
     );
 
     // Sanity check ApiDoc::openapi() directly too.
