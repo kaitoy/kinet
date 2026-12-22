@@ -16,7 +16,7 @@ The **Operator Workbench** (`/ops`) is the primary workspace for `Admin` and `Op
 - **New Ticket**: Opens the ticket creation modal (shortcut: `c`).
 - **Commands (Ctrl+K)**: Opens the Command Palette (shortcut: `Ctrl+K` / `Cmd+K`).
 - **Notifications bell**: Displays your unread notification count, opens the unread notifications dropdown, and links to full notification history (see [Notifications](./notifications.md)).
-- **Account & theme controls**: Shows your name and email, switches color theme (`Light`, `Dark`, `System`), and signs out.
+- **Account & theme controls**: Click your avatar and name to open the account menu and switch your **Avatar style** between **Kinet Emblem** (the default geometric crest) and **Kinetic Critter** (a blocky geometric creature)—your color stays the same across both styles, and your choice syncs across screens. Beside it are the color theme switcher (`Light`, `Dark`, `System`) and **Sign Out**.
 
 ### Sync status badge
 
@@ -74,7 +74,7 @@ Each table column header provides interactive controls:
 - **Status indicator**: The right edge of each column header displays an arrow when sorted, a funnel when filtered, or an arrow with a dot when both sorted and filtered.
 - **Resizable columns & overflow tooltips**: Drag the divider on the right edge of any column header to resize it. Single-line cells clipped with an ellipsis reveal their full text in a tooltip on hover or focus.
 
-The table body is virtualized so scrolling through thousands of active tickets stays smooth at `0ms` local SQLite latency.
+The table body is virtualized so scrolling through thousands of active tickets stays smooth at `0ms` local SQLite latency. Each user's avatar appears next to their name in the **Assignee** and **Requester** columns, in ticket comments, and in **Audit History** so you can recognize owners and contributors at a glance (unassigned tickets show no avatar).
 
 ## Editing cells inline {#editing-cells-inline}
 
