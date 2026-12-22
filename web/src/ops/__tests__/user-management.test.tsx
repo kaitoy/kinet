@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearAuthSession, setAccessToken } from '../../shared/api';
+import { applyAuthSession, clearAuthSession, getCurrentUser, setAccessToken } from '../../shared/api';
 import type { ManagedUserRecord, UserListResponse } from '../../shared/types';
 import {
   CreateUserDialog,
@@ -19,6 +19,7 @@ function makeManagedUser(
   return {
     role: 'operator',
     is_active: true,
+    avatar_style: 'emblem',
     created_at: '2026-12-01T09:00:00Z',
     updated_at: '2026-12-05T12:30:00Z',
     ...overrides,
@@ -439,6 +440,7 @@ describe('UserManagementView and accessible dialogs', () => {
       display_name: 'Diana Prince',
       email: 'diana@kinet.local',
       role: 'admin',
+      avatar_style: 'emblem',
       password: 'CorrectHorse1!',
     });
 
@@ -1153,5 +1155,125 @@ describe('UserManagementView and accessible dialogs', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('renders 24px avatars in UserManagementView rows and supports Avatar Style preview and persistence in Create/Edit dialogs', async () => {
+    const critterBob = makeManagedUser({
+      id: '01950000-0000-7000-8000-000000000002',
+      display_name: 'Bob Operator',
+      email: 'bob@kinet.local',
+      role: 'operator',
+      avatar_style: 'critter',
+    });
+
+    applyAuthSession({
+      access_token: 'admin-token',
+      token_type: 'Bearer',
+      expires_in: 900,
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+      user: {
+        id: adminSelf.id,
+        display_name: adminSelf.display_name,
+        email: adminSelf.email,
+        role: 'admin',
+        is_active: true,
+        avatar_style: 'emblem',
+      },
+    });
+
+    const requests: Array<{ method: string; url: string; body?: unknown }> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ method, url, body });
+
+      if (url.startsWith('/api/v1/users') && method === 'GET') {
+        return jsonResponse({ items: [adminSelf, critterBob], total: 2, limit: 25, offset: 0 });
+      }
+      if (url === '/api/v1/users' && method === 'POST') {
+        return jsonResponse(
+          makeManagedUser({
+            id: '01950000-0000-7000-8000-000000000099',
+            display_name: body.display_name,
+            email: body.email,
+            role: body.role,
+            avatar_style: body.avatar_style ?? 'emblem',
+          }),
+          201,
+        );
+      }
+      if (url === `/api/v1/users/${adminSelf.id}` && method === 'PATCH') {
+        return jsonResponse({
+          ...adminSelf,
+          ...body,
+        });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <UserManagementView
+        currentUserId={adminSelf.id}
+        onBackToActive={vi.fn()}
+        onSelfSessionRevoked={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('Bob Operator');
+    const bobRow = screen.getByText('Bob Operator').closest('tr')!;
+    const bobAvatar = bobRow.querySelector('svg[data-avatar-variant="critter"][width="24"]');
+    expect(bobAvatar).not.toBeNull();
+    expect(bobAvatar?.parentElement?.className).toContain('w-full');
+    expect(bobAvatar?.parentElement?.className).toContain('min-w-0');
+    expect(screen.getByText('Bob Operator').className).toContain('truncate');
+
+    // CreateUserDialog: pick Kinetic Critter and verify 36px preview + POST payload
+    fireEvent.click(screen.getByRole('button', { name: /new user/i }));
+    const createDialog = await screen.findByRole('dialog', { name: /new user/i });
+    expect(createDialog.querySelector('svg[data-avatar-variant="emblem"][width="36"]')).not.toBeNull();
+    selectRadixOption(/avatar style/i, 'Kinetic Critter', createDialog);
+    expect(createDialog.querySelector('svg[data-avatar-variant="critter"][width="36"]')).not.toBeNull();
+
+    fireEvent.change(within(createDialog).getByLabelText(/display name/i), {
+      target: { value: 'New Critter' },
+    });
+    fireEvent.change(within(createDialog).getByLabelText(/^email/i), {
+      target: { value: 'new-critter@kinet.local' },
+    });
+    fireEvent.change(within(createDialog).getByLabelText(/initial password/i), {
+      target: { value: 'StrongPass123!' },
+    });
+    fireEvent.click(within(createDialog).getByRole('button', { name: /create user/i }));
+
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          method: 'POST',
+          url: '/api/v1/users',
+          body: expect.objectContaining({ avatar_style: 'critter' }),
+        }),
+      );
+    });
+
+    // EditUserDialog on self: switch to Kinetic Critter -> PATCH + updates in-memory currentUser
+    fireEvent.click(screen.getByRole('button', { name: `Edit ${adminSelf.display_name}` }));
+    const editDialog = await screen.findByRole('dialog', { name: /edit user/i });
+    expect(editDialog.querySelector('svg[data-avatar-variant="emblem"][width="36"]')).not.toBeNull();
+    selectRadixOption(/avatar style/i, 'Kinetic Critter', editDialog);
+    expect(editDialog.querySelector('svg[data-avatar-variant="critter"][width="36"]')).not.toBeNull();
+
+    fireEvent.click(within(editDialog).getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          method: 'PATCH',
+          url: `/api/v1/users/${adminSelf.id}`,
+          body: { avatar_style: 'critter' },
+        }),
+      );
+    });
+    expect(getCurrentUser()?.avatar_style).toBe('critter');
   });
 });

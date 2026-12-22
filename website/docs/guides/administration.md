@@ -14,14 +14,14 @@ Open **Administration → Users** (`USR`) to provision and maintain accounts acr
 ### Filtering, sorting, and browsing
 
 - Use the top search bar to search across display names and email addresses, **Reset filters** to clear all search/filter/sort criteria, and **Columns** to toggle visible columns.
-- Click column headers to sort (**Display Name**, **Email**, **Role**, **Status**, **Created**, **Updated**) or filter per column (**Display Name** and **Email** text filters; **Role** and **Status** dropdowns).
+- Click column headers to sort (**Display Name**, **Email**, **Role**, **Status**, **Created**, **Updated**) or filter per column (**Display Name** and **Email** text filters; **Role** and **Status** dropdowns). Each row displays the user's current avatar beside their display name.
 - Drag column header edges to resize columns; truncated cells reveal their full text in a tooltip on hover or focus.
 - Results are paginated at 25 users per page.
 
 ### Creating, editing, and deactivating users
 
-- **New User**: Enter **Display Name** (1–200 characters), **Email** (unique, normalized to lowercase), **Role**, and an **Initial Password** (at least 8 characters, 8–1024 UTF-8 bytes). Any existing shadow-requester tickets matching the email address are linked automatically.
-- **Edit**: Update a user's display name, email address (automatically links matching shadow tickets), or role.
+- **New User**: Enter **Display Name** (1–200 characters), **Email** (unique, normalized to lowercase), **Role**, **Avatar Style** (**Kinet Emblem** or **Kinetic Critter**, with a live preview), and an **Initial Password** (at least 8 characters, 8–1024 UTF-8 bytes). Any existing shadow-requester tickets matching the email address are linked automatically.
+- **Edit**: Update a user's display name, email address (automatically links matching shadow tickets), role, or **Avatar Style** (with a live preview; updating only the avatar style does not sign the user out).
 - **Deactivate / Activate**: Disables or re-enables sign-in for an account without deleting historical ticket references.
 - **Reset Password**: Sets a new Argon2id-hashed password for the user.
 

@@ -62,6 +62,7 @@ function makeOperator(overrides: Partial<UserRecord> = {}): UserRecord {
     email: 'ops-alice@kinet.local',
     role: 'operator',
     is_active: true,
+    avatar_style: 'emblem',
     updated_at: '2026-12-05T08:00:00Z',
     ...overrides,
   };
@@ -74,6 +75,7 @@ function makeRequester(overrides: Partial<UserRecord> = {}): UserRecord {
     email: 'bob@example.com',
     role: 'requester',
     is_active: true,
+    avatar_style: 'emblem',
     updated_at: '2026-12-05T08:00:00Z',
     ...overrides,
   };
@@ -2474,5 +2476,114 @@ describe('Operator Workspace UI components', () => {
     await screen.findByText(/no audit entries recorded/i);
     const ticketBRequests = seenUrls.filter((u) => u.includes(`/api/v1/tickets/${ticketB.id}/audit-logs`));
     expect(ticketBRequests).toEqual([`/api/v1/tickets/${ticketB.id}/audit-logs?limit=20&offset=0`]);
+  });
+
+  it('renders user seed avatars on assigned tickets, external requesters (normalized consistently), and comments while omitting empty slots (Review Focus #5)', () => {
+    const critterOps = makeOperator({ avatar_style: 'critter' });
+    const usersById = new Map([[critterOps.id, critterOps]]);
+
+    const assignedExternalTicket = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000501',
+      ticket_key: 'INC-501',
+      assignee_id: critterOps.id,
+      requester_id: null,
+      requester_email: '  Partner@Vendor.IO ',
+      requester_name: null,
+    });
+    const unassignedEmptyTicket = makeIncidentTicket({
+      id: '01950000-0000-7000-8000-000000000502',
+      ticket_key: 'INC-502',
+      assignee_id: null,
+      requester_id: null,
+      requester_email: null,
+      requester_name: null,
+    });
+
+    const listView = render(
+      <TicketList
+        tickets={[assignedExternalTicket, unassignedEmptyTicket]}
+        operators={[critterOps]}
+        usersById={usersById}
+        filters={{}}
+        onFiltersChange={vi.fn()}
+        selectedTicketId={null}
+        onSelectTicket={vi.fn()}
+        onOpenTicket={vi.fn()}
+      />,
+    );
+
+    // Enable optional Requester column via ColumnPicker so both Assignee and Requester cells render
+    fireEvent.click(screen.getByRole('button', { name: /columns/i }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /requester/i }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    const assignedRow = screen.getByText('INC-501').closest('tr')!;
+    const unassignedRow = screen.getByText('INC-502').closest('tr')!;
+
+    // Assigned operator gets an 18px critter avatar inside a full-width truncating flex wrapper; Unassigned row gets zero avatar SVGs
+    const assigneeAvatar = assignedRow.querySelector('svg[data-avatar-variant="critter"][width="18"]');
+    expect(assigneeAvatar).not.toBeNull();
+    expect(assigneeAvatar?.parentElement?.className).toContain('flex');
+    expect(assigneeAvatar?.parentElement?.className).toContain('w-full');
+    expect(assigneeAvatar?.parentElement?.className).toContain('min-w-0');
+    expect(unassignedRow.querySelectorAll('svg[data-avatar-variant]')).toHaveLength(0);
+
+    // External requester avatar palette & path in table inside a full-width truncating flex wrapper
+    const requesterTableAvatar = assignedRow.querySelector('svg[data-avatar-variant="emblem"][width="18"]');
+    expect(requesterTableAvatar).not.toBeNull();
+    expect(requesterTableAvatar?.parentElement?.className).toContain('flex');
+    expect(requesterTableAvatar?.parentElement?.className).toContain('w-full');
+    expect(requesterTableAvatar?.parentElement?.className).toContain('min-w-0');
+    const tablePalette = requesterTableAvatar?.getAttribute('data-avatar-palette');
+    const tableMarkup = requesterTableAvatar?.innerHTML;
+    listView.unmount();
+
+    // TicketDetail renders identical external requester avatar + 24px critter comment avatar
+    const { db } = makeMockDb();
+    const publicComment: TicketCommentRecord = {
+      id: '01950000-0000-7000-8000-000000000601',
+      ticket_id: assignedExternalTicket.id,
+      author_id: critterOps.id,
+      author_display_name: critterOps.display_name,
+      visibility: 'public',
+      body: 'Investigating external partner report.',
+      is_archived: false,
+      created_at: '2026-12-05T08:10:00Z',
+      updated_at: '2026-12-05T08:10:00Z',
+    };
+    const internalComment: TicketCommentRecord = {
+      id: '01950000-0000-7000-8000-000000000602',
+      ticket_id: assignedExternalTicket.id,
+      author_id: critterOps.id,
+      author_display_name: critterOps.display_name,
+      visibility: 'internal',
+      body: 'Internal escalation note.',
+      is_archived: false,
+      created_at: '2026-12-05T08:15:00Z',
+      updated_at: '2026-12-05T08:15:00Z',
+    };
+
+    render(
+      <PowerSyncContext.Provider value={db}>
+        <TicketDetail
+          ticket={assignedExternalTicket}
+          comments={[publicComment, internalComment]}
+          links={[]}
+          currentUserId={critterOps.id}
+          operators={[critterOps]}
+          usersById={usersById}
+        />
+      </PowerSyncContext.Provider>,
+    );
+
+    const requesterTerm = screen.getByText('Requester');
+    const requesterDd = requesterTerm.parentElement!.querySelector('dd')!;
+    const detailRequesterAvatar = requesterDd.querySelector('svg[data-avatar-variant="emblem"][width="18"]');
+    expect(detailRequesterAvatar).not.toBeNull();
+    expect(detailRequesterAvatar?.getAttribute('data-avatar-palette')).toBe(tablePalette);
+    expect(detailRequesterAvatar?.innerHTML).toBe(tableMarkup);
+
+    const commentAvatars = document.querySelectorAll('li[data-visibility] svg[data-avatar-variant="critter"][width="24"]');
+    expect(commentAvatars).toHaveLength(2);
   });
 });

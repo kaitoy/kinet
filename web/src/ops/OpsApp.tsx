@@ -35,6 +35,7 @@ import {
   ThemeToggle,
   useDelayedPending,
 } from '@/shared/DesignPrimitives';
+import { UserProfileMenu } from '@/shared/UserProfileMenu';
 import { NotificationBell } from '@/shared/notifications/NotificationBell';
 import { NotificationHistoryView } from '@/shared/notifications/NotificationHistoryView';
 import {
@@ -761,9 +762,7 @@ function OpsWorkspaceShellContent({
                 <span>New Ticket</span>
               </Button>
 
-              <span className="px-1 text-xs text-muted-foreground">
-                {user?.display_name} ({user?.email})
-              </span>
+              <UserProfileMenu compact />
 
               <NotificationBell
                 buttonSize="sm"

@@ -13,7 +13,7 @@ use crate::auth::routes::{
     duplicate_email_conflict, is_unique_violation, revoke_all_active_tokens,
 };
 use crate::auth::{
-    link_shadow_tickets_tx, normalize_email, password, AdminUser, OperatorUser, Role,
+    link_shadow_tickets_tx, normalize_email, password, AdminUser, AvatarStyle, OperatorUser, Role,
 };
 use crate::error::{ApiError, ErrorResponse};
 use crate::query::{validate_resolve_ids, ResolveIdsRequest};
@@ -24,7 +24,8 @@ use crate::AppState;
 const DEFAULT_LIST_LIMIT: i64 = 25;
 const MAX_LIST_LIMIT: i64 = 100;
 const MAX_DISPLAY_NAME_CHARS: usize = 200;
-const USER_COLUMNS: &str = "id, display_name, email, role, is_active, created_at, updated_at";
+const USER_COLUMNS: &str =
+    "id, display_name, email, role, is_active, avatar_style, created_at, updated_at";
 
 /// Build the router for user management and operator name-resolution endpoints (`/api/v1/users*`).
 pub fn router() -> Router<AppState> {
@@ -38,13 +39,15 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// Resolved user ID and display name returned by `POST /api/v1/users/resolve-names`.
+/// Resolved user ID, display name, and avatar style returned by `POST /api/v1/users/resolve-names`.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct ResolvedUserName {
     /// User UUID.
     pub id: Uuid,
     /// User display name (includes inactive accounts so historical references stay readable).
     pub display_name: String,
+    /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+    pub avatar_style: String,
 }
 
 /// User record returned by admin user management endpoints.
@@ -60,6 +63,8 @@ pub struct ManagedUserResponse {
     pub role: &'static str,
     /// Whether the account is enabled for authentication and active operations.
     pub is_active: bool,
+    /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+    pub avatar_style: &'static str,
     /// Timestamp when the user account was created.
     pub created_at: DateTime<Utc>,
     /// Timestamp when the user account was last updated.
@@ -123,6 +128,9 @@ pub struct CreateManagedUserRequest {
     pub role: String,
     /// Initial plaintext password (8..=1024 UTF-8 bytes, at least 8 characters).
     pub password: String,
+    /// Optional seed-avatar variant (`"emblem"` or `"critter"`; defaults to `"emblem"`).
+    #[serde(default)]
+    pub avatar_style: Option<String>,
 }
 
 /// Request payload for `PATCH /api/v1/users/{id}`.
@@ -140,6 +148,9 @@ pub struct UpdateUserRequest {
     /// Updated active status (`true` or `false`).
     #[serde(default)]
     pub is_active: Option<bool>,
+    /// Updated seed-avatar variant (`"emblem"` or `"critter"`).
+    #[serde(default)]
+    pub avatar_style: Option<String>,
 }
 
 /// Request payload for `POST /api/v1/users/{id}/reset-password`.
@@ -156,6 +167,7 @@ struct UserRow {
     email: String,
     role: String,
     is_active: bool,
+    avatar_style: String,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -163,12 +175,14 @@ struct UserRow {
 impl UserRow {
     fn into_response(self) -> Result<ManagedUserResponse, ApiError> {
         let role = Role::parse(&self.role)?;
+        let avatar_style = AvatarStyle::parse(&self.avatar_style)?;
         Ok(ManagedUserResponse {
             id: self.id,
             display_name: self.display_name,
             email: self.email,
             role: role.as_str(),
             is_active: self.is_active,
+            avatar_style: avatar_style.as_str(),
             created_at: self.created_at,
             updated_at: self.updated_at,
         })
@@ -297,6 +311,7 @@ pub async fn create_user(
         &req.email,
         &req.role,
         req.password,
+        req.avatar_style.as_deref(),
     )
     .await?;
 
@@ -333,6 +348,7 @@ pub async fn update_user(
         && req.email.is_none()
         && req.role.is_none()
         && req.is_active.is_none()
+        && req.avatar_style.is_none()
     {
         return Err(ApiError::Validation(
             "at least one field must be provided".to_string(),
@@ -355,6 +371,11 @@ pub async fn update_user(
         .map(|raw| Role::parse(raw.trim()))
         .transpose()?;
     let next_is_active = req.is_active;
+    let next_avatar_style = req
+        .avatar_style
+        .as_deref()
+        .map(AvatarStyle::parse)
+        .transpose()?;
 
     let mut tx = state.pool.begin().await?;
 
@@ -373,10 +394,12 @@ pub async fn update_user(
         .ok_or(ApiError::NotFound)?;
 
     let current_role = Role::parse(&current.role)?;
+    let current_avatar_style = AvatarStyle::parse(&current.avatar_style)?;
     let final_display_name = next_display_name.unwrap_or_else(|| current.display_name.clone());
     let final_email = next_email.clone().unwrap_or_else(|| current.email.clone());
     let final_role = next_role.unwrap_or(current_role);
     let final_is_active = next_is_active.unwrap_or(current.is_active);
+    let final_avatar_style = next_avatar_style.unwrap_or(current_avatar_style);
 
     let loses_active_admin = current_role == Role::Admin
         && current.is_active
@@ -413,6 +436,7 @@ pub async fn update_user(
              email = $3,
              role = $4,
              is_active = $5,
+             avatar_style = $6,
              updated_at = NOW()
          WHERE id = $1
          RETURNING {USER_COLUMNS}"
@@ -423,6 +447,7 @@ pub async fn update_user(
         .bind(&final_email)
         .bind(final_role.as_str())
         .bind(final_is_active)
+        .bind(final_avatar_style.as_str())
         .fetch_one(&mut *tx)
         .await;
 
@@ -535,10 +560,15 @@ async fn create_managed_user_tx(
     email: &str,
     role: &str,
     password_plain: String,
+    avatar_style: Option<&str>,
 ) -> Result<ManagedUserResponse, ApiError> {
     let email = validate_and_normalize_email(email)?;
     let display_name = validate_and_trim_display_name(display_name)?;
     let role = Role::parse(role.trim())?;
+    let avatar_style = avatar_style
+        .map(AvatarStyle::parse)
+        .transpose()?
+        .unwrap_or_default();
     // Perform Argon2id password hashing before opening the database transaction.
     let password_hash = password::hash_password_async(password_plain).await?;
 
@@ -554,8 +584,8 @@ async fn create_managed_user_tx(
 
     let user_id = Uuid::now_v7();
     let insert_sql = format!(
-        "INSERT INTO users (id, display_name, email, role, is_active)
-         VALUES ($1, $2, $3, $4, TRUE)
+        "INSERT INTO users (id, display_name, email, role, is_active, avatar_style)
+         VALUES ($1, $2, $3, $4, TRUE, $5)
          RETURNING {USER_COLUMNS}"
     );
     let user_res: Result<UserRow, sqlx::Error> = sqlx::query_as(&insert_sql)
@@ -563,6 +593,7 @@ async fn create_managed_user_tx(
         .bind(&display_name)
         .bind(&email)
         .bind(role.as_str())
+        .bind(avatar_style.as_str())
         .fetch_one(&mut *tx)
         .await;
 
@@ -797,7 +828,7 @@ pub async fn resolve_user_names(
         return Ok(ApiOk(Vec::new()));
     }
     let rows: Vec<ResolvedUserName> = sqlx::query_as(
-        "SELECT id, display_name
+        "SELECT id, display_name, avatar_style
          FROM users
          WHERE id = ANY($1)",
     )

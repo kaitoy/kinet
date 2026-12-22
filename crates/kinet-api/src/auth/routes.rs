@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AuthUser, Role};
+use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AuthUser, AvatarStyle, Role};
 use crate::error::{ApiError, ErrorResponse, FieldConflict};
 use crate::response::{ApiOk, ApiResponse};
 use crate::AppState;
@@ -29,7 +29,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/refresh", post(refresh))
         .route("/api/v1/auth/logout", post(logout))
-        .route("/api/v1/auth/me", get(me))
+        .route("/api/v1/auth/me", get(me).patch(update_me))
 }
 
 /// Public RSA JSON Web Key entry (RFC 7517) published by `GET /.well-known/jwks.json`.
@@ -64,6 +64,8 @@ pub struct AuthUserSummary {
     pub display_name: String,
     pub email: String,
     pub role: &'static str,
+    /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+    pub avatar_style: &'static str,
 }
 
 /// Access token response returned by `POST /api/v1/auth/login` and `POST /api/v1/auth/refresh`.
@@ -77,7 +79,7 @@ pub struct AuthTokenResponse {
     pub attachments: crate::attachments::AttachmentSettings,
 }
 
-/// User profile returned by `GET /api/v1/auth/me`.
+/// User profile returned by `GET /api/v1/auth/me` and `PATCH /api/v1/auth/me`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct UserProfileResponse {
     pub id: Uuid,
@@ -85,6 +87,15 @@ pub struct UserProfileResponse {
     pub email: String,
     pub role: &'static str,
     pub is_active: bool,
+    /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+    pub avatar_style: &'static str,
+}
+
+/// Request payload for `PATCH /api/v1/auth/me`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateMyProfileRequest {
+    /// Selected seed-avatar variant (`"emblem"` or `"critter"`).
+    pub avatar_style: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -103,6 +114,7 @@ struct RefreshTokenRow {
     email: String,
     role: String,
     is_active: bool,
+    avatar_style: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -112,6 +124,7 @@ struct UserRow {
     email: String,
     role: String,
     is_active: bool,
+    avatar_style: String,
 }
 
 /// Publish the active RS256 public key set for JWT verification.
@@ -173,7 +186,7 @@ pub async fn login(
 
     let mut tx = state.pool.begin().await?;
     let user: Option<UserRow> = sqlx::query_as(
-        "SELECT id, display_name, email, role, is_active
+        "SELECT id, display_name, email, role, is_active, avatar_style
          FROM users
          WHERE id = $1
          FOR UPDATE",
@@ -191,6 +204,7 @@ pub async fn login(
     }
 
     let role = Role::parse(&user.role)?;
+    let avatar_style = AvatarStyle::parse(&user.avatar_style)?;
     link_shadow_tickets_tx(&mut tx, user.id, &email).await?;
 
     let raw_refresh = generate_refresh_token();
@@ -217,6 +231,7 @@ pub async fn login(
             display_name: user.display_name,
             email: user.email,
             role: role.as_str(),
+            avatar_style: avatar_style.as_str(),
         },
         role,
         &raw_refresh,
@@ -244,7 +259,7 @@ pub async fn refresh(
     let mut tx = state.pool.begin().await?;
     let row: Option<RefreshTokenRow> = sqlx::query_as(
         "SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at,
-                u.display_name, u.email, u.role, u.is_active
+                u.display_name, u.email, u.role, u.is_active, u.avatar_style
          FROM refresh_tokens rt
          JOIN users u ON u.id = rt.user_id
          WHERE rt.token_hash = $1
@@ -276,6 +291,7 @@ pub async fn refresh(
     }
 
     let role = Role::parse(&row.role)?;
+    let avatar_style = AvatarStyle::parse(&row.avatar_style)?;
     let revoked = sqlx::query(
         "UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL",
     )
@@ -310,6 +326,7 @@ pub async fn refresh(
             display_name: row.display_name,
             email: row.email,
             role: role.as_str(),
+            avatar_style: avatar_style.as_str(),
         },
         role,
         &new_raw_refresh,
@@ -361,7 +378,7 @@ pub async fn me(
     auth: AuthUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let row: Option<UserRow> = sqlx::query_as(
-        "SELECT id, display_name, email, role, is_active
+        "SELECT id, display_name, email, role, is_active, avatar_style
          FROM users
          WHERE id = $1",
     )
@@ -374,12 +391,73 @@ pub async fn me(
     };
 
     let role = Role::parse(&row.role)?;
+    let avatar_style = AvatarStyle::parse(&row.avatar_style)?;
     Ok(ApiOk(UserProfileResponse {
         id: row.id,
         display_name: row.display_name,
         email: row.email,
         role: role.as_str(),
         is_active: row.is_active,
+        avatar_style: avatar_style.as_str(),
+    }))
+}
+
+/// Update the authenticated user's own avatar style preference without revoking active sessions.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/auth/me",
+    operation_id = "auth_update_me",
+    tag = "auth",
+    security(("bearer_auth" = [])),
+    request_body = UpdateMyProfileRequest,
+    responses(
+        (status = 200, description = "Updated authenticated user profile", body = ApiResponse<UserProfileResponse>),
+        (status = 400, description = "Invalid avatar_style value", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Account is inactive", body = ErrorResponse),
+    )
+)]
+pub async fn update_me(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<UpdateMyProfileRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let next_style = AvatarStyle::parse(&req.avatar_style)?;
+
+    let updated: Option<UserRow> = sqlx::query_as(
+        "UPDATE users
+         SET avatar_style = $1,
+             updated_at = NOW()
+         WHERE id = $2
+           AND is_active = TRUE
+         RETURNING id, display_name, email, role, is_active, avatar_style",
+    )
+    .bind(next_style.as_str())
+    .bind(auth.user_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some(row) = updated else {
+        let is_active: Option<bool> =
+            sqlx::query_scalar("SELECT is_active FROM users WHERE id = $1")
+                .bind(auth.user_id)
+                .fetch_optional(&state.pool)
+                .await?;
+        return match is_active {
+            Some(false) => Err(ApiError::Forbidden),
+            _ => Err(ApiError::Unauthorized),
+        };
+    };
+
+    let role = Role::parse(&row.role)?;
+    let avatar_style = AvatarStyle::parse(&row.avatar_style)?;
+    Ok(ApiOk(UserProfileResponse {
+        id: row.id,
+        display_name: row.display_name,
+        email: row.email,
+        role: role.as_str(),
+        is_active: row.is_active,
+        avatar_style: avatar_style.as_str(),
     }))
 }
 

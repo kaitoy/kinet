@@ -78,6 +78,7 @@ function makeComment(overrides: Partial<TicketCommentRecord> = {}): TicketCommen
     ticket_id: '01950000-0000-7000-8000-000000000201',
     author_id: '01950000-0000-7000-8000-000000000010',
     author_display_name: 'Ops Support',
+    author_avatar_style: 'critter',
     visibility: 'public',
     body: 'Could you share which OS version you are running?',
     is_archived: false,
@@ -308,6 +309,8 @@ describe('Requester Portal UI', () => {
     await screen.findByRole('heading', { name: waitingTicket.title });
     expect(screen.getByText(/waiting on requester/i)).toBeTruthy();
     expect(screen.getByText(initialComment.body)).toBeTruthy();
+    const authorHeader = screen.getByText('Ops Support').parentElement;
+    expect(authorHeader?.querySelector('svg[data-avatar-variant="critter"]')).not.toBeNull();
 
     const replyBox = screen.getByLabelText(/reply/i) as HTMLTextAreaElement;
     fireEvent.change(replyBox, { target: { value: 'I am running macOS 15.2.' } });
@@ -381,6 +384,7 @@ describe('Requester Portal UI', () => {
             display_name: 'Alice Requester',
             email: 'alice@kinet.local',
             role: 'requester',
+            avatar_style: 'emblem',
           },
         });
       }
@@ -412,6 +416,10 @@ describe('Requester Portal UI', () => {
 
     expect(await screen.findByText('INQ-12')).toBeTruthy();
     expect(document.documentElement.dataset.workspace).toBe('portal');
+    const profileBtn = screen.getByRole('button', {
+      name: /Alice Requester \(alice@kinet\.local\)/i,
+    });
+    expect(profileBtn.querySelector('svg[data-avatar-variant="emblem"]')).not.toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /new request \/ inquiry/i }));
     await screen.findByRole('combobox', { name: /ticket type/i });
@@ -859,6 +867,7 @@ describe('Requester Portal UI', () => {
             display_name: 'Alice Requester',
             email: 'alice@kinet.local',
             role: 'requester',
+            avatar_style: 'emblem',
           },
         });
       }
@@ -880,6 +889,10 @@ describe('Requester Portal UI', () => {
 
     expect(await screen.findByText('INQ-12')).toBeTruthy();
     expect(document.documentElement.dataset.workspace).toBe('portal');
+    const profileBtn = screen.getByRole('button', {
+      name: /Alice Requester \(alice@kinet\.local\)/i,
+    });
+    expect(profileBtn.querySelector('svg[data-avatar-variant="emblem"]')).not.toBeNull();
     expect(container.querySelector('[data-workspace="portal"]')).toBeTruthy();
     expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#portal-main');
     expect(document.getElementById('portal-main')?.getAttribute('tabindex')).toBe('-1');

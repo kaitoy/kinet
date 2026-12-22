@@ -1860,3 +1860,81 @@ async fn resolve_user_and_ticket_names_batch_endpoints(pool: sqlx::PgPool) {
     .await;
     assert_eq!(req_tickets.status(), StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn ticket_detail_and_audit_logs_include_author_and_actor_avatar_styles(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let ops_id = common::create_local_user(
+        &pool,
+        "critter-auditor@example.com",
+        "Critter Auditor",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    sqlx::query("UPDATE users SET avatar_style = 'critter' WHERE id = $1")
+        .bind(ops_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
+    let ticket_id = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "INC-901",
+            ticket_type: "incident",
+            title: "Avatar detail check",
+            description: "desc",
+            status: "new",
+            priority: "medium",
+            requester_id: ops_id,
+            assignee_id: Some(ops_id),
+            closed_days_ago: None,
+            is_archived: false,
+        },
+    )
+    .await;
+    insert_comment(&pool, ticket_id, ops_id, "public", "Hello avatar", false, 1).await;
+    sqlx::query(
+        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs)
+         VALUES ($1, $2, $3, 'created', '{}'::jsonb)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(ticket_id)
+    .bind(ops_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (det_st, _, det_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!("/api/v1/tickets/{ticket_id}"),
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(det_st, StatusCode::OK, "detail: {det_body}");
+    assert_eq!(det_body["comments"][0]["author_avatar_style"], "critter");
+
+    let (aud_st, _, aud_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::GET,
+            &format!("/api/v1/tickets/{ticket_id}/audit-logs"),
+            None,
+            Some(&ops_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(aud_st, StatusCode::OK, "audit: {aud_body}");
+    assert_eq!(aud_body[0]["actor_avatar_style"], "critter");
+}

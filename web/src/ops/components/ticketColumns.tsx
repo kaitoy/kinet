@@ -14,6 +14,8 @@ import {
   StatusPill,
   TicketTypeBadge,
 } from '@/shared/DesignPrimitives';
+import { UserAvatar } from '@/shared/UserAvatar';
+import { resolveExternalRequesterSeed } from '@/shared/avatarGenerator';
 import {
   buildDynamicDetailsDraft,
   buildDynamicDetailsPayload,
@@ -370,19 +372,27 @@ export function buildTicketColumns({
       },
       className: 'text-muted-foreground',
       ...editLayout,
-      cell: (ticket) =>
-        editCell(
-          ticket,
-          ticket.assignee_id
-            ? (usersById.get(ticket.assignee_id)?.display_name ?? 'Assigned')
-            : 'Unassigned',
-          {
-            field: 'assignee',
-            value: ticket.assignee_id ?? '',
-            toPatch: (id) => ({ assignee_id: id || null }),
-            options: () => buildAssigneeOptions(operators, usersById, ticket.assignee_id),
-          },
-        ),
+      cell: (ticket) => {
+        const assignedUser = ticket.assignee_id ? usersById.get(ticket.assignee_id) : undefined;
+        const assigneeDisplay = ticket.assignee_id ? (
+          <span className="flex w-full min-w-0 items-center gap-1.5">
+            <UserAvatar
+              seed={ticket.assignee_id}
+              variant={assignedUser?.avatar_style}
+              size={18}
+            />
+            <span className="min-w-0 truncate">{assignedUser?.display_name ?? 'Assigned'}</span>
+          </span>
+        ) : (
+          'Unassigned'
+        );
+        return editCell(ticket, assigneeDisplay, {
+          field: 'assignee',
+          value: ticket.assignee_id ?? '',
+          toPatch: (id) => ({ assignee_id: id || null }),
+          options: () => buildAssigneeOptions(operators, usersById, ticket.assignee_id),
+        });
+      },
     },
   );
 
@@ -470,7 +480,25 @@ export function buildTicketColumns({
       filterKey: 'requester',
       filter: { kind: 'text', placeholder: 'Filter requester...' },
       className: 'text-muted-foreground',
-      cell: (ticket) => resolveRequesterDisplay(ticket, usersById),
+      cell: (ticket) => {
+        const display = resolveRequesterDisplay(ticket, usersById);
+        if (display === '—') {
+          return display;
+        }
+        const linked = ticket.requester_id ? usersById.get(ticket.requester_id) : undefined;
+        const seed =
+          ticket.requester_id ??
+          resolveExternalRequesterSeed(ticket.requester_email, ticket.requester_name, ticket.id);
+        if (!seed) {
+          return display;
+        }
+        return (
+          <span className="flex w-full min-w-0 items-center gap-1.5">
+            <UserAvatar seed={seed} variant={linked?.avatar_style} size={18} />
+            <span className="min-w-0 truncate">{display}</span>
+          </span>
+        );
+      },
     },
     {
       id: 'created_at',

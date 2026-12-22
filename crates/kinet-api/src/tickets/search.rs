@@ -87,13 +87,15 @@ pub struct TicketSearchResponse {
     pub offset: i64,
 }
 
-/// Comment record returned inside `GET /api/v1/tickets/{id}`.
+/// Comment record returned inside `GET /api/v1/tickets/{id}` and portal ticket detail/comment responses.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct TicketCommentItem {
     pub id: Uuid,
     pub ticket_id: Uuid,
     pub author_id: Uuid,
     pub author_display_name: String,
+    /// Persisted seed-avatar variant of the comment author (`"emblem"` or `"critter"`).
+    pub author_avatar_style: String,
     pub visibility: String,
     pub body: String,
     pub is_archived: bool,
@@ -146,13 +148,15 @@ pub struct TicketWatcherItem {
     pub created_at: DateTime<Utc>,
 }
 
-/// Audit log entry enriched with actor display name for `GET /api/v1/tickets/{id}/audit-logs`.
+/// Audit log entry enriched with actor display name and avatar style for `GET /api/v1/tickets/{id}/audit-logs`.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct AuditLogItem {
     pub id: Uuid,
     pub ticket_id: Uuid,
     pub actor_id: Uuid,
     pub actor_display_name: String,
+    /// Persisted seed-avatar variant of the actor (`"emblem"` or `"critter"`).
+    pub actor_avatar_style: String,
     pub action: String,
     #[schema(value_type = Object)]
     pub diffs: Value,
@@ -361,6 +365,7 @@ pub async fn get_ticket_detail(
                  c.ticket_id,
                  c.author_id,
                  u.display_name AS author_display_name,
+                 u.avatar_style AS author_avatar_style,
                  c.visibility,
                  c.body,
                  c.is_archived,
@@ -557,6 +562,7 @@ async fn query_ticket_audit_logs(
              a.ticket_id,
              a.actor_id,
              u.display_name AS actor_display_name,
+             u.avatar_style AS actor_avatar_style,
              a.action,
              a.diffs,
              a.request_id,

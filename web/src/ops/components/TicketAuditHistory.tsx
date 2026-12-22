@@ -21,6 +21,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { fromSelectValue, toSelectValue } from '@/lib/utils';
 import { useDelayedPending } from '@/shared/DesignPrimitives';
+import { UserAvatar } from '@/shared/UserAvatar';
 import { apiFetch } from '@/shared/api';
 import type {
   TicketAuditLogRecord,
@@ -37,7 +38,7 @@ import {
   formatAuditDiffValue,
   formatAuditFieldLabel,
 } from '../auditHistoryMeta';
-import { useResolvedTicketNames, useResolvedUserNames } from '../hooks/useResolvedNames';
+import { useResolvedTicketNames, useResolvedUsers } from '../hooks/useResolvedNames';
 import { formatTimestamp } from '../ticketFieldMeta';
 
 /** Stable default so memoized consumers do not recompute on every render. */
@@ -195,7 +196,11 @@ export function TicketAuditHistory({
   }, [active, queryKey, ticket.id, actionFilter, fieldFilter, sortOrder, fetchPage]);
 
   const { userIds, ticketIds } = useMemo(() => extractAuditReferenceIds(entries), [entries]);
-  const userNames = useResolvedUserNames(userIds, usersById);
+  const resolvedUsers = useResolvedUsers(userIds, usersById);
+  const userNames = useMemo(
+    () => new Map(Array.from(resolvedUsers.entries(), ([id, entry]) => [id, entry.display_name])),
+    [resolvedUsers],
+  );
   const ticketNames = useResolvedTicketNames(ticketIds, activeTickets);
 
   const formatCtx = useMemo(
@@ -440,6 +445,15 @@ export function TicketAuditHistory({
                       <History className="size-3 shrink-0" aria-hidden="true" focusable="false" />
                       <span>{formatAuditActionLabel(entry.action)}</span>
                     </Badge>
+                    <UserAvatar
+                      seed={entry.actor_id}
+                      variant={
+                        usersById.get(entry.actor_id)?.avatar_style ??
+                        resolvedUsers.get(entry.actor_id)?.avatar_style ??
+                        entry.actor_avatar_style
+                      }
+                      size={20}
+                    />
                     <strong className="text-sm font-semibold text-foreground">{actorName}</strong>
                     <time
                       dateTime={entry.created_at}

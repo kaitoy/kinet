@@ -99,6 +99,7 @@ beforeEach(() => {
       display_name: 'Alice',
       email: 'alice@example.com',
       role: 'operator',
+      avatar_style: 'emblem',
     },
     attachments: { enabled: true, max_bytes: 1024, part_bytes: 512, single_upload_max_bytes: 1024 },
   });

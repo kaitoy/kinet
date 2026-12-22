@@ -23,7 +23,7 @@ bucket_definitions:
                content_type, size_bytes, sha256, created_at
         FROM ticket_attachments
         WHERE is_archived = false
-      - SELECT id, display_name, email, role, is_active, updated_at
+      - SELECT id, display_name, email, role, is_active, avatar_style, updated_at
         FROM users
       - SELECT id, name, slug, description, is_active, created_at, updated_at
         FROM user_groups

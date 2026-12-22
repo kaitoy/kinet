@@ -5,6 +5,7 @@ import { useAuth } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { KineticLogoMark, RoleBadge, ThemeToggle } from '@/shared/DesignPrimitives';
+import { UserProfileMenu } from '@/shared/UserProfileMenu';
 import { apiFetch } from '@/shared/api';
 import { NotificationBell } from '@/shared/notifications/NotificationBell';
 import { NotificationHistoryView } from '@/shared/notifications/NotificationHistoryView';
@@ -167,9 +168,7 @@ export default function PortalApp() {
               </div>
 
               <nav aria-label="Requester portal" className="flex flex-wrap items-center gap-2.5">
-                <span className="text-sm text-muted-foreground">
-                  {user?.display_name} ({user?.email})
-                </span>
+                <UserProfileMenu />
                 <NotificationBell
                   onOpenTicket={(notification) =>
                     navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)

@@ -10,6 +10,7 @@ const OPERATOR: UserRecord = {
   email: 'ops-alice@kinet.local',
   role: 'operator',
   is_active: true,
+  avatar_style: 'emblem',
   updated_at: '2026-12-05T08:00:00Z',
 };
 const REQUESTER: UserRecord = {

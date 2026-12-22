@@ -53,6 +53,8 @@ import {
   VisibilityBadge,
   VisibilityLabel,
 } from '@/shared/DesignPrimitives';
+import { UserAvatar } from '@/shared/UserAvatar';
+import { resolveExternalRequesterSeed } from '@/shared/avatarGenerator';
 import {
   DEFAULT_TICKET_SCHEMA,
   buildDynamicDetailsDraft,
@@ -1122,7 +1124,19 @@ export function TicketDetail({
                 {buildAssigneeOptions(operators, usersById, currentTicket.assignee_id).map(
                   (opt) => (
                     <SelectItem key={opt.value} value={toSelectValue(opt.value)}>
-                      {opt.label}
+                      {opt.value ? (
+                        <span className="inline-flex items-center gap-2">
+                          <UserAvatar
+                            seed={opt.value}
+                            variant={usersById.get(opt.value)?.avatar_style}
+                            size={18}
+                            className="size-[18px]"
+                          />
+                          <span>{opt.label}</span>
+                        </span>
+                      ) : (
+                        opt.label
+                      )}
                     </SelectItem>
                   ),
                 )}
@@ -1168,10 +1182,31 @@ export function TicketDetail({
         <dl className="m-0 flex flex-wrap gap-x-5 gap-y-2 text-[0.8125rem]">
           <div>
             <dt className="text-[0.78125rem] font-semibold text-muted-foreground">Requester</dt>
-            <dd className="m-0 text-[var(--color-ink-secondary)] tabular-nums">
-              {requesterLabel}
-              {currentTicket.requester_email ? ` (${currentTicket.requester_email})` : ''}
-              {!currentTicket.requester_id ? ' [External]' : ''}
+            <dd className="m-0 inline-flex items-center gap-1.5 text-[var(--color-ink-secondary)] tabular-nums">
+              {(() => {
+                const reqSeed =
+                  currentTicket.requester_id ??
+                  resolveExternalRequesterSeed(
+                    currentTicket.requester_email,
+                    currentTicket.requester_name,
+                  );
+                return reqSeed ? (
+                  <UserAvatar
+                    seed={reqSeed}
+                    variant={
+                      currentTicket.requester_id
+                        ? usersById.get(currentTicket.requester_id)?.avatar_style
+                        : 'emblem'
+                    }
+                    size={18}
+                  />
+                ) : null;
+              })()}
+              <span>
+                {requesterLabel}
+                {currentTicket.requester_email ? ` (${currentTicket.requester_email})` : ''}
+                {!currentTicket.requester_id ? ' [External]' : ''}
+              </span>
             </dd>
           </div>
           <div>
@@ -1737,6 +1772,14 @@ export function TicketDetail({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
+                            <UserAvatar
+                              seed={comment.author_id}
+                              variant={
+                                usersById.get(comment.author_id)?.avatar_style ??
+                                comment.author_avatar_style
+                              }
+                              size={24}
+                            />
                             <strong className="text-sm font-semibold text-foreground">
                               {authorName}
                             </strong>

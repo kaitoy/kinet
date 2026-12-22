@@ -29,6 +29,7 @@ let mockAuthUser: CurrentUser = {
   email: 'ops-alice@kinet.local',
   role: 'operator',
   is_active: true,
+  avatar_style: 'emblem',
 };
 
 function notifyStore() {
@@ -52,6 +53,7 @@ vi.mock('../../auth/AuthContext', () => ({
   useAuth: () => ({
     user: mockAuthUser,
     logout: vi.fn(async () => undefined),
+    updateAvatarStyle: vi.fn(async (style) => ({ ...mockAuthUser, avatar_style: style })),
     ensureFreshToken: vi.fn(async () => 'ops-token'),
   }),
 }));
@@ -258,6 +260,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     email: 'ops-alice@kinet.local',
     role: 'operator',
     is_active: true,
+    avatar_style: 'emblem',
     updated_at: '2026-12-05T08:00:00Z',
   };
 
@@ -316,6 +319,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       email: operatorUser.email,
       role: 'operator',
       is_active: true,
+      avatar_style: 'emblem',
     };
     storeUsers = [operatorUser];
     storeTickets = [inc1, prb1, chg1];
@@ -650,6 +654,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       email: 'admin@kinet.local',
       role: 'admin',
       is_active: true,
+      avatar_style: 'emblem',
       updated_at: '2026-12-06T00:00:00Z',
     };
     storeUsers = [operatorUser, adminUser];
@@ -685,6 +690,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       email: adminUser.email,
       role: 'admin',
       is_active: true,
+      avatar_style: 'emblem',
     };
 
     setAccessToken('admin-token');
@@ -765,6 +771,10 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#ops-main');
     expect(document.getElementById('ops-main')?.getAttribute('tabindex')).toBe('-1');
     expect(container.querySelector('header .kinet-logo-mark')).toBeTruthy();
+    const profileBtn = screen.getByRole('button', {
+      name: /Ops Alice \(ops-alice@kinet\.local\)/i,
+    });
+    expect(profileBtn.querySelector('svg[data-avatar-variant="emblem"][width="20"]')).not.toBeNull();
     expect(screen.getByRole('button', { name: /color theme/i })).toBeTruthy();
 
     const syncBadge = container.querySelector('[data-sync-state]');

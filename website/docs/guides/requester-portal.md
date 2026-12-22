@@ -35,7 +35,7 @@ If you previously contacted IT before your account existed and an operator logge
 
 Click any ticket card to open its detail view (`/portal/tickets/<id>`):
 
-- You see the ticket's badges, description, timestamps, requester-visible detail values, and **Public Comments** only. Internal operator notes are never visible in the portal.
+- You see the ticket's badges, description, timestamps, requester-visible detail values, and **Public Comments** only. Each public comment displays the author's avatar beside their name so you can follow support replies at a glance. Internal operator notes are never visible in the portal.
 - On any open ticket, write a message in the reply box and click **Send Reply** to post a public comment.
 - **Automatic status resume**: When a ticket is in `Waiting on Requester` status, the reply section notes that your reply will resume work—posting a reply automatically transitions the ticket back to `In Progress` for the IT team.
 - Closed tickets display a read-only notice and cannot receive new replies.
@@ -62,6 +62,10 @@ Participants see the ticket in **My Tickets** with a **Shared with me** badge. T
 ## Cancelling a ticket
 
 While one of your own tickets is still in its initial status (`New` by default), a **Cancel Ticket** button is available on the ticket detail page. Clicking **Cancel Ticket** moves the ticket to `Cancelled` and closes it. Once an operator has moved the ticket into active triage or work, cancellation is handled by contacting the operator via a reply.
+
+## Customizing your avatar
+
+Click your avatar and name in the top header bar to open the account menu and switch your **Avatar style** between **Kinet Emblem** (the default geometric crest) and **Kinetic Critter** (a blocky geometric creature). Both styles keep your unique color palette, and your selection updates immediately across the portal and your comments.
 
 ## Notifications
 

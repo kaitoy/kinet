@@ -445,6 +445,7 @@ describe('apiFetch', () => {
         display_name: 'New User',
         email: 'new@example.com',
         role: 'operator',
+        avatar_style: 'emblem',
       },
     });
 
@@ -488,6 +489,7 @@ describe('apiFetch', () => {
         display_name: 'User A',
         email: 'a@example.com',
         role: 'requester',
+        avatar_style: 'emblem',
       },
     });
 
@@ -517,6 +519,7 @@ describe('apiFetch', () => {
         display_name: 'User B',
         email: 'b@example.com',
         role: 'requester',
+        avatar_style: 'emblem',
       },
     });
 
@@ -545,6 +548,7 @@ describe('apiFetch', () => {
         display_name: 'User A',
         email: 'a@example.com',
         role: 'requester',
+        avatar_style: 'emblem',
       },
     });
 
@@ -584,6 +588,7 @@ describe('apiFetch', () => {
         display_name: 'User B',
         email: 'b@example.com',
         role: 'requester',
+        avatar_style: 'emblem',
       },
     });
 

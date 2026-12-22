@@ -128,6 +128,56 @@
   --logo-pulse-start: #38bdf8;
   --logo-pulse-end: #bae6fd;
 
+  /* Deterministic user seed-avatar palettes (8 sRGB-safe hues, excluding alarm red/orange H 15..65) */
+  /* 0: Cobalt (H 258) */
+  --avatar-0-bg: oklch(0.955 0.018 258);
+  --avatar-0-border: oklch(0.770 0.085 258);
+  --avatar-0-primary: oklch(0.440 0.145 258);
+  --avatar-0-secondary: oklch(0.600 0.125 258);
+  --avatar-0-eye: #ffffff;
+  /* 1: Teal (H 192) */
+  --avatar-1-bg: oklch(0.958 0.018 192);
+  --avatar-1-border: oklch(0.775 0.075 192);
+  --avatar-1-primary: oklch(0.435 0.095 192);
+  --avatar-1-secondary: oklch(0.600 0.090 192);
+  --avatar-1-eye: #ffffff;
+  /* 2: Plum (H 305) */
+  --avatar-2-bg: oklch(0.954 0.020 305);
+  --avatar-2-border: oklch(0.775 0.085 305);
+  --avatar-2-primary: oklch(0.430 0.135 305);
+  --avatar-2-secondary: oklch(0.595 0.120 305);
+  --avatar-2-eye: #ffffff;
+  /* 3: Emerald (H 158) */
+  --avatar-3-bg: oklch(0.956 0.020 158);
+  --avatar-3-border: oklch(0.775 0.085 158);
+  --avatar-3-primary: oklch(0.435 0.105 158);
+  --avatar-3-secondary: oklch(0.605 0.095 158);
+  --avatar-3-eye: #ffffff;
+  /* 4: Indigo (H 278) */
+  --avatar-4-bg: oklch(0.952 0.020 278);
+  --avatar-4-border: oklch(0.770 0.085 278);
+  --avatar-4-primary: oklch(0.435 0.140 278);
+  --avatar-4-secondary: oklch(0.595 0.125 278);
+  --avatar-4-eye: #ffffff;
+  /* 5: Sky (H 232) */
+  --avatar-5-bg: oklch(0.955 0.018 232);
+  --avatar-5-border: oklch(0.775 0.078 232);
+  --avatar-5-primary: oklch(0.440 0.110 232);
+  --avatar-5-secondary: oklch(0.605 0.100 232);
+  --avatar-5-eye: #ffffff;
+  /* 6: Ochre (H 88) */
+  --avatar-6-bg: oklch(0.958 0.024 88);
+  --avatar-6-border: oklch(0.785 0.085 88);
+  --avatar-6-primary: oklch(0.445 0.090 88);
+  --avatar-6-secondary: oklch(0.610 0.095 88);
+  --avatar-6-eye: #ffffff;
+  /* 7: Mauve (H 346) */
+  --avatar-7-bg: oklch(0.952 0.018 346);
+  --avatar-7-border: oklch(0.775 0.080 346);
+  --avatar-7-primary: oklch(0.435 0.125 346);
+  --avatar-7-secondary: oklch(0.600 0.110 346);
+  --avatar-7-eye: #ffffff;
+
   /* Typography */
   --font-sans: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans',
     'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP', sans-serif;
@@ -303,6 +353,55 @@ html[data-theme='dark'] {
   --logo-pulse-start: #7dd3fc;
   --logo-pulse-end: #e0f2fe;
 
+  /* Deterministic user seed-avatar palettes (Dark) */
+  --avatar-0-bg: oklch(0.245 0.042 256);
+  --avatar-0-border: oklch(0.480 0.100 256);
+  --avatar-0-primary: oklch(0.790 0.115 254);
+  --avatar-0-secondary: oklch(0.575 0.115 256);
+  --avatar-0-eye: oklch(0.165 0.025 256);
+
+  --avatar-1-bg: oklch(0.245 0.036 192);
+  --avatar-1-border: oklch(0.480 0.082 192);
+  --avatar-1-primary: oklch(0.805 0.098 192);
+  --avatar-1-secondary: oklch(0.585 0.090 192);
+  --avatar-1-eye: oklch(0.165 0.022 192);
+
+  --avatar-2-bg: oklch(0.248 0.045 305);
+  --avatar-2-border: oklch(0.480 0.100 305);
+  --avatar-2-primary: oklch(0.800 0.112 305);
+  --avatar-2-secondary: oklch(0.580 0.110 305);
+  --avatar-2-eye: oklch(0.165 0.028 305);
+
+  --avatar-3-bg: oklch(0.245 0.038 158);
+  --avatar-3-border: oklch(0.475 0.088 158);
+  --avatar-3-primary: oklch(0.805 0.105 158);
+  --avatar-3-secondary: oklch(0.580 0.095 158);
+  --avatar-3-eye: oklch(0.165 0.024 158);
+
+  --avatar-4-bg: oklch(0.245 0.044 278);
+  --avatar-4-border: oklch(0.480 0.102 278);
+  --avatar-4-primary: oklch(0.795 0.112 278);
+  --avatar-4-secondary: oklch(0.575 0.115 278);
+  --avatar-4-eye: oklch(0.165 0.026 278);
+
+  --avatar-5-bg: oklch(0.245 0.038 232);
+  --avatar-5-border: oklch(0.480 0.088 232);
+  --avatar-5-primary: oklch(0.800 0.100 232);
+  --avatar-5-secondary: oklch(0.580 0.095 232);
+  --avatar-5-eye: oklch(0.165 0.024 232);
+
+  --avatar-6-bg: oklch(0.252 0.038 86);
+  --avatar-6-border: oklch(0.495 0.088 86);
+  --avatar-6-primary: oklch(0.820 0.102 86);
+  --avatar-6-secondary: oklch(0.600 0.092 86);
+  --avatar-6-eye: oklch(0.170 0.024 86);
+
+  --avatar-7-bg: oklch(0.248 0.042 346);
+  --avatar-7-border: oklch(0.480 0.098 346);
+  --avatar-7-primary: oklch(0.800 0.108 346);
+  --avatar-7-secondary: oklch(0.580 0.105 346);
+  --avatar-7-eye: oklch(0.165 0.026 346);
+
   --surfaces-portal-shadow-panel: 0 1px 3px oklch(0.080 0.015 255 / 0.25),
     0 8px 24px -8px oklch(0.080 0.015 255 / 0.35);
   --surfaces-shadow-toast: 0 2px 8px oklch(0.080 0.015 255 / 0.32),
@@ -380,6 +479,55 @@ html[data-theme='dark'] {
     --logo-emblem-end: #06b6d4;
     --logo-pulse-start: #7dd3fc;
     --logo-pulse-end: #e0f2fe;
+
+    /* Deterministic user seed-avatar palettes (OS dark fallback) */
+    --avatar-0-bg: oklch(0.245 0.042 256);
+    --avatar-0-border: oklch(0.480 0.100 256);
+    --avatar-0-primary: oklch(0.790 0.115 254);
+    --avatar-0-secondary: oklch(0.575 0.115 256);
+    --avatar-0-eye: oklch(0.165 0.025 256);
+
+    --avatar-1-bg: oklch(0.245 0.036 192);
+    --avatar-1-border: oklch(0.480 0.082 192);
+    --avatar-1-primary: oklch(0.805 0.098 192);
+    --avatar-1-secondary: oklch(0.585 0.090 192);
+    --avatar-1-eye: oklch(0.165 0.022 192);
+
+    --avatar-2-bg: oklch(0.248 0.045 305);
+    --avatar-2-border: oklch(0.480 0.100 305);
+    --avatar-2-primary: oklch(0.800 0.112 305);
+    --avatar-2-secondary: oklch(0.580 0.110 305);
+    --avatar-2-eye: oklch(0.165 0.028 305);
+
+    --avatar-3-bg: oklch(0.245 0.038 158);
+    --avatar-3-border: oklch(0.475 0.088 158);
+    --avatar-3-primary: oklch(0.805 0.105 158);
+    --avatar-3-secondary: oklch(0.580 0.095 158);
+    --avatar-3-eye: oklch(0.165 0.024 158);
+
+    --avatar-4-bg: oklch(0.245 0.044 278);
+    --avatar-4-border: oklch(0.480 0.102 278);
+    --avatar-4-primary: oklch(0.795 0.112 278);
+    --avatar-4-secondary: oklch(0.575 0.115 278);
+    --avatar-4-eye: oklch(0.165 0.026 278);
+
+    --avatar-5-bg: oklch(0.245 0.038 232);
+    --avatar-5-border: oklch(0.480 0.088 232);
+    --avatar-5-primary: oklch(0.800 0.100 232);
+    --avatar-5-secondary: oklch(0.580 0.095 232);
+    --avatar-5-eye: oklch(0.165 0.024 232);
+
+    --avatar-6-bg: oklch(0.252 0.038 86);
+    --avatar-6-border: oklch(0.495 0.088 86);
+    --avatar-6-primary: oklch(0.820 0.102 86);
+    --avatar-6-secondary: oklch(0.600 0.092 86);
+    --avatar-6-eye: oklch(0.170 0.024 86);
+
+    --avatar-7-bg: oklch(0.248 0.042 346);
+    --avatar-7-border: oklch(0.480 0.098 346);
+    --avatar-7-primary: oklch(0.800 0.108 346);
+    --avatar-7-secondary: oklch(0.580 0.105 346);
+    --avatar-7-eye: oklch(0.165 0.026 346);
 
     --surfaces-portal-shadow-panel: 0 1px 3px oklch(0.080 0.015 255 / 0.25),
       0 8px 24px -8px oklch(0.080 0.015 255 / 0.35);
@@ -557,5 +705,17 @@ html[data-theme='dark'] {
   .kinet-logo-mark {
     flex: none;
     display: block;
+  }
+
+  /* Deterministic seed user avatar */
+  .kinet-avatar {
+    flex: none;
+    display: block;
+  }
+
+  @media (forced-colors: active) {
+    .kinet-avatar-frame {
+      stroke: CanvasText;
+    }
   }
 }

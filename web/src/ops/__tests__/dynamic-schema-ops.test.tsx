@@ -239,6 +239,7 @@ const OP_USER: UserRecord = {
   email: 'alice@kinet.local',
   role: 'operator',
   is_active: true,
+  avatar_style: 'emblem',
   updated_at: '2026-12-08T00:00:00Z',
 };
 

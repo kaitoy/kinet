@@ -22,6 +22,7 @@ const OPERATOR_USER: CurrentUser = {
   email: 'ops-alice@kinet.local',
   role: 'operator',
   is_active: true,
+  avatar_style: 'emblem',
 };
 
 const ACTIVE_TICKET: TicketRecord<'incident'> = {
@@ -73,6 +74,7 @@ const DIRECTORY_USERS: UserRecord[] = [
     email: OPERATOR_USER.email,
     role: 'operator',
     is_active: true,
+    avatar_style: 'emblem',
     updated_at: '2026-12-05T08:00:00Z',
   },
 ];
@@ -83,6 +85,7 @@ vi.mock('../../auth/AuthContext', () => ({
   useAuth: () => ({
     user: OPERATOR_USER,
     logout: vi.fn(async () => undefined),
+    updateAvatarStyle: vi.fn(async (style) => ({ ...OPERATOR_USER, avatar_style: style })),
     ensureFreshToken: vi.fn(async () => 'ops-token'),
   }),
 }));

@@ -51,7 +51,7 @@ beforeEach(() => {
     access_token: 'test-token',
     token_type: 'Bearer',
     expires_in: 900,
-    user: { id: 'r1', display_name: 'Alice', email: 'alice@example.com', role: 'requester' },
+    user: { id: 'r1', display_name: 'Alice', email: 'alice@example.com', role: 'requester', avatar_style: 'emblem' },
     attachments: { enabled: true, max_bytes: 1024, part_bytes: 512, single_upload_max_bytes: 1024 },
   });
   URL.createObjectURL = vi.fn(() => 'blob:mock-url');
@@ -426,7 +426,7 @@ describe('PortalTicketDetail attachments', () => {
       access_token: 'test-token',
       token_type: 'Bearer',
       expires_in: 900,
-      user: { id: 'r1', display_name: 'Alice', email: 'alice@example.com', role: 'requester' },
+      user: { id: 'r1', display_name: 'Alice', email: 'alice@example.com', role: 'requester', avatar_style: 'emblem' },
       attachments: {
         enabled: true,
         max_bytes: 500,

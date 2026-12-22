@@ -17,6 +17,18 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
   requester: 'Requester',
 };
 
+/** Supported seed-avatar visual variants (`emblem` is the default). */
+export const AVATAR_STYLES = ['emblem', 'critter'] as const;
+
+/** Seed-avatar visual variant persisted per user account. */
+export type AvatarStyle = (typeof AVATAR_STYLES)[number];
+
+/** Human-readable display labels for each {@link AvatarStyle}. */
+export const AVATAR_STYLE_LABELS: Record<AvatarStyle, string> = {
+  emblem: 'Kinet Emblem',
+  critter: 'Kinetic Critter',
+};
+
 /**
  * Return whether the given role grants access to the Operator Workbench (`/ops/*`).
  */
@@ -212,6 +224,8 @@ export interface TicketCommentRecord {
   ticket_id: string;
   author_id: string;
   author_display_name?: string;
+  /** Seed-avatar variant of the author (REST responses only; synced rows resolve via the user directory). */
+  author_avatar_style?: AvatarStyle;
   visibility: CommentVisibility;
   body: string;
   is_archived: boolean;
@@ -318,6 +332,8 @@ export interface TicketAuditLogRecord {
   ticket_id: string;
   actor_id: string;
   actor_display_name?: string;
+  /** Seed-avatar variant of the actor. */
+  actor_avatar_style?: AvatarStyle;
   action: string;
   diffs: Record<string, AuditFieldDiff>;
   request_id: string | null;
@@ -345,10 +361,12 @@ export interface ApiEnvelope<T> {
   error: ApiEnvelopeError | null;
 }
 
-/** Resolved user ID and display name returned by `POST /api/v1/users/resolve-names`. */
+/** Resolved user ID, display name, and avatar style returned by `POST /api/v1/users/resolve-names`. */
 export interface ResolvedUserName {
   id: string;
   display_name: string;
+  /** Persisted seed-avatar variant. */
+  avatar_style: AvatarStyle;
 }
 
 /** Resolved ticket key and title returned by `POST /api/v1/tickets/resolve-names`. */
@@ -405,6 +423,8 @@ export interface UserRecord {
   email: string;
   role: UserRole;
   is_active: boolean;
+  /** Persisted seed-avatar variant. */
+  avatar_style: AvatarStyle;
   created_at?: string;
   updated_at: string;
 }
@@ -418,6 +438,8 @@ export interface ManagedUserRecord {
   email: string;
   role: UserRole;
   is_active: boolean;
+  /** Persisted seed-avatar variant. */
+  avatar_style: AvatarStyle;
   created_at: string;
   updated_at: string;
 }
@@ -438,6 +460,8 @@ export interface CurrentUser {
   email: string;
   role: UserRole;
   is_active?: boolean;
+  /** Persisted seed-avatar variant of the signed-in user. */
+  avatar_style: AvatarStyle;
 }
 
 export interface AuthSessionResponse {
