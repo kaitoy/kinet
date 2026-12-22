@@ -85,6 +85,36 @@ export function applyAuthSession(session: AuthSessionResponse): void {
   commitSessionState(session);
 }
 
+/**
+ * Merges a partial profile update into the in-memory signed-in user without bumping
+ * `sessionEpoch` or disturbing the active access token. Ignores the update when signed
+ * out or when `expectedEpoch` no longer matches the current session epoch.
+ */
+export function updateCurrentUser(patch: Partial<CurrentUser>, expectedEpoch?: number): void {
+  if (!inMemoryCurrentUser || !inMemoryAccessToken) {
+    return;
+  }
+  if (expectedEpoch !== undefined && expectedEpoch !== sessionEpoch) {
+    return;
+  }
+  inMemoryCurrentUser = { ...inMemoryCurrentUser, ...patch };
+  const snapshot: AuthSessionResponse = {
+    access_token: inMemoryAccessToken,
+    token_type: 'Bearer',
+    expires_in: 0,
+    user: inMemoryCurrentUser,
+    attachments: inMemoryAttachmentSettings ?? {
+      enabled: false,
+      max_bytes: 0,
+      part_bytes: 0,
+      single_upload_max_bytes: 0,
+    },
+  };
+  for (const listener of sessionListeners) {
+    listener(snapshot);
+  }
+}
+
 export function clearAuthSession(): void {
   sessionEpoch += 1;
   inMemoryAccessToken = null;

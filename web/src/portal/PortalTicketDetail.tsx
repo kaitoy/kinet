@@ -27,6 +27,7 @@ import {
   TicketTypeBadge,
   useDelayedPending,
 } from '@/shared/DesignPrimitives';
+import { UserAvatar } from '@/shared/UserAvatar';
 import {
   AttachmentDropzone,
   AttachmentList,
@@ -559,6 +560,11 @@ export function PortalTicketDetail({
                   <Card className="gap-2.5 py-4 shadow-none">
                     <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 py-0">
                       <div className="flex flex-wrap items-center gap-2">
+                        <UserAvatar
+                          seed={comment.author_id}
+                          variant={comment.author_avatar_style}
+                          size={28}
+                        />
                         <strong className="text-sm font-semibold text-foreground">
                           {comment.author_display_name || 'Support'}
                         </strong>

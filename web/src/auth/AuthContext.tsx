@@ -14,10 +14,12 @@ import {
   ensureFreshToken,
   getAccessToken,
   getCurrentUser,
+  getSessionEpoch,
   refreshSession,
   subscribeAuthSession,
+  updateCurrentUser,
 } from '../shared/api';
-import type { AuthSessionResponse, CurrentUser } from '../shared/types';
+import type { AuthSessionResponse, AvatarStyle, CurrentUser } from '../shared/types';
 
 export interface AuthContextValue {
   user: CurrentUser | null;
@@ -25,6 +27,8 @@ export interface AuthContextValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<CurrentUser>;
   logout: () => Promise<void>;
+  /** Persist a new seed-avatar style for the signed-in user via `PATCH /api/v1/auth/me`. */
+  updateAvatarStyle: (style: AvatarStyle) => Promise<CurrentUser>;
   ensureFreshToken: () => Promise<string>;
 }
 
@@ -77,6 +81,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await apiFetch<void>('/api/v1/auth/logout', { method: 'POST' });
   }, []);
 
+  const updateAvatarStyle = useCallback(async (style: AvatarStyle): Promise<CurrentUser> => {
+    const epoch = getSessionEpoch();
+    const updated = await apiFetch<CurrentUser>('/api/v1/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify({ avatar_style: style }),
+    });
+    updateCurrentUser({ avatar_style: updated.avatar_style }, epoch);
+    return updated;
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -84,9 +98,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       login,
       logout,
+      updateAvatarStyle,
       ensureFreshToken,
     }),
-    [user, accessToken, loading, login, logout],
+    [user, accessToken, loading, login, logout, updateAvatarStyle],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
