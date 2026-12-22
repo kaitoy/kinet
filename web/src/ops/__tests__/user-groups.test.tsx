@@ -27,6 +27,7 @@ const alice: UserRecord = {
   email: 'alice@kinet.local',
   role: 'operator',
   is_active: true,
+  avatar_style: 'emblem',
   updated_at: '2026-12-05T08:00:00Z',
 };
 const bob: UserRecord = { ...alice, id: '01950000-0000-7000-8000-000000000011', display_name: 'Ops Bob' };

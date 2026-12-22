@@ -19,6 +19,7 @@ function makeManagedUser(
   return {
     role: 'operator',
     is_active: true,
+    avatar_style: 'emblem',
     created_at: '2026-12-01T09:00:00Z',
     updated_at: '2026-12-05T12:30:00Z',
     ...overrides,

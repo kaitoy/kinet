@@ -50,6 +50,7 @@ beforeEach(() => {
       display_name: 'Alice',
       email: 'alice@example.com',
       role: 'operator',
+      avatar_style: 'emblem',
     },
     attachments: {
       enabled: true,

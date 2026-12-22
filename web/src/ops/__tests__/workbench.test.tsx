@@ -29,6 +29,7 @@ let mockAuthUser: CurrentUser = {
   email: 'ops-alice@kinet.local',
   role: 'operator',
   is_active: true,
+  avatar_style: 'emblem',
 };
 
 function notifyStore() {
@@ -258,6 +259,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     email: 'ops-alice@kinet.local',
     role: 'operator',
     is_active: true,
+    avatar_style: 'emblem',
     updated_at: '2026-12-05T08:00:00Z',
   };
 
@@ -316,6 +318,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       email: operatorUser.email,
       role: 'operator',
       is_active: true,
+      avatar_style: 'emblem',
     };
     storeUsers = [operatorUser];
     storeTickets = [inc1, prb1, chg1];
@@ -650,6 +653,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       email: 'admin@kinet.local',
       role: 'admin',
       is_active: true,
+      avatar_style: 'emblem',
       updated_at: '2026-12-06T00:00:00Z',
     };
     storeUsers = [operatorUser, adminUser];
@@ -685,6 +689,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       email: adminUser.email,
       role: 'admin',
       is_active: true,
+      avatar_style: 'emblem',
     };
 
     setAccessToken('admin-token');

@@ -62,6 +62,7 @@ function makeOperator(overrides: Partial<UserRecord> = {}): UserRecord {
     email: 'ops-alice@kinet.local',
     role: 'operator',
     is_active: true,
+    avatar_style: 'emblem',
     updated_at: '2026-12-05T08:00:00Z',
     ...overrides,
   };
@@ -74,6 +75,7 @@ function makeRequester(overrides: Partial<UserRecord> = {}): UserRecord {
     email: 'bob@example.com',
     role: 'requester',
     is_active: true,
+    avatar_style: 'emblem',
     updated_at: '2026-12-05T08:00:00Z',
     ...overrides,
   };

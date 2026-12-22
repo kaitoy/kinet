@@ -430,6 +430,7 @@ describe('KinetPowerSyncConnector', () => {
         display_name: 'Ops A',
         email: 'ops-a@kinet.local',
         role: 'operator',
+        avatar_style: 'emblem',
       },
     });
 
@@ -467,6 +468,7 @@ describe('KinetPowerSyncConnector', () => {
         display_name: 'Ops B',
         email: 'ops-b@kinet.local',
         role: 'operator',
+        avatar_style: 'emblem',
       },
     });
 
@@ -504,6 +506,7 @@ describe('KinetPowerSyncConnector', () => {
         display_name: 'Ops A',
         email: 'ops-a@kinet.local',
         role: 'operator',
+        avatar_style: 'emblem',
       },
     });
 
@@ -544,6 +547,7 @@ describe('KinetPowerSyncConnector', () => {
           display_name: 'Ops B',
           email: 'ops-b@kinet.local',
           role: 'operator',
+          avatar_style: 'emblem',
         },
       });
 
