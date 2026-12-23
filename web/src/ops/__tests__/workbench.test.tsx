@@ -772,6 +772,13 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(document.getElementById('ops-main')?.getAttribute('tabindex')).toBe('-1');
     expect(container.querySelector('header .kinet-logo-mark')).toBeTruthy();
 
+    const header = screen.getByRole('banner');
+    const primaryNav = within(header).getByRole('navigation', { name: /operator workspace/i });
+    expect(within(primaryNav).getByRole('button', { name: /commands/i })).toBeTruthy();
+    expect(within(primaryNav).getByRole('button', { name: /new ticket/i })).toBeTruthy();
+    expect(within(primaryNav).queryByTestId('user-menu-button')).toBeNull();
+    expect(primaryNav.className).toContain('justify-self-center-safe');
+
     const avatarTrigger = screen.getByTestId('user-menu-button');
     expect(avatarTrigger.querySelector('svg[data-avatar-variant="emblem"][width="32"]')).not.toBeNull();
     fireEvent.keyDown(avatarTrigger, { key: 'Enter' });

@@ -13,8 +13,7 @@ The **Operator Workbench** (`/ops`) is the primary workspace for `Admin` and `Op
 
 - **Workspace brand & role badge**: Displays `Operator Workbench` and your role badge (`Admin` or `Operator`).
 - **Sync status badge**: Shows live replication status between your browser and PowerSync.
-- **New Ticket**: Opens the ticket creation modal (shortcut: `c`).
-- **Commands (Ctrl+K)**: Opens the Command Palette (shortcut: `Ctrl+K` / `Cmd+K`).
+- **Commands (Ctrl+K)** and **New Ticket** *(centered)*: Primary workspace actions anchored in the center of the top header — open the Command Palette (`Ctrl+K` / `Cmd+K`) or the ticket creation modal (`c`).
 - **Notifications bell**: Displays your unread notification count, opens the unread notifications dropdown, and links to full notification history (see [Notifications](./notifications.md)).
 - **Account menu (avatar button)**: Click your circular avatar button at the top right to open the account menu:
   - **Your name & email**: Opens the **Profile** page, where you can view your account details, upload or remove a custom avatar image (`PNG`, `JPEG`, `WebP`, or `GIF` up to 2 MiB), and choose the generated fallback **Avatar style** (**Kinet Emblem** or **Kinetic Critter**).

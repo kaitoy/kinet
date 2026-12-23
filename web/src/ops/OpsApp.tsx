@@ -724,67 +724,74 @@ function OpsWorkspaceShellContent({
             Skip to main content
           </a>
 
-          <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-card px-4 py-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <KineticLogoMark size={22} />
-              <div className="flex items-baseline gap-2">
-                <span className="font-sans text-sm font-bold tracking-tight text-foreground">
-                  kinet
-                </span>
-                <span className="text-border" aria-hidden="true">
-                  /
-                </span>
-                <h1
-                  id="ops-heading"
-                  className="text-[1.0625rem] leading-[1.2941] font-bold tracking-[-0.01em] text-foreground"
-                >
-                  Operator Workbench
-                </h1>
+          <header className="@container/ops-header shrink-0 border-b border-border bg-card px-4 py-2">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 @min-[58rem]/ops-header:grid-cols-[auto_minmax(0,1fr)_auto] @min-[80rem]/ops-header:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+              <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-2.5 @min-[58rem]/ops-header:col-span-1 @min-[58rem]/ops-header:justify-self-start">
+                <KineticLogoMark size={22} />
+                <div className="flex items-baseline gap-2">
+                  <span className="font-sans text-sm font-bold tracking-tight text-foreground">
+                    kinet
+                  </span>
+                  <span className="text-border" aria-hidden="true">
+                    /
+                  </span>
+                  <h1
+                    id="ops-heading"
+                    className="text-[1.0625rem] leading-[1.2941] font-bold tracking-[-0.01em] text-foreground"
+                  >
+                    Operator Workbench
+                  </h1>
+                </div>
+                <RoleBadge role={user?.role ?? 'operator'} variant="header" />
+                <OpsSyncStatusBadge />
               </div>
-              <RoleBadge role={user?.role ?? 'operator'} variant="header" />
-              <OpsSyncStatusBadge />
+
+              <nav
+                aria-label="Operator workspace"
+                className="flex min-w-0 flex-wrap items-center justify-center-safe gap-2 justify-self-center-safe"
+              >
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPaletteOpen(true)}
+                >
+                  <Command className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                  <span>Commands</span>
+                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-muted-foreground">
+                    Ctrl+K
+                  </kbd>
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setCreateInitialType(defaultCreateType);
+                    setCreateModalOpen(true);
+                  }}
+                >
+                  <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                  <span>New Ticket</span>
+                </Button>
+              </nav>
+
+              <div className="flex shrink-0 items-center gap-2 justify-self-end">
+                <NotificationBell
+                  buttonSize="sm"
+                  onOpenTicket={(notification) => {
+                    void handleOpenNotificationTicket(notification);
+                  }}
+                  onOpenHistory={() => navigateToView('notifications')}
+                />
+
+                <UserProfileMenu
+                  compact
+                  onOpenProfile={() => navigateToView('profile')}
+                  onSignOut={onSignOut}
+                />
+              </div>
             </div>
-
-            <nav aria-label="Operator workspace" className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setPaletteOpen(true)}
-              >
-                <Command className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                <span>Commands</span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-muted-foreground">
-                  Ctrl+K
-                </kbd>
-              </Button>
-
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setCreateInitialType(defaultCreateType);
-                  setCreateModalOpen(true);
-                }}
-              >
-                <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                <span>New Ticket</span>
-              </Button>
-
-              <NotificationBell
-                buttonSize="sm"
-                onOpenTicket={(notification) => {
-                  void handleOpenNotificationTicket(notification);
-                }}
-                onOpenHistory={() => navigateToView('notifications')}
-              />
-
-              <UserProfileMenu
-                compact
-                onOpenProfile={() => navigateToView('profile')}
-                onSignOut={onSignOut}
-              />
-            </nav>
           </header>
 
           <main

@@ -372,7 +372,7 @@ The Workbench is a viewport-locked application frame (`max-inline-size: 104rem`,
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ [K] kinet / Operator Workbench [admin] [Connected] [Commands Ctrl+K] [+ New] │
+│ [K] kinet / Ops [admin] [Connected]   [Commands Ctrl+K] [+ New]   [Bell] [●] │
 ├──────────────────┬───────────────────────────────────────────────────────────┤
 │ QUEUES           │ [ Ticket List ] [ INC-000142 · Checkout 502 × ] [ CHG-… × ]│
 │ ▌ALL All     128 ├───────────────────────────────────────────────────────────┤
