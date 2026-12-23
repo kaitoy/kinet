@@ -758,7 +758,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(await within(usersSectionFromPalette).findByText('Sys Admin')).toBeTruthy();
   });
 
-  it('applies ops workspace sub-theme on document root, inline logo, sync glyph pill, theme toggle, #ops-main skip link, and semantic row badges', () => {
+  it('applies ops workspace sub-theme on document root, inline logo, sync glyph pill, avatar account menu, #ops-main skip link, and semantic row badges', async () => {
     const db = makeMockDb();
     const { container } = render(
       <PowerSyncContext.Provider value={db}>
@@ -771,11 +771,16 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#ops-main');
     expect(document.getElementById('ops-main')?.getAttribute('tabindex')).toBe('-1');
     expect(container.querySelector('header .kinet-logo-mark')).toBeTruthy();
-    const profileBtn = screen.getByRole('button', {
-      name: /Ops Alice \(ops-alice@kinet\.local\)/i,
-    });
-    expect(profileBtn.querySelector('svg[data-avatar-variant="emblem"][width="20"]')).not.toBeNull();
-    expect(screen.getByRole('button', { name: /color theme/i })).toBeTruthy();
+
+    const avatarTrigger = screen.getByTestId('user-menu-button');
+    expect(avatarTrigger.querySelector('svg[data-avatar-variant="emblem"][width="32"]')).not.toBeNull();
+    fireEvent.keyDown(avatarTrigger, { key: 'Enter' });
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: /switch to (dark|light) mode/i })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: /Sign Out/i })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Ops Alice/i }));
+    expect(await screen.findByRole('heading', { name: /^Profile$/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Back to Active Queue/i }));
 
     const syncBadge = container.querySelector('[data-sync-state]');
     expect(syncBadge?.getAttribute('data-sync-state')).toBe('connected');

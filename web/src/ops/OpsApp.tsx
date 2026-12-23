@@ -10,7 +10,6 @@ import {
   CloudOff,
   Command,
   Loader2,
-  LogOut,
   Plus,
   RefreshCw,
   type LucideIcon,
@@ -32,9 +31,9 @@ import { cn } from '@/lib/utils';
 import {
   KineticLogoMark,
   RoleBadge,
-  ThemeToggle,
   useDelayedPending,
 } from '@/shared/DesignPrimitives';
+import { ProfileView } from '@/shared/ProfileView';
 import { UserProfileMenu } from '@/shared/UserProfileMenu';
 import { NotificationBell } from '@/shared/notifications/NotificationBell';
 import { NotificationHistoryView } from '@/shared/notifications/NotificationHistoryView';
@@ -328,7 +327,7 @@ function OpsWorkspaceShellContent({
   const [reopenedFallbacks, setReopenedFallbacks] = useState<Record<string, TicketRecord>>({});
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
   const [activeView, setActiveView] = useState<
-    'tickets' | 'archive' | 'notifications' | 'users' | 'groups' | 'queues' | 'fields'
+    'tickets' | 'archive' | 'notifications' | 'profile' | 'users' | 'groups' | 'queues' | 'fields'
   >('tickets');
   const [archiveTargetRequest, setArchiveTargetRequest] = useState<{
     ticketId: string;
@@ -336,7 +335,17 @@ function OpsWorkspaceShellContent({
   } | null>(null);
 
   const navigateToView = useCallback(
-    (view: 'tickets' | 'archive' | 'notifications' | 'users' | 'groups' | 'queues' | 'fields') => {
+    (
+      view:
+        | 'tickets'
+        | 'archive'
+        | 'notifications'
+        | 'profile'
+        | 'users'
+        | 'groups'
+        | 'queues'
+        | 'fields',
+    ) => {
       notificationNavSeqRef.current += 1;
       if (view !== 'archive') {
         setArchiveTargetRequest(null);
@@ -762,8 +771,6 @@ function OpsWorkspaceShellContent({
                 <span>New Ticket</span>
               </Button>
 
-              <UserProfileMenu compact />
-
               <NotificationBell
                 buttonSize="sm"
                 onOpenTicket={(notification) => {
@@ -772,12 +779,11 @@ function OpsWorkspaceShellContent({
                 onOpenHistory={() => navigateToView('notifications')}
               />
 
-              <ThemeToggle />
-
-              <Button type="button" variant="outline" size="sm" onClick={() => void onSignOut()}>
-                <LogOut className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                <span>Sign Out</span>
-              </Button>
+              <UserProfileMenu
+                compact
+                onOpenProfile={() => navigateToView('profile')}
+                onSignOut={onSignOut}
+              />
             </nav>
           </header>
 
@@ -843,6 +849,12 @@ function OpsWorkspaceShellContent({
                     onOpenTicket={(notification) => {
                       void handleOpenNotificationTicket(notification);
                     }}
+                  />
+                ) : activeView === 'profile' ? (
+                  <ProfileView
+                    workspaceKey="ops"
+                    backLabel="Back to Active Queue"
+                    onBack={() => navigateToView('tickets')}
                   />
                 ) : activeView === 'users' && isAdmin ? (
                   <UserManagementView

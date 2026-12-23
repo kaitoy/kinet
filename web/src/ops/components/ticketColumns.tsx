@@ -378,7 +378,9 @@ export function buildTicketColumns({
           <span className="flex w-full min-w-0 items-center gap-1.5">
             <UserAvatar
               seed={ticket.assignee_id}
+              userId={ticket.assignee_id}
               variant={assignedUser?.avatar_style}
+              avatarUpdatedAt={assignedUser?.avatar_updated_at}
               size={18}
             />
             <span className="min-w-0 truncate">{assignedUser?.display_name ?? 'Assigned'}</span>
@@ -494,7 +496,13 @@ export function buildTicketColumns({
         }
         return (
           <span className="flex w-full min-w-0 items-center gap-1.5">
-            <UserAvatar seed={seed} variant={linked?.avatar_style} size={18} />
+            <UserAvatar
+              seed={seed}
+              userId={ticket.requester_id}
+              variant={linked?.avatar_style}
+              avatarUpdatedAt={linked?.avatar_updated_at}
+              size={18}
+            />
             <span className="min-w-0 truncate">{display}</span>
           </span>
         );

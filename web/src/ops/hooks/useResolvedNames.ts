@@ -32,6 +32,7 @@ export async function resolveUsers(
         id: entry.id,
         display_name: entry.display_name,
         avatar_style: normalizeAvatarStyle(entry.avatar_style),
+        avatar_updated_at: entry.avatar_updated_at ?? null,
       },
     ]),
   );
@@ -137,6 +138,7 @@ export function useResolvedUsers(
           id: user.id,
           display_name: user.display_name,
           avatar_style: normalizeAvatarStyle(user.avatar_style),
+          avatar_updated_at: user.avatar_updated_at ?? null,
         });
       }
     }

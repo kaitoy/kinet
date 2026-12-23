@@ -1,11 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/auth/AuthContext';
-import {
-  applyAuthSession,
-  clearAuthSession,
-  getCurrentUser,
-} from '@/shared/api';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { applyAuthSession, clearAuthSession } from '@/shared/api';
+import { THEME_STORAGE_KEY } from '@/shared/theme';
 import { jsonResponse } from '@/test-utils/apiResponse';
 import { UserProfileMenu } from '../UserProfileMenu';
 
@@ -20,21 +18,48 @@ function openRadixDropdown(trigger: HTMLElement) {
   fireEvent.keyDown(trigger, { key: 'Enter' });
 }
 
-describe('UserProfileMenu and AuthContext.updateAvatarStyle', () => {
+describe('UserProfileMenu', () => {
   const originalFetch = globalThis.fetch;
+  const originalMatchMedia = window.matchMedia;
+  let systemPrefersDark = false;
+
+  function mockMatchMedia(prefersDark: boolean) {
+    systemPrefersDark = prefersDark;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-color-scheme: dark)' ? systemPrefersDark : false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+  }
 
   beforeEach(() => {
     clearAuthSession();
+    localStorage.clear();
+    delete document.documentElement.dataset.theme;
+    document.head.querySelector('meta[name="color-scheme"]')?.remove();
+    const meta = document.createElement('meta');
+    meta.name = 'color-scheme';
+    meta.content = 'light dark';
+    document.head.appendChild(meta);
+    mockMatchMedia(false);
   });
 
   afterEach(() => {
     cleanup();
     clearAuthSession();
+    localStorage.clear();
+    delete document.documentElement.dataset.theme;
     globalThis.fetch = originalFetch;
+    window.matchMedia = originalMatchMedia;
     vi.restoreAllMocks();
   });
 
-  it('renders the signed-in user avatar + name and updates avatar_style via PATCH /api/v1/auth/me', async () => {
+  function seedSession() {
     applyAuthSession({
       access_token: 'token-a',
       token_type: 'Bearer',
@@ -47,11 +72,11 @@ describe('UserProfileMenu and AuthContext.updateAvatarStyle', () => {
         role: 'operator',
         is_active: true,
         avatar_style: 'emblem',
+        avatar_updated_at: null,
       },
     });
 
-    const patchBodies: unknown[] = [];
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/auth/refresh') {
         return jsonResponse({
@@ -66,242 +91,119 @@ describe('UserProfileMenu and AuthContext.updateAvatarStyle', () => {
             role: 'operator',
             is_active: true,
             avatar_style: 'emblem',
+            avatar_updated_at: null,
           },
         });
       }
-      if (url === '/api/v1/auth/me' && init?.method === 'PATCH') {
-        const body = JSON.parse(String(init.body));
-        patchBodies.push(body);
-        return jsonResponse({
-          id: '01950000-0000-7000-8000-000000000010',
-          display_name: 'Aoi Sato',
-          email: 'aoi@kinet.local',
-          role: 'operator',
-          is_active: true,
-          avatar_style: body.avatar_style,
-        });
-      }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
+  }
+
+  it('renders an avatar-only app-bar button whose menu offers user name (Profile), centered LIGHT/DARK pill toggle, and Sign Out', async () => {
+    seedSession();
+    const onOpenProfile = vi.fn();
+    const onSignOut = vi.fn(async () => undefined);
 
     render(
       <AuthProvider>
-        <UserProfileMenu />
+        <TooltipProvider>
+          <UserProfileMenu onOpenProfile={onOpenProfile} onSignOut={onSignOut} />
+        </TooltipProvider>
       </AuthProvider>,
     );
 
-    const trigger = await screen.findByRole('button', {
-      name: /Aoi Sato \(aoi@kinet\.local\)/i,
-    });
+    const trigger = await screen.findByTestId('user-menu-button');
+    expect(trigger.getAttribute('aria-label')).toBe('Aoi Sato — Account menu');
+    expect(trigger.textContent).toBe('');
     expect(trigger.querySelector('svg[data-avatar-variant="emblem"]')).not.toBeNull();
 
     openRadixDropdown(trigger);
+    const menu = await screen.findByRole('menu');
 
-    const emblemOption = await screen.findByRole('menuitemradio', { name: /Kinet Emblem/i });
-    const critterOption = screen.getByRole('menuitemradio', { name: /Kinetic Critter/i });
-    expect(emblemOption.querySelector('svg[width="24"]')).not.toBeNull();
-    expect(critterOption.querySelector('svg[width="24"]')).not.toBeNull();
+    // 1. User name item opens Profile page
+    const profileItem = within(menu).getByRole('menuitem', { name: /Aoi Sato/i });
+    expect(profileItem.textContent).toContain('aoi@kinet.local');
 
-    fireEvent.click(critterOption);
+    // 2. Centered LIGHT/DARK pill toggle
+    const lightPill = within(menu).getByRole('menuitem', {
+      name: /Light mode — switch to dark mode/i,
+    });
+    expect(lightPill.getAttribute('data-display-mode')).toBe('light');
+    expect(lightPill.textContent).toBe('LIGHT');
+    expect(lightPill.querySelector('svg.lucide-sun')).not.toBeNull();
+
+    // Clicking switches to DARK + Moon, stores literal override, and keeps menu open
+    fireEvent.click(lightPill);
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
+      'dark',
+    );
+    expect(screen.getByRole('menu')).toBeTruthy();
+    const darkPill = within(menu).getByRole('menuitem', {
+      name: /Dark mode — switch to light mode/i,
+    });
+    expect(darkPill.getAttribute('data-display-mode')).toBe('dark');
+    expect(darkPill.textContent).toBe('DARK');
+    expect(darkPill.querySelector('svg.lucide-moon')).not.toBeNull();
+
+    // Clicking again returns to LIGHT (matching OS preference) and removes stored override
+    fireEvent.click(darkPill);
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
+      'light dark',
+    );
+    expect(
+      within(menu).getByRole('menuitem', { name: /Light mode — switch to dark mode/i }),
+    ).toBeTruthy();
+
+    // Clicking the user name item calls onOpenProfile
+    fireEvent.click(profileItem);
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+
+    // Reopen and click Sign Out
+    openRadixDropdown(trigger);
+    const signOutItem = await screen.findByRole('menuitem', { name: /sign out/i });
+    fireEvent.click(signOutItem);
 
     await waitFor(() => {
-      expect(patchBodies).toEqual([{ avatar_style: 'critter' }]);
+      expect(onSignOut).toHaveBeenCalledTimes(1);
     });
-    await waitFor(() => {
-      expect(trigger.querySelector('svg[data-avatar-variant="critter"]')).not.toBeNull();
-    });
-    expect(getCurrentUser()?.avatar_style).toBe('critter');
   });
 
-  it('keeps the dropdown open and displays role="alert" when PATCH /api/v1/auth/me fails', async () => {
-    applyAuthSession({
-      access_token: 'token-err',
-      token_type: 'Bearer',
-      expires_in: 900,
-      attachments: ATTACHMENTS,
-      user: {
-        id: '01950000-0000-7000-8000-000000000011',
-        display_name: 'Aoi Sato',
-        email: 'aoi@kinet.local',
-        role: 'operator',
-        is_active: true,
-        avatar_style: 'emblem',
-      },
-    });
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/auth/me' && init?.method === 'PATCH') {
-        return jsonResponse({ code: 'internal_error', message: 'Failed to save avatar style' }, 500);
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
-    }) as typeof fetch;
+  it('stores explicit light override when toggling from DARK under OS dark mode', async () => {
+    mockMatchMedia(true);
+    seedSession();
 
     render(
       <AuthProvider>
-        <UserProfileMenu />
+        <TooltipProvider>
+          <UserProfileMenu onOpenProfile={vi.fn()} onSignOut={vi.fn()} />
+        </TooltipProvider>
       </AuthProvider>,
     );
 
-    const trigger = await screen.findByRole('button', {
-      name: /Aoi Sato \(aoi@kinet\.local\)/i,
-    });
+    const trigger = await screen.findByTestId('user-menu-button');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
     openRadixDropdown(trigger);
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Kinetic Critter/i }));
-
-    const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('Failed to save avatar style');
-    expect(getCurrentUser()?.avatar_style).toBe('emblem');
-  });
-
-  it('ignores a stale PATCH /api/v1/auth/me response if session switches or clears in flight (Review Focus #4)', async () => {
-    applyAuthSession({
-      access_token: 'token-a',
-      token_type: 'Bearer',
-      expires_in: 900,
-      attachments: ATTACHMENTS,
-      user: {
-        id: '01950000-0000-7000-8000-000000000010',
-        display_name: 'User A',
-        email: 'a@kinet.local',
-        role: 'operator',
-        is_active: true,
-        avatar_style: 'emblem',
-      },
+    const menu = await screen.findByRole('menu');
+    const darkPill = within(menu).getByRole('menuitem', {
+      name: /Dark mode — switch to light mode/i,
     });
+    expect(darkPill.querySelector('svg.lucide-moon')).not.toBeNull();
 
-    let resolvePatch!: (response: Response) => void;
-    const patchDeferred = new Promise<Response>((resolve) => {
-      resolvePatch = resolve;
+    act(() => {
+      fireEvent.click(darkPill);
     });
-    let responseBodyRead!: () => void;
-    const bodyReadPromise = new Promise<void>((resolve) => {
-      responseBodyRead = resolve;
-    });
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/auth/me' && init?.method === 'PATCH') {
-        return patchDeferred;
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
-    }) as typeof fetch;
-
-    render(
-      <AuthProvider>
-        <UserProfileMenu />
-      </AuthProvider>,
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
+      'light',
     );
-
-    const trigger = await screen.findByRole('button', { name: /User A \(a@kinet\.local\)/i });
-    openRadixDropdown(trigger);
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Kinetic Critter/i }));
-
-    // User A signs out and User B signs in while User A's PATCH is still pending.
-    clearAuthSession();
-    applyAuthSession({
-      access_token: 'token-b',
-      token_type: 'Bearer',
-      expires_in: 900,
-      attachments: ATTACHMENTS,
-      user: {
-        id: '01950000-0000-7000-8000-000000000020',
-        display_name: 'User B',
-        email: 'b@kinet.local',
-        role: 'requester',
-        is_active: true,
-        avatar_style: 'emblem',
-      },
-    });
-
-    const staleResponse = jsonResponse({
-      id: '01950000-0000-7000-8000-000000000010',
-      display_name: 'User A',
-      email: 'a@kinet.local',
-      role: 'operator',
-      is_active: true,
-      avatar_style: 'critter',
-    });
-    const originalText = staleResponse.text.bind(staleResponse);
-    staleResponse.text = async () => {
-      const text = await originalText();
-      responseBodyRead();
-      return text;
-    };
-    resolvePatch(staleResponse);
-
-    // Wait until apiFetch has parsed the stale PATCH response and settled its continuations.
-    await bodyReadPromise;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    expect(getCurrentUser()?.id).toBe('01950000-0000-7000-8000-000000000020');
-    expect(getCurrentUser()?.avatar_style).toBe('emblem');
-  });
-
-  it('ignores a stale PATCH /api/v1/auth/me response when the user signs out while it is in flight (Review Focus #4)', async () => {
-    applyAuthSession({
-      access_token: 'token-a',
-      token_type: 'Bearer',
-      expires_in: 900,
-      attachments: ATTACHMENTS,
-      user: {
-        id: '01950000-0000-7000-8000-000000000010',
-        display_name: 'User A',
-        email: 'a@kinet.local',
-        role: 'operator',
-        is_active: true,
-        avatar_style: 'emblem',
-      },
-    });
-
-    let resolvePatch!: (response: Response) => void;
-    const patchDeferred = new Promise<Response>((resolve) => {
-      resolvePatch = resolve;
-    });
-    let responseBodyRead!: () => void;
-    const bodyReadPromise = new Promise<void>((resolve) => {
-      responseBodyRead = resolve;
-    });
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/auth/me' && init?.method === 'PATCH') {
-        return patchDeferred;
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
-    }) as typeof fetch;
-
-    render(
-      <AuthProvider>
-        <UserProfileMenu />
-      </AuthProvider>,
-    );
-
-    const trigger = await screen.findByRole('button', { name: /User A \(a@kinet\.local\)/i });
-    openRadixDropdown(trigger);
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Kinetic Critter/i }));
-
-    clearAuthSession();
-
-    const staleResponse = jsonResponse({
-      id: '01950000-0000-7000-8000-000000000010',
-      display_name: 'User A',
-      email: 'a@kinet.local',
-      role: 'operator',
-      is_active: true,
-      avatar_style: 'critter',
-    });
-    const originalText = staleResponse.text.bind(staleResponse);
-    staleResponse.text = async () => {
-      const text = await originalText();
-      responseBodyRead();
-      return text;
-    };
-    resolvePatch(staleResponse);
-
-    await bodyReadPromise;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    expect(getCurrentUser()).toBeNull();
+    expect(
+      within(menu).getByRole('menuitem', { name: /Light mode — switch to dark mode/i }),
+    ).toBeTruthy();
   });
 });

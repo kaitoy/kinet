@@ -172,6 +172,7 @@ export interface SqliteUserRow {
   role: string;
   is_active: number | boolean | null;
   avatar_style?: string | null;
+  avatar_updated_at?: string | null;
   updated_at: string;
 }
 
@@ -300,6 +301,7 @@ export function mapUserRow(row: SqliteUserRow): UserRecord {
     role: row.role as UserRole,
     is_active: Boolean(row.is_active),
     avatar_style: normalizeAvatarStyle(row.avatar_style),
+    avatar_updated_at: row.avatar_updated_at ?? null,
     updated_at: row.updated_at,
   };
 }
@@ -809,7 +811,7 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
 }
 
 const USERS_DIRECTORY_SQL = `
-  SELECT id, display_name, email, role, is_active, avatar_style, updated_at
+  SELECT id, display_name, email, role, is_active, avatar_style, avatar_updated_at, updated_at
   FROM users
   ORDER BY display_name ASC, email ASC
 `;

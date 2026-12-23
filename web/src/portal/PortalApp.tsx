@@ -1,10 +1,9 @@
-import { LogOut } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
-import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { KineticLogoMark, RoleBadge, ThemeToggle } from '@/shared/DesignPrimitives';
+import { KineticLogoMark, RoleBadge } from '@/shared/DesignPrimitives';
+import { ProfileView } from '@/shared/ProfileView';
 import { UserProfileMenu } from '@/shared/UserProfileMenu';
 import { apiFetch } from '@/shared/api';
 import { NotificationBell } from '@/shared/notifications/NotificationBell';
@@ -168,22 +167,16 @@ export default function PortalApp() {
               </div>
 
               <nav aria-label="Requester portal" className="flex flex-wrap items-center gap-2.5">
-                <UserProfileMenu />
                 <NotificationBell
                   onOpenTicket={(notification) =>
                     navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)
                   }
                   onOpenHistory={() => navigate('/portal/notifications')}
                 />
-                <ThemeToggle />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => void logout().catch(() => undefined)}
-                >
-                  <LogOut className="size-4" aria-hidden="true" focusable="false" />
-                  <span>Sign Out</span>
-                </Button>
+                <UserProfileMenu
+                  onOpenProfile={() => navigate('/portal/profile')}
+                  onSignOut={() => void logout().catch(() => undefined)}
+                />
               </nav>
             </div>
           </header>
@@ -256,6 +249,16 @@ export default function PortalApp() {
                     onOpenTicket={(notification) =>
                       navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)
                     }
+                  />
+                }
+              />
+              <Route
+                path="profile"
+                element={
+                  <ProfileView
+                    workspaceKey="portal"
+                    backLabel="Back to My Tickets"
+                    onBack={handleBackToList}
                   />
                 }
               />

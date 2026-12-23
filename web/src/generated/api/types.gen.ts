@@ -203,6 +203,10 @@ export type ApiResponseManagedUserResponse = {
          */
         avatar_style: string;
         /**
+         * Timestamp when the user's custom avatar image was last updated (`None` when unset).
+         */
+        avatar_updated_at?: string | null;
+        /**
          * Timestamp when the user account was created.
          */
         created_at: string;
@@ -877,13 +881,17 @@ export type ApiResponseUserGroupResponse = {
  */
 export type ApiResponseUserProfileResponse = {
     /**
-     * User profile returned by `GET /api/v1/auth/me` and `PATCH /api/v1/auth/me`.
+     * User profile returned by `GET /api/v1/auth/me`, `PATCH /api/v1/auth/me`, and avatar endpoints.
      */
     data?: {
         /**
          * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
          */
         avatar_style: string;
+        /**
+         * Timestamp when the user's custom avatar image was last updated (`None` when using a generated avatar).
+         */
+        avatar_updated_at?: string | null;
         display_name: string;
         email: string;
         id: string;
@@ -910,6 +918,10 @@ export type ApiResponseVecAuditLogItem = {
          * Persisted seed-avatar variant of the actor (`"emblem"` or `"critter"`).
          */
         actor_avatar_style: string;
+        /**
+         * Timestamp when the actor's custom avatar image was last updated (`None` when unset).
+         */
+        actor_avatar_updated_at?: string | null;
         actor_display_name: string;
         actor_id: string;
         created_at: string;
@@ -967,6 +979,10 @@ export type ApiResponseVecResolvedUserName = {
          * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
          */
         avatar_style: string;
+        /**
+         * Timestamp when the user's custom avatar image was last updated (`None` when unset).
+         */
+        avatar_updated_at?: string | null;
         /**
          * User display name (includes inactive accounts so historical references stay readable).
          */
@@ -1145,6 +1161,10 @@ export type AuditLogItem = {
      * Persisted seed-avatar variant of the actor (`"emblem"` or `"critter"`).
      */
     actor_avatar_style: string;
+    /**
+     * Timestamp when the actor's custom avatar image was last updated (`None` when unset).
+     */
+    actor_avatar_updated_at?: string | null;
     actor_display_name: string;
     actor_id: string;
     created_at: string;
@@ -1178,6 +1198,10 @@ export type AuthUserSummary = {
      * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
      */
     avatar_style: string;
+    /**
+     * Timestamp when the user's custom avatar image was last updated (`None` when using a generated avatar).
+     */
+    avatar_updated_at?: string | null;
     display_name: string;
     email: string;
     id: string;
@@ -1193,6 +1217,16 @@ export const AvatarStyle = { EMBLEM: 'emblem', CRITTER: 'critter' } as const;
  * Visual seed-avatar variant persisted per user account (`"emblem"` default or `"critter"`).
  */
 export type AvatarStyle = typeof AvatarStyle[keyof typeof AvatarStyle];
+
+/**
+ * `multipart/form-data` payload accepted by `PUT /api/v1/auth/me/avatar` (OpenAPI only).
+ */
+export type AvatarUploadForm = {
+    /**
+     * Image file (`image/png`, `image/jpeg`, `image/webp`, or `image/gif`, up to 2 MiB).
+     */
+    file: Blob | File;
+};
 
 /**
  * Audience visibility of a ticket comment (immutable once created).
@@ -1635,6 +1669,10 @@ export type ManagedUserResponse = {
      */
     avatar_style: string;
     /**
+     * Timestamp when the user's custom avatar image was last updated (`None` when unset).
+     */
+    avatar_updated_at?: string | null;
+    /**
      * Timestamp when the user account was created.
      */
     created_at: string;
@@ -1895,13 +1933,17 @@ export type ResolvedTicketName = {
 };
 
 /**
- * Resolved user ID, display name, and avatar style returned by `POST /api/v1/users/resolve-names`.
+ * Resolved user ID, display name, and avatar metadata returned by `POST /api/v1/users/resolve-names`.
  */
 export type ResolvedUserName = {
     /**
      * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
      */
     avatar_style: string;
+    /**
+     * Timestamp when the user's custom avatar image was last updated (`None` when unset).
+     */
+    avatar_updated_at?: string | null;
     /**
      * User display name (includes inactive accounts so historical references stay readable).
      */
@@ -2020,6 +2062,10 @@ export type TicketCommentItem = {
      * Persisted seed-avatar variant of the comment author (`"emblem"` or `"critter"`).
      */
     author_avatar_style: string;
+    /**
+     * Timestamp when the comment author's custom avatar image was last updated (`None` when unset).
+     */
+    author_avatar_updated_at?: string | null;
     author_display_name: string;
     author_id: string;
     body: string;
@@ -2456,13 +2502,17 @@ export type UserGroupResponse = {
 };
 
 /**
- * User profile returned by `GET /api/v1/auth/me` and `PATCH /api/v1/auth/me`.
+ * User profile returned by `GET /api/v1/auth/me`, `PATCH /api/v1/auth/me`, and avatar endpoints.
  */
 export type UserProfileResponse = {
     /**
      * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
      */
     avatar_style: string;
+    /**
+     * Timestamp when the user's custom avatar image was last updated (`None` when using a generated avatar).
+     */
+    avatar_updated_at?: string | null;
     display_name: string;
     email: string;
     id: string;
@@ -2947,6 +2997,72 @@ export type AuthUpdateMeResponses = {
 };
 
 export type AuthUpdateMeResponse = AuthUpdateMeResponses[keyof AuthUpdateMeResponses];
+
+export type AuthDeleteMyAvatarData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/me/avatar';
+};
+
+export type AuthDeleteMyAvatarErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Account is inactive
+     */
+    403: ErrorResponse;
+};
+
+export type AuthDeleteMyAvatarError = AuthDeleteMyAvatarErrors[keyof AuthDeleteMyAvatarErrors];
+
+export type AuthDeleteMyAvatarResponses = {
+    /**
+     * Updated authenticated user profile with cleared avatar timestamp
+     */
+    200: ApiResponseUserProfileResponse;
+};
+
+export type AuthDeleteMyAvatarResponse = AuthDeleteMyAvatarResponses[keyof AuthDeleteMyAvatarResponses];
+
+export type AuthUploadMyAvatarData = {
+    body: AvatarUploadForm;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/me/avatar';
+};
+
+export type AuthUploadMyAvatarErrors = {
+    /**
+     * Missing, empty, unsupported, or mismatched image file
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Account is inactive
+     */
+    403: ErrorResponse;
+    /**
+     * Image exceeds the 2 MiB size limit
+     */
+    413: ErrorResponse;
+};
+
+export type AuthUploadMyAvatarError = AuthUploadMyAvatarErrors[keyof AuthUploadMyAvatarErrors];
+
+export type AuthUploadMyAvatarResponses = {
+    /**
+     * Updated authenticated user profile with new avatar timestamp
+     */
+    200: ApiResponseUserProfileResponse;
+};
+
+export type AuthUploadMyAvatarResponse = AuthUploadMyAvatarResponses[keyof AuthUploadMyAvatarResponses];
 
 export type AuthRefreshData = {
     body?: never;
@@ -5251,6 +5367,40 @@ export type UsersUpdateResponses = {
 };
 
 export type UsersUpdateResponse = UsersUpdateResponses[keyof UsersUpdateResponses];
+
+export type UsersGetAvatarData = {
+    body?: never;
+    path: {
+        /**
+         * User UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}/avatar';
+};
+
+export type UsersGetAvatarErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * User has no custom avatar or is not visible to caller
+     */
+    404: ErrorResponse;
+};
+
+export type UsersGetAvatarError = UsersGetAvatarErrors[keyof UsersGetAvatarErrors];
+
+export type UsersGetAvatarResponses = {
+    /**
+     * Custom avatar image bytes
+     */
+    200: string;
+};
+
+export type UsersGetAvatarResponse = UsersGetAvatarResponses[keyof UsersGetAvatarResponses];
 
 export type UsersResetPasswordData = {
     body: ResetUserPasswordRequest;

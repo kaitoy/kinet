@@ -96,6 +96,8 @@ pub struct TicketCommentItem {
     pub author_display_name: String,
     /// Persisted seed-avatar variant of the comment author (`"emblem"` or `"critter"`).
     pub author_avatar_style: String,
+    /// Timestamp when the comment author's custom avatar image was last updated (`None` when unset).
+    pub author_avatar_updated_at: Option<DateTime<Utc>>,
     pub visibility: String,
     pub body: String,
     pub is_archived: bool,
@@ -157,6 +159,8 @@ pub struct AuditLogItem {
     pub actor_display_name: String,
     /// Persisted seed-avatar variant of the actor (`"emblem"` or `"critter"`).
     pub actor_avatar_style: String,
+    /// Timestamp when the actor's custom avatar image was last updated (`None` when unset).
+    pub actor_avatar_updated_at: Option<DateTime<Utc>>,
     pub action: String,
     #[schema(value_type = Object)]
     pub diffs: Value,
@@ -366,6 +370,7 @@ pub async fn get_ticket_detail(
                  c.author_id,
                  u.display_name AS author_display_name,
                  u.avatar_style AS author_avatar_style,
+                 u.avatar_updated_at AS author_avatar_updated_at,
                  c.visibility,
                  c.body,
                  c.is_archived,
@@ -563,6 +568,7 @@ async fn query_ticket_audit_logs(
              a.actor_id,
              u.display_name AS actor_display_name,
              u.avatar_style AS actor_avatar_style,
+             u.avatar_updated_at AS actor_avatar_updated_at,
              a.action,
              a.diffs,
              a.request_id,

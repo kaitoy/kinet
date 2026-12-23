@@ -447,10 +447,16 @@ export function TicketAuditHistory({
                     </Badge>
                     <UserAvatar
                       seed={entry.actor_id}
+                      userId={entry.actor_id}
                       variant={
                         usersById.get(entry.actor_id)?.avatar_style ??
                         resolvedUsers.get(entry.actor_id)?.avatar_style ??
                         entry.actor_avatar_style
+                      }
+                      avatarUpdatedAt={
+                        usersById.get(entry.actor_id)?.avatar_updated_at ??
+                        resolvedUsers.get(entry.actor_id)?.avatar_updated_at ??
+                        entry.actor_avatar_updated_at
                       }
                       size={20}
                     />

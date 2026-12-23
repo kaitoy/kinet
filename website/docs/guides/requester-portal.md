@@ -63,9 +63,13 @@ Participants see the ticket in **My Tickets** with a **Shared with me** badge. T
 
 While one of your own tickets is still in its initial status (`New` by default), a **Cancel Ticket** button is available on the ticket detail page. Clicking **Cancel Ticket** moves the ticket to `Cancelled` and closes it. Once an operator has moved the ticket into active triage or work, cancellation is handled by contacting the operator via a reply.
 
-## Customizing your avatar
+## Customizing your avatar and display mode {#customizing-your-avatar}
 
-Click your avatar and name in the top header bar to open the account menu and switch your **Avatar style** between **Kinet Emblem** (the default geometric crest) and **Kinetic Critter** (a blocky geometric creature). Both styles keep your unique color palette, and your selection updates immediately across the portal and your comments.
+Click your avatar button in the top header bar to open the account menu:
+
+- Click **your name** to open the **Profile** page (`/portal/profile`), where you can upload a custom avatar image (`PNG`, `JPEG`, `WebP`, or `GIF` up to 2 MiB), remove a custom image to return to the generated avatar, or switch your generated **Avatar style** between **Kinet Emblem** (the default geometric crest) and **Kinetic Critter** (a blocky geometric creature). Changes update immediately across the portal and your comments.
+- Click the centered **LIGHT / DARK** pill toggle to switch between light and dark appearance.
+- Click **Sign Out** to end your session.
 
 ## Notifications
 

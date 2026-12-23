@@ -25,7 +25,7 @@ const DEFAULT_LIST_LIMIT: i64 = 25;
 const MAX_LIST_LIMIT: i64 = 100;
 const MAX_DISPLAY_NAME_CHARS: usize = 200;
 const USER_COLUMNS: &str =
-    "id, display_name, email, role, is_active, avatar_style, created_at, updated_at";
+    "id, display_name, email, role, is_active, avatar_style, avatar_updated_at, created_at, updated_at";
 
 /// Build the router for user management and operator name-resolution endpoints (`/api/v1/users*`).
 pub fn router() -> Router<AppState> {
@@ -39,7 +39,7 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// Resolved user ID, display name, and avatar style returned by `POST /api/v1/users/resolve-names`.
+/// Resolved user ID, display name, and avatar metadata returned by `POST /api/v1/users/resolve-names`.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct ResolvedUserName {
     /// User UUID.
@@ -48,6 +48,8 @@ pub struct ResolvedUserName {
     pub display_name: String,
     /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
     pub avatar_style: String,
+    /// Timestamp when the user's custom avatar image was last updated (`None` when unset).
+    pub avatar_updated_at: Option<DateTime<Utc>>,
 }
 
 /// User record returned by admin user management endpoints.
@@ -65,6 +67,8 @@ pub struct ManagedUserResponse {
     pub is_active: bool,
     /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
     pub avatar_style: &'static str,
+    /// Timestamp when the user's custom avatar image was last updated (`None` when unset).
+    pub avatar_updated_at: Option<DateTime<Utc>>,
     /// Timestamp when the user account was created.
     pub created_at: DateTime<Utc>,
     /// Timestamp when the user account was last updated.
@@ -168,6 +172,7 @@ struct UserRow {
     role: String,
     is_active: bool,
     avatar_style: String,
+    avatar_updated_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -183,6 +188,7 @@ impl UserRow {
             role: role.as_str(),
             is_active: self.is_active,
             avatar_style: avatar_style.as_str(),
+            avatar_updated_at: self.avatar_updated_at,
             created_at: self.created_at,
             updated_at: self.updated_at,
         })
@@ -828,7 +834,7 @@ pub async fn resolve_user_names(
         return Ok(ApiOk(Vec::new()));
     }
     let rows: Vec<ResolvedUserName> = sqlx::query_as(
-        "SELECT id, display_name, avatar_style
+        "SELECT id, display_name, avatar_style, avatar_updated_at
          FROM users
          WHERE id = ANY($1)",
     )

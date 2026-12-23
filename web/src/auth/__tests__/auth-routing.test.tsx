@@ -304,7 +304,8 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
 
     // Simulate leaving an ops workspace before logging out to /login
     document.documentElement.dataset.workspace = 'ops';
-    fireEvent.click(screen.getByRole('button', { name: /sign out/i }));
+    fireEvent.keyDown(screen.getByTestId('user-menu-button'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /sign out/i }));
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();
@@ -383,7 +384,8 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     await screen.findByRole('heading', { name: /requester portal/i });
 
     const staleRefreshPromise = refreshSession();
-    fireEvent.click(screen.getByRole('button', { name: /sign out/i }));
+    fireEvent.keyDown(screen.getByTestId('user-menu-button'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /sign out/i }));
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();

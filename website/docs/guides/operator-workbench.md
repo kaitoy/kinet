@@ -16,7 +16,10 @@ The **Operator Workbench** (`/ops`) is the primary workspace for `Admin` and `Op
 - **New Ticket**: Opens the ticket creation modal (shortcut: `c`).
 - **Commands (Ctrl+K)**: Opens the Command Palette (shortcut: `Ctrl+K` / `Cmd+K`).
 - **Notifications bell**: Displays your unread notification count, opens the unread notifications dropdown, and links to full notification history (see [Notifications](./notifications.md)).
-- **Account & theme controls**: Click your avatar and name to open the account menu and switch your **Avatar style** between **Kinet Emblem** (the default geometric crest) and **Kinetic Critter** (a blocky geometric creature)—your color stays the same across both styles, and your choice syncs across screens. Beside it are the color theme switcher (`Light`, `Dark`, `System`) and **Sign Out**.
+- **Account menu (avatar button)**: Click your circular avatar button at the top right to open the account menu:
+  - **Your name & email**: Opens the **Profile** page, where you can view your account details, upload or remove a custom avatar image (`PNG`, `JPEG`, `WebP`, or `GIF` up to 2 MiB), and choose the generated fallback **Avatar style** (**Kinet Emblem** or **Kinetic Critter**).
+  - **Display mode toggle (`LIGHT` / `DARK`)**: Click the centered sun/moon pill toggle to switch between light and dark appearance directly inside the menu.
+  - **Sign Out**: Clears local sync state and signs you out.
 
 ### Sync status badge
 

@@ -416,9 +416,7 @@ describe('Requester Portal UI', () => {
 
     expect(await screen.findByText('INQ-12')).toBeTruthy();
     expect(document.documentElement.dataset.workspace).toBe('portal');
-    const profileBtn = screen.getByRole('button', {
-      name: /Alice Requester \(alice@kinet\.local\)/i,
-    });
+    const profileBtn = screen.getByTestId('user-menu-button');
     expect(profileBtn.querySelector('svg[data-avatar-variant="emblem"]')).not.toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /new request \/ inquiry/i }));
@@ -889,18 +887,21 @@ describe('Requester Portal UI', () => {
 
     expect(await screen.findByText('INQ-12')).toBeTruthy();
     expect(document.documentElement.dataset.workspace).toBe('portal');
-    const profileBtn = screen.getByRole('button', {
-      name: /Alice Requester \(alice@kinet\.local\)/i,
-    });
-    expect(profileBtn.querySelector('svg[data-avatar-variant="emblem"]')).not.toBeNull();
+    const avatarTrigger = screen.getByTestId('user-menu-button');
+    expect(avatarTrigger.querySelector('svg[data-avatar-variant="emblem"]')).not.toBeNull();
     expect(container.querySelector('[data-workspace="portal"]')).toBeTruthy();
     expect(container.querySelector('.skip-link')?.getAttribute('href')).toBe('#portal-main');
     expect(document.getElementById('portal-main')?.getAttribute('tabindex')).toBe('-1');
     expect(container.querySelector('header .kinet-logo-mark')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /color theme/i })).toBeTruthy();
     expect(container.querySelector('[data-status-slot="waiting"]')).toBeTruthy();
     expect(container.querySelector('[data-priority-tier="critical"]')).toBeTruthy();
     expect(container.querySelector('button time[datetime]')).toBeTruthy();
+    fireEvent.keyDown(avatarTrigger, { key: 'Enter' });
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: /switch to (dark|light) mode/i })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: /Sign Out/i })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Alice Requester/i }));
+    expect(await screen.findByRole('heading', { name: /^Profile$/i })).toBeTruthy();
     const allClassTokens = Array.from(container.querySelectorAll('[class]')).flatMap((el) =>
       Array.from(el.classList),
     );

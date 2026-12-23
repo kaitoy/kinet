@@ -94,6 +94,34 @@ export function applyThemePreference(preference: ThemePreference): ResolvedTheme
   return syncDocumentTheme(preference, getSystemPrefersDark());
 }
 
+/**
+ * Apply a two-state (`light` / `dark`) display mode selection.
+ *
+ * When `target` differs from the current OS color scheme, it is stored literally;
+ * when it matches the OS color scheme, the stored override is removed so the site
+ * returns to following the OS preference without pinning it against future OS shifts.
+ */
+export function applyDisplayMode(target: ResolvedTheme): ThemePreference {
+  const systemPrefersDark = getSystemPrefersDark();
+  const systemTheme: ResolvedTheme = systemPrefersDark ? 'dark' : 'light';
+  const nextPreference: ThemePreference = target === systemTheme ? 'system' : target;
+
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      if (nextPreference === 'system') {
+        window.localStorage.removeItem(THEME_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(THEME_STORAGE_KEY, nextPreference);
+      }
+    }
+  } catch {
+    // Still apply theme to the document when site storage is restricted.
+  }
+
+  syncDocumentTheme(nextPreference, systemPrefersDark);
+  return nextPreference;
+}
+
 /** Return value of {@link useThemePreference}. */
 export interface ThemePreferenceState {
   /** Active user preference (`'light' | 'dark' | 'system'`). */
@@ -102,8 +130,10 @@ export interface ThemePreferenceState {
   resolvedTheme: ResolvedTheme;
   /** Current OS preference (`'light' | 'dark'`) for labeling the System option. */
   systemTheme: ResolvedTheme;
-  /** Update, persist, and apply a new theme preference. */
+  /** Update, persist, and apply a new 3-state theme preference (`'light' | 'dark' | 'system'`). */
   setPreference: (next: ThemePreference) => void;
+  /** Apply a 2-state display mode (`'light' | 'dark'`), removing the override when matching OS. */
+  setDisplayMode: (next: ResolvedTheme) => void;
 }
 
 /**
@@ -159,10 +189,16 @@ export function useThemePreference(): ThemePreferenceState {
     applyThemePreference(next);
   }, []);
 
+  const setDisplayMode = useCallback((next: ResolvedTheme) => {
+    const appliedPreference = applyDisplayMode(next);
+    setPreferenceState(appliedPreference);
+  }, []);
+
   return {
     preference,
     resolvedTheme,
     systemTheme,
     setPreference,
+    setDisplayMode,
   };
 }

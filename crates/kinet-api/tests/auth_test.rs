@@ -963,3 +963,312 @@ async fn patch_auth_me_updates_avatar_style_without_revoking_refresh_and_blocks_
     .await;
     assert_eq!(inactive_resp.status(), StatusCode::FORBIDDEN);
 }
+
+fn multipart_avatar_request(
+    method: Method,
+    uri: &str,
+    bearer: &str,
+    filename: &str,
+    content_type: &str,
+    bytes: &[u8],
+) -> axum::http::Request<axum::body::Body> {
+    let boundary = "----kinetAvatarBoundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .header(axum::http::header::AUTHORIZATION, bearer)
+        .body(axum::body::Body::from(body))
+        .expect("build multipart request")
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let (app, _state) = common::test_app(pool.clone());
+
+    let op_id = common::create_local_user(
+        &pool,
+        "op-avatar@example.com",
+        "Operator Avatar",
+        "OpPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let req_a_id = common::create_local_user(
+        &pool,
+        "req-a-avatar@example.com",
+        "Requester A",
+        "ReqAPassword123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+    let _req_b_id = common::create_local_user(
+        &pool,
+        "req-b-avatar@example.com",
+        "Requester B",
+        "ReqBPassword123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let login = |email: &'static str, password: &'static str| {
+        let app = app.clone();
+        async move {
+            let resp = common::send_request(
+                &app,
+                Method::POST,
+                "/api/v1/auth/login",
+                Some(json!({ "email": email, "password": password })),
+                None,
+                None,
+            )
+            .await;
+            let (st, headers, body) = common::read_response_json(resp).await;
+            assert_eq!(st, StatusCode::OK, "login {email}: {body}");
+            let token = format!("Bearer {}", body["access_token"].as_str().unwrap());
+            let cookie = common::extract_cookie_value(&headers, "kinet_refresh").unwrap();
+            (token, cookie, body)
+        }
+    };
+
+    let (op_bearer, _op_cookie, op_login) = login("op-avatar@example.com", "OpPassword123!").await;
+    assert!(op_login["user"]["avatar_updated_at"].is_null());
+
+    let (req_a_bearer, req_a_cookie, _) =
+        login("req-a-avatar@example.com", "ReqAPassword123!").await;
+    let (req_b_bearer, _, _) = login("req-b-avatar@example.com", "ReqBPassword123!").await;
+
+    let png_bytes: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01";
+
+    // Reject SVG and mismatched content types
+    let bad_resp = app
+        .clone()
+        .oneshot(multipart_avatar_request(
+            Method::PUT,
+            "/api/v1/auth/me/avatar",
+            &req_a_bearer,
+            "evil.svg",
+            "image/svg+xml",
+            b"<svg></svg>",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+
+    let mismatch_resp = app
+        .clone()
+        .oneshot(multipart_avatar_request(
+            Method::PUT,
+            "/api/v1/auth/me/avatar",
+            &req_a_bearer,
+            "fake.jpg",
+            "image/jpeg",
+            png_bytes,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(mismatch_resp.status(), StatusCode::BAD_REQUEST);
+
+    // Upload valid PNG for Requester A and Operator
+    let up_req = app
+        .clone()
+        .oneshot(multipart_avatar_request(
+            Method::PUT,
+            "/api/v1/auth/me/avatar",
+            &req_a_bearer,
+            "req-a.png",
+            "image/png",
+            png_bytes,
+        ))
+        .await
+        .unwrap();
+    let (up_st, _, up_body) = common::read_response_json(up_req).await;
+    assert_eq!(up_st, StatusCode::OK, "upload req a: {up_body}");
+    assert!(up_body["avatar_updated_at"].is_string());
+
+    let up_op = app
+        .clone()
+        .oneshot(multipart_avatar_request(
+            Method::PUT,
+            "/api/v1/auth/me/avatar",
+            &op_bearer,
+            "op.png",
+            "image/png",
+            png_bytes,
+        ))
+        .await
+        .unwrap();
+    let (up_op_st, _, up_op_body) = common::read_response_json(up_op).await;
+    assert_eq!(up_op_st, StatusCode::OK, "upload op: {up_op_body}");
+    assert!(up_op_body["avatar_updated_at"].is_string());
+
+    // Refresh reflects updated avatar_updated_at
+    let (ref_st, _, ref_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/auth/refresh",
+            None,
+            None,
+            Some(&format!("kinet_refresh={req_a_cookie}")),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(ref_st, StatusCode::OK);
+    assert!(ref_body["user"]["avatar_updated_at"].is_string());
+
+    // Requester A can fetch their own avatar bytes
+    let own_resp = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/users/{req_a_id}/avatar"),
+        None,
+        Some(&req_a_bearer),
+        None,
+    )
+    .await;
+    assert_eq!(own_resp.status(), StatusCode::OK);
+    assert_eq!(
+        own_resp
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/png")
+    );
+    assert_eq!(
+        own_resp
+            .headers()
+            .get(axum::http::header::X_CONTENT_TYPE_OPTIONS)
+            .and_then(|v| v.to_str().ok()),
+        Some("nosniff")
+    );
+    let own_bytes = own_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&own_bytes[..], png_bytes);
+
+    // Operator can fetch Requester A's avatar
+    let op_fetch_req_a = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/users/{req_a_id}/avatar"),
+        None,
+        Some(&op_bearer),
+        None,
+    )
+    .await;
+    assert_eq!(op_fetch_req_a.status(), StatusCode::OK);
+
+    // Requester B cannot fetch Requester A's or Operator's avatar (404 to avoid enumeration)
+    let req_b_fetch_req_a = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/users/{req_a_id}/avatar"),
+        None,
+        Some(&req_b_bearer),
+        None,
+    )
+    .await;
+    assert_eq!(req_b_fetch_req_a.status(), StatusCode::NOT_FOUND);
+
+    let req_a_fetch_op_before = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/users/{op_id}/avatar"),
+        None,
+        Some(&req_a_bearer),
+        None,
+    )
+    .await;
+    assert_eq!(req_a_fetch_op_before.status(), StatusCode::NOT_FOUND);
+
+    // Once Operator posts a public comment on Requester A's portal ticket, Requester A can fetch Operator's avatar
+    let (create_st, _, ticket_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/portal/tickets",
+            Some(json!({
+                "ticket_type": "inquiry",
+                "title": "Avatar visibility check"
+            })),
+            Some(&req_a_bearer),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        create_st,
+        StatusCode::CREATED,
+        "create ticket: {ticket_body}"
+    );
+    let ticket_id = Uuid::parse_str(ticket_body["id"].as_str().unwrap()).unwrap();
+
+    sqlx::query(
+        "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived)
+         VALUES ($1, $2, $3, 'public', 'Support reply', FALSE)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(ticket_id)
+    .bind(op_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let req_a_fetch_op_after = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/users/{op_id}/avatar"),
+        None,
+        Some(&req_a_bearer),
+        None,
+    )
+    .await;
+    assert_eq!(req_a_fetch_op_after.status(), StatusCode::OK);
+
+    // Delete avatar clears avatar_updated_at and makes GET return 404
+    let (del_st, _, del_body) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::DELETE,
+            "/api/v1/auth/me/avatar",
+            None,
+            Some(&req_a_bearer),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(del_st, StatusCode::OK, "delete avatar: {del_body}");
+    assert!(del_body["avatar_updated_at"].is_null());
+
+    let after_del = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/users/{req_a_id}/avatar"),
+        None,
+        Some(&req_a_bearer),
+        None,
+    )
+    .await;
+    assert_eq!(after_del.status(), StatusCode::NOT_FOUND);
+}

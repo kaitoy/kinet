@@ -1128,7 +1128,9 @@ export function TicketDetail({
                         <span className="inline-flex items-center gap-2">
                           <UserAvatar
                             seed={opt.value}
+                            userId={opt.value}
                             variant={usersById.get(opt.value)?.avatar_style}
+                            avatarUpdatedAt={usersById.get(opt.value)?.avatar_updated_at}
                             size={18}
                             className="size-[18px]"
                           />
@@ -1193,10 +1195,16 @@ export function TicketDetail({
                 return reqSeed ? (
                   <UserAvatar
                     seed={reqSeed}
+                    userId={currentTicket.requester_id}
                     variant={
                       currentTicket.requester_id
                         ? usersById.get(currentTicket.requester_id)?.avatar_style
                         : 'emblem'
+                    }
+                    avatarUpdatedAt={
+                      currentTicket.requester_id
+                        ? usersById.get(currentTicket.requester_id)?.avatar_updated_at
+                        : null
                     }
                     size={18}
                   />
@@ -1774,9 +1782,14 @@ export function TicketDetail({
                           <div className="flex flex-wrap items-center gap-2">
                             <UserAvatar
                               seed={comment.author_id}
+                              userId={comment.author_id}
                               variant={
                                 usersById.get(comment.author_id)?.avatar_style ??
                                 comment.author_avatar_style
+                              }
+                              avatarUpdatedAt={
+                                usersById.get(comment.author_id)?.avatar_updated_at ??
+                                comment.author_avatar_updated_at
                               }
                               size={24}
                             />

@@ -29,6 +29,10 @@ export interface AuthContextValue {
   logout: () => Promise<void>;
   /** Persist a new seed-avatar style for the signed-in user via `PATCH /api/v1/auth/me`. */
   updateAvatarStyle: (style: AvatarStyle) => Promise<CurrentUser>;
+  /** Upload or replace the signed-in user's custom avatar image via `PUT /api/v1/auth/me/avatar`. */
+  uploadAvatar: (file: File) => Promise<CurrentUser>;
+  /** Remove the signed-in user's custom avatar image via `DELETE /api/v1/auth/me/avatar`. */
+  deleteAvatar: () => Promise<CurrentUser>;
   ensureFreshToken: () => Promise<string>;
 }
 
@@ -91,6 +95,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return updated;
   }, []);
 
+  const uploadAvatar = useCallback(async (file: File): Promise<CurrentUser> => {
+    const epoch = getSessionEpoch();
+    const formData = new FormData();
+    formData.append('file', file);
+    const updated = await apiFetch<CurrentUser>('/api/v1/auth/me/avatar', {
+      method: 'PUT',
+      body: formData,
+    });
+    updateCurrentUser(
+      {
+        avatar_style: updated.avatar_style,
+        avatar_updated_at: updated.avatar_updated_at ?? null,
+      },
+      epoch,
+    );
+    return updated;
+  }, []);
+
+  const deleteAvatar = useCallback(async (): Promise<CurrentUser> => {
+    const epoch = getSessionEpoch();
+    const updated = await apiFetch<CurrentUser>('/api/v1/auth/me/avatar', {
+      method: 'DELETE',
+    });
+    updateCurrentUser(
+      {
+        avatar_style: updated.avatar_style,
+        avatar_updated_at: updated.avatar_updated_at ?? null,
+      },
+      epoch,
+    );
+    return updated;
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -99,9 +136,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       logout,
       updateAvatarStyle,
+      uploadAvatar,
+      deleteAvatar,
       ensureFreshToken,
     }),
-    [user, accessToken, loading, login, logout, updateAvatarStyle],
+    [user, accessToken, loading, login, logout, updateAvatarStyle, uploadAvatar, deleteAvatar],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

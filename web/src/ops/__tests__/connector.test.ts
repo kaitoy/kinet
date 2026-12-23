@@ -656,6 +656,7 @@ describe('AppSchema', () => {
       'role',
       'is_active',
       'avatar_style',
+      'avatar_updated_at',
       'updated_at',
     ]);
     expect(users.columns.find((c) => c.name === 'is_active')?.type).toBe('INTEGER');
@@ -1022,7 +1023,8 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
     });
     expect(connectSpy.mock.calls[0][0]).toBeInstanceOf(KinetPowerSyncConnector);
 
-    fireEvent.click(screen.getByRole('button', { name: /sign out/i }));
+    fireEvent.keyDown(screen.getByTestId('user-menu-button'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /sign out/i }));
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();

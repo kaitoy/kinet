@@ -1,24 +1,26 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronRight, LogOut, Moon, Sun } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
+  DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { UserAvatar } from './UserAvatar';
-import { getErrorMessage } from './api';
 import { normalizeAvatarStyle } from './avatarGenerator';
-import { AVATAR_STYLES, AVATAR_STYLE_LABELS, type AvatarStyle } from './types';
+import { useThemePreference } from './theme';
 
 /** Props for {@link UserProfileMenu}. */
 export interface UserProfileMenuProps {
+  /** Opens the signed-in user's Profile view. */
+  onOpenProfile: () => void;
+  /** Signs the user out (workbench callers clear PowerSync before revoking the session). */
+  onSignOut: () => Promise<void> | void;
   /** Compact sizing for the Operator Workbench top bar. */
   compact?: boolean;
   /** Optional extra class names applied to the trigger button. */
@@ -26,112 +28,169 @@ export interface UserProfileMenuProps {
 }
 
 /**
- * Signed-in header user trigger combining the user's deterministic {@link UserAvatar},
- * display name and email, and a dropdown to switch their persisted avatar style between
- * `Kinet Emblem` and `Kinetic Critter` via `PATCH /api/v1/auth/me`.
+ * Signed-in app-bar avatar button opening the account menu:
+ * - User name & email item opening the Profile page (avatar style & custom image upload)
+ * - Centered visual pill toggle switching between Light (`LIGHT` + Sun) and Dark (`DARK` + Moon)
+ * - Sign Out action
  */
-export function UserProfileMenu({ compact = false, className }: UserProfileMenuProps) {
-  const { user, updateAvatarStyle } = useAuth();
+export function UserProfileMenu({
+  onOpenProfile,
+  onSignOut,
+  compact = false,
+  className,
+}: UserProfileMenuProps) {
+  const { user } = useAuth();
+  const { resolvedTheme, setDisplayMode } = useThemePreference();
   const [open, setOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
 
   if (!user) {
     return null;
   }
 
   const currentStyle = normalizeAvatarStyle(user.avatar_style);
-  const avatarSize = compact ? 20 : 22;
+  const triggerAvatarSize = compact ? 32 : 36;
+  const isDark = resolvedTheme === 'dark';
 
-  async function handleSelectStyle(nextValue: string) {
-    if (saving) {
+  async function handleSignOut() {
+    if (signingOut) {
       return;
     }
-    const nextStyle = normalizeAvatarStyle(nextValue);
-    if (nextStyle === currentStyle) {
-      setError(null);
-      setOpen(false);
-      return;
-    }
-    setSaving(true);
-    setError(null);
+    setSigningOut(true);
+    setOpen(false);
     try {
-      await updateAvatarStyle(nextStyle);
-      setOpen(false);
-    } catch (err) {
-      setError(getErrorMessage(err, 'Unable to update avatar style.'));
+      await onSignOut();
     } finally {
-      setSaving(false);
+      setSigningOut(false);
     }
   }
 
   return (
-    <DropdownMenu
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (nextOpen) {
-          setError(null);
-        }
-        setOpen(nextOpen);
-      }}
-    >
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className={cn(
-            'gap-2 px-2 font-normal text-muted-foreground hover:text-foreground',
-            compact ? 'text-xs' : 'text-sm',
-            className,
-          )}
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`${user.display_name} — Account menu`}
+              data-testid="user-menu-button"
+              className={cn(
+                'relative shrink-0 rounded-full p-0 ring-1 ring-border transition-colors hover:ring-primary/60 [@media(pointer:coarse)]:size-11',
+                compact ? 'size-8' : 'size-9',
+                className,
+              )}
+            >
+              <UserAvatar
+                seed={user.id}
+                userId={user.id}
+                variant={currentStyle}
+                avatarUpdatedAt={user.avatar_updated_at}
+                shape="circle"
+                size={triggerAvatarSize}
+                className={compact ? 'size-8' : 'size-9'}
+              />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{user.display_name}</TooltipContent>
+      </Tooltip>
+
+      <DropdownMenuContent align="end" className="min-w-60">
+        <DropdownMenuItem
+          onSelect={() => {
+            setOpen(false);
+            onOpenProfile();
+          }}
+          className="items-center gap-2.5 py-2"
         >
           <UserAvatar
             seed={user.id}
+            userId={user.id}
             variant={currentStyle}
-            size={avatarSize}
-            className={compact ? 'size-5' : 'size-[22px]'}
+            avatarUpdatedAt={user.avatar_updated_at}
+            shape="circle"
+            size={32}
+            className="size-8"
           />
-          <span>
-            {user.display_name} ({user.email})
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-semibold text-foreground">
+              {user.display_name}
+            </span>
+            <span className="truncate font-mono text-xs text-muted-foreground">{user.email}</span>
+          </div>
+          <ChevronRight
+            className="size-4 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+            focusable="false"
+          />
+        </DropdownMenuItem>
+
+        <DropdownMenuSeparator />
+
+        <DropdownMenuItem
+          aria-label={isDark ? 'Dark mode — switch to light mode' : 'Light mode — switch to dark mode'}
+          data-display-mode={isDark ? 'dark' : 'light'}
+          onSelect={(event) => {
+            // Keep menu open on display-only toggle so the sliding pill transition is immediately visible.
+            event.preventDefault();
+            setDisplayMode(isDark ? 'light' : 'dark');
+          }}
+          className="group justify-center py-2 focus:bg-transparent focus:text-foreground"
+        >
+          <span
+            className={cn(
+              'relative inline-flex h-8 w-24 shrink-0 items-center rounded-full border p-[3px] select-none motion-safe:transition-colors duration-[var(--motion-duration-base)] group-focus-visible:ring-2 group-focus-visible:ring-ring group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-popover forced-colors:border-[ButtonText]',
+              isDark
+                ? 'border-[oklch(0.36_0.025_265)] bg-[oklch(0.24_0.022_268)] text-[oklch(0.86_0.018_260)]'
+                : 'border-[oklch(0.70_0.145_84)] bg-[oklch(0.81_0.160_86)] text-[oklch(0.28_0.060_72)]',
+            )}
+          >
+            <span
+              className={cn(
+                'w-full text-center font-sans text-[0.6875rem] leading-none font-bold tracking-[0.06em] uppercase',
+                isDark ? 'ps-7 pe-2' : 'ps-2 pe-7',
+              )}
+            >
+              {isDark ? 'DARK' : 'LIGHT'}
+            </span>
+            <span
+              aria-hidden="true"
+              className={cn(
+                'absolute start-[3px] top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-full bg-white shadow-xs motion-safe:transition-transform duration-[var(--motion-duration-base)] forced-colors:border forced-colors:border-[ButtonText]',
+                isDark ? 'translate-x-0' : 'translate-x-16',
+              )}
+            >
+              {isDark ? (
+                <Moon
+                  className="size-3.5 fill-current text-[oklch(0.24_0.022_268)]"
+                  aria-hidden="true"
+                  focusable="false"
+                />
+              ) : (
+                <Sun
+                  className="size-3.5 text-[oklch(0.62_0.155_78)]"
+                  strokeWidth={2.4}
+                  aria-hidden="true"
+                  focusable="false"
+                />
+              )}
+            </span>
           </span>
-          <ChevronDown className="size-3.5 shrink-0 opacity-70" aria-hidden="true" focusable="false" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-52">
-        <DropdownMenuLabel>Avatar style</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={currentStyle}
-          onValueChange={(value) => {
-            void handleSelectStyle(value as AvatarStyle);
+        </DropdownMenuItem>
+
+        <DropdownMenuSeparator />
+
+        <DropdownMenuItem
+          disabled={signingOut}
+          onSelect={() => {
+            void handleSignOut();
           }}
         >
-          {AVATAR_STYLES.map((style) => (
-            <DropdownMenuRadioItem
-              key={style}
-              value={style}
-              disabled={saving}
-              onSelect={(event) => {
-                // Keep the menu open while saving so API errors remain visible inside role="alert".
-                event.preventDefault();
-              }}
-            >
-              <UserAvatar seed={user.id} variant={style} size={24} className="size-6" />
-              <span>{AVATAR_STYLE_LABELS[style]}</span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        {error ? (
-          <>
-            <DropdownMenuSeparator />
-            <p
-              role="alert"
-              className="px-2 py-1.5 text-xs font-medium text-[var(--color-critical-fg)]"
-            >
-              {error}
-            </p>
-          </>
-        ) : null}
+          <LogOut className="size-4 shrink-0" aria-hidden="true" focusable="false" />
+          <span>Sign Out</span>
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

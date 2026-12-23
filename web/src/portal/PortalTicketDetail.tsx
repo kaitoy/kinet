@@ -562,7 +562,9 @@ export function PortalTicketDetail({
                       <div className="flex flex-wrap items-center gap-2">
                         <UserAvatar
                           seed={comment.author_id}
+                          userId={comment.author_id}
                           variant={comment.author_avatar_style}
+                          avatarUpdatedAt={comment.author_avatar_updated_at}
                           size={28}
                         />
                         <strong className="text-sm font-semibold text-foreground">

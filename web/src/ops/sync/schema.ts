@@ -109,6 +109,7 @@ const users = new Table(
     role: column.text,
     is_active: column.integer,
     avatar_style: column.text,
+    avatar_updated_at: column.text,
     updated_at: column.text,
   },
   {

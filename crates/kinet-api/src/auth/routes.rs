@@ -66,6 +66,8 @@ pub struct AuthUserSummary {
     pub role: &'static str,
     /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
     pub avatar_style: &'static str,
+    /// Timestamp when the user's custom avatar image was last updated (`None` when using a generated avatar).
+    pub avatar_updated_at: Option<DateTime<Utc>>,
 }
 
 /// Access token response returned by `POST /api/v1/auth/login` and `POST /api/v1/auth/refresh`.
@@ -79,7 +81,7 @@ pub struct AuthTokenResponse {
     pub attachments: crate::attachments::AttachmentSettings,
 }
 
-/// User profile returned by `GET /api/v1/auth/me` and `PATCH /api/v1/auth/me`.
+/// User profile returned by `GET /api/v1/auth/me`, `PATCH /api/v1/auth/me`, and avatar endpoints.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct UserProfileResponse {
     pub id: Uuid,
@@ -89,6 +91,8 @@ pub struct UserProfileResponse {
     pub is_active: bool,
     /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
     pub avatar_style: &'static str,
+    /// Timestamp when the user's custom avatar image was last updated (`None` when using a generated avatar).
+    pub avatar_updated_at: Option<DateTime<Utc>>,
 }
 
 /// Request payload for `PATCH /api/v1/auth/me`.
@@ -115,6 +119,7 @@ struct RefreshTokenRow {
     role: String,
     is_active: bool,
     avatar_style: String,
+    avatar_updated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -125,6 +130,7 @@ struct UserRow {
     role: String,
     is_active: bool,
     avatar_style: String,
+    avatar_updated_at: Option<DateTime<Utc>>,
 }
 
 /// Publish the active RS256 public key set for JWT verification.
@@ -186,7 +192,7 @@ pub async fn login(
 
     let mut tx = state.pool.begin().await?;
     let user: Option<UserRow> = sqlx::query_as(
-        "SELECT id, display_name, email, role, is_active, avatar_style
+        "SELECT id, display_name, email, role, is_active, avatar_style, avatar_updated_at
          FROM users
          WHERE id = $1
          FOR UPDATE",
@@ -232,6 +238,7 @@ pub async fn login(
             email: user.email,
             role: role.as_str(),
             avatar_style: avatar_style.as_str(),
+            avatar_updated_at: user.avatar_updated_at,
         },
         role,
         &raw_refresh,
@@ -259,7 +266,7 @@ pub async fn refresh(
     let mut tx = state.pool.begin().await?;
     let row: Option<RefreshTokenRow> = sqlx::query_as(
         "SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at,
-                u.display_name, u.email, u.role, u.is_active, u.avatar_style
+                u.display_name, u.email, u.role, u.is_active, u.avatar_style, u.avatar_updated_at
          FROM refresh_tokens rt
          JOIN users u ON u.id = rt.user_id
          WHERE rt.token_hash = $1
@@ -327,6 +334,7 @@ pub async fn refresh(
             email: row.email,
             role: role.as_str(),
             avatar_style: avatar_style.as_str(),
+            avatar_updated_at: row.avatar_updated_at,
         },
         role,
         &new_raw_refresh,
@@ -378,7 +386,7 @@ pub async fn me(
     auth: AuthUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let row: Option<UserRow> = sqlx::query_as(
-        "SELECT id, display_name, email, role, is_active, avatar_style
+        "SELECT id, display_name, email, role, is_active, avatar_style, avatar_updated_at
          FROM users
          WHERE id = $1",
     )
@@ -399,6 +407,7 @@ pub async fn me(
         role: role.as_str(),
         is_active: row.is_active,
         avatar_style: avatar_style.as_str(),
+        avatar_updated_at: row.avatar_updated_at,
     }))
 }
 
@@ -430,7 +439,7 @@ pub async fn update_me(
              updated_at = NOW()
          WHERE id = $2
            AND is_active = TRUE
-         RETURNING id, display_name, email, role, is_active, avatar_style",
+         RETURNING id, display_name, email, role, is_active, avatar_style, avatar_updated_at",
     )
     .bind(next_style.as_str())
     .bind(auth.user_id)
@@ -458,6 +467,7 @@ pub async fn update_me(
         role: role.as_str(),
         is_active: row.is_active,
         avatar_style: avatar_style.as_str(),
+        avatar_updated_at: row.avatar_updated_at,
     }))
 }
 

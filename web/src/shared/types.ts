@@ -226,6 +226,8 @@ export interface TicketCommentRecord {
   author_display_name?: string;
   /** Seed-avatar variant of the author (REST responses only; synced rows resolve via the user directory). */
   author_avatar_style?: AvatarStyle;
+  /** Timestamp when the author's custom avatar image was last updated (`null` when unset). */
+  author_avatar_updated_at?: string | null;
   visibility: CommentVisibility;
   body: string;
   is_archived: boolean;
@@ -334,6 +336,8 @@ export interface TicketAuditLogRecord {
   actor_display_name?: string;
   /** Seed-avatar variant of the actor. */
   actor_avatar_style?: AvatarStyle;
+  /** Timestamp when the actor's custom avatar image was last updated (`null` when unset). */
+  actor_avatar_updated_at?: string | null;
   action: string;
   diffs: Record<string, AuditFieldDiff>;
   request_id: string | null;
@@ -361,12 +365,14 @@ export interface ApiEnvelope<T> {
   error: ApiEnvelopeError | null;
 }
 
-/** Resolved user ID, display name, and avatar style returned by `POST /api/v1/users/resolve-names`. */
+/** Resolved user ID, display name, and avatar metadata returned by `POST /api/v1/users/resolve-names`. */
 export interface ResolvedUserName {
   id: string;
   display_name: string;
   /** Persisted seed-avatar variant. */
   avatar_style: AvatarStyle;
+  /** Timestamp when the user's custom avatar image was last updated (`null` when unset). */
+  avatar_updated_at?: string | null;
 }
 
 /** Resolved ticket key and title returned by `POST /api/v1/tickets/resolve-names`. */
@@ -425,6 +431,8 @@ export interface UserRecord {
   is_active: boolean;
   /** Persisted seed-avatar variant. */
   avatar_style: AvatarStyle;
+  /** Timestamp when the user's custom avatar image was last updated (`null` when unset). */
+  avatar_updated_at?: string | null;
   created_at?: string;
   updated_at: string;
 }
@@ -440,6 +448,8 @@ export interface ManagedUserRecord {
   is_active: boolean;
   /** Persisted seed-avatar variant. */
   avatar_style: AvatarStyle;
+  /** Timestamp when the user's custom avatar image was last updated (`null` when unset). */
+  avatar_updated_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -462,6 +472,8 @@ export interface CurrentUser {
   is_active?: boolean;
   /** Persisted seed-avatar variant of the signed-in user. */
   avatar_style: AvatarStyle;
+  /** Timestamp when the signed-in user's custom avatar image was last updated (`null` when unset). */
+  avatar_updated_at?: string | null;
 }
 
 export interface AuthSessionResponse {

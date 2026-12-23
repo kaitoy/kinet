@@ -272,7 +272,13 @@ export function UserManagementView({
           const isSelf = entry.id === currentUserId;
           return (
             <span className="flex w-full min-w-0 items-center gap-2">
-              <UserAvatar seed={entry.id} variant={entry.avatar_style} size={24} />
+              <UserAvatar
+                seed={entry.id}
+                userId={entry.id}
+                variant={entry.avatar_style}
+                avatarUpdatedAt={entry.avatar_updated_at}
+                size={24}
+              />
               <span className="min-w-0 truncate">{entry.display_name}</span>
               {isSelf && (
                 <Badge
