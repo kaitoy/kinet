@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { RoleBadge } from './DesignPrimitives';
 import { UserAvatar } from './UserAvatar';
 import { normalizeAvatarStyle } from './avatarGenerator';
 import { useThemePreference } from './theme';
@@ -29,7 +30,7 @@ export interface UserProfileMenuProps {
 
 /**
  * Signed-in app-bar avatar button opening the account menu:
- * - User name & email item opening the Profile page (avatar style & custom image upload)
+ * - User name, email, and role badge item opening the Profile page (avatar style & custom image upload)
  * - Centered visual pill toggle switching between Light (`LIGHT` + Sun) and Dark (`DARK` + Moon)
  * - Sign Out action
  */
@@ -114,11 +115,16 @@ export function UserProfileMenu({
             size={32}
             className="size-8"
           />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm font-semibold text-foreground">
+          <div className="flex min-w-0 flex-1 flex-col items-start">
+            <span className="w-full truncate text-sm font-semibold text-foreground">
               {user.display_name}
             </span>
-            <span className="truncate font-mono text-xs text-muted-foreground">{user.email}</span>
+            <span className="w-full truncate font-mono text-xs text-muted-foreground">
+              {user.email}
+            </span>
+            <div className="mt-1.5">
+              <RoleBadge role={user.role} />
+            </div>
           </div>
           <ChevronRight
             className="size-4 shrink-0 text-muted-foreground"

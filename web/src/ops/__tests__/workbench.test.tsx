@@ -773,6 +773,7 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(container.querySelector('header .kinet-logo-mark')).toBeTruthy();
 
     const header = screen.getByRole('banner');
+    expect(header.querySelector('[data-role]')).toBeNull();
     const primaryNav = within(header).getByRole('navigation', { name: /operator workspace/i });
     expect(within(primaryNav).getByRole('button', { name: /commands/i })).toBeTruthy();
     expect(within(primaryNav).getByRole('button', { name: /new ticket/i })).toBeTruthy();
@@ -783,9 +784,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     expect(avatarTrigger.querySelector('svg[data-avatar-variant="emblem"][width="32"]')).not.toBeNull();
     fireEvent.keyDown(avatarTrigger, { key: 'Enter' });
     const menu = await screen.findByRole('menu');
+    const profileMenuItem = within(menu).getByRole('menuitem', { name: /Ops Alice/i });
+    expect(profileMenuItem.querySelector('[data-role="operator"]')?.textContent).toBe('Operator');
     expect(within(menu).getByRole('menuitem', { name: /switch to (dark|light) mode/i })).toBeTruthy();
     expect(within(menu).getByRole('menuitem', { name: /Sign Out/i })).toBeTruthy();
-    fireEvent.click(within(menu).getByRole('menuitem', { name: /Ops Alice/i }));
+    fireEvent.click(profileMenuItem);
     expect(await screen.findByRole('heading', { name: /^Profile$/i })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Back to Active Queue/i }));
 

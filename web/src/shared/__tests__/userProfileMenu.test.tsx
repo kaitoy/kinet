@@ -59,7 +59,7 @@ describe('UserProfileMenu', () => {
     vi.restoreAllMocks();
   });
 
-  function seedSession() {
+  function seedSession(role: 'admin' | 'operator' | 'requester' = 'operator') {
     applyAuthSession({
       access_token: 'token-a',
       token_type: 'Bearer',
@@ -69,7 +69,7 @@ describe('UserProfileMenu', () => {
         id: '01950000-0000-7000-8000-000000000010',
         display_name: 'Aoi Sato',
         email: 'aoi@kinet.local',
-        role: 'operator',
+        role,
         is_active: true,
         avatar_style: 'emblem',
         avatar_updated_at: null,
@@ -88,7 +88,7 @@ describe('UserProfileMenu', () => {
             id: '01950000-0000-7000-8000-000000000010',
             display_name: 'Aoi Sato',
             email: 'aoi@kinet.local',
-            role: 'operator',
+            role,
             is_active: true,
             avatar_style: 'emblem',
             avatar_updated_at: null,
@@ -120,9 +120,12 @@ describe('UserProfileMenu', () => {
     openRadixDropdown(trigger);
     const menu = await screen.findByRole('menu');
 
-    // 1. User name item opens Profile page
+    // 1. User name item displays email and role badge, and opens Profile page
     const profileItem = within(menu).getByRole('menuitem', { name: /Aoi Sato/i });
     expect(profileItem.textContent).toContain('aoi@kinet.local');
+    const roleBadge = profileItem.querySelector('[data-role="operator"]');
+    expect(roleBadge).not.toBeNull();
+    expect(roleBadge?.textContent).toBe('Operator');
 
     // 2. Centered LIGHT/DARK pill toggle
     const lightPill = within(menu).getByRole('menuitem', {
@@ -205,5 +208,25 @@ describe('UserProfileMenu', () => {
     expect(
       within(menu).getByRole('menuitem', { name: /Light mode — switch to dark mode/i }),
     ).toBeTruthy();
+  });
+
+  it('displays Admin role badge inside the account menu for admin users', async () => {
+    seedSession('admin');
+
+    render(
+      <AuthProvider>
+        <TooltipProvider>
+          <UserProfileMenu onOpenProfile={vi.fn()} onSignOut={vi.fn()} />
+        </TooltipProvider>
+      </AuthProvider>,
+    );
+
+    const trigger = await screen.findByTestId('user-menu-button');
+    openRadixDropdown(trigger);
+    const menu = await screen.findByRole('menu');
+    const profileItem = within(menu).getByRole('menuitem', { name: /Aoi Sato/i });
+    const roleBadge = profileItem.querySelector('[data-role="admin"]');
+    expect(roleBadge).not.toBeNull();
+    expect(roleBadge?.textContent).toBe('Admin');
   });
 });

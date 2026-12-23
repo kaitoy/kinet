@@ -159,7 +159,7 @@ const USER_ROLE_META: Record<UserRole, { classes: string; Icon: LucideIcon }> = 
 };
 
 function renderBadgeLucideIcon(Icon: LucideIcon) {
-  return <Icon className="size-3 shrink-0" aria-hidden="true" focusable="false" />;
+  return <Icon className="size-3 shrink-0 text-current" aria-hidden="true" focusable="false" />;
 }
 
 interface DomainBadgeShellProps {

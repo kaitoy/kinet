@@ -30,7 +30,6 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import {
   KineticLogoMark,
-  RoleBadge,
   useDelayedPending,
 } from '@/shared/DesignPrimitives';
 import { ProfileView } from '@/shared/ProfileView';
@@ -742,7 +741,6 @@ function OpsWorkspaceShellContent({
                     Operator Workbench
                   </h1>
                 </div>
-                <RoleBadge role={user?.role ?? 'operator'} variant="header" />
                 <OpsSyncStatusBadge />
               </div>
 
