@@ -774,11 +774,16 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
 
     const header = screen.getByRole('banner');
     expect(header.querySelector('[data-role]')).toBeNull();
+    const headerGrid = header.firstElementChild as HTMLElement;
+    expect(headerGrid.className).toContain('grid-cols-1');
+    expect(headerGrid.className).toContain('grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]');
+    expect(headerGrid.className).not.toContain('grid-cols-[auto_minmax(0,1fr)_auto]');
     const primaryNav = within(header).getByRole('navigation', { name: /operator workspace/i });
     expect(within(primaryNav).getByRole('button', { name: /commands/i })).toBeTruthy();
     expect(within(primaryNav).getByRole('button', { name: /new ticket/i })).toBeTruthy();
     expect(within(primaryNav).queryByTestId('user-menu-button')).toBeNull();
     expect(primaryNav.className).toContain('justify-self-center-safe');
+    expect(primaryNav.className).toContain('col-start-2');
 
     const avatarTrigger = screen.getByTestId('user-menu-button');
     expect(avatarTrigger.querySelector('svg[data-avatar-variant="emblem"][width="32"]')).not.toBeNull();

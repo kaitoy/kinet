@@ -724,8 +724,8 @@ function OpsWorkspaceShellContent({
           </a>
 
           <header className="@container/ops-header shrink-0 border-b border-border bg-card px-4 py-2">
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 @min-[58rem]/ops-header:grid-cols-[auto_minmax(0,1fr)_auto] @min-[80rem]/ops-header:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-              <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-2.5 @min-[58rem]/ops-header:col-span-1 @min-[58rem]/ops-header:justify-self-start">
+            <div className="grid grid-cols-1 items-center gap-x-4 gap-y-2 @min-[34rem]/ops-header:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+              <div className="flex min-w-0 flex-wrap items-center gap-2.5 justify-self-start @min-[34rem]/ops-header:col-span-3 @min-[66rem]/ops-header:col-span-1">
                 <KineticLogoMark size={22} />
                 <div className="flex items-baseline gap-2">
                   <span className="font-sans text-sm font-bold tracking-tight text-foreground">
@@ -746,7 +746,7 @@ function OpsWorkspaceShellContent({
 
               <nav
                 aria-label="Operator workspace"
-                className="flex min-w-0 flex-wrap items-center justify-center-safe gap-2 justify-self-center-safe"
+                className="flex min-w-0 flex-wrap items-center justify-center-safe gap-2 justify-self-center-safe @min-[34rem]/ops-header:col-start-2"
               >
                 <Button
                   type="button"
@@ -774,7 +774,7 @@ function OpsWorkspaceShellContent({
                 </Button>
               </nav>
 
-              <div className="flex shrink-0 items-center gap-2 justify-self-end">
+              <div className="flex shrink-0 items-center gap-2 justify-self-end @min-[34rem]/ops-header:col-start-3">
                 <NotificationBell
                   buttonSize="sm"
                   onOpenTicket={(notification) => {
