@@ -61,7 +61,7 @@ docker compose exec kinet-api kinet-api seed-admin \
 
 ## 5. E2E 検証スクリプトを実行する（任意） {#5-run-end-to-end-verification-optional}
 
-Compose スタックが起動し管理者を作成済みの状態で、リポジトリ付属の検証スクリプトを実行できます（Node.js 22 以上が必要）。
+Compose スタックが起動し管理者を作成済みの状態で、リポジトリ付属の検証スクリプトを実行できます（Node.js 26 以上が必要）。
 
 ```bash
 KINET_ADMIN_EMAIL=admin@kinet.local \

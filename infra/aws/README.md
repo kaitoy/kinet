@@ -54,7 +54,7 @@ Auto Scaling Group (Desired=1, single AZ, MixedInstancesPolicy: t3.micro / t3a.m
 
 1. **AWS account & AWS CLI v2** authenticated (`aws sts get-caller-identity` succeeds).
 2. **Docker Desktop / Docker Engine** with `buildx` enabled and logged into Docker Hub (`docker login`).
-3. **Bash** (Linux, macOS, WSL, or Git Bash on Windows), **`openssl`**, **`curl`**, and **Node.js 22+**.
+3. **Bash** (Linux, macOS, WSL, or Git Bash on Windows), **`openssl`**, **`curl`**, and **Node.js 26+**.
 4. *(Optional)* AWS **Session Manager plugin** if you want interactive shell access (`aws ssm start-session`).
 
 ## Step-by-Step Deployment

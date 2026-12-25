@@ -1,5 +1,5 @@
-import type { CommonPowerSyncDatabase, CrudEntry, CrudTransaction } from '@powersync/common';
-import { UpdateType, queryResultWithoutRows } from '@powersync/common';
+import type { CommonPowerSyncDatabase, CrudEntry, CrudTransaction } from '@powersync/web';
+import { UpdateType, queryResultWithoutRows } from '@powersync/web';
 import { PowerSyncContext } from '@powersync/react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';

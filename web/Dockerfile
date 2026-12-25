@@ -1,12 +1,19 @@
-FROM node:22-alpine AS builder
+FROM ghcr.io/pnpm/pnpm:12.26.0-alpine AS pnpm
+
+FROM node:26-alpine AS builder
+
+COPY --from=pnpm /opt/pnpm /opt/pnpm
+RUN for bin in pnpm pn pnpx pnx; do \
+      ln -s "/opt/pnpm/$bin" "/usr/local/bin/$bin"; \
+    done
 
 WORKDIR /app/web
 
-COPY web/package.json web/package-lock.json ./
-RUN npm ci
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
 
 COPY web/ ./
-RUN npm run build
+RUN pnpm run build
 
 FROM nginx:alpine AS runtime
 

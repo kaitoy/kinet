@@ -7,7 +7,7 @@ description: Use when a change to kinet (kinet-api, web, infra, sync rules, ngin
 
 Run the real Docker Compose stack, load the demo dataset, then exercise **the part you changed** — the happy path *and* the inputs that must be rejected — and show the evidence (HTTP status + body, or a screenshot you have looked at). Everything below is headless and uses only seeded test data.
 
-Requirements: `docker` (with compose v2), `node` 22+, `curl`, `git`. All commands run from the repo root.
+Requirements: `docker` (with compose v2), `node` 26+, `curl`, `git`. All commands run from the repo root.
 
 ## 1. Start the stack (fresh clone)
 
@@ -93,8 +93,8 @@ Also check `docker compose logs --since=2m kinet-api` for panics or unexpected e
 One-time install, outside the repo (~40 s, ~140 MB Chromium):
 
 ```bash
-PW=/tmp/kinet-pw; mkdir -p $PW && (cd $PW && npm i --no-audit --no-fund playwright@1 \
-  && npx playwright install --with-deps chromium)    # drop --with-deps if not root / libs present
+PW=/tmp/kinet-pw; mkdir -p $PW && (cd $PW && pnpm init && pnpm add playwright@1 \
+  && pnpm exec playwright install --with-deps chromium)    # drop --with-deps if not root / libs present
 cp .claude/skills/verify/shot.mjs $PW/
 ```
 
@@ -120,4 +120,4 @@ For each probe: command, HTTP status / key body field (or the screenshot and wha
 - **Windows Git Bash** rewrites `/ops` into `C:/Program Files/Git/ops`; prefix with `MSYS_NO_PATHCONV=1`.
 - Forgetting `CORS_ALLOWED_ORIGINS` with the non-default port makes browser calls fail with CORS errors.
 - Cold build (no layer cache): `kinet-api` ~3.5 min, `kinet-web` ~1 min on an 8+ core machine, plus base-image pulls on a new host. Budget 5–10 min for the first `up`; later rebuilds reuse layers (~2 min total). Use a 600 s command timeout.
-- Unit tests are separate: `cd crates/kinet-api && cargo test --lib` and `cd web && npm ci && npm run build && npm test -- --run`.
+- Unit tests are separate: `cd crates/kinet-api && cargo test --lib` and `cd web && pnpm install --frozen-lockfile && pnpm run build && pnpm test --run`.

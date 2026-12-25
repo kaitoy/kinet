@@ -8,7 +8,7 @@ A fast, local-first ITSM ticket management application built with a Rust (`Axum`
 kinet/
 ├── crates/
 │   └── kinet-api/     # Rust API server (Axum, SQLx, RS256 JWT/JWKS, sync upload, portal, archive search)
-├── web/               # Single-origin React 19 + TypeScript + Tailwind CSS v4 + Vite SPA (npm)
+├── web/               # Single-origin React 19 + TypeScript + Tailwind CSS v4 + Vite SPA (pnpm)
 │   └── src/
 │       ├── auth/      # Login UI and AuthContext session provider
 │       ├── components/
@@ -21,6 +21,7 @@ kinet/
 ├── scripts/           # Verification and automation scripts (e2e-verify.mjs)
 ├── docs/              # Developer-facing design specs and implementation plans
 ├── website/           # User and operator manual site (Docusaurus -> GitHub Pages, when present)
+├── mise.toml          # Local development toolchain pins (Node.js, pnpm)
 └── docker-compose.yml # Local full-stack development and E2E compose stack
 ```
 
@@ -37,26 +38,26 @@ Current pinned toolchains and container base images across the repository:
 | Component | Current pin | Source file(s) |
 |---|---|---|
 | Rust | `rust:1-bookworm` builder (`debian:bookworm-slim` runtime), `edition = "2021"` | `crates/kinet-api/Dockerfile`, `crates/kinet-api/Cargo.toml` |
-| Node.js | `node:22-alpine` builder (`@types/node ^22.14.0`) | `web/Dockerfile`, `web/package.json` |
-| Frontend package manager | `npm` (`npm ci` with `web/package-lock.json`) | `web/Dockerfile`, `web/package-lock.json` |
+| Node.js | `node:26-alpine` builder, `26.14.0` locally via `mise` (`@types/node ^26.6.12`) | `mise.toml`, `web/Dockerfile`, `web/package.json`, `.github/workflows/pages.yml`, `infra/aws/bootstrap.sh`, `infra/aws/demo-reset.sh` |
+| Frontend package manager | `pnpm` (`12.26.0`, managed locally via `mise` and in Docker via `ghcr.io/pnpm/pnpm:12.26.0-alpine`; `pnpm install --frozen-lockfile` with `web/pnpm-lock.yaml` and `website/pnpm-lock.yaml`) | `mise.toml`, `web/Dockerfile`, `web/package.json`, `web/pnpm-lock.yaml`, `web/pnpm-workspace.yaml`, `website/package.json`, `website/pnpm-lock.yaml`, `website/pnpm-workspace.yaml`, `.github/workflows/pages.yml` |
 | Frontend styling | Tailwind CSS v4 (`tailwindcss ^4.3.5`, `@tailwindcss/vite ^4.3.5`, `tw-animate-css ^1.5.0`) | `web/package.json`, `web/vite.config.ts`, `web/src/styles.css` |
-| Frontend UI & icons | shadcn/ui (`new-york` style), Radix UI primitives (`@radix-ui/react-*`), `cmdk ^1.1.1`, `class-variance-authority ^0.7.1`, `clsx ^2.1.1`, `tailwind-merge ^3.7.3`, `lucide-react ^1.92.0` | `web/package.json`, `web/package-lock.json`, `web/components.json` |
+| Frontend UI & icons | shadcn/ui (`new-york` style), Radix UI primitives (`@radix-ui/react-*`), `cmdk ^1.1.1`, `class-variance-authority ^0.7.1`, `clsx ^2.1.1`, `tailwind-merge ^3.7.3`, `lucide-react ^1.92.0` | `web/package.json`, `web/pnpm-lock.yaml`, `web/components.json` |
 | Nginx | `nginx:alpine` runtime | `web/Dockerfile`, `infra/nginx/default.conf` |
 | PostgreSQL | `postgres:17` (`wal_level=logical` on primary) | `docker-compose.yml` (`postgres`, `postgres-powersync-storage`), `infra/aws/docker-compose.yml` (`postgres`, `db-init`) |
 | PowerSync | `journeyapps/powersync-service:latest` (`@powersync/web ^2.7.1`, `@powersync/react ^2.3.0`, `@journeyapps/wa-sqlite ^2.0.10`) | `docker-compose.yml`, `infra/aws/docker-compose.yml`, `web/package.json` |
 | Attachment object storage | `object_store` crate (`aws` feature) in `kinet-api`; `adobe/s3mock:latest` as the local S3-compatible dev service (MinIO no longer publishes public images) | `crates/kinet-api/Cargo.toml`, `docker-compose.yml` (`object-storage`) |
 
-If a root `mise.toml` is adopted to pin local development toolchains (Rust, Node.js, etc.), treat `mise.toml` as the single source of truth for local development and run `mise install` after cloning or modifying it.
+Treat the root `mise.toml` as the single source of truth for `mise`-managed local development toolchains (`node`, `pnpm`), and run `mise install` after cloning or modifying it.
 
 When bumping any toolchain or runtime image version, update every file that pins the same tool in the **same change**:
 
 | Tool / runtime | Files to update together |
 |---|---|
-| Rust | `crates/kinet-api/Dockerfile` (`rust:...` builder tag), `crates/kinet-api/Cargo.toml` (`edition` / `rust-version` if set), `mise.toml` (when present), and CI workflows (when present) |
-| Node.js | `web/Dockerfile` (`node:...` builder tag), `web/package.json` (`@types/node` / `engines` if set), `mise.toml` (when present), `website/package.json` (when present), and CI workflows (when present) |
-| npm / dependencies | `web/package.json`, `web/package-lock.json` (required by `npm ci` in `web/Dockerfile`), `web/components.json` (when UI library settings change), plus `website/package.json` / lockfile (when present) |
+| Rust | `crates/kinet-api/Dockerfile` (`rust:...` builder tag), `crates/kinet-api/Cargo.toml` (`edition` / `rust-version` if set), `mise.toml` (when pinned), and CI workflows (when present) |
+| Node.js | `mise.toml`, `web/Dockerfile` (`node:...` builder tag), `web/package.json` (`@types/node` / `engines` if set), `website/package.json` (when present), `.github/workflows/pages.yml`, `infra/aws/bootstrap.sh`, and `infra/aws/demo-reset.sh` |
+| pnpm / dependencies | `mise.toml`, `web/Dockerfile` (`ghcr.io/pnpm/pnpm:...` stage tag), `web/package.json` (`packageManager`), `web/pnpm-lock.yaml`, `web/pnpm-workspace.yaml` (required by `pnpm install --frozen-lockfile` in `web/Dockerfile`), `web/components.json` (when UI library settings change), `website/package.json`, `website/pnpm-lock.yaml`, `website/pnpm-workspace.yaml`, and `.github/workflows/pages.yml` |
 | PostgreSQL | `docker-compose.yml` (both `postgres` and `postgres-powersync-storage` image tags), `infra/aws/docker-compose.yml` (`postgres` and `db-init` image tags), and `infra/postgres/init-replication.sql` / `infra/aws/db-init.sql` if logical replication settings change |
-| PowerSync | `docker-compose.yml` (`powersync` image tag), `infra/aws/docker-compose.yml`, `infra/powersync/powersync.yaml`, `infra/aws/powersync.yaml`, `infra/powersync/sync-rules.yaml`, and compatible `@powersync/web` / `@powersync/react` / `@journeyapps/wa-sqlite` versions in `web/package.json` and `web/package-lock.json` |
+| PowerSync | `docker-compose.yml` (`powersync` image tag), `infra/aws/docker-compose.yml`, `infra/powersync/powersync.yaml`, `infra/aws/powersync.yaml`, `infra/powersync/sync-rules.yaml`, and compatible `@powersync/web` / `@powersync/react` / `@journeyapps/wa-sqlite` versions in `web/package.json` and `web/pnpm-lock.yaml` |
 | Nginx | `web/Dockerfile` (`nginx:...` runtime tag) and `infra/nginx/default.conf` |
 
 ## Documentation comments
@@ -84,13 +85,13 @@ cargo clippy --all-targets -- -D warnings
 
 ```bash
 cd web
-npx tsc --noEmit
-npm run build
+pnpm exec tsc --noEmit
+pnpm run build
 ```
 
 Notes:
 - `web/tsconfig.json` enforces `strict`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`, and `noUncheckedSideEffectImports`.
-- `npm run build` runs `tsc --noEmit && vite build` and writes the production bundle to `web/dist/` (which is also inspected by the bundle-isolation test).
+- `pnpm run build` runs `tsc --noEmit && vite build` and writes the production bundle to `web/dist/` (which is also inspected by the bundle-isolation test).
 - Follow existing frontend formatting conventions (2-space indentation, single quotes in TypeScript, semicolons, trailing commas). When a dedicated frontend linter/formatter (e.g., Biome, ESLint, or Prettier) is configured in `web/package.json`, run its check script and resolve all findings before committing.
 
 ## Design system & UI consistency
@@ -131,11 +132,11 @@ cargo test
 
 ```bash
 cd web
-npm run build
-npm test -- --run
+pnpm run build
+pnpm test --run
 ```
 
-- Always run `npm run build` before `npm test -- --run` when modifying frontend code or build config: `web/src/ops/__tests__/bundle-isolation.test.ts` inspects `web/dist/assets/` to verify that `PortalApp` and the entry chunk never statically reference `OpsApp`, `powersync`, or `wa-sqlite`.
+- Always run `pnpm run build` before `pnpm test --run` when modifying frontend code or build config: `web/src/ops/__tests__/bundle-isolation.test.ts` inspects `web/dist/assets/` to verify that `PortalApp` and the entry chunk never statically reference `OpsApp`, `powersync`, or `wa-sqlite`.
 
 ### Full-stack E2E verification
 
@@ -173,7 +174,7 @@ Bilingual manual rules:
 - Update both the English original (`website/docs/`) and the Japanese translation (`website/i18n/ja/docusaurus-plugin-content-docs/current/`) in the same change so locales never drift.
 - Use relative `.md` links for cross-page references so Docusaurus resolves them per locale and catches broken links at build time.
 - Add explicit `{#anchor}` heading IDs on translated headings matching the English slug so cross-page anchor links work identically in Japanese.
-- Verify the manual build succeeds across locales before finishing (e.g., `cd website && npm run build`).
+- Verify the manual build succeeds across locales before finishing (e.g., `cd website && pnpm run build`).
 
 ### Keeping the OpenAPI spec & generated TypeScript API bindings in sync
 
@@ -186,8 +187,8 @@ When OpenAPI export (`crates/kinet-api/openapi.json`) and TypeScript client gene
 
 ```bash
 cd web
-npm run build
-npm test -- --run
+pnpm run build
+pnpm test --run
 ```
 
 (Until OpenAPI code generation is enabled, keep the hand-written request/response contracts in `web/src/shared/types.ts` and `web/src/shared/api.ts` strictly synchronized with the Rust handlers in `crates/kinet-api/src/`.)

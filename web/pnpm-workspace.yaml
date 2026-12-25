@@ -1,0 +1,7 @@
+# esbuild verifies/unpacks its platform binary in a postinstall script (required
+# by Vite and Vitest). vue-demi is a transitive dependency of @scalar/api-reference
+# whose postinstall only switches Vue 2/3 shims (unused in this React app), so it
+# stays off — both must be answered explicitly or pnpm fails with ERR_PNPM_IGNORED_BUILDS.
+allowBuilds:
+  esbuild: true
+  vue-demi: false

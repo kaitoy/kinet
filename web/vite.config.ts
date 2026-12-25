@@ -3,6 +3,11 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
+const nodeMajor = Number(process.versions.node.split('.')[0]);
+// Node 25+ exposes a native experimental `localStorage` getter that evaluates
+// to `undefined` without `--localstorage-file` and shadows jsdom's storage.
+const nodeTestExecArgv = nodeMajor >= 25 ? ['--no-webstorage'] : [];
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -46,5 +51,13 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
+    poolOptions: {
+      forks: {
+        execArgv: nodeTestExecArgv,
+      },
+      threads: {
+        execArgv: nodeTestExecArgv,
+      },
+    },
   },
 });

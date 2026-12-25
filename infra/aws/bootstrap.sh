@@ -286,7 +286,7 @@ if [ "${AUTO_SEED_DEMO}" = "true" ]; then
     -e DEMO_REQUESTER_NAME="${DEMO_REQUESTER_NAME}" \
     -e DEMO_REQUESTER_PASSWORD="${DEMO_REQUESTER_PASSWORD}" \
     -v /opt/kinet/seed-demo.mjs:/seed/seed-demo.mjs:ro \
-    node:22-alpine \
+    node:26-alpine \
     node /seed/seed-demo.mjs
 fi
 

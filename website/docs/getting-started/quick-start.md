@@ -61,7 +61,7 @@ To test both workspaces:
 
 ## 5. Run end-to-end verification (optional)
 
-With the Compose stack running and an administrator seeded, you can run the repository's verification script (requires Node.js 22+):
+With the Compose stack running and an administrator seeded, you can run the repository's verification script (requires Node.js 26+):
 
 ```bash
 KINET_ADMIN_EMAIL=admin@kinet.local \

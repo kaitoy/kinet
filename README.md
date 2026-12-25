@@ -147,13 +147,14 @@ kinet/
 ### Toolchain setup
 
 - **Rust** (stable toolchain, Edition 2021) for `crates/kinet-api`
-- **Node.js 22+** and **npm** for `web/` and `scripts/e2e-verify.mjs`
+- **Node.js 26** and **pnpm** (managed via `mise` using [mise.toml](mise.toml)) for `web/`, `website/`, and `scripts/e2e-verify.mjs`
 - **Docker** with Docker Compose v2 for running PostgreSQL 17, PowerSync, and integration tests
 
-Install frontend dependencies once from `web/`:
+Install `node` and `pnpm` via `mise` and install frontend dependencies once from `web/`:
 
 ```bash
-cd web && npm ci
+mise install
+cd web && pnpm install --frozen-lockfile
 ```
 
 ### Running tests
@@ -173,9 +174,9 @@ cd crates/kinet-api && DATABASE_URL=postgres://kinet:kinet@localhost:5432/kinet 
 
 ```bash
 # Vitest + React Testing Library + portal bundle-isolation checks
-cd web && npm test -- --run
+cd web && pnpm run build && pnpm test --run
 ```
 
 **Local dev servers (without rebuilding Docker images)**
 
-Start the backing services (`postgres`, `postgres-powersync-storage`, `powersync`), run `cargo run` in `crates/kinet-api` (`:8080`), and run `npm run dev` in `web/` (`:5173`, which proxies `/api`, `/.well-known`, and `/powersync` automatically via [web/vite.config.ts](web/vite.config.ts)).
+Start the backing services (`postgres`, `postgres-powersync-storage`, `powersync`), run `cargo run` in `crates/kinet-api` (`:8080`), and run `pnpm run dev` in `web/` (`:5173`, which proxies `/api`, `/.well-known`, and `/powersync` automatically via [web/vite.config.ts](web/vite.config.ts)).
