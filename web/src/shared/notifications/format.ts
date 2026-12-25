@@ -36,7 +36,7 @@ export const NOTIFICATION_TYPE_DESCRIPTIONS: Record<NotificationType, string> = 
   ticket_status_changed: 'When a ticket you follow or requested changes status.',
   public_comment_added: 'When a new public reply is posted on a ticket.',
   internal_comment_added: 'When an internal operator note is added to a ticket.',
-  priority_escalated: 'When a ticket priority is raised to High or Urgent.',
+  priority_escalated: 'When a ticket priority is raised to a higher urgency level.',
 };
 
 /** Returns the human-readable display label for a notification event type. */

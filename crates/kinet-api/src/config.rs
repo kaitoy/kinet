@@ -426,7 +426,7 @@ impl Config {
             port: optional_non_empty(&lookup, "SMTP_PORT"),
             security: optional_non_empty(&lookup, "SMTP_SECURITY"),
             username: optional_non_empty(&lookup, "SMTP_USERNAME"),
-            password: optional_non_empty(&lookup, "SMTP_PASSWORD"),
+            password: optional_non_blank_untrimmed(&lookup, "SMTP_PASSWORD"),
             from_email: optional_non_empty(&lookup, "SMTP_FROM_EMAIL"),
             from_name: optional_non_empty(&lookup, "SMTP_FROM_NAME"),
         };
@@ -511,6 +511,13 @@ where
             Some(trimmed.to_string())
         }
     })
+}
+
+fn optional_non_blank_untrimmed<F>(lookup: &F, name: &str) -> Option<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    lookup(name).filter(|val| !val.trim().is_empty())
 }
 
 fn parse_or_default<F, T>(lookup: &F, name: &'static str, default: T) -> Result<T, ConfigError>
@@ -1351,5 +1358,19 @@ mod tests {
         let overrides_debug = format!("{:?}", cfg.smtp_overrides);
         assert!(!overrides_debug.contains("super-secret-smtp-password"));
         assert!(overrides_debug.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn smtp_password_preserves_intentional_whitespace_and_ignores_blank() {
+        let with_spaces = Config::from_lookup(lookup_from(&[("SMTP_PASSWORD", "  p@ss  ")]))
+            .expect("config should load");
+        assert_eq!(
+            with_spaces.smtp_overrides.password.as_deref(),
+            Some("  p@ss  ")
+        );
+
+        let blank_only = Config::from_lookup(lookup_from(&[("SMTP_PASSWORD", "   ")]))
+            .expect("config should load");
+        assert!(blank_only.smtp_overrides.password.is_none());
     }
 }

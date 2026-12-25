@@ -1146,7 +1146,7 @@ export function NotificationsAdminView({ onBack }: NotificationsAdminViewProps) 
                   onClick={() => setOutboxReloadTick((tick) => tick + 1)}
                 >
                   <RefreshCw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                  <span>Retry</span>
+                  <span>Refresh</span>
                 </Button>
               </AlertDescription>
             </Alert>

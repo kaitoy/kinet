@@ -1,19 +1,21 @@
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
 use kinet_api::auth::Role;
 use kinet_api::config::EmailWorkerConfig;
 use kinet_api::crypto::SecretCipher;
 use kinet_api::notifications::smtp::{
-    update_smtp_settings, EmailSendError, PatchField, SmtpSecurity, UpdateSmtpSettingsRequest,
+    update_smtp_settings, BoxFuture, EmailSendError, EmailSender, EmailSession,
+    OutboundEmailMessage, PatchField, ResolvedSmtpConfig, SmtpSecurity, UpdateSmtpSettingsRequest,
 };
 use kinet_api::notifications::worker::{
     is_outbox_recipient_eligible, EmailQueueWorker, EMAIL_WORKER_ADVISORY_LOCK_ID,
 };
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use tokio::sync::{watch, Notify};
 use uuid::Uuid;
 
 use common::{create_local_user, MockEmailSender};
@@ -920,4 +922,473 @@ async fn eligibility_guard_checks_portal_ticket_type_and_participant_watcher(poo
     )
     .await
     .unwrap());
+}
+
+struct NotifyFirstSendSender {
+    sent_subjects: Arc<Mutex<Vec<String>>>,
+    first_sent: Arc<Notify>,
+    shutdown_on_open: Option<watch::Sender<bool>>,
+}
+
+struct NotifyFirstSendSession {
+    sent_subjects: Arc<Mutex<Vec<String>>>,
+    first_sent: Arc<Notify>,
+}
+
+impl EmailSession for NotifyFirstSendSession {
+    fn send<'a>(
+        &'a self,
+        message: &'a OutboundEmailMessage,
+    ) -> BoxFuture<'a, Result<(), EmailSendError>> {
+        Box::pin(async move {
+            let is_first = {
+                let mut sent = self.sent_subjects.lock().expect("sent_subjects lock");
+                sent.push(message.subject.clone());
+                sent.len() == 1
+            };
+            if is_first {
+                self.first_sent.notify_one();
+            }
+            Ok(())
+        })
+    }
+}
+
+impl EmailSender for NotifyFirstSendSender {
+    fn open_session<'a>(
+        &'a self,
+        _config: &'a ResolvedSmtpConfig,
+    ) -> BoxFuture<'a, Result<Box<dyn EmailSession>, EmailSendError>> {
+        Box::pin(async move {
+            if let Some(tx) = &self.shutdown_on_open {
+                let _ = tx.send(true);
+            }
+            Ok(Box::new(NotifyFirstSendSession {
+                sent_subjects: Arc::clone(&self.sent_subjects),
+                first_sent: Arc::clone(&self.first_sent),
+            }) as Box<dyn EmailSession>)
+        })
+    }
+
+    fn send_one<'a>(
+        &'a self,
+        config: &'a ResolvedSmtpConfig,
+        message: &'a OutboundEmailMessage,
+    ) -> BoxFuture<'a, Result<(), EmailSendError>> {
+        Box::pin(async move {
+            let session = self.open_session(config).await?;
+            session.send(message).await
+        })
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn shutdown_mid_batch_during_pacing_releases_unattempted_rows(pool: PgPool) {
+    let cipher = Arc::new(SecretCipher::for_test_ephemeral());
+    enable_smtp(&pool, &cipher).await;
+
+    let recipient_id = create_local_user(
+        &pool,
+        "ops-shutdown@example.com",
+        "Shutdown User",
+        "password123",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ticket_id = insert_ticket(&pool, "incident", None).await;
+    let row_1 = insert_outbox_row(
+        &pool,
+        Some(ticket_id),
+        Some(recipient_id),
+        "ticket_assigned",
+        "ops-shutdown@example.com",
+        "[INC-9] Row 1",
+        json!({ "body": "1" }),
+        "pending",
+        0,
+        9,
+    )
+    .await;
+    let row_2 = insert_outbox_row(
+        &pool,
+        Some(ticket_id),
+        Some(recipient_id),
+        "ticket_assigned",
+        "ops-shutdown@example.com",
+        "[INC-9] Row 2",
+        json!({ "body": "2" }),
+        "pending",
+        0,
+        9,
+    )
+    .await;
+    let row_3 = insert_outbox_row(
+        &pool,
+        Some(ticket_id),
+        Some(recipient_id),
+        "ticket_assigned",
+        "ops-shutdown@example.com",
+        "[INC-9] Row 3",
+        json!({ "body": "3" }),
+        "pending",
+        0,
+        9,
+    )
+    .await;
+
+    let base_time = Utc::now() - Duration::seconds(30);
+    for (idx, row_id) in [row_1, row_2, row_3].into_iter().enumerate() {
+        sqlx::query("UPDATE notification_outbox SET next_attempt_at = $2 WHERE id = $1")
+            .bind(row_id)
+            .bind(base_time + Duration::seconds(idx as i64))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    let sent_subjects = Arc::new(Mutex::new(Vec::new()));
+    let first_sent = Arc::new(Notify::new());
+    let sender = Arc::new(NotifyFirstSendSender {
+        sent_subjects: Arc::clone(&sent_subjects),
+        first_sent: Arc::clone(&first_sent),
+        shutdown_on_open: None,
+    });
+
+    let mut cfg = worker_config(9, 30);
+    // 1s pacing delay so shutdown interrupts the wait before row 2 deterministically.
+    cfg.rate_per_second = 1.0;
+
+    let worker = EmailQueueWorker::new(pool.clone(), cfg, cipher, sender);
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+
+    let trigger_task = tokio::spawn(async move {
+        first_sent.notified().await;
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        shutdown_tx.send(true).expect("send mid-batch shutdown");
+    });
+
+    let started = std::time::Instant::now();
+    let delivered = worker
+        .run_once_with_shutdown(&mut shutdown_rx)
+        .await
+        .expect("run_once_with_shutdown should succeed");
+    let elapsed = started.elapsed();
+    trigger_task.await.expect("trigger task panicked");
+
+    assert_eq!(delivered, 1);
+    assert!(
+        elapsed < std::time::Duration::from_millis(1600),
+        "shutdown should interrupt pacing promptly, elapsed={elapsed:?}"
+    );
+    assert_eq!(
+        *sent_subjects.lock().expect("sent_subjects lock"),
+        vec!["[INC-9] Row 1".to_string()]
+    );
+
+    let state_1 = fetch_outbox_state(&pool, row_1).await;
+    assert_eq!(state_1.status, "sent");
+    assert_eq!(state_1.attempts, 1);
+    assert!(state_1.lease_expires_at.is_none());
+
+    for row_id in [row_2, row_3] {
+        let state = fetch_outbox_state(&pool, row_id).await;
+        assert_eq!(state.status, "pending");
+        assert_eq!(state.attempts, 0);
+        assert!(state.lease_expires_at.is_none());
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn shutdown_after_open_session_releases_all_claimed_rows(pool: PgPool) {
+    let cipher = Arc::new(SecretCipher::for_test_ephemeral());
+    enable_smtp(&pool, &cipher).await;
+
+    let recipient_id = create_local_user(
+        &pool,
+        "ops-open-shutdown@example.com",
+        "Open Shutdown User",
+        "password123",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ticket_id = insert_ticket(&pool, "incident", None).await;
+    let row_1 = insert_outbox_row(
+        &pool,
+        Some(ticket_id),
+        Some(recipient_id),
+        "ticket_assigned",
+        "ops-open-shutdown@example.com",
+        "[INC-10] Row 1",
+        json!({ "body": "1" }),
+        "pending",
+        0,
+        9,
+    )
+    .await;
+
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let sent_subjects = Arc::new(Mutex::new(Vec::new()));
+    let sender = Arc::new(NotifyFirstSendSender {
+        sent_subjects: Arc::clone(&sent_subjects),
+        first_sent: Arc::new(Notify::new()),
+        shutdown_on_open: Some(shutdown_tx),
+    });
+
+    let worker = EmailQueueWorker::new(pool.clone(), worker_config(9, 30), cipher, sender)
+        .with_pacing_disabled();
+
+    let delivered = worker
+        .run_once_with_shutdown(&mut shutdown_rx)
+        .await
+        .expect("run_once_with_shutdown should succeed");
+    assert_eq!(delivered, 0);
+    assert!(sent_subjects.lock().expect("sent_subjects lock").is_empty());
+
+    let state_1 = fetch_outbox_state(&pool, row_1).await;
+    assert_eq!(state_1.status, "pending");
+    assert_eq!(state_1.attempts, 0);
+    assert!(state_1.lease_expires_at.is_none());
+}
+
+struct ConcurrentMutationSender {
+    pool: PgPool,
+    deactivated_user_id: Uuid,
+    row_sent_guard: Uuid,
+    row_transient_guard: Uuid,
+    row_permanent_guard: Uuid,
+    row_ineligible_guard: Uuid,
+}
+
+struct ConcurrentMutationSession {
+    pool: PgPool,
+    row_sent_guard: Uuid,
+    row_transient_guard: Uuid,
+    row_permanent_guard: Uuid,
+}
+
+impl EmailSession for ConcurrentMutationSession {
+    fn send<'a>(
+        &'a self,
+        message: &'a OutboundEmailMessage,
+    ) -> BoxFuture<'a, Result<(), EmailSendError>> {
+        Box::pin(async move {
+            match message.subject.as_str() {
+                "[GUARD] sent" => {
+                    sqlx::query(
+                        "UPDATE notification_outbox
+                         SET status = 'failed',
+                             attempts = 5,
+                             lease_expires_at = NULL,
+                             last_error = 'external override'
+                         WHERE id = $1",
+                    )
+                    .bind(self.row_sent_guard)
+                    .execute(&self.pool)
+                    .await
+                    .expect("override sent guard row");
+                    Ok(())
+                }
+                "[GUARD] transient" => {
+                    sqlx::query(
+                        "UPDATE notification_outbox
+                         SET status = 'sent',
+                             attempts = 1,
+                             sent_at = NOW(),
+                             lease_expires_at = NULL,
+                             last_error = NULL
+                         WHERE id = $1",
+                    )
+                    .bind(self.row_transient_guard)
+                    .execute(&self.pool)
+                    .await
+                    .expect("override transient guard row");
+                    Err(EmailSendError {
+                        reason: "421 transient error".to_string(),
+                        permanent: false,
+                    })
+                }
+                "[GUARD] permanent" => {
+                    sqlx::query(
+                        "UPDATE notification_outbox
+                         SET status = 'sent',
+                             attempts = 1,
+                             sent_at = NOW(),
+                             lease_expires_at = NULL,
+                             last_error = NULL
+                         WHERE id = $1",
+                    )
+                    .bind(self.row_permanent_guard)
+                    .execute(&self.pool)
+                    .await
+                    .expect("override permanent guard row");
+                    Err(EmailSendError {
+                        reason: "550 permanent error".to_string(),
+                        permanent: true,
+                    })
+                }
+                other => panic!("unexpected subject in guard test: {other}"),
+            }
+        })
+    }
+}
+
+impl EmailSender for ConcurrentMutationSender {
+    fn open_session<'a>(
+        &'a self,
+        _config: &'a ResolvedSmtpConfig,
+    ) -> BoxFuture<'a, Result<Box<dyn EmailSession>, EmailSendError>> {
+        Box::pin(async move {
+            sqlx::query("UPDATE users SET is_active = FALSE WHERE id = $1")
+                .bind(self.deactivated_user_id)
+                .execute(&self.pool)
+                .await
+                .expect("deactivate user after initial eligibility check");
+            sqlx::query(
+                "UPDATE notification_outbox
+                 SET status = 'sent',
+                     attempts = 1,
+                     sent_at = NOW(),
+                     lease_expires_at = NULL,
+                     last_error = NULL
+                 WHERE id = $1",
+            )
+            .bind(self.row_ineligible_guard)
+            .execute(&self.pool)
+            .await
+            .expect("override ineligible guard row");
+            Ok(Box::new(ConcurrentMutationSession {
+                pool: self.pool.clone(),
+                row_sent_guard: self.row_sent_guard,
+                row_transient_guard: self.row_transient_guard,
+                row_permanent_guard: self.row_permanent_guard,
+            }) as Box<dyn EmailSession>)
+        })
+    }
+
+    fn send_one<'a>(
+        &'a self,
+        config: &'a ResolvedSmtpConfig,
+        message: &'a OutboundEmailMessage,
+    ) -> BoxFuture<'a, Result<(), EmailSendError>> {
+        Box::pin(async move {
+            let session = self.open_session(config).await?;
+            session.send(message).await
+        })
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn settle_guards_do_not_overwrite_rows_no_longer_sending(pool: PgPool) {
+    let cipher = Arc::new(SecretCipher::for_test_ephemeral());
+    enable_smtp(&pool, &cipher).await;
+
+    let active_user = create_local_user(
+        &pool,
+        "ops-guard-active@example.com",
+        "Guard Active",
+        "password123",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let deactivated_later_user = create_local_user(
+        &pool,
+        "ops-guard-deact@example.com",
+        "Guard Deactivated",
+        "password123",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ticket_id = insert_ticket(&pool, "incident", None).await;
+
+    let row_sent_guard = insert_outbox_row(
+        &pool,
+        Some(ticket_id),
+        Some(active_user),
+        "ticket_assigned",
+        "ops-guard-active@example.com",
+        "[GUARD] sent",
+        json!({ "body": "sent" }),
+        "pending",
+        0,
+        9,
+    )
+    .await;
+    let row_transient_guard = insert_outbox_row(
+        &pool,
+        Some(ticket_id),
+        Some(active_user),
+        "ticket_assigned",
+        "ops-guard-active@example.com",
+        "[GUARD] transient",
+        json!({ "body": "transient" }),
+        "pending",
+        0,
+        9,
+    )
+    .await;
+    let row_permanent_guard = insert_outbox_row(
+        &pool,
+        Some(ticket_id),
+        Some(active_user),
+        "ticket_assigned",
+        "ops-guard-active@example.com",
+        "[GUARD] permanent",
+        json!({ "body": "permanent" }),
+        "pending",
+        0,
+        9,
+    )
+    .await;
+    let row_ineligible_guard = insert_outbox_row(
+        &pool,
+        Some(ticket_id),
+        Some(deactivated_later_user),
+        "ticket_assigned",
+        "ops-guard-deact@example.com",
+        "[GUARD] ineligible",
+        json!({ "body": "ineligible" }),
+        "pending",
+        0,
+        9,
+    )
+    .await;
+
+    let sender = Arc::new(ConcurrentMutationSender {
+        pool: pool.clone(),
+        deactivated_user_id: deactivated_later_user,
+        row_sent_guard,
+        row_transient_guard,
+        row_permanent_guard,
+        row_ineligible_guard,
+    });
+
+    // Keep pacing enabled at max rate (10ms) so the post-pacing eligibility check triggers settle_ineligible.
+    let worker = EmailQueueWorker::new(pool.clone(), worker_config(9, 30), cipher, sender);
+    let (_tx, mut shutdown_rx) = watch::channel(false);
+    worker
+        .run_once_with_shutdown(&mut shutdown_rx)
+        .await
+        .expect("run_once_with_shutdown should succeed");
+
+    let sent_state = fetch_outbox_state(&pool, row_sent_guard).await;
+    assert_eq!(sent_state.status, "failed");
+    assert_eq!(sent_state.attempts, 5);
+    assert_eq!(sent_state.last_error.as_deref(), Some("external override"));
+    assert!(sent_state.sent_at.is_none());
+
+    for row_id in [
+        row_transient_guard,
+        row_permanent_guard,
+        row_ineligible_guard,
+    ] {
+        let state = fetch_outbox_state(&pool, row_id).await;
+        assert_eq!(state.status, "sent");
+        assert_eq!(state.attempts, 1);
+        assert!(state.last_error.is_none());
+        assert!(state.sent_at.is_some());
+    }
 }

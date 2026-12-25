@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use rand::Rng;
 use serde_json::Value;
 use sqlx::PgPool;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::auth::Role;
@@ -171,6 +172,22 @@ impl EmailQueueWorker {
     ///
     /// Returns the number of emails successfully delivered in this pass.
     pub async fn run_once(&self) -> Result<usize, anyhow::Error> {
+        let (_tx, mut shutdown) = watch::channel(false);
+        self.run_once_with_shutdown(&mut shutdown).await
+    }
+
+    /// Execute a single drain pass while observing `shutdown`.
+    ///
+    /// On shutdown, pacing is interrupted immediately and any remaining unattempted claimed rows
+    /// are released back to `pending` without incrementing `attempts`. While actively draining a
+    /// long batch, leases on remaining unattempted rows are renewed whenever more than one third
+    /// of [`EMAIL_OUTBOX_LEASE_SECS`] has elapsed since claim or the previous renewal.
+    ///
+    /// Returns the number of emails successfully delivered in this pass.
+    pub async fn run_once_with_shutdown(
+        &self,
+        shutdown: &mut watch::Receiver<bool>,
+    ) -> Result<usize, anyhow::Error> {
         let reclaimed = self.reclaim_expired_leases().await?;
         if reclaimed > 0 {
             tracing::warn!(reclaimed, "reclaimed expired email outbox leases");
@@ -188,10 +205,21 @@ impl EmailQueueWorker {
             return Ok(0);
         }
 
+        let mut last_lease_renewal = tokio::time::Instant::now();
         claimed.sort_by_key(|row| (row.next_attempt_at, row.created_at, row.id));
 
         let mut eligible = Vec::with_capacity(claimed.len());
-        for row in claimed {
+        let mut claimed_iter = claimed.into_iter();
+        while let Some(row) = claimed_iter.next() {
+            if *shutdown.borrow() {
+                let mut remaining_ids = Vec::with_capacity(eligible.len() + 1 + claimed_iter.len());
+                remaining_ids.extend(eligible.iter().map(|r: &ClaimedOutboxRow| r.id));
+                remaining_ids.push(row.id);
+                remaining_ids.extend(claimed_iter.map(|r| r.id));
+                self.release_claimed_rows(&remaining_ids).await?;
+                return Ok(0);
+            }
+
             let is_eligible = is_outbox_recipient_eligible(
                 &self.pool,
                 row.recipient_user_id,
@@ -208,6 +236,12 @@ impl EmailQueueWorker {
 
         if eligible.is_empty() {
             self.purge_sent().await?;
+            return Ok(0);
+        }
+
+        if *shutdown.borrow() {
+            let remaining_ids: Vec<Uuid> = eligible.iter().map(|r| r.id).collect();
+            self.release_claimed_rows(&remaining_ids).await?;
             return Ok(0);
         }
 
@@ -238,26 +272,56 @@ impl EmailQueueWorker {
             }
         };
 
+        if *shutdown.borrow() {
+            let remaining_ids: Vec<Uuid> = eligible.iter().map(|r| r.id).collect();
+            self.release_claimed_rows(&remaining_ids).await?;
+            return Ok(0);
+        }
+
         let pace_delay = pace_delay_duration(self.config.rate_per_second);
+        let lease_renewal_interval = Duration::from_secs_f64(EMAIL_OUTBOX_LEASE_SECS / 3.0);
         let mut sent_count = 0_usize;
 
-        for row in eligible {
+        for idx in 0..eligible.len() {
+            if *shutdown.borrow() {
+                let remaining_ids: Vec<Uuid> = eligible[idx..].iter().map(|r| r.id).collect();
+                self.release_claimed_rows(&remaining_ids).await?;
+                return Ok(sent_count);
+            }
+
             if self.pace_enabled {
-                tokio::time::sleep(pace_delay).await;
+                if wait_or_shutdown(shutdown, pace_delay).await {
+                    let remaining_ids: Vec<Uuid> = eligible[idx..].iter().map(|r| r.id).collect();
+                    self.release_claimed_rows(&remaining_ids).await?;
+                    return Ok(sent_count);
+                }
                 let still_eligible = is_outbox_recipient_eligible(
                     &self.pool,
-                    row.recipient_user_id,
-                    row.ticket_id,
-                    &row.notification_type,
+                    eligible[idx].recipient_user_id,
+                    eligible[idx].ticket_id,
+                    &eligible[idx].notification_type,
                 )
                 .await?;
                 if !still_eligible {
-                    self.settle_ineligible(row.id).await?;
+                    self.settle_ineligible(eligible[idx].id).await?;
                     continue;
                 }
             }
 
-            let message = build_outbound_message(&row);
+            if last_lease_renewal.elapsed() > lease_renewal_interval {
+                let remaining_ids: Vec<Uuid> = eligible[idx..].iter().map(|r| r.id).collect();
+                self.renew_claimed_leases(&remaining_ids).await?;
+                last_lease_renewal = tokio::time::Instant::now();
+            }
+
+            if *shutdown.borrow() {
+                let remaining_ids: Vec<Uuid> = eligible[idx..].iter().map(|r| r.id).collect();
+                self.release_claimed_rows(&remaining_ids).await?;
+                return Ok(sent_count);
+            }
+
+            let row = &eligible[idx];
+            let message = build_outbound_message(row);
             match session.send(&message).await {
                 Ok(()) => {
                     self.settle_sent(row.id).await?;
@@ -275,7 +339,7 @@ impl EmailQueueWorker {
     }
 
     /// Acquire the PostgreSQL session advisory lock and drain continuously until `shutdown` fires.
-    pub async fn run_forever(&self, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+    pub async fn run_forever(&self, mut shutdown: watch::Receiver<bool>) {
         let poll_interval = poll_interval_duration(self.config.poll_interval_secs);
 
         loop {
@@ -352,7 +416,7 @@ impl EmailQueueWorker {
                     break;
                 }
 
-                match self.run_once().await {
+                match self.run_once_with_shutdown(&mut shutdown).await {
                     Ok(sent) if sent > 0 => {
                         tracing::info!(sent, "email worker drain pass delivered messages");
                     }
@@ -462,8 +526,59 @@ impl EmailQueueWorker {
         .await
     }
 
+    async fn release_claimed_rows(&self, ids: &[Uuid]) -> Result<u64, sqlx::Error> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let released = sqlx::query(
+            "UPDATE notification_outbox
+             SET status = 'pending',
+                 lease_expires_at = NULL,
+                 updated_at = NOW()
+             WHERE id = ANY($1)
+               AND status = 'sending'",
+        )
+        .bind(ids)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        if released > 0 {
+            tracing::info!(
+                released,
+                "released unattempted email outbox rows back to pending on shutdown"
+            );
+        }
+        Ok(released)
+    }
+
+    async fn renew_claimed_leases(&self, ids: &[Uuid]) -> Result<u64, sqlx::Error> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let renewed = sqlx::query(
+            "UPDATE notification_outbox
+             SET lease_expires_at = NOW() + make_interval(secs => $2),
+                 updated_at = NOW()
+             WHERE id = ANY($1)
+               AND status = 'sending'",
+        )
+        .bind(ids)
+        .bind(EMAIL_OUTBOX_LEASE_SECS)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        if renewed < ids.len() as u64 {
+            tracing::warn!(
+                expected = ids.len(),
+                renewed,
+                "email outbox lease renewal affected fewer rows than expected"
+            );
+        }
+        Ok(renewed)
+    }
+
     async fn settle_sent(&self, id: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query(
+        let rows = sqlx::query(
             "UPDATE notification_outbox
              SET status = 'sent',
                  sent_at = NOW(),
@@ -471,28 +586,44 @@ impl EmailQueueWorker {
                  lease_expires_at = NULL,
                  last_error = NULL,
                  updated_at = NOW()
-             WHERE id = $1",
+             WHERE id = $1
+               AND status = 'sending'",
         )
         .bind(id)
         .execute(&self.pool)
-        .await?;
+        .await?
+        .rows_affected();
+        if rows == 0 {
+            tracing::warn!(
+                outbox_id = %id,
+                "settle_sent skipped because outbox row is no longer in sending status"
+            );
+        }
         Ok(())
     }
 
     async fn settle_ineligible(&self, id: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query(
+        let rows = sqlx::query(
             "UPDATE notification_outbox
              SET status = 'failed',
                  attempts = attempts + 1,
                  lease_expires_at = NULL,
                  last_error = $2,
                  updated_at = NOW()
-             WHERE id = $1",
+             WHERE id = $1
+               AND status = 'sending'",
         )
         .bind(id)
         .bind(INELIGIBLE_RECIPIENT_ERROR)
         .execute(&self.pool)
-        .await?;
+        .await?
+        .rows_affected();
+        if rows == 0 {
+            tracing::warn!(
+                outbox_id = %id,
+                "settle_ineligible skipped because outbox row is no longer in sending status"
+            );
+        }
         Ok(())
     }
 
@@ -506,7 +637,7 @@ impl EmailQueueWorker {
         let next_attempts = current_attempts.saturating_add(1);
         let error_text = truncate_error(&err.reason);
 
-        if err.permanent || next_attempts >= max_attempts {
+        let rows = if err.permanent || next_attempts >= max_attempts {
             sqlx::query(
                 "UPDATE notification_outbox
                  SET status = 'failed',
@@ -514,13 +645,15 @@ impl EmailQueueWorker {
                      lease_expires_at = NULL,
                      last_error = $3,
                      updated_at = NOW()
-                 WHERE id = $1",
+                 WHERE id = $1
+                   AND status = 'sending'",
             )
             .bind(id)
             .bind(next_attempts)
             .bind(error_text)
             .execute(&self.pool)
-            .await?;
+            .await?
+            .rows_affected()
         } else {
             let delay_secs = {
                 let sample = rand::thread_rng().gen_range(0.0..=1.0);
@@ -534,14 +667,23 @@ impl EmailQueueWorker {
                      last_error = $3,
                      next_attempt_at = NOW() + make_interval(secs => $4),
                      updated_at = NOW()
-                 WHERE id = $1",
+                 WHERE id = $1
+                   AND status = 'sending'",
             )
             .bind(id)
             .bind(next_attempts)
             .bind(error_text)
             .bind(delay_secs)
             .execute(&self.pool)
-            .await?;
+            .await?
+            .rows_affected()
+        };
+
+        if rows == 0 {
+            tracing::warn!(
+                outbox_id = %id,
+                "settle_failure skipped because outbox row is no longer in sending status"
+            );
         }
 
         Ok(())
@@ -577,11 +719,8 @@ pub fn spawn_email_worker(
     config: EmailWorkerConfig,
     cipher: Arc<SecretCipher>,
     sender: Arc<dyn EmailSender>,
-) -> (
-    tokio::sync::watch::Sender<bool>,
-    tokio::task::JoinHandle<()>,
-) {
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+) -> (watch::Sender<bool>, tokio::task::JoinHandle<()>) {
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let worker = EmailQueueWorker::new(pool, config, cipher, sender);
     let handle = tokio::spawn(async move {
         worker.run_forever(shutdown_rx).await;
@@ -663,10 +802,7 @@ fn poll_interval_duration(poll_interval_secs: f64) -> Duration {
     Duration::from_secs_f64(secs)
 }
 
-async fn wait_or_shutdown(
-    shutdown: &mut tokio::sync::watch::Receiver<bool>,
-    duration: Duration,
-) -> bool {
+async fn wait_or_shutdown(shutdown: &mut watch::Receiver<bool>, duration: Duration) -> bool {
     if *shutdown.borrow() {
         return true;
     }
