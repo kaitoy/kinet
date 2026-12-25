@@ -1,6 +1,7 @@
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { PowerSyncContext } from '@powersync/react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, setAccessToken } from '@/shared/api';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
@@ -244,6 +245,10 @@ describe('Operator Workbench notifications integration', () => {
       const url = typeof input === 'string' ? input : input.toString();
       const method = (init?.method ?? 'GET').toUpperCase();
 
+      if (url === '/api/v1/notifications/preferences' && method === 'GET') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
+
       if (url.startsWith('/api/v1/notifications') && method === 'GET') {
         const parsed = new URL(url, 'http://localhost');
         const filters = parsed.searchParams.getAll('q');
@@ -320,9 +325,11 @@ describe('Operator Workbench notifications integration', () => {
     const { patchedIds } = installFetchMock([activeNotif, archivedNotif]);
 
     render(
-      <PowerSyncContext.Provider value={makeMockDb()}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={makeMockDb()}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     // 1. Header bell shows unread badge (2) and sidebar History section shows NTF Notifications with count 2.
@@ -358,9 +365,11 @@ describe('Operator Workbench notifications integration', () => {
     const { patchedIds, fetchedArchiveDetailIds } = installFetchMock([activeNotif, archivedNotif]);
 
     render(
-      <PowerSyncContext.Provider value={makeMockDb()}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={makeMockDb()}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     await waitFor(() => {
@@ -448,9 +457,11 @@ describe('Operator Workbench notifications integration', () => {
     (db as unknown as { getOptional: typeof getOptional }).getOptional = getOptional;
 
     render(
-      <PowerSyncContext.Provider value={db}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={db}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     await waitFor(() => {
@@ -478,9 +489,11 @@ describe('Operator Workbench notifications integration', () => {
     installFetchMock([activeNotif, archivedNotif]);
 
     render(
-      <PowerSyncContext.Provider value={makeMockDb()}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={makeMockDb()}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     await waitFor(() => {
@@ -502,7 +515,7 @@ describe('Operator Workbench notifications integration', () => {
         .getAttribute('aria-current'),
     ).toBe('page');
 
-    // Type column filter exposes all 3 operator notification types.
+    // Type column filter exposes all 7 operator notification types.
     fireEvent.click(screen.getByTestId('data-table-header-notification_type'));
     const typeFilterTrigger = screen.getByRole('combobox', { name: 'Filter Type' });
     fireEvent.click(typeFilterTrigger);
@@ -510,14 +523,22 @@ describe('Operator Workbench notifications integration', () => {
     const optionLabels = within(listbox)
       .getAllByRole('option')
       .map((opt) => opt.textContent?.trim());
+    expect(optionLabels).toContain('Ticket created');
     expect(optionLabels).toContain('Assigned to you');
     expect(optionLabels).toContain('Group assigned');
     expect(optionLabels).toContain('Status changed');
+    expect(optionLabels).toContain('Public comment');
+    expect(optionLabels).toContain('Internal note');
+    expect(optionLabels).toContain('Priority escalated');
     fireEvent.keyDown(listbox, { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'Escape' });
 
+    // Clicking Email Preferences opens ProfileView.
+    fireEvent.click(within(historyRegion).getByRole('button', { name: /email preferences/i }));
+    expect(await screen.findByRole('heading', { name: /^profile$/i })).toBeTruthy();
+
     // Clicking Back to Active Queue returns to tickets.
-    fireEvent.click(within(historyRegion).getByRole('button', { name: /back to active queue/i }));
+    fireEvent.click(screen.getByRole('button', { name: /back to active queue/i }));
     expect(screen.queryByRole('region', { name: /^notifications$/i })).toBeNull();
     expect(screen.getByRole('tablist', { name: /open workspace views/i })).toBeTruthy();
 
@@ -530,9 +551,11 @@ describe('Operator Workbench notifications integration', () => {
     installFetchMock([activeNotif]);
 
     render(
-      <PowerSyncContext.Provider value={makeMockDb()}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={makeMockDb()}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     await waitFor(() => {
@@ -565,9 +588,11 @@ describe('Operator Workbench notifications integration', () => {
     (db as unknown as { getOptional: typeof getOptional }).getOptional = getOptional;
 
     render(
-      <PowerSyncContext.Provider value={db}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={db}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     await waitFor(() => {

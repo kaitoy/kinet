@@ -20,6 +20,7 @@ import {
 import { UserAvatar } from './UserAvatar';
 import { getErrorMessage } from './api';
 import { normalizeAvatarStyle } from './avatarGenerator';
+import { NotificationPreferencesCard } from './notifications/NotificationPreferencesCard';
 import {
   AVATAR_STYLES,
   AVATAR_STYLE_LABELS,
@@ -452,6 +453,8 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
           </div>
         </CardContent>
       </Card>
+
+      <NotificationPreferencesCard />
     </section>
   );
 }

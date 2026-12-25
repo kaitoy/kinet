@@ -21,7 +21,11 @@ interface PortalTicketListResponse {
   items: TicketRecord[];
 }
 
-const PORTAL_NOTIFICATION_TYPES: readonly NotificationType[] = ['ticket_status_changed'];
+const PORTAL_NOTIFICATION_TYPES: readonly NotificationType[] = [
+  'ticket_created',
+  'ticket_status_changed',
+  'public_comment_added',
+];
 
 function PortalTicketDetailRoute({
   schema,
@@ -246,6 +250,7 @@ export default function PortalApp() {
                     allowedTypes={PORTAL_NOTIFICATION_TYPES}
                     backLabel="Back to My Tickets"
                     onBack={handleBackToList}
+                    onOpenPreferences={() => navigate('/portal/profile')}
                     onOpenTicket={(notification) =>
                       navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)
                     }

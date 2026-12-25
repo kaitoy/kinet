@@ -23,6 +23,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -294,6 +295,21 @@ export function OpsWorkspaceShell(props: OpsWorkspaceShellProps) {
   );
 }
 
+const OPS_TICKET_DEEP_LINK_RE = /^\/ops\/tickets\/([^/]+)$/;
+
+function parseOpsTicketDeepLink(pathname: string): string | null {
+  const match = OPS_TICKET_DEEP_LINK_RE.exec(pathname);
+  if (!match) {
+    return null;
+  }
+  try {
+    const decoded = decodeURIComponent(match[1]);
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
 function OpsWorkspaceShellContent({
   onSignOut,
   connector: connectorProp,
@@ -302,6 +318,9 @@ function OpsWorkspaceShellContent({
 
   const { user } = useAuth();
   const db = usePowerSyncOrNull();
+  const status = useStatus();
+  const location = useLocation();
+  const navigate = useNavigate();
   const { unreadCount } = useNotifications();
   const contextConnector = useContext(OpsConnectorContext);
   const connector = connectorProp ?? contextConnector;
@@ -325,6 +344,9 @@ function OpsWorkspaceShellContent({
   const [tabSnapshots, setTabSnapshots] = useState<Record<string, TicketTabSummary>>({});
   const [reopenedFallbacks, setReopenedFallbacks] = useState<Record<string, TicketRecord>>({});
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
+  const [pendingDeepLinkTicketId, setPendingDeepLinkTicketId] = useState<string | null>(() =>
+    parseOpsTicketDeepLink(location.pathname),
+  );
   const [activeView, setActiveView] = useState<
     'tickets' | 'archive' | 'notifications' | 'profile' | 'users' | 'groups' | 'queues' | 'fields'
   >('tickets');
@@ -332,6 +354,13 @@ function OpsWorkspaceShellContent({
     ticketId: string;
     seq: number;
   } | null>(null);
+
+  useEffect(() => {
+    const deepLinkId = parseOpsTicketDeepLink(location.pathname);
+    if (deepLinkId) {
+      setPendingDeepLinkTicketId(deepLinkId);
+    }
+  }, [location.pathname]);
 
   const navigateToView = useCallback(
     (
@@ -346,6 +375,7 @@ function OpsWorkspaceShellContent({
         | 'fields',
     ) => {
       notificationNavSeqRef.current += 1;
+      setPendingDeepLinkTicketId(null);
       if (view !== 'archive') {
         setArchiveTargetRequest(null);
       }
@@ -521,6 +551,66 @@ function OpsWorkspaceShellContent({
     },
     [db, openTicketTab, tickets],
   );
+
+  useEffect(() => {
+    if (!pendingDeepLinkTicketId) {
+      return;
+    }
+
+    let cancelled = false;
+    const targetId = pendingDeepLinkTicketId;
+
+    const localMatch = tickets.find((ticket) => ticket.id === targetId);
+    if (localMatch) {
+      setPendingDeepLinkTicketId(null);
+      openTicketTab(localMatch.id, localMatch);
+      navigate('/ops', { replace: true });
+      return;
+    }
+
+    const resolveDeepLink = async () => {
+      let foundInDb = false;
+      if (db && typeof db.getOptional === 'function') {
+        try {
+          const row = await db.getOptional<{ id: string }>(
+            'SELECT id FROM tickets WHERE id = ?',
+            [targetId],
+          );
+          foundInDb = Boolean(row?.id);
+        } catch {
+          foundInDb = false;
+        }
+      }
+
+      if (cancelled || !mountedRef.current) {
+        return;
+      }
+
+      if (foundInDb) {
+        setPendingDeepLinkTicketId(null);
+        openTicketTab(targetId);
+        navigate('/ops', { replace: true });
+        return;
+      }
+
+      if (status.hasSynced) {
+        notificationNavSeqRef.current += 1;
+        setPendingDeepLinkTicketId(null);
+        setArchiveTargetRequest((prev) => ({
+          ticketId: targetId,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
+        setActiveView('archive');
+        navigate('/ops', { replace: true });
+      }
+    };
+
+    void resolveDeepLink();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [db, navigate, openTicketTab, pendingDeepLinkTicketId, status.hasSynced, tickets]);
 
   const closeTicketTab = useCallback(
     (ticketId: string, options?: { focusAdjacent?: boolean }) => {
@@ -851,6 +941,7 @@ function OpsWorkspaceShellContent({
                     allowedTypes={NOTIFICATION_TYPES}
                     backLabel="Back to Active Queue"
                     onBack={() => navigateToView('tickets')}
+                    onOpenPreferences={() => navigateToView('profile')}
                     onOpenTicket={(notification) => {
                       void handleOpenNotificationTicket(notification);
                     }}
