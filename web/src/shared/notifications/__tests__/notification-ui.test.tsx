@@ -894,4 +894,60 @@ describe('NotificationHistoryView', () => {
     expect(postMarkAllRequests.some((u) => u.includes('offset=0'))).toBe(true);
     expect(screen.getByRole('button', { name: 'Previous' }).hasAttribute('disabled')).toBe(true);
   });
+
+  it('renders badges for all 7 notification types and invokes onOpenPreferences from header action', async () => {
+    const allSevenTypes = [
+      'ticket_created',
+      'ticket_assigned',
+      'ticket_group_assigned',
+      'ticket_status_changed',
+      'public_comment_added',
+      'internal_comment_added',
+      'priority_escalated',
+    ] as const;
+
+    const rows = allSevenTypes.map((notificationType, index) =>
+      makeNotification({
+        id: `n-7-${index}`,
+        title: `Event ${notificationType}`,
+        notification_type: notificationType,
+        read: true,
+      }),
+    );
+
+    const onOpenPreferences = vi.fn();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('limit=50')) {
+        return jsonResponse(makeListResponse([], { unread_count: 0, limit: 50 }));
+      }
+      return jsonResponse(makeListResponse(rows, { total: rows.length, unread_count: 0 }));
+    }) as typeof fetch;
+
+    render(
+      <NotificationsProvider userId="user-a" pollRandom={() => 0}>
+        <NotificationHistoryView
+          workspaceKey="ops"
+          allowedTypes={allSevenTypes}
+          backLabel="Back to Tickets"
+          onBack={vi.fn()}
+          onOpenTicket={vi.fn()}
+          onOpenPreferences={onOpenPreferences}
+        />
+      </NotificationsProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Ticket created')).toBeTruthy();
+    });
+    expect(screen.getByText('Assigned to you')).toBeTruthy();
+    expect(screen.getByText('Group assigned')).toBeTruthy();
+    expect(screen.getByText('Status changed')).toBeTruthy();
+    expect(screen.getByText('Public comment')).toBeTruthy();
+    expect(screen.getByText('Internal note')).toBeTruthy();
+    expect(screen.getByText('Priority escalated')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /email preferences/i }));
+    expect(onOpenPreferences).toHaveBeenCalledTimes(1);
+  });
 });

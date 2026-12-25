@@ -5,6 +5,7 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  Mail,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
@@ -58,6 +59,8 @@ export interface NotificationHistoryViewProps {
   onBack: () => void;
   /** Called when the user clicks a notification row's title to navigate to its ticket. */
   onOpenTicket: (notification: NotificationRecord) => void;
+  /** Optional callback invoked when the user clicks the Email Preferences button. */
+  onOpenPreferences?: () => void;
 }
 
 const PAGE_SIZE = 20;
@@ -68,12 +71,20 @@ const DEFAULT_SORT: DataTableSort = {
 };
 
 const NOTIFICATION_TYPE_BADGE_CLASSES: Record<NotificationType, string> = {
+  ticket_created:
+    'border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)]',
   ticket_assigned:
     'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
   ticket_group_assigned:
-    'border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)]',
+    'border-[var(--color-problem-border)] bg-[var(--color-problem-bg)] text-[var(--color-problem-fg)]',
   ticket_status_changed:
     'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+  public_comment_added:
+    'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+  internal_comment_added:
+    'border-[var(--color-internal-border)] bg-[var(--color-internal-surface)] text-[var(--color-ink)]',
+  priority_escalated:
+    'border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
 };
 
 function isAbortError(error: unknown): boolean {
@@ -115,6 +126,7 @@ export function NotificationHistoryView({
   backLabel,
   onBack,
   onOpenTicket,
+  onOpenPreferences,
 }: NotificationHistoryViewProps): JSX.Element {
   const { unreadCount, mutationVersion, refresh, markRead, markAllRead, removeNotification } =
     useNotifications();
@@ -492,6 +504,19 @@ export function NotificationHistoryView({
               onReset={reset}
               customized={customized}
             />
+
+            {onOpenPreferences && (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                className="[@media(pointer:coarse)]:h-[var(--control-height)]"
+                onClick={onOpenPreferences}
+              >
+                <Mail className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>Email Preferences</span>
+              </Button>
+            )}
 
             <Button
               type="button"

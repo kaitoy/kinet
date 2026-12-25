@@ -665,15 +665,151 @@ export interface SchemaAuditLogsResponse {
   offset: number;
 }
 
-/** Supported system notification event categories. */
+/** Supported unified in-app and outbound email notification event types in canonical order. */
 export const NOTIFICATION_TYPES = [
+  'ticket_created',
   'ticket_assigned',
   'ticket_group_assigned',
   'ticket_status_changed',
+  'public_comment_added',
+  'internal_comment_added',
+  'priority_escalated',
 ] as const;
 
 /** Event category describing why a system notification was emitted. */
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+/** Transport security mode used when connecting to the configured SMTP relay. */
+export type SmtpSecurity = 'none' | 'starttls' | 'ssl';
+
+/** Public representation of the singleton SMTP configuration returned to administrators. */
+export interface SmtpSettingsResponse {
+  /** Master switch enabling outbound email delivery and outbox enqueueing. */
+  enabled: boolean;
+  /** Configured SMTP relay hostname or IP address, if any. */
+  host?: string | null;
+  /** Configured SMTP relay TCP port (`1..=65535`). */
+  port: number;
+  /** Configured transport security mode. */
+  security: SmtpSecurity;
+  /** Optional SMTP AUTH username. */
+  username?: string | null;
+  /** Whether an encrypted SMTP AUTH password is currently stored (plaintext is never returned). */
+  password_set: boolean;
+  /** Sender email address used in the `From` header. */
+  from_email?: string | null;
+  /** Optional sender display name used in the `From` header. */
+  from_name?: string | null;
+  /** Whether `APP_BASE_URL` is configured on the server for deep links in notification emails. */
+  app_base_url_configured: boolean;
+  /** ISO-8601 UTC timestamp when the singleton SMTP settings row was last updated. */
+  updated_at: string;
+}
+
+/** Partial `PATCH` request body for updating the singleton SMTP settings. */
+export interface UpdateSmtpSettingsRequest {
+  /** Optional new master enabled flag. */
+  enabled?: boolean | null;
+  /** Optional SMTP relay hostname (`null` or blank string clears it). */
+  host?: string | null;
+  /** Optional SMTP relay TCP port (`1..=65535`). */
+  port?: number | null;
+  /** Optional transport security mode. */
+  security?: SmtpSecurity | null;
+  /** Optional SMTP AUTH username (`null` or blank string clears it). */
+  username?: string | null;
+  /** Write-only SMTP AUTH password (omitted or `""` preserves existing; `null` clears it). */
+  password?: string | null;
+  /** Optional sender email address (`null` or blank string clears it). */
+  from_email?: string | null;
+  /** Optional sender display name (`null` or blank string clears it). */
+  from_name?: string | null;
+}
+
+/** Response body returned after sending a self-addressed SMTP test email. */
+export interface SendTestEmailResponse {
+  /** Email address of the signed-in administrator that received the test message. */
+  sent_to: string;
+}
+
+/** Email delivery preference for a single notification event type. */
+export interface NotificationPreferenceItem {
+  /** Notification event type governed by this preference. */
+  notification_type: NotificationType;
+  /** Whether outbound email notifications are enabled for this event type. */
+  email_enabled: boolean;
+}
+
+/** Response returned by `GET` and `PATCH /api/v1/notifications/preferences`. */
+export interface NotificationPreferencesResponse {
+  /** Whether SMTP email delivery is currently enabled globally for this deployment. */
+  email_delivery_enabled: boolean;
+  /** Role-allowed notification preferences in canonical order (absent rows default to `true`). */
+  items: NotificationPreferenceItem[];
+}
+
+/** Delivery lifecycle state of a row in `notification_outbox`. */
+export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'failed';
+
+/** Serialized row from `notification_outbox` returned to administrators. */
+export interface NotificationOutboxRecord {
+  /** Unique identifier of the outbox entry. */
+  id: string;
+  /** Outbound delivery channel (currently `"email"`). */
+  channel: string;
+  /** Related in-app notification UUID, if it still exists. */
+  notification_id?: string | null;
+  /** Related ticket UUID, if it still exists. */
+  ticket_id?: string | null;
+  /** Recipient user account UUID, if it still exists. */
+  recipient_user_id?: string | null;
+  /** Event category associated with this outbound message. */
+  notification_type: NotificationType;
+  /** Target recipient address frozen at enqueue time. */
+  recipient: string;
+  /** Rendered message subject line, if applicable to the channel. */
+  subject?: string | null;
+  /** Frozen channel-specific delivery payload (body, threading headers, deep link). */
+  payload: Record<string, unknown>;
+  /** Current delivery lifecycle state. */
+  status: OutboxStatus;
+  /** Number of delivery attempts executed so far. */
+  attempts: number;
+  /** Maximum attempts permitted before becoming a dead letter (`failed`). */
+  max_attempts: number;
+  /** Earliest ISO-8601 UTC timestamp at which the worker may attempt delivery again. */
+  next_attempt_at: string;
+  /** Lease expiry ISO-8601 UTC timestamp while in `sending` state. */
+  lease_expires_at?: string | null;
+  /** Truncated last error message recorded for failed or retried attempts. */
+  last_error?: string | null;
+  /** ISO-8601 UTC timestamp when the message was successfully delivered. */
+  sent_at?: string | null;
+  /** ISO-8601 UTC timestamp when the outbox row was enqueued. */
+  created_at: string;
+  /** ISO-8601 UTC timestamp when the outbox row was last modified. */
+  updated_at: string;
+}
+
+/** Paginated list of outbox entries accompanied by global per-status counts. */
+export interface NotificationOutboxListResponse {
+  /** Page of outbox entries matching the active filter and sort parameters. */
+  items: NotificationOutboxRecord[];
+  /** Total number of entries matching the active filter parameters. */
+  total: number;
+  /** Global count of `pending` outbox entries across all rows. */
+  pending_count: number;
+  /** Global count of `sending` outbox entries across all rows. */
+  sending_count: number;
+  /** Global count of `sent` outbox entries across all rows. */
+  sent_count: number;
+  /** Global count of `failed` (dead-letter) outbox entries across all rows. */
+  failed_count: number;
+  /** Maximum number of items requested for this page. */
+  limit: number;
+  /** Zero-based pagination offset. */
+  offset: number;
+}
 
 /** Structured metadata attached to a {@link NotificationRecord}. */
 export interface NotificationPayload {

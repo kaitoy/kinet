@@ -131,6 +131,8 @@ mod tests {
             decision: None,
             storage: None,
             upload_semaphore,
+            cipher: Arc::new(crate::crypto::SecretCipher::for_test_ephemeral()),
+            email_sender: Arc::new(crate::notifications::smtp::LettreEmailSender),
         }
     }
 

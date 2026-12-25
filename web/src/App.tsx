@@ -14,6 +14,89 @@ function homeRouteForRole(role: UserRole): string {
   return isWorkbenchRole(role) ? '/ops' : '/portal';
 }
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const SAFE_ORIGIN = 'http://local.invalid';
+
+function hasUnsafePathSegment(pathname: string): boolean {
+  for (const segment of pathname.split('/')) {
+    if (segment === '.' || segment === '..') {
+      return true;
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return true;
+    }
+    if (
+      decoded === '.' ||
+      decoded === '..' ||
+      decoded.includes('/') ||
+      decoded.includes('\\') ||
+      CONTROL_CHAR_RE.test(decoded)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates a post-login redirect location captured in `location.state.from` and returns it
+ * only when it is a safe, relative, normalized, same-workspace path matching `role`; otherwise
+ * returns the role's default home route (`/ops` or `/portal`).
+ */
+export function resolveSafePostLoginRoute(from: unknown, role: UserRole): string {
+  const fallback = homeRouteForRole(role);
+  if (!from || typeof from !== 'object' || Array.isArray(from)) {
+    return fallback;
+  }
+
+  const candidate = from as { pathname?: unknown; search?: unknown; hash?: unknown };
+  if (typeof candidate.pathname !== 'string') {
+    return fallback;
+  }
+
+  const { pathname } = candidate;
+  const search = typeof candidate.search === 'string' ? candidate.search : '';
+  const hash = typeof candidate.hash === 'string' ? candidate.hash : '';
+
+  if (
+    !pathname.startsWith('/') ||
+    pathname.startsWith('//') ||
+    pathname.includes('\\') ||
+    CONTROL_CHAR_RE.test(pathname) ||
+    CONTROL_CHAR_RE.test(search) ||
+    CONTROL_CHAR_RE.test(hash) ||
+    (search.length > 0 && !search.startsWith('?')) ||
+    (hash.length > 0 && !hash.startsWith('#')) ||
+    hasUnsafePathSegment(pathname)
+  ) {
+    return fallback;
+  }
+
+  const allowedPrefix = isWorkbenchRole(role) ? '/ops' : '/portal';
+  if (pathname !== allowedPrefix && !pathname.startsWith(`${allowedPrefix}/`)) {
+    return fallback;
+  }
+
+  let resolved: URL;
+  try {
+    resolved = new URL(`${pathname}${search}${hash}`, SAFE_ORIGIN);
+  } catch {
+    return fallback;
+  }
+
+  if (
+    resolved.origin !== SAFE_ORIGIN ||
+    (resolved.pathname !== allowedPrefix && !resolved.pathname.startsWith(`${allowedPrefix}/`))
+  ) {
+    return fallback;
+  }
+
+  return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+}
+
 function SessionLoading({ label }: { label: string }) {
   useWorkspaceTheme('portal');
 
@@ -65,13 +148,15 @@ function RequireRole({
 
 function PublicLoginRoute() {
   const { user, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return <SessionLoading label="Checking session" />;
   }
 
   if (user) {
-    return <Navigate to={homeRouteForRole(user.role)} replace />;
+    const from = (location.state as { from?: unknown } | null)?.from;
+    return <Navigate to={resolveSafePostLoginRoute(from, user.role)} replace />;
   }
 
   return <LoginPage />;

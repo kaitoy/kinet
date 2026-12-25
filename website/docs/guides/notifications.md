@@ -1,38 +1,81 @@
 ---
 title: Notifications
-description: Stay informed about ticket assignments and status changes with the in-app notification bell and notification history view.
+description: Stay informed about ticket activity with in-app notifications, outbound emails, email threading, and per-user email notification preferences.
 ---
 
 # Notifications
 
-In-app notifications alert you in both the [Operator Workbench](./operator-workbench.md) (`/ops`) and the [Requester Portal](./requester-portal.md) (`/portal`) when tickets relevant to you are assigned or change status.
+Notifications alert you in both the [Operator Workbench](./operator-workbench.md) (`/ops`) and the [Requester Portal](./requester-portal.md) (`/portal`)—via the in-app notification bell and, when enabled by an administrator, outbound email—when tickets relevant to you are created, assigned, commented on, escalated, or change status.
 
 ## When you receive notifications
 
+Both in-app notifications and outbound emails use the same seven event types, filtered strictly by your role and ticket visibility.
+
 ### Operator Workbench
 
-`Admin` and `Operator` accounts receive the following notifications:
+`Admin` and `Operator` accounts can receive all seven event types:
 
-| Type | When it triggers |
-|---|---|
-| **Assigned to you** | A ticket is created or updated with you as the assignee. |
-| **Group assigned** | A ticket is created or updated with a user group you belong to as the assignment group. |
-| **Status changed** | A ticket you are assigned to, assigned through your group, or watching changes status—including operator updates, reopening closed or archived tickets, requester replies that resume work from `Waiting on Requester`, and requester cancellations. |
+| Event | Event Key | When it triggers |
+|---|---|---|
+| **Ticket created** | `ticket_created` | A new unassigned ticket (no assignee and no assignment group) is created. If an assignee or group is set at creation, those recipients receive **Assigned to you** or **Group assigned** instead. |
+| **Assigned to you** | `ticket_assigned` | A ticket is created or updated with you as the assignee. |
+| **Group assigned** | `ticket_group_assigned` | A ticket is created or updated with a user group you belong to as the assignment group. |
+| **Status changed** | `ticket_status_changed` | A ticket you are assigned to, assigned through your group, or watching changes status—including operator updates, reopening closed or archived tickets, requester replies that resume work from `Waiting on Requester`, and requester cancellations. |
+| **Public comment** | `public_comment_added` | A public reply is posted on a ticket you are assigned to, assigned through your group, or watching. |
+| **Internal note** | `internal_comment_added` | An internal operator note is posted on a ticket you are assigned to, assigned through your group, or watching. |
+| **Priority escalated** | `priority_escalated` | A ticket you are assigned to, assigned through your group, or watching has its priority raised to a higher urgency level (for example, `Medium` to `High`, or `High` to `Urgent`). |
 
 ### Requester Portal
 
-`Requester` accounts receive the following notifications:
+`Requester` accounts receive only three event types, and **only** on `Inquiry` and `Request` tickets where they are the requester or a registered participant:
 
-| Type | When it triggers |
-|---|---|
-| **Status changed** | An Inquiry or Request you submitted, or one shared with you as a participant, changes status. |
+| Event | Event Key | When it triggers |
+|---|---|---|
+| **Ticket created** | `ticket_created` | An Inquiry or Request is created on your behalf (for example, by an operator). |
+| **Status changed** | `ticket_status_changed` | An Inquiry or Request you submitted, or one shared with you as a participant, changes status. |
+| **Public comment** | `public_comment_added` | A new public reply is posted on an Inquiry or Request you submitted or are participating in. |
+
+:::note Strict Requester Portal isolation
+Requester notifications and emails never include internal notes (`internal_comment_added`), assignments (`ticket_assigned`, `ticket_group_assigned`), priority escalations (`priority_escalated`), operator-only ticket types (`Incident`, `Problem`, `Change Request`, or `Release`), operator group names, or non-requester-visible custom fields.
+:::
 
 ### Deduplication and privacy
 
-- **No self-notifications**: Your own actions never notify you.
-- **One notification per update**: If a single update matches multiple rules (for example, assigning a ticket to you and your group while also changing its status), you receive one notification. **Assigned to you** takes priority over **Group assigned**, which takes priority over **Status changed**.
+- **No self-notifications**: Your own actions never notify or email you.
+- **One notification per update**: If a single update matches multiple rules (for example, assigning a ticket to you and your group while also changing its status), you receive one notification and at most one email. Precedence order is:
+  1. **Assigned to you** (`ticket_assigned`)
+  2. **Group assigned** (`ticket_group_assigned`)
+  3. **Ticket created** (`ticket_created`)
+  4. **Public comment** / **Internal note** (`public_comment_added` / `internal_comment_added`)
+  5. **Priority escalated** (`priority_escalated`)
+  6. **Status changed** (`ticket_status_changed`)
 - **Personal visibility**: Notifications are strictly per-user; you only see your own.
-- **Role changes to Requester**: If an administrator changes an `Admin` or `Operator` account's role to `Requester`, workbench assignment notifications and notifications for tickets outside the Requester Portal are removed automatically.
+- **Registered accounts only**: Outbound emails are sent only to active registered kinet user accounts, never to unverified or arbitrary email addresses typed into a ticket's participants list.
+- **Role changes and deactivation**: If an administrator changes an `Admin` or `Operator` account's role to `Requester`, workbench-only notifications and notifications for tickets outside the Requester Portal are removed automatically, and pending outbound emails for those events are cancelled. Deactivating an account also cancels its pending outbound emails.
+
+## Outbound email notifications
+
+When an administrator enables SMTP delivery under [Administration → Notifications & Integrations](./administration.md#notifications-and-integrations), matching events also queue a plain-text email notification (unless you opt out in [Email notification preferences](#email-notification-preferences)).
+
+- **Ticket key subjects**: Every email subject starts with `[KEY]` (for example, `[INQ-12] New comment: Password reset`), making notifications easy to filter and group in mail clients.
+- **Conversation threading**: Follow-up emails for the same ticket carry standard threading headers (`Message-ID`, `In-Reply-To`, and `References`) tied to the ticket so mail clients group updates into a single thread.
+- **Role-appropriate deep links**: When the server configures `APP_BASE_URL`, emails include a direct link to `/ops/tickets/{id}` for `Admin` and `Operator` recipients or `/portal/tickets/{id}` for `Requester` recipients. Signing in from a deep link returns you straight to that ticket within your workspace. If `APP_BASE_URL` is unset, emails are sent without a clickable link.
+- **Rate-paced delivery and retries**: Emails are delivered through a persistent outbound queue at a configurable send rate (default 5 messages per second). Temporary relay errors, timeouts, and authentication failures retry automatically with exponential backoff and jitter (15 seconds up to 1 hour) for up to 9 attempts by default. Permanent errors (such as invalid addresses or rejected recipients) or messages that exhaust all attempts stay in the **Delivery Queue** as **Failed** dead letters until an administrator inspects, retries, or deletes them. Delivered (`Sent`) records are retained for 30 days by default.
+- **No backlog flood when enabling SMTP**: Emails are queued only while SMTP delivery is enabled, so turning email notifications on later will not send a burst of emails for past ticket activity.
+
+See [Configuration reference](../operations/configuration.md#notification-email-smtp) for server-side SMTP and queue tuning options.
+
+## Email notification preferences
+
+Every user controls which role-eligible event types send email notifications:
+
+1. Open **Profile** (`/ops/profile` in the Operator Workbench or `/portal/profile` in the Requester Portal), or click **Email Preferences** in the [Notification history](#notification-history) toolbar.
+2. Under the **Email Notifications** card, toggle individual event switches on or off:
+   - `Admin` and `Operator` accounts see all 7 event types.
+   - `Requester` accounts see the 3 portal event types (`Ticket created`, `Status changed`, and `Public comment`).
+3. Changes save immediately. All role-eligible event types default to **enabled**.
+
+If an administrator has disabled outbound email delivery globally, the card displays an informational notice—your choices are still saved and take effect as soon as email delivery is enabled.
 
 ## Notification bell and unread dropdown
 
@@ -56,9 +99,9 @@ Open the full history view by clicking **View all notifications** in the bell dr
 
 The history view lists both read and unread notifications in a sortable, filterable table:
 
-- **Columns**: **Title**, **Type**, **Read** (`Yes`/`No`), **Created**, and **Actions**. Click column headers to sort or filter the list.
+- **Columns**: **Title**, **Type**, **Read** (`Yes`/`No`), **Created**, and **Actions**. Click column headers to sort or filter the list across your role's allowed event types.
 - **Columns picker**: Click **Columns** to show or hide optional columns; your preferences are remembered per workspace.
-- **Toolbar controls**: Click **Refresh** to reload notifications, **Mark all read** to mark every unread notification as read, or **Previous** / **Next** to move between pages.
+- **Toolbar controls**: Click **Refresh** to reload notifications, **Mark all read** to mark every unread notification as read, **Email Preferences** to jump straight to your [Email notification preferences](#email-notification-preferences) in Profile, or **Previous** / **Next** to move between pages.
 - **Row actions**:
   - Click a notification's **Title** to open the ticket (marking it as read if it is still unread).
   - Click **Mark as read** on an unread row to mark it read without leaving the history view.

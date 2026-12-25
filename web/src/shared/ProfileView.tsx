@@ -20,6 +20,7 @@ import {
 import { UserAvatar } from './UserAvatar';
 import { getErrorMessage } from './api';
 import { normalizeAvatarStyle } from './avatarGenerator';
+import { NotificationPreferencesCard } from './notifications/NotificationPreferencesCard';
 import {
   AVATAR_STYLES,
   AVATAR_STYLE_LABELS,
@@ -65,8 +66,9 @@ export interface ProfileViewProps {
 /**
  * Signed-in user profile view shared by the Operator Workbench and Requester Portal.
  * Displays read-only account attributes and lets the user upload or remove a custom
- * avatar image and choose their generated fallback avatar style (`Kinet Emblem` or
- * `Kinetic Critter`). Zero PowerSync/WASM imports.
+ * avatar image, choose their generated fallback avatar style (`Kinet Emblem` or
+ * `Kinetic Critter`), and manage email notification preferences via the embedded
+ * {@link NotificationPreferencesCard}. Zero PowerSync/WASM imports.
  */
 export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProps) {
   const { user, updateAvatarStyle, uploadAvatar, deleteAvatar } = useAuth();
@@ -452,6 +454,8 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
           </div>
         </CardContent>
       </Card>
+
+      <NotificationPreferencesCard />
     </section>
   );
 }

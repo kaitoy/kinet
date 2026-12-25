@@ -1,16 +1,23 @@
-//! Transactional emission of in-app ticket notifications and role-demotion cleanup.
+//! Transactional emission of unified 7-event in-app and outbound email notifications,
+//! plus demotion and deactivation cleanup.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use serde_json::json;
 use sqlx::{Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
-use crate::domain::TicketType;
+use crate::auth::Role;
+use crate::domain::{CommentVisibility, TicketType};
 use crate::error::ApiError;
-use crate::notifications::{format_notification_content, NotificationType};
+use crate::notifications::smtp::SMTP_SETTINGS_SINGLETON_ID;
+use crate::notifications::{
+    format_email_content, format_notification_content, sanitize_header_value, EmailContentInput,
+    NotificationType,
+};
 use crate::schema::TicketSchemaSnapshot;
 
-/// Post-mutation ticket state and actor context for notification emission.
+/// Post-mutation ticket state, actor, and email-outbox runtime context for notification emission.
 pub(crate) struct TicketNotificationContext<'a> {
     /// Identifier of the mutated ticket.
     pub ticket_id: Uuid,
@@ -20,6 +27,8 @@ pub(crate) struct TicketNotificationContext<'a> {
     pub ticket_type: TicketType,
     /// Current ticket title after the mutation.
     pub title: &'a str,
+    /// Current ticket description (used as excerpt in `ticket_created` emails).
+    pub description: &'a str,
     /// User who performed the mutation (always excluded from receiving notifications).
     pub actor_id: Uuid,
     /// Current direct assignee after the mutation, if any.
@@ -28,22 +37,57 @@ pub(crate) struct TicketNotificationContext<'a> {
     pub current_assignee_group_id: Option<Uuid>,
     /// Current linked requester account after the mutation, if any.
     pub current_requester_id: Option<Uuid>,
+    /// Optional configured `APP_BASE_URL` origin used for email deep links and `Message-ID` domain.
+    pub app_base_url: Option<&'a str>,
+    /// Maximum delivery attempts stamped onto newly enqueued `notification_outbox` rows.
+    pub email_max_attempts: i32,
 }
 
 /// Specific ticket events produced by a single write operation.
 pub(crate) struct TicketNotificationChange<'a> {
+    /// Whether this mutation newly created the ticket (not an idempotent replay).
+    pub ticket_created: bool,
     /// Newly assigned direct user when `assignee_id` changed to `Some(uid)`.
     pub newly_assigned_user_id: Option<Uuid>,
     /// Newly assigned group when `assignee_group_id` changed to `Some(gid)`.
     pub newly_assigned_group_id: Option<Uuid>,
+    /// Newly added comment visibility and body excerpt, if any.
+    pub comment_added: Option<(CommentVisibility, &'a str)>,
+    /// `(from_priority, to_priority)` keys when priority escalated to a lower `display_order`.
+    pub priority_escalated: Option<(&'a str, &'a str)>,
     /// `(from_status, to_status)` transition when status changed.
     pub status_changed: Option<(&'a str, &'a str)>,
 }
 
-/// Emit deduplicated in-app notifications for a ticket mutation inside the caller's transaction.
+#[derive(Debug, sqlx::FromRow)]
+struct SmtpEnqueueSettingsRow {
+    enabled: bool,
+    host: Option<String>,
+    from_email: Option<String>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct RecipientMetaRow {
+    id: Uuid,
+    email: String,
+    role: String,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct NotificationPrefRow {
+    user_id: Uuid,
+    notification_type: String,
+    email_enabled: bool,
+}
+
+/// Emit deduplicated in-app notifications and matching transactional `notification_outbox`
+/// (`channel = 'email'`) rows inside the caller's PostgreSQL transaction.
 ///
-/// Each eligible active recipient (never the actor) receives at most one notification per
-/// operation, with precedence `ticket_assigned` > `ticket_group_assigned` > `ticket_status_changed`.
+/// Each eligible active recipient (never the actor) receives at most one notification and at most
+/// one email per operation, chosen by strict precedence:
+/// `ticket_assigned` > `ticket_group_assigned` > `ticket_created` >
+/// `public_comment_added` / `internal_comment_added` > `priority_escalated` >
+/// `ticket_status_changed`.
 pub(crate) async fn emit_ticket_notifications(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
@@ -51,17 +95,22 @@ pub(crate) async fn emit_ticket_notifications(
     change: &TicketNotificationChange<'_>,
 ) -> Result<(), ApiError> {
     let status_change = change.status_changed.filter(|(from, to)| from != to);
-    if change.newly_assigned_user_id.is_none()
+    let priority_escalation = change.priority_escalated.filter(|(from, to)| from != to);
+    if !change.ticket_created
+        && change.newly_assigned_user_id.is_none()
         && change.newly_assigned_group_id.is_none()
+        && change.comment_added.is_none()
+        && priority_escalation.is_none()
         && status_change.is_none()
     {
         return Ok(());
     }
 
-    // Precedence: TicketAssigned > TicketGroupAssigned > TicketStatusChanged.
     let mut recipients: BTreeMap<Uuid, NotificationType> = BTreeMap::new();
+    let mut workbench_subscribers: Option<Vec<Uuid>> = None;
+    let mut portal_subscribers: Option<Vec<Uuid>> = None;
 
-    // 1. Direct user assignment (highest precedence).
+    // 1. Direct user assignment (highest precedence; workbench only).
     if let Some(assignee_id) = change.newly_assigned_user_id {
         if assignee_id != ctx.actor_id {
             let eligible: bool = sqlx::query_scalar(
@@ -83,7 +132,7 @@ pub(crate) async fn emit_ticket_notifications(
         }
     }
 
-    // 2. Group assignment (second precedence).
+    // 2. Group assignment (precedence 2; workbench only).
     let mut group_info: Option<(Uuid, String)> = None;
     if let Some(group_id) = change.newly_assigned_group_id {
         if let Some(group_name) =
@@ -115,9 +164,392 @@ pub(crate) async fn emit_ticket_notifications(
         }
     }
 
-    // 3. Status change (lowest precedence).
+    // 3. Ticket creation (precedence 3).
+    if change.ticket_created {
+        if ctx.current_assignee_id.is_none() && ctx.current_assignee_group_id.is_none() {
+            let operator_ids: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id
+                 FROM users
+                 WHERE is_active = TRUE
+                   AND role IN ('operator', 'admin')
+                   AND id <> $1",
+            )
+            .bind(ctx.actor_id)
+            .fetch_all(&mut **tx)
+            .await?;
+            for uid in operator_ids {
+                recipients
+                    .entry(uid)
+                    .or_insert(NotificationType::TicketCreated);
+            }
+        }
+
+        if ctx.ticket_type.is_portal() {
+            if let Some(requester_id) = ctx.current_requester_id {
+                if requester_id != ctx.actor_id {
+                    let eligible: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (
+                             SELECT 1
+                             FROM users
+                             WHERE id = $1
+                               AND is_active = TRUE
+                               AND role = 'requester'
+                         )",
+                    )
+                    .bind(requester_id)
+                    .fetch_one(&mut **tx)
+                    .await?;
+                    if eligible {
+                        recipients
+                            .entry(requester_id)
+                            .or_insert(NotificationType::TicketCreated);
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Comment added (precedence 4). Internal notes never target portal recipients.
+    if let Some((visibility, _)) = change.comment_added {
+        let wb_ids =
+            fetch_workbench_subscribers_cached(tx, ctx, &mut workbench_subscribers).await?;
+        let kind = match visibility {
+            CommentVisibility::Public => NotificationType::PublicCommentAdded,
+            CommentVisibility::Internal => NotificationType::InternalCommentAdded,
+        };
+        for &uid in wb_ids {
+            recipients.entry(uid).or_insert(kind);
+        }
+
+        if visibility == CommentVisibility::Public && ctx.ticket_type.is_portal() {
+            let p_ids = fetch_portal_subscribers_cached(tx, ctx, &mut portal_subscribers).await?;
+            for &uid in p_ids {
+                recipients
+                    .entry(uid)
+                    .or_insert(NotificationType::PublicCommentAdded);
+            }
+        }
+    }
+
+    // 5. Priority escalation (precedence 5; workbench only).
+    if priority_escalation.is_some() {
+        let wb_ids =
+            fetch_workbench_subscribers_cached(tx, ctx, &mut workbench_subscribers).await?;
+        for &uid in wb_ids {
+            recipients
+                .entry(uid)
+                .or_insert(NotificationType::PriorityEscalated);
+        }
+    }
+
+    // 6. Status change (lowest precedence).
     if status_change.is_some() {
-        let workbench_ids: Vec<Uuid> = sqlx::query_scalar(
+        let wb_ids =
+            fetch_workbench_subscribers_cached(tx, ctx, &mut workbench_subscribers).await?;
+        for &uid in wb_ids {
+            recipients
+                .entry(uid)
+                .or_insert(NotificationType::TicketStatusChanged);
+        }
+
+        if ctx.ticket_type.is_portal() {
+            let p_ids = fetch_portal_subscribers_cached(tx, ctx, &mut portal_subscribers).await?;
+            for &uid in p_ids {
+                recipients
+                    .entry(uid)
+                    .or_insert(NotificationType::TicketStatusChanged);
+            }
+        }
+    }
+
+    if recipients.is_empty() {
+        return Ok(());
+    }
+
+    let status_labels = status_change.map(|(from_status, to_status)| {
+        (
+            from_status,
+            to_status,
+            schema.status_label(ctx.ticket_type, from_status),
+            schema.status_label(ctx.ticket_type, to_status),
+        )
+    });
+    let priority_labels = priority_escalation.map(|(from_priority, to_priority)| {
+        (
+            from_priority,
+            to_priority,
+            schema.priority_label(from_priority),
+            schema.priority_label(to_priority),
+        )
+    });
+    let comment_body = change.comment_added.map(|(_, body)| body);
+
+    let mut formatted_content: HashMap<
+        NotificationType,
+        (String, Option<String>, serde_json::Value),
+    > = HashMap::new();
+    for &kind in recipients.values() {
+        formatted_content.entry(kind).or_insert_with(|| {
+            let group_ref = match kind {
+                NotificationType::TicketGroupAssigned => {
+                    group_info.as_ref().map(|(id, name)| (*id, name.as_str()))
+                }
+                _ => None,
+            };
+            let status_ref = match kind {
+                NotificationType::TicketStatusChanged => {
+                    status_labels.as_ref().map(|(from_k, to_k, from_l, to_l)| {
+                        (*from_k, *to_k, from_l.as_str(), to_l.as_str())
+                    })
+                }
+                _ => None,
+            };
+            let priority_ref = match kind {
+                NotificationType::PriorityEscalated => {
+                    priority_labels
+                        .as_ref()
+                        .map(|(from_k, to_k, from_l, to_l)| {
+                            (*from_k, *to_k, from_l.as_str(), to_l.as_str())
+                        })
+                }
+                _ => None,
+            };
+            let comment_ref = match kind {
+                NotificationType::PublicCommentAdded | NotificationType::InternalCommentAdded => {
+                    comment_body
+                }
+                _ => None,
+            };
+            format_notification_content(
+                kind,
+                ctx.ticket_key,
+                ctx.ticket_type,
+                ctx.title,
+                group_ref,
+                status_ref,
+                priority_ref,
+                comment_ref,
+            )
+        });
+    }
+
+    let notification_entries: Vec<(Uuid, Uuid, NotificationType)> = recipients
+        .iter()
+        .map(|(&recipient_id, &kind)| (Uuid::now_v7(), recipient_id, kind))
+        .collect();
+
+    let mut notif_qb = QueryBuilder::<Postgres>::new(
+        "INSERT INTO notifications (id, user_id, ticket_id, actor_id, notification_type, title, body, payload) ",
+    );
+    notif_qb.push_values(
+        notification_entries.iter(),
+        |mut b, &(notification_id, recipient_id, kind)| {
+            let (title, body, payload) = formatted_content
+                .get(&kind)
+                .expect("notification content formatted for every recipient kind");
+            b.push_bind(notification_id)
+                .push_bind(recipient_id)
+                .push_bind(ctx.ticket_id)
+                .push_bind(ctx.actor_id)
+                .push_bind(kind.as_str())
+                .push_bind(title.as_str())
+                .push_bind(body.as_deref())
+                .push_bind(payload);
+        },
+    );
+    notif_qb.build().execute(&mut **tx).await?;
+
+    let smtp_row: Option<SmtpEnqueueSettingsRow> = sqlx::query_as(
+        "SELECT enabled, host, from_email
+         FROM smtp_settings
+         WHERE id = $1",
+    )
+    .bind(SMTP_SETTINGS_SINGLETON_ID)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    let Some(smtp) = smtp_row else {
+        return Ok(());
+    };
+    let host_present = smtp.host.as_deref().is_some_and(|h| !h.trim().is_empty());
+    let from_email = smtp
+        .from_email
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty());
+    if !smtp.enabled || !host_present || from_email.is_none() {
+        return Ok(());
+    }
+
+    let recipient_ids: Vec<Uuid> = notification_entries
+        .iter()
+        .map(|(_, uid, _)| *uid)
+        .collect();
+    let actor_display_name: Option<String> =
+        sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
+            .bind(ctx.actor_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+
+    let meta_rows: Vec<RecipientMetaRow> = sqlx::query_as(
+        "SELECT id, email, role
+         FROM users
+         WHERE id = ANY($1)
+           AND is_active = TRUE",
+    )
+    .bind(&recipient_ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    let recipient_meta: HashMap<Uuid, (String, Role)> = meta_rows
+        .into_iter()
+        .filter_map(|row| {
+            let role = Role::parse(&row.role).ok()?;
+            Some((row.id, (row.email, role)))
+        })
+        .collect();
+
+    let pref_rows: Vec<NotificationPrefRow> = sqlx::query_as(
+        "SELECT user_id, notification_type, email_enabled
+         FROM user_notification_preferences
+         WHERE user_id = ANY($1)",
+    )
+    .bind(&recipient_ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    let opted_out: HashSet<(Uuid, String)> = pref_rows
+        .into_iter()
+        .filter(|row| !row.email_enabled)
+        .map(|row| (row.user_id, row.notification_type))
+        .collect();
+
+    let clean_ticket_key = sanitize_header_value(ctx.ticket_key.trim());
+    let mut outbox_rows = Vec::with_capacity(notification_entries.len());
+    for (notification_id, recipient_id, kind) in notification_entries {
+        let Some((email, role)) = recipient_meta.get(&recipient_id) else {
+            continue;
+        };
+        let trimmed_email = email.trim();
+        if trimmed_email.is_empty() {
+            continue;
+        }
+        // Defense-in-depth audience boundary check before enqueueing any outbound email.
+        if !kind.is_allowed_for_role(*role) {
+            continue;
+        }
+        if *role == Role::Requester && !ctx.ticket_type.is_portal() {
+            continue;
+        }
+        if opted_out.contains(&(recipient_id, kind.as_str().to_string())) {
+            continue;
+        }
+
+        let outbox_id = Uuid::now_v7();
+        let group_name =
+            if role.is_workbench_role() && kind == NotificationType::TicketGroupAssigned {
+                group_info.as_ref().map(|(_, name)| name.as_str())
+            } else {
+                None
+            };
+        let status_label_pair = if kind == NotificationType::TicketStatusChanged {
+            status_labels
+                .as_ref()
+                .map(|(_, _, from_l, to_l)| (from_l.as_str(), to_l.as_str()))
+        } else {
+            None
+        };
+        let priority_label_pair =
+            if role.is_workbench_role() && kind == NotificationType::PriorityEscalated {
+                priority_labels
+                    .as_ref()
+                    .map(|(_, _, from_l, to_l)| (from_l.as_str(), to_l.as_str()))
+            } else {
+                None
+            };
+        let email_comment_body = match kind {
+            NotificationType::PublicCommentAdded => comment_body,
+            NotificationType::InternalCommentAdded if role.is_workbench_role() => comment_body,
+            _ => None,
+        };
+
+        let rendered = format_email_content(&EmailContentInput {
+            outbox_id,
+            kind,
+            ticket_id: ctx.ticket_id,
+            ticket_key: ctx.ticket_key,
+            ticket_type: ctx.ticket_type,
+            ticket_title: ctx.title,
+            description: ctx.description,
+            actor_display_name: actor_display_name.as_deref(),
+            recipient_role: *role,
+            group_name,
+            status_change: status_label_pair,
+            priority_change: priority_label_pair,
+            comment_body: email_comment_body,
+            app_base_url: ctx.app_base_url,
+            smtp_from_email: from_email,
+        });
+
+        let mut payload = json!({
+            "body": rendered.body,
+            "message_id": rendered.message_id,
+            "references": rendered.references,
+            "ticket_key": clean_ticket_key,
+        });
+        if let Some(in_reply_to) = rendered.in_reply_to {
+            payload["in_reply_to"] = json!(in_reply_to);
+        }
+        if let Some(deep_link) = rendered.deep_link {
+            payload["deep_link"] = json!(deep_link);
+        }
+
+        outbox_rows.push((
+            outbox_id,
+            notification_id,
+            recipient_id,
+            kind.as_str(),
+            trimmed_email.to_string(),
+            rendered.subject,
+            payload,
+        ));
+    }
+
+    if !outbox_rows.is_empty() {
+        let mut outbox_qb = QueryBuilder::<Postgres>::new(
+            "INSERT INTO notification_outbox (
+                 id, channel, notification_id, ticket_id, recipient_user_id,
+                 notification_type, recipient, subject, payload, status, attempts, max_attempts
+             ) ",
+        );
+        outbox_qb.push_values(
+            outbox_rows,
+            |mut b, (outbox_id, notification_id, recipient_id, kind_str, email, subject, payload)| {
+                b.push_bind(outbox_id)
+                    .push_bind("email")
+                    .push_bind(notification_id)
+                    .push_bind(ctx.ticket_id)
+                    .push_bind(recipient_id)
+                    .push_bind(kind_str)
+                    .push_bind(email)
+                    .push_bind(subject)
+                    .push_bind(payload)
+                    .push_bind("pending")
+                    .push_bind(0_i32)
+                    .push_bind(ctx.email_max_attempts);
+            },
+        );
+        outbox_qb.build().execute(&mut **tx).await?;
+    }
+
+    Ok(())
+}
+
+async fn fetch_workbench_subscribers_cached<'a>(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &TicketNotificationContext<'_>,
+    cache: &'a mut Option<Vec<Uuid>>,
+) -> Result<&'a [Uuid], ApiError> {
+    if cache.is_none() {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT u.id
              FROM users u
              WHERE u.id IN (
@@ -143,137 +575,61 @@ pub(crate) async fn emit_ticket_notifications(
         .bind(ctx.ticket_id)
         .fetch_all(&mut **tx)
         .await?;
-
-        for uid in workbench_ids {
-            recipients
-                .entry(uid)
-                .or_insert(NotificationType::TicketStatusChanged);
-        }
-
-        if ctx.ticket_type.is_portal() {
-            let portal_ids: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT u.id
-                 FROM users u
-                 WHERE u.id = $2
-                   AND u.is_active = TRUE
-                   AND u.role = 'requester'
-                   AND u.id <> $1
-                 UNION
-                 SELECT u.id
-                 FROM ticket_watchers w
-                 JOIN users u ON lower(trim(u.email)) = w.email
-                 WHERE w.ticket_id = $3
-                   AND w.role = 'participant'
-                   AND u.is_active = TRUE
-                   AND u.role = 'requester'
-                   AND u.id <> $1",
-            )
-            .bind(ctx.actor_id)
-            .bind(ctx.current_requester_id)
-            .bind(ctx.ticket_id)
-            .fetch_all(&mut **tx)
-            .await?;
-
-            for uid in portal_ids {
-                recipients
-                    .entry(uid)
-                    .or_insert(NotificationType::TicketStatusChanged);
-            }
-        }
+        *cache = Some(ids);
     }
-
-    if recipients.is_empty() {
-        return Ok(());
-    }
-
-    let assigned_content = recipients
-        .values()
-        .any(|k| *k == NotificationType::TicketAssigned)
-        .then(|| {
-            format_notification_content(
-                NotificationType::TicketAssigned,
-                ctx.ticket_key,
-                ctx.ticket_type,
-                ctx.title,
-                None,
-                None,
-            )
-        });
-
-    let group_assigned_content = recipients
-        .values()
-        .any(|k| *k == NotificationType::TicketGroupAssigned)
-        .then(|| {
-            let group_ref = group_info.as_ref().map(|(id, name)| (*id, name.as_str()));
-            format_notification_content(
-                NotificationType::TicketGroupAssigned,
-                ctx.ticket_key,
-                ctx.ticket_type,
-                ctx.title,
-                group_ref,
-                None,
-            )
-        });
-
-    let status_changed_content = status_change
-        .filter(|_| {
-            recipients
-                .values()
-                .any(|k| *k == NotificationType::TicketStatusChanged)
-        })
-        .map(|(from_status, to_status)| {
-            let from_label = schema.status_label(ctx.ticket_type, from_status);
-            let to_label = schema.status_label(ctx.ticket_type, to_status);
-            format_notification_content(
-                NotificationType::TicketStatusChanged,
-                ctx.ticket_key,
-                ctx.ticket_type,
-                ctx.title,
-                None,
-                Some((from_status, to_status, &from_label, &to_label)),
-            )
-        });
-
-    let mut qb = QueryBuilder::<Postgres>::new(
-        "INSERT INTO notifications (id, user_id, ticket_id, actor_id, notification_type, title, body, payload) ",
-    );
-    qb.push_values(recipients, |mut b, (recipient_id, kind)| {
-        let (title, body, payload) = match kind {
-            NotificationType::TicketAssigned => assigned_content
-                .as_ref()
-                .expect("assigned content formatted when recipients contain TicketAssigned"),
-            NotificationType::TicketGroupAssigned => group_assigned_content
-                .as_ref()
-                .expect("group content formatted when recipients contain TicketGroupAssigned"),
-            NotificationType::TicketStatusChanged => status_changed_content
-                .as_ref()
-                .expect("status content formatted when recipients contain TicketStatusChanged"),
-        };
-        b.push_bind(Uuid::now_v7())
-            .push_bind(recipient_id)
-            .push_bind(ctx.ticket_id)
-            .push_bind(ctx.actor_id)
-            .push_bind(kind.as_str())
-            .push_bind(title.as_str())
-            .push_bind(body.as_deref())
-            .push_bind(payload);
-    });
-    qb.build().execute(&mut **tx).await?;
-
-    Ok(())
+    Ok(cache.as_deref().unwrap_or(&[]))
 }
 
-/// Delete workbench-only and portal-inaccessible notifications when a user loses workbench access.
+async fn fetch_portal_subscribers_cached<'a>(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &TicketNotificationContext<'_>,
+    cache: &'a mut Option<Vec<Uuid>>,
+) -> Result<&'a [Uuid], ApiError> {
+    if cache.is_none() {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT u.id
+             FROM users u
+             WHERE u.id = $2
+               AND u.is_active = TRUE
+               AND u.role = 'requester'
+               AND u.id <> $1
+             UNION
+             SELECT u.id
+             FROM ticket_watchers w
+             JOIN users u ON lower(trim(u.email)) = w.email
+             WHERE w.ticket_id = $3
+               AND w.role = 'participant'
+               AND u.is_active = TRUE
+               AND u.role = 'requester'
+               AND u.id <> $1",
+        )
+        .bind(ctx.actor_id)
+        .bind(ctx.current_requester_id)
+        .bind(ctx.ticket_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        *cache = Some(ids);
+    }
+    Ok(cache.as_deref().unwrap_or(&[]))
+}
+
+/// Delete workbench-only and portal-inaccessible in-app notifications and pending outbox rows
+/// when a user loses workbench access.
 pub(crate) async fn purge_workbench_notifications_for_demoted_user(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
 ) -> Result<(), ApiError> {
     let portal_predicate = crate::portal::routes::portal_access_predicate("t", 1);
-    let sql = format!(
+    let notif_sql = format!(
         "DELETE FROM notifications n
          WHERE n.user_id = $1
            AND (
-               n.notification_type IN ('ticket_assigned', 'ticket_group_assigned')
+               n.notification_type IN (
+                   'ticket_assigned',
+                   'ticket_group_assigned',
+                   'internal_comment_added',
+                   'priority_escalated'
+               )
                OR NOT EXISTS (
                    SELECT 1
                    FROM tickets t
@@ -282,6 +638,50 @@ pub(crate) async fn purge_workbench_notifications_for_demoted_user(
                )
            )"
     );
-    sqlx::query(&sql).bind(user_id).execute(&mut **tx).await?;
+    sqlx::query(&notif_sql)
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
+
+    let outbox_sql = format!(
+        "DELETE FROM notification_outbox o
+         WHERE o.recipient_user_id = $1
+           AND o.status = 'pending'
+           AND (
+               o.notification_type NOT IN (
+                   'ticket_created',
+                   'ticket_status_changed',
+                   'public_comment_added'
+               )
+               OR o.ticket_id IS NULL
+               OR NOT EXISTS (
+                   SELECT 1
+                   FROM tickets t
+                   WHERE t.id = o.ticket_id
+                     AND {portal_predicate}
+               )
+           )"
+    );
+    sqlx::query(&outbox_sql)
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Delete still-pending outbound notification outbox rows for a deactivated user while keeping
+/// terminal audit records intact.
+pub(crate) async fn purge_pending_outbox_for_deactivated_user(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "DELETE FROM notification_outbox
+         WHERE recipient_user_id = $1
+           AND status = 'pending'",
+    )
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }

@@ -487,7 +487,7 @@ fn parse_bool_case_insensitive(raw: &str, field: &str) -> Result<bool, ApiError>
     }
 }
 
-fn parse_rfc3339_utc(raw: &str, field: &str) -> Result<DateTime<Utc>, ApiError> {
+pub(super) fn parse_rfc3339_utc(raw: &str, field: &str) -> Result<DateTime<Utc>, ApiError> {
     DateTime::parse_from_rfc3339(raw)
         .map(|dt| dt.with_timezone(&Utc))
         .map_err(|_| {
@@ -497,7 +497,7 @@ fn parse_rfc3339_utc(raw: &str, field: &str) -> Result<DateTime<Utc>, ApiError> 
         })
 }
 
-fn sql_comparison_op(op: FilterOp) -> &'static str {
+pub(super) fn sql_comparison_op(op: FilterOp) -> &'static str {
     match op {
         FilterOp::Eq => " = ",
         FilterOp::Ne => " <> ",
@@ -509,7 +509,7 @@ fn sql_comparison_op(op: FilterOp) -> &'static str {
     }
 }
 
-fn unsupported_op_error(field: &str, op: FilterOp) -> ApiError {
+pub(super) fn unsupported_op_error(field: &str, op: FilterOp) -> ApiError {
     let op_name = match op {
         FilterOp::Eq => "eq",
         FilterOp::Ne => "ne",

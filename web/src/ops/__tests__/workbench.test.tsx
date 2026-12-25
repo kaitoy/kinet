@@ -2,6 +2,7 @@ import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { PowerSyncContext } from '@powersync/react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
 import type {
@@ -308,6 +309,9 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     delete document.documentElement.dataset.workspace;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
       if (url.startsWith('/api/v1/notifications')) {
         return jsonResponse({ items: [], total: 0, unread_count: 0, limit: 50, offset: 0 });
       }
@@ -357,9 +361,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
   it('filters by sidebar ticket type, clears incompatible status, preserves open detail tabs, and stays live with SQLite updates', () => {
     const db = makeMockDb();
     render(
-      <PowerSyncContext.Provider value={db}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={db}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     const sidebar = screen.getByRole('navigation', { name: /ticket types/i });
@@ -419,9 +425,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     storeQueues = [queue];
     storeTickets = [inc1, { ...prb1, assignee_id: null }, { ...chg1, assignee_id: null }];
     render(
-      <PowerSyncContext.Provider value={makeMockDb()}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={makeMockDb()}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
     const sidebar = screen.getByRole('navigation', { name: /ticket types/i });
     const isCurrent = (name: RegExp) =>
@@ -478,9 +486,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
   it('deduplicates open tabs, opens linked tickets and Ctrl+K selections, and closes tabs with adjacent focus via button, middle-click, and Alt+W', async () => {
     const db = makeMockDb();
     render(
-      <PowerSyncContext.Provider value={db}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={db}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     const tablist = screen.getByRole('tablist', { name: /open workspace views/i });
@@ -580,6 +590,9 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
       if (url === `/api/v1/tickets/${archivedTicket.id}/reopen` && init?.method === 'POST') {
         return jsonResponse(reopenedTicket);
       }
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
       if (url.startsWith('/api/v1/notifications')) {
         return jsonResponse({ items: [], total: 0, unread_count: 0, limit: 50, offset: 0 });
       }
@@ -587,9 +600,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     }) as typeof fetch;
 
     render(
-      <PowerSyncContext.Provider value={db}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={db}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     const sidebar = screen.getByRole('navigation', { name: /ticket types/i });
@@ -662,9 +677,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     // 1. Operator user does not see Users sidebar button or Open User Management command.
     const db = makeMockDb();
     const { unmount } = render(
-      <PowerSyncContext.Provider value={db}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={db}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     const opSidebar = screen.getByRole('navigation', { name: /ticket types/i });
@@ -707,6 +724,9 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
           offset: 0,
         });
       }
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
       if (url.startsWith('/api/v1/notifications')) {
         return jsonResponse({ items: [], total: 0, unread_count: 0, limit: 50, offset: 0 });
       }
@@ -714,9 +734,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     }) as typeof fetch;
 
     render(
-      <PowerSyncContext.Provider value={db}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={db}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     const adminSidebar = screen.getByRole('navigation', { name: /ticket types/i });
@@ -761,9 +783,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
   it('applies ops workspace sub-theme on document root, inline logo, sync glyph pill, avatar account menu, #ops-main skip link, and semantic row badges', async () => {
     const db = makeMockDb();
     const { container } = render(
-      <PowerSyncContext.Provider value={db}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={db}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     expect(document.documentElement.dataset.workspace).toBe('ops');
@@ -809,9 +833,11 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
   it('suppresses c, /, j, and Enter shortcuts when a [role="dialog"] overlay is open even if focus is on document.body', () => {
     const db = makeMockDb();
     render(
-      <PowerSyncContext.Provider value={db}>
-        <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
-      </PowerSyncContext.Provider>,
+      <MemoryRouter>
+        <PowerSyncContext.Provider value={db}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
     );
 
     expect(document.documentElement.dataset.workspace).toBe('ops');

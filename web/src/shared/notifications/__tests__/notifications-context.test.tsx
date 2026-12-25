@@ -128,9 +128,13 @@ describe('notification formatting & query helpers', () => {
   });
 
   it('formats notification type labels and timestamps', () => {
+    expect(formatNotificationTypeLabel('ticket_created')).toBe('Ticket created');
     expect(formatNotificationTypeLabel('ticket_assigned')).toBe('Assigned to you');
     expect(formatNotificationTypeLabel('ticket_group_assigned')).toBe('Group assigned');
     expect(formatNotificationTypeLabel('ticket_status_changed')).toBe('Status changed');
+    expect(formatNotificationTypeLabel('public_comment_added')).toBe('Public comment');
+    expect(formatNotificationTypeLabel('internal_comment_added')).toBe('Internal note');
+    expect(formatNotificationTypeLabel('priority_escalated')).toBe('Priority escalated');
 
     expect(formatNotificationRelativeTime('2026-12-21T15:04:30Z')).toBe('just now');
     expect(formatNotificationRelativeTime('2026-12-21T15:00:00Z')).toBe('5m ago');

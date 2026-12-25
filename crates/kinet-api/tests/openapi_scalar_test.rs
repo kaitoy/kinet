@@ -34,6 +34,8 @@ fn stateless_app() -> (axum::Router, AppState) {
         decision: None,
         storage: None,
         upload_semaphore,
+        cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
+        email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
     };
     let app = build_router(state.clone());
     (app, state)
@@ -78,6 +80,15 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         "auth_upload_my_avatar",
         "auth_delete_my_avatar",
         "users_get_avatar",
+        "notifications_get_preferences",
+        "notifications_update_preferences",
+        "admin_get_smtp_settings",
+        "admin_update_smtp_settings",
+        "admin_send_smtp_test_email",
+        "admin_list_notification_outbox",
+        "admin_get_notification_outbox_item",
+        "admin_retry_notification_outbox_item",
+        "admin_delete_notification_outbox_item",
     ] {
         assert!(
             op_ids.contains(required_op),
@@ -85,8 +96,8 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         );
     }
     assert_eq!(
-        op_count, 73,
-        "expected all 73 REST operations in OpenAPI spec"
+        op_count, 82,
+        "expected all 82 REST operations in OpenAPI spec"
     );
 
     // Sanity check ApiDoc::openapi() directly too.

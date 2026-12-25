@@ -488,6 +488,10 @@ pub async fn update_user(
     }
 
     let deactivated = current.is_active && !final_is_active;
+    if deactivated {
+        crate::notifications::emit::purge_pending_outbox_for_deactivated_user(&mut tx, user_id)
+            .await?;
+    }
     let downgraded = final_role.privilege_rank() < current_role.privilege_rank();
     if deactivated || downgraded {
         revoke_all_active_tokens(&mut tx, user_id).await?;

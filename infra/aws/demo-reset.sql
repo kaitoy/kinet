@@ -21,6 +21,8 @@ DELETE FROM attachment_upload_sessions;
 -- in STORAGE_BUCKET (with the bucket's 2-day lifecycle rule as a safety net).
 DELETE FROM ticket_attachments;
 DELETE FROM ticket_comments;
+DELETE FROM notification_outbox;
+DELETE FROM user_notification_preferences;
 DELETE FROM tickets;
 -- Visitor-created queues and user groups (tickets referencing them are already gone)
 DELETE FROM ticket_queues;

@@ -1,7 +1,8 @@
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
-use axum::http::{HeaderName, HeaderValue};
+use axum::http::{HeaderName, HeaderValue, Uri};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -12,7 +13,7 @@ pub enum ConfigError {
 }
 
 /// Runtime configuration loaded from environment variables.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     pub database_url: String,
     pub host: String,
@@ -36,7 +37,155 @@ pub struct Config {
     pub attachment_part_bytes: u64,
     /// Maximum number of concurrent attachment upload requests (`ATTACHMENT_UPLOAD_CONCURRENCY`, default 4).
     pub attachment_upload_concurrency: usize,
+    /// Optional application origin used to build deep links and `Message-ID` domains (`APP_BASE_URL`).
+    pub app_base_url: Option<String>,
+    /// Optional primary AES-256-GCM key from `SECRET_ENCRYPTION_KEY` (redacted in `Debug` output).
+    pub secret_encryption_key: Option<String>,
+    /// Path to the persistent master key file (`SECRET_KEY_FILE`, default `.secret_key`).
+    pub secret_key_file: PathBuf,
+    /// Optional previous AES-256-GCM keys from `SECRET_ENCRYPTION_KEY_FALLBACKS` (redacted in `Debug` output).
+    pub secret_encryption_key_fallbacks: Vec<String>,
+    /// Raw trimmed startup overrides parsed from `SMTP_*` environment variables.
+    pub smtp_overrides: SmtpEnvOverrides,
+    /// Background email outbox delivery worker tunables.
+    pub email_worker: EmailWorkerConfig,
 }
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("database_url", &self.database_url)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("jwt_issuer", &self.jwt_issuer)
+            .field("jwt_access_ttl_secs", &self.jwt_access_ttl_secs)
+            .field("refresh_ttl_days", &self.refresh_ttl_days)
+            .field("jwt_private_key_pem", &self.jwt_private_key_pem)
+            .field("jwt_public_key_pem", &self.jwt_public_key_pem)
+            .field(
+                "jwt_secondary_public_key_pem",
+                &self.jwt_secondary_public_key_pem,
+            )
+            .field("cookie_secure", &self.cookie_secure)
+            .field("archive_after_days", &self.archive_after_days)
+            .field("cors_allowed_origins", &self.cors_allowed_origins)
+            .field("decision_api", &self.decision_api)
+            .field("storage", &self.storage)
+            .field("attachment_max_bytes", &self.attachment_max_bytes)
+            .field("attachment_part_bytes", &self.attachment_part_bytes)
+            .field(
+                "attachment_upload_concurrency",
+                &self.attachment_upload_concurrency,
+            )
+            .field("app_base_url", &self.app_base_url)
+            .field(
+                "secret_encryption_key",
+                &self.secret_encryption_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("secret_key_file", &self.secret_key_file)
+            .field(
+                "secret_encryption_key_fallbacks",
+                &if self.secret_encryption_key_fallbacks.is_empty() {
+                    "[]".to_string()
+                } else {
+                    format!("[REDACTED; {}]", self.secret_encryption_key_fallbacks.len())
+                },
+            )
+            .field("smtp_overrides", &self.smtp_overrides)
+            .field("email_worker", &self.email_worker)
+            .finish()
+    }
+}
+
+/// Raw trimmed startup overrides read from `SMTP_*` environment variables.
+///
+/// Values are kept unparsed so startup application can validate and log field names gracefully
+/// without crashing server boot.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SmtpEnvOverrides {
+    /// Raw `SMTP_ENABLED` value.
+    pub enabled: Option<String>,
+    /// Raw `SMTP_HOST` value.
+    pub host: Option<String>,
+    /// Raw `SMTP_PORT` value.
+    pub port: Option<String>,
+    /// Raw `SMTP_SECURITY` value.
+    pub security: Option<String>,
+    /// Raw `SMTP_USERNAME` value.
+    pub username: Option<String>,
+    /// Raw `SMTP_PASSWORD` value (redacted in `Debug` output).
+    pub password: Option<String>,
+    /// Raw `SMTP_FROM_EMAIL` value.
+    pub from_email: Option<String>,
+    /// Raw `SMTP_FROM_NAME` value.
+    pub from_name: Option<String>,
+}
+
+impl fmt::Debug for SmtpEnvOverrides {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SmtpEnvOverrides")
+            .field("enabled", &self.enabled)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("security", &self.security)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .field("from_email", &self.from_email)
+            .field("from_name", &self.from_name)
+            .finish()
+    }
+}
+
+/// Runtime tunables for the HA-safe outbound email delivery worker.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmailWorkerConfig {
+    /// Run the email delivery worker inside `kinet-api serve` (`EMAIL_WORKER_IN_PROCESS`, default `true`).
+    pub in_process: bool,
+    /// Maximum messages per second sent to the SMTP relay (`EMAIL_SEND_RATE_PER_SECOND`, `0.05..=100.0`).
+    pub rate_per_second: f64,
+    /// Maximum outbox rows claimed per drain pass (`EMAIL_QUEUE_BATCH_SIZE`, `1..=500`).
+    pub batch_size: i64,
+    /// Sleep interval in seconds between drain passes and advisory-lock retries (`EMAIL_QUEUE_POLL_INTERVAL_SECONDS`, `0.5..=300.0`).
+    pub poll_interval_secs: f64,
+    /// Delivery attempts before transient failures become dead letters (`EMAIL_MAX_ATTEMPTS`, `1..=50`).
+    pub max_attempts: i32,
+    /// Days to retain `sent` outbox rows before auto-purge (`EMAIL_SENT_RETENTION_DAYS`, `1..=3650`).
+    pub sent_retention_days: i32,
+}
+
+impl Default for EmailWorkerConfig {
+    fn default() -> Self {
+        Self {
+            in_process: DEFAULT_EMAIL_WORKER_IN_PROCESS,
+            rate_per_second: DEFAULT_EMAIL_SEND_RATE_PER_SECOND,
+            batch_size: DEFAULT_EMAIL_QUEUE_BATCH_SIZE,
+            poll_interval_secs: DEFAULT_EMAIL_QUEUE_POLL_INTERVAL_SECONDS,
+            max_attempts: DEFAULT_EMAIL_MAX_ATTEMPTS,
+            sent_retention_days: DEFAULT_EMAIL_SENT_RETENTION_DAYS,
+        }
+    }
+}
+
+/// Default path for the persistent secret encryption key file.
+pub const DEFAULT_SECRET_KEY_FILE: &str = ".secret_key";
+
+/// Default flag controlling whether the email worker runs inside `kinet-api serve`.
+pub const DEFAULT_EMAIL_WORKER_IN_PROCESS: bool = true;
+
+/// Default SMTP delivery pacing rate in messages per second.
+pub const DEFAULT_EMAIL_SEND_RATE_PER_SECOND: f64 = 5.0;
+
+/// Default number of outbox rows claimed per worker drain pass.
+pub const DEFAULT_EMAIL_QUEUE_BATCH_SIZE: i64 = 20;
+
+/// Default sleep interval in seconds between email worker drain passes.
+pub const DEFAULT_EMAIL_QUEUE_POLL_INTERVAL_SECONDS: f64 = 5.0;
+
+/// Default maximum delivery attempts before marking an outbox row `failed`.
+pub const DEFAULT_EMAIL_MAX_ATTEMPTS: i32 = 9;
+
+/// Default retention period in days for delivered (`sent`) outbox rows.
+pub const DEFAULT_EMAIL_SENT_RETENTION_DAYS: i32 = 30;
 
 /// S3-compatible object storage settings (AWS S3, MinIO, Cloudflare R2, ...) for attachments.
 #[derive(Clone, PartialEq, Eq)]
@@ -256,6 +405,33 @@ impl Config {
             });
         }
 
+        let app_base_url = parse_app_base_url(&lookup)?;
+        let secret_encryption_key = optional_non_empty(&lookup, "SECRET_ENCRYPTION_KEY");
+        let secret_key_file = optional_non_empty(&lookup, "SECRET_KEY_FILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_SECRET_KEY_FILE));
+        let secret_encryption_key_fallbacks =
+            optional_non_empty(&lookup, "SECRET_ENCRYPTION_KEY_FALLBACKS")
+                .map(|raw| {
+                    raw.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+        let smtp_overrides = SmtpEnvOverrides {
+            enabled: optional_non_empty(&lookup, "SMTP_ENABLED"),
+            host: optional_non_empty(&lookup, "SMTP_HOST"),
+            port: optional_non_empty(&lookup, "SMTP_PORT"),
+            security: optional_non_empty(&lookup, "SMTP_SECURITY"),
+            username: optional_non_empty(&lookup, "SMTP_USERNAME"),
+            password: optional_non_blank_untrimmed(&lookup, "SMTP_PASSWORD"),
+            from_email: optional_non_empty(&lookup, "SMTP_FROM_EMAIL"),
+            from_name: optional_non_empty(&lookup, "SMTP_FROM_NAME"),
+        };
+        let email_worker = parse_email_worker(&lookup)?;
+
         Ok(Self {
             database_url,
             host,
@@ -277,6 +453,12 @@ impl Config {
             attachment_max_bytes,
             attachment_part_bytes,
             attachment_upload_concurrency,
+            app_base_url,
+            secret_encryption_key,
+            secret_key_file,
+            secret_encryption_key_fallbacks,
+            smtp_overrides,
+            email_worker,
         })
     }
 
@@ -300,6 +482,12 @@ impl Config {
             attachment_max_bytes: DEFAULT_ATTACHMENT_MAX_BYTES,
             attachment_part_bytes: ATTACHMENT_PART_BYTES,
             attachment_upload_concurrency: DEFAULT_ATTACHMENT_UPLOAD_CONCURRENCY,
+            app_base_url: None,
+            secret_encryption_key: None,
+            secret_key_file: PathBuf::from(DEFAULT_SECRET_KEY_FILE),
+            secret_encryption_key_fallbacks: Vec::new(),
+            smtp_overrides: SmtpEnvOverrides::default(),
+            email_worker: EmailWorkerConfig::default(),
         }
     }
 }
@@ -323,6 +511,13 @@ where
             Some(trimmed.to_string())
         }
     })
+}
+
+fn optional_non_blank_untrimmed<F>(lookup: &F, name: &str) -> Option<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    lookup(name).filter(|val| !val.trim().is_empty())
 }
 
 fn parse_or_default<F, T>(lookup: &F, name: &'static str, default: T) -> Result<T, ConfigError>
@@ -528,6 +723,127 @@ fn parse_decision_context_field(raw: &str) -> Result<DecisionContextField, Confi
             reason: format!("unsupported context field '{raw}' (expected state or input)"),
         }),
     }
+}
+
+fn parse_app_base_url<F>(lookup: &F) -> Result<Option<String>, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let Some(raw) = optional_non_empty(lookup, "APP_BASE_URL") else {
+        return Ok(None);
+    };
+
+    let normalized = raw.strip_suffix('/').unwrap_or(&raw);
+    let Some(rest) = normalized
+        .strip_prefix("https://")
+        .or_else(|| normalized.strip_prefix("http://"))
+    else {
+        return Err(ConfigError::InvalidValue {
+            name: "APP_BASE_URL",
+            reason: "must start with http:// or https://".to_string(),
+        });
+    };
+
+    if rest.is_empty()
+        || rest.contains(['/', '?', '#', '@'])
+        || rest.chars().any(char::is_whitespace)
+    {
+        return Err(ConfigError::InvalidValue {
+            name: "APP_BASE_URL",
+            reason: "must be an origin only without path, query, fragment, or userinfo".to_string(),
+        });
+    }
+
+    let uri = normalized
+        .parse::<Uri>()
+        .map_err(|err| ConfigError::InvalidValue {
+            name: "APP_BASE_URL",
+            reason: format!("invalid origin URL: {err}"),
+        })?;
+    if uri.host().is_none_or(str::is_empty) {
+        return Err(ConfigError::InvalidValue {
+            name: "APP_BASE_URL",
+            reason: "must include a host".to_string(),
+        });
+    }
+
+    Ok(Some(normalized.to_string()))
+}
+
+fn parse_email_worker<F>(lookup: &F) -> Result<EmailWorkerConfig, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let in_process = parse_or_default(
+        lookup,
+        "EMAIL_WORKER_IN_PROCESS",
+        DEFAULT_EMAIL_WORKER_IN_PROCESS,
+    )?;
+
+    let rate_per_second = parse_or_default(
+        lookup,
+        "EMAIL_SEND_RATE_PER_SECOND",
+        DEFAULT_EMAIL_SEND_RATE_PER_SECOND,
+    )?;
+    if !rate_per_second.is_finite() || !(0.05..=100.0).contains(&rate_per_second) {
+        return Err(ConfigError::InvalidValue {
+            name: "EMAIL_SEND_RATE_PER_SECOND",
+            reason: "must be a finite number between 0.05 and 100.0".to_string(),
+        });
+    }
+
+    let batch_size = parse_or_default(
+        lookup,
+        "EMAIL_QUEUE_BATCH_SIZE",
+        DEFAULT_EMAIL_QUEUE_BATCH_SIZE,
+    )?;
+    if !(1..=500).contains(&batch_size) {
+        return Err(ConfigError::InvalidValue {
+            name: "EMAIL_QUEUE_BATCH_SIZE",
+            reason: "must be between 1 and 500".to_string(),
+        });
+    }
+
+    let poll_interval_secs = parse_or_default(
+        lookup,
+        "EMAIL_QUEUE_POLL_INTERVAL_SECONDS",
+        DEFAULT_EMAIL_QUEUE_POLL_INTERVAL_SECONDS,
+    )?;
+    if !poll_interval_secs.is_finite() || !(0.5..=300.0).contains(&poll_interval_secs) {
+        return Err(ConfigError::InvalidValue {
+            name: "EMAIL_QUEUE_POLL_INTERVAL_SECONDS",
+            reason: "must be a finite number between 0.5 and 300.0".to_string(),
+        });
+    }
+
+    let max_attempts = parse_or_default(lookup, "EMAIL_MAX_ATTEMPTS", DEFAULT_EMAIL_MAX_ATTEMPTS)?;
+    if !(1..=50).contains(&max_attempts) {
+        return Err(ConfigError::InvalidValue {
+            name: "EMAIL_MAX_ATTEMPTS",
+            reason: "must be between 1 and 50".to_string(),
+        });
+    }
+
+    let sent_retention_days = parse_or_default(
+        lookup,
+        "EMAIL_SENT_RETENTION_DAYS",
+        DEFAULT_EMAIL_SENT_RETENTION_DAYS,
+    )?;
+    if !(1..=3650).contains(&sent_retention_days) {
+        return Err(ConfigError::InvalidValue {
+            name: "EMAIL_SENT_RETENTION_DAYS",
+            reason: "must be between 1 and 3650".to_string(),
+        });
+    }
+
+    Ok(EmailWorkerConfig {
+        in_process,
+        rate_per_second,
+        batch_size,
+        poll_interval_secs,
+        max_attempts,
+        sent_retention_days,
+    })
 }
 
 #[cfg(test)]
@@ -917,5 +1233,144 @@ mod tests {
             custom_path.endpoint_url,
             "https://gateway.example.com/custom/eval?api-version=2026-01-01"
         );
+    }
+
+    #[test]
+    fn app_base_url_validates_origin_only() {
+        let https = Config::from_lookup(lookup_from(&[(
+            "APP_BASE_URL",
+            "https://kinet.example.com",
+        )]))
+        .expect("https origin should load");
+        assert_eq!(
+            https.app_base_url.as_deref(),
+            Some("https://kinet.example.com")
+        );
+
+        let localhost =
+            Config::from_lookup(lookup_from(&[("APP_BASE_URL", "http://localhost:3000/")]))
+                .expect("http origin with trailing slash should load");
+        assert_eq!(
+            localhost.app_base_url.as_deref(),
+            Some("http://localhost:3000")
+        );
+
+        for invalid in [
+            "https://kinet.example.com/subpath",
+            "https://kinet.example.com?a=1",
+            "https://kinet.example.com#frag",
+            "ftp://host",
+            "https://",
+        ] {
+            let err = Config::from_lookup(lookup_from(&[("APP_BASE_URL", invalid)]))
+                .expect_err(&format!("invalid APP_BASE_URL should fail: {invalid}"));
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::InvalidValue {
+                        name: "APP_BASE_URL",
+                        ..
+                    }
+                ),
+                "unexpected error for {invalid}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn email_worker_defaults_and_bounds() {
+        let defaults = Config::from_lookup(lookup_from(&[])).expect("defaults should load");
+        assert!(defaults.email_worker.in_process);
+        assert_eq!(defaults.email_worker.rate_per_second, 5.0);
+        assert_eq!(defaults.email_worker.batch_size, 20);
+        assert_eq!(defaults.email_worker.poll_interval_secs, 5.0);
+        assert_eq!(defaults.email_worker.max_attempts, 9);
+        assert_eq!(defaults.email_worker.sent_retention_days, 30);
+
+        let invalid_cases = [
+            ("EMAIL_SEND_RATE_PER_SECOND", "0"),
+            ("EMAIL_SEND_RATE_PER_SECOND", "0.04"),
+            ("EMAIL_SEND_RATE_PER_SECOND", "100.1"),
+            ("EMAIL_SEND_RATE_PER_SECOND", "NaN"),
+            ("EMAIL_QUEUE_BATCH_SIZE", "0"),
+            ("EMAIL_QUEUE_BATCH_SIZE", "501"),
+            ("EMAIL_QUEUE_POLL_INTERVAL_SECONDS", "0.1"),
+            ("EMAIL_QUEUE_POLL_INTERVAL_SECONDS", "300.1"),
+            ("EMAIL_MAX_ATTEMPTS", "0"),
+            ("EMAIL_MAX_ATTEMPTS", "51"),
+            ("EMAIL_SENT_RETENTION_DAYS", "0"),
+            ("EMAIL_SENT_RETENTION_DAYS", "3651"),
+        ];
+        for (name, value) in invalid_cases {
+            let err = Config::from_lookup(lookup_from(&[(name, value)]))
+                .expect_err(&format!("{name}={value} should fail"));
+            assert!(
+                matches!(err, ConfigError::InvalidValue { name: err_name, .. } if err_name == name),
+                "unexpected error for {name}={value}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn smtp_overrides_and_secret_keys_redact_in_debug() {
+        let cfg = Config::from_lookup(lookup_from(&[
+            ("SECRET_ENCRYPTION_KEY", "super-secret-master-key-value"),
+            (
+                "SECRET_ENCRYPTION_KEY_FALLBACKS",
+                "old-key-one, old-key-two",
+            ),
+            ("SMTP_ENABLED", "true"),
+            ("SMTP_HOST", "smtp.example.com"),
+            ("SMTP_PORT", "587"),
+            ("SMTP_SECURITY", "starttls"),
+            ("SMTP_USERNAME", "mailer"),
+            ("SMTP_PASSWORD", "super-secret-smtp-password"),
+            ("SMTP_FROM_EMAIL", "noreply@example.com"),
+            ("SMTP_FROM_NAME", "kinet ITSM"),
+        ]))
+        .expect("config should load");
+
+        assert_eq!(cfg.smtp_overrides.enabled.as_deref(), Some("true"));
+        assert_eq!(cfg.smtp_overrides.host.as_deref(), Some("smtp.example.com"));
+        assert_eq!(
+            cfg.smtp_overrides.password.as_deref(),
+            Some("super-secret-smtp-password")
+        );
+        assert_eq!(
+            cfg.secret_encryption_key_fallbacks,
+            vec!["old-key-one".to_string(), "old-key-two".to_string()]
+        );
+
+        let debug_str = format!("{cfg:?}");
+        for secret in [
+            "super-secret-smtp-password",
+            "super-secret-master-key-value",
+            "old-key-one",
+            "old-key-two",
+        ] {
+            assert!(
+                !debug_str.contains(secret),
+                "Config Debug output must not contain secret '{secret}': {debug_str}"
+            );
+        }
+        assert!(debug_str.contains("[REDACTED]"));
+
+        let overrides_debug = format!("{:?}", cfg.smtp_overrides);
+        assert!(!overrides_debug.contains("super-secret-smtp-password"));
+        assert!(overrides_debug.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn smtp_password_preserves_intentional_whitespace_and_ignores_blank() {
+        let with_spaces = Config::from_lookup(lookup_from(&[("SMTP_PASSWORD", "  p@ss  ")]))
+            .expect("config should load");
+        assert_eq!(
+            with_spaces.smtp_overrides.password.as_deref(),
+            Some("  p@ss  ")
+        );
+
+        let blank_only = Config::from_lookup(lookup_from(&[("SMTP_PASSWORD", "   ")]))
+            .expect("config should load");
+        assert!(blank_only.smtp_overrides.password.is_none());
     }
 }

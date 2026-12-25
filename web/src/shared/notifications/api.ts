@@ -2,6 +2,8 @@ import { apiFetch } from '@/shared/api';
 import type {
   MarkAllReadResponse,
   NotificationListResponse,
+  NotificationPreferenceItem,
+  NotificationPreferencesResponse,
   NotificationRecord,
 } from '@/shared/types';
 
@@ -75,5 +77,25 @@ export async function markAllNotificationsRead(): Promise<MarkAllReadResponse> {
 export async function deleteNotification(id: string): Promise<void> {
   await apiFetch<void>(`/api/v1/notifications/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+  });
+}
+
+/** Fetches the authenticated user's email notification preferences and global delivery flag. */
+export async function getNotificationPreferences(
+  signal?: AbortSignal,
+): Promise<NotificationPreferencesResponse> {
+  return apiFetch<NotificationPreferencesResponse>(
+    '/api/v1/notifications/preferences',
+    signal ? { signal } : undefined,
+  );
+}
+
+/** Updates one or more email notification preferences for the authenticated user. */
+export async function updateNotificationPreferences(
+  items: readonly NotificationPreferenceItem[],
+): Promise<NotificationPreferencesResponse> {
+  return apiFetch<NotificationPreferencesResponse>('/api/v1/notifications/preferences', {
+    method: 'PATCH',
+    body: JSON.stringify({ items }),
   });
 }

@@ -19,9 +19,24 @@ export function computeNextPollDelayMs(randomFn: () => number = Math.random): nu
 
 /** Human-readable display labels for each {@link NotificationType}. */
 export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
+  ticket_created: 'Ticket created',
   ticket_assigned: 'Assigned to you',
   ticket_group_assigned: 'Group assigned',
   ticket_status_changed: 'Status changed',
+  public_comment_added: 'Public comment',
+  internal_comment_added: 'Internal note',
+  priority_escalated: 'Priority escalated',
+};
+
+/** Concise human-readable descriptions shown alongside email preference switches. */
+export const NOTIFICATION_TYPE_DESCRIPTIONS: Record<NotificationType, string> = {
+  ticket_created: 'When a new ticket is created for your account or queue.',
+  ticket_assigned: 'When a ticket is assigned directly to you.',
+  ticket_group_assigned: 'When a ticket is assigned to one of your operator groups.',
+  ticket_status_changed: 'When a ticket you follow or requested changes status.',
+  public_comment_added: 'When a new public reply is posted on a ticket.',
+  internal_comment_added: 'When an internal operator note is added to a ticket.',
+  priority_escalated: 'When a ticket priority is raised to a higher urgency level.',
 };
 
 /** Returns the human-readable display label for a notification event type. */

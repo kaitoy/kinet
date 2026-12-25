@@ -5,7 +5,12 @@ use anyhow::Context;
 use kinet_api::auth::jwt::JwtService;
 use kinet_api::auth::{seed_admin, seed_operator};
 use kinet_api::config::Config;
+use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
+use kinet_api::notifications::smtp::{
+    apply_smtp_env_overrides, rotate_smtp_password_key, EmailSender, LettreEmailSender,
+};
+use kinet_api::notifications::worker::{spawn_email_worker, EmailQueueWorker};
 use kinet_api::{build_router, AppState};
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
@@ -14,6 +19,7 @@ use tracing_subscriber::EnvFilter;
 #[derive(Debug, PartialEq, Eq)]
 enum CliCommand {
     Serve,
+    EmailWorker,
     SeedAdmin {
         email: String,
         name: String,
@@ -46,17 +52,16 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("failed to connect to PostgreSQL")?;
 
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .context("failed to run database migrations")?;
-
     match command {
         CliCommand::SeedAdmin {
             email,
             name,
             password,
         } => {
+            sqlx::migrate!("./migrations")
+                .run(&pool)
+                .await
+                .context("failed to run database migrations")?;
             let user_id = seed_admin(&pool, &email, &name, &password)
                 .await
                 .context("failed to seed admin account")?;
@@ -69,6 +74,10 @@ async fn main() -> anyhow::Result<()> {
             name,
             password,
         } => {
+            sqlx::migrate!("./migrations")
+                .run(&pool)
+                .await
+                .context("failed to run database migrations")?;
             let user_id = seed_operator(&pool, &email, &name, &password)
                 .await
                 .context("failed to seed operator account")?;
@@ -76,7 +85,40 @@ async fn main() -> anyhow::Result<()> {
             println!("Seeded operator {user_id}");
             Ok(())
         }
+        CliCommand::EmailWorker => {
+            let cipher = init_secret_cipher(&config)?;
+            let email_sender: Arc<dyn EmailSender> = Arc::new(LettreEmailSender);
+            let worker =
+                EmailQueueWorker::new(pool, config.email_worker.clone(), cipher, email_sender);
+            let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+            let worker_handle = tokio::spawn(async move {
+                worker.run_forever(shutdown_rx).await;
+            });
+
+            tracing::info!("kinet-api email-worker started");
+            shutdown_signal().await;
+            tracing::info!("kinet-api email-worker shutting down");
+
+            let _ = shutdown_tx.send(true);
+            let _ = worker_handle.await;
+            Ok(())
+        }
         CliCommand::Serve => {
+            sqlx::migrate!("./migrations")
+                .run(&pool)
+                .await
+                .context("failed to run database migrations")?;
+
+            let cipher = init_secret_cipher(&config)?;
+            if let Err(err) = rotate_smtp_password_key(&pool, &cipher).await {
+                tracing::error!(
+                    error = %err,
+                    "failed to rotate stored SMTP password ciphertext to the primary encryption key"
+                );
+            }
+            apply_smtp_env_overrides(&pool, &cipher, &config.smtp_overrides).await;
+            let email_sender: Arc<dyn EmailSender> = Arc::new(LettreEmailSender);
+
             let jwt = Arc::new(init_jwt_service(&config)?);
             let decision = config
                 .decision_api
@@ -108,6 +150,19 @@ async fn main() -> anyhow::Result<()> {
                     Arc::clone(store),
                 )
             });
+            let email_worker = if config.email_worker.in_process {
+                Some(spawn_email_worker(
+                    pool.clone(),
+                    config.email_worker.clone(),
+                    Arc::clone(&cipher),
+                    Arc::clone(&email_sender),
+                ))
+            } else {
+                tracing::info!(
+                    "EMAIL_WORKER_IN_PROCESS=false; skipping in-process email delivery worker"
+                );
+                None
+            };
             let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
                 config.attachment_upload_concurrency,
             ));
@@ -118,6 +173,8 @@ async fn main() -> anyhow::Result<()> {
                 decision,
                 storage,
                 upload_semaphore,
+                cipher,
+                email_sender,
             });
             let listener = TcpListener::bind(addr)
                 .await
@@ -130,6 +187,10 @@ async fn main() -> anyhow::Result<()> {
                 .await
                 .context("server terminated with error");
 
+            if let Some((shutdown_tx, handle)) = email_worker {
+                let _ = shutdown_tx.send(true);
+                let _ = handle.await;
+            }
             archive_handle.abort();
             let _ = archive_handle.await;
             if let Some(handle) = upload_gc_handle {
@@ -140,6 +201,16 @@ async fn main() -> anyhow::Result<()> {
             serve_result
         }
     }
+}
+
+fn init_secret_cipher(config: &Config) -> anyhow::Result<Arc<SecretCipher>> {
+    let cipher = SecretCipher::from_config(
+        config.secret_encryption_key.as_deref(),
+        &config.secret_key_file,
+        &config.secret_encryption_key_fallbacks,
+    )
+    .context("failed to initialize secret encryption cipher")?;
+    Ok(Arc::new(cipher))
 }
 
 fn init_jwt_service(config: &Config) -> anyhow::Result<JwtService> {
@@ -170,6 +241,14 @@ fn parse_cli_args(args: &[String]) -> anyhow::Result<CliCommand> {
     }
 
     match args[1].as_str() {
+        "email-worker" => {
+            if args.len() > 2 {
+                anyhow::bail!(
+                    "unexpected arguments for 'email-worker'. Usage: kinet-api email-worker"
+                );
+            }
+            Ok(CliCommand::EmailWorker)
+        }
         "seed-admin" => {
             let (email, name, password) = parse_seed_args("seed-admin", &args[2..])?;
             Ok(CliCommand::SeedAdmin {
@@ -187,7 +266,7 @@ fn parse_cli_args(args: &[String]) -> anyhow::Result<CliCommand> {
             })
         }
         other => anyhow::bail!(
-            "unknown subcommand '{other}'. Usage: kinet-api [seed-admin|seed-operator --email <E> --name <N> --password <P>]"
+            "unknown subcommand '{other}'. Usage: kinet-api [email-worker | seed-admin|seed-operator --email <E> --name <N> --password <P>]"
         ),
     }
 }
@@ -323,5 +402,17 @@ mod tests {
         ])
         .is_err());
         assert!(parse_cli_args(&["kinet-api".into(), "unknown".into()]).is_err());
+    }
+
+    #[test]
+    fn parses_email_worker_cli_subcommand() {
+        let cmd = parse_cli_args(&["kinet-api".into(), "email-worker".into()]).unwrap();
+        assert_eq!(cmd, CliCommand::EmailWorker);
+        assert!(parse_cli_args(&[
+            "kinet-api".into(),
+            "email-worker".into(),
+            "--unexpected".into(),
+        ])
+        .is_err());
     }
 }

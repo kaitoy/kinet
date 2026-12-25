@@ -100,6 +100,17 @@ describe('Requester Portal notifications integration', () => {
         return jsonResponse({ items: [] });
       }
 
+      if (url === '/api/v1/notifications/preferences' && method === 'GET') {
+        return jsonResponse({
+          email_delivery_enabled: true,
+          items: [
+            { notification_type: 'ticket_created', email_enabled: true },
+            { notification_type: 'ticket_status_changed', email_enabled: true },
+            { notification_type: 'public_comment_added', email_enabled: true },
+          ],
+        });
+      }
+
       if (url.startsWith('/api/v1/notifications') && method === 'GET') {
         const parsed = new URL(url, 'http://localhost');
         const filters = parsed.searchParams.getAll('q');
@@ -210,7 +221,7 @@ describe('Requester Portal notifications integration', () => {
     const historyRegion = await screen.findByRole('region', { name: /^notifications$/i });
     expect(within(historyRegion).getByRole('heading', { name: /^notifications$/i })).toBeTruthy();
 
-    // Type filter is scoped to Status changed only (not operator-only types).
+    // Type filter is scoped to the 3 portal notification types only.
     fireEvent.click(screen.getByTestId('data-table-header-notification_type'));
     const typeFilterTrigger = screen.getByRole('combobox', { name: 'Filter Type' });
     fireEvent.click(typeFilterTrigger);
@@ -218,14 +229,20 @@ describe('Requester Portal notifications integration', () => {
     const optionLabels = within(listbox)
       .getAllByRole('option')
       .map((opt) => opt.textContent?.trim());
+    expect(optionLabels).toContain('Ticket created');
     expect(optionLabels).toContain('Status changed');
+    expect(optionLabels).toContain('Public comment');
     expect(optionLabels).not.toContain('Assigned to you');
     expect(optionLabels).not.toContain('Group assigned');
+    expect(optionLabels).not.toContain('Internal note');
+    expect(optionLabels).not.toContain('Priority escalated');
     fireEvent.keyDown(listbox, { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'Escape' });
 
-    // Back to My Tickets returns to /portal ticket list.
-    fireEvent.click(within(historyRegion).getByRole('button', { name: /back to my tickets/i }));
+    // Email Preferences button navigates to /portal/profile.
+    fireEvent.click(within(historyRegion).getByRole('button', { name: /email preferences/i }));
+    expect(await screen.findByRole('heading', { name: /^profile$/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /back to my tickets/i }));
     expect(await screen.findByText('INQ-12')).toBeTruthy();
     expect(screen.queryByRole('region', { name: /^notifications$/i })).toBeNull();
   });

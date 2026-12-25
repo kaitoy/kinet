@@ -83,6 +83,9 @@ describe('ProfileView', () => {
           avatar_style: body.avatar_style,
         });
       }
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
@@ -160,6 +163,9 @@ describe('ProfileView', () => {
           headers: { 'Content-Type': 'image/png' },
         });
       }
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
 
@@ -230,6 +236,9 @@ describe('ProfileView', () => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/auth/me' && init?.method === 'PATCH') {
         return patchDeferred;
+      }
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
       }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;

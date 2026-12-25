@@ -3,6 +3,8 @@ pub mod api_doc;
 pub mod attachments;
 pub mod auth;
 pub mod config;
+/// Pure-Rust AES-256-GCM encryption for stored secrets with key-rotation support.
+pub mod crypto;
 /// Jev-compatible Decision API client and wire types.
 pub mod decision;
 pub mod domain;
@@ -43,7 +45,9 @@ use utoipa::ToSchema;
 use crate::attachments::AttachmentStore;
 use crate::auth::jwt::JwtService;
 use crate::config::Config;
+use crate::crypto::SecretCipher;
 use crate::decision::DecisionClient;
+use crate::notifications::smtp::EmailSender;
 
 /// Liveness and readiness status payload returned by `/healthz` and `/readyz`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -63,6 +67,10 @@ pub struct AppState {
     pub storage: Option<Arc<dyn AttachmentStore>>,
     /// Global semaphore bounding concurrent attachment upload requests.
     pub upload_semaphore: Arc<Semaphore>,
+    /// AES-256-GCM cipher used to encrypt and decrypt stored secrets such as SMTP credentials.
+    pub cipher: Arc<SecretCipher>,
+    /// Outbound email transport adapter used by admin test emails and background delivery.
+    pub email_sender: Arc<dyn EmailSender>,
 }
 
 /// Build the primary HTTP router for the kinet API.
