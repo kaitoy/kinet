@@ -536,7 +536,7 @@ fn filter_and_build_response(
 )]
 pub async fn suggest_ticket_fields(
     State(state): State<AppState>,
-    _operator: OperatorUser,
+    OperatorUser(operator): OperatorUser,
     Path(ticket_id): Path<Uuid>,
     Json(req): Json<TicketSuggestionsRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -588,7 +588,8 @@ pub async fn suggest_ticket_fields(
              t.details->>'affected_service' AS affected_service,
              t.updated_at
          FROM tickets t
-         WHERE t.is_archived = FALSE
+         WHERE t.tenant_id = $6
+           AND t.is_archived = FALSE
            AND t.id <> $1
            AND NOT EXISTS (
                SELECT 1
@@ -615,10 +616,11 @@ pub async fn suggest_ticket_fields(
     .bind(affected_service.as_deref())
     .bind(&similarity_query)
     .bind(MAX_CANDIDATE_TICKETS)
+    .bind(operator.tenant_id)
     .fetch_all(&state.pool)
     .await?;
 
-    let schema = TicketSchemaSnapshot::load(&state.pool).await?;
+    let schema = TicketSchemaSnapshot::load(&state.pool, operator.tenant_id).await?;
     let context = format_suggestion_context(&req, &candidates, Utc::now());
     let questions = build_suggestion_questions(&schema, req.ticket_type, &candidates);
     let answers = decision_client.evaluate(&context, &questions).await?;

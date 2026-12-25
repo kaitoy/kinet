@@ -35,6 +35,7 @@ pub(crate) async fn add_ticket_watcher(
          FROM tickets t
          LEFT JOIN users u ON u.id = $2
          WHERE t.id = $1
+           AND t.tenant_id = (SELECT tenant_id FROM users WHERE id = $2)
          FOR UPDATE OF t",
     )
     .bind(ticket_id)
@@ -61,8 +62,8 @@ pub(crate) async fn add_ticket_watcher(
     }
 
     let inserted: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO ticket_watchers (id, ticket_id, user_id, role, is_archived)
-         VALUES ($1, $2, $3, 'watcher', $4)
+        "INSERT INTO ticket_watchers (id, ticket_id, user_id, role, is_archived, tenant_id)
+         VALUES ($1, $2, $3, 'watcher', $4, (SELECT tenant_id FROM tickets WHERE id = $2))
          ON CONFLICT DO NOTHING
          RETURNING id",
     )
@@ -101,8 +102,8 @@ pub(crate) async fn add_ticket_participant(
     request_id: Option<&str>,
 ) -> Result<Uuid, ApiError> {
     let inserted: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO ticket_watchers (id, ticket_id, email, role, is_archived)
-         VALUES ($1, $2, $3, 'participant', $4)
+        "INSERT INTO ticket_watchers (id, ticket_id, email, role, is_archived, tenant_id)
+         VALUES ($1, $2, $3, 'participant', $4, (SELECT tenant_id FROM tickets WHERE id = $2))
          ON CONFLICT DO NOTHING
          RETURNING id",
     )

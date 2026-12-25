@@ -48,8 +48,8 @@ async fn insert_ticket(pool: &PgPool, ticket_type: &str, requester_id: Option<Uu
     sqlx::query(
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
-             requester_id, requester_email
-         ) VALUES ($1, $2, $3, $4, $5, 'new', 'medium', $6, $7)",
+             requester_id, requester_email, tenant_id
+         ) VALUES ($1, $2, $3, $4, $5, 'new', 'medium', $6, $7, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(ticket_id)
     .bind(key)
@@ -879,8 +879,8 @@ async fn eligibility_guard_checks_portal_ticket_type_and_participant_watcher(poo
     let incident_id = insert_ticket(&pool, "incident", Some(requester_id)).await;
     let inquiry_id = insert_ticket(&pool, "inquiry", Some(requester_id)).await;
     sqlx::query(
-        "INSERT INTO ticket_watchers (id, ticket_id, user_id, email, role)
-         VALUES ($1, $2, NULL, 'participant@example.com', 'participant')",
+        "INSERT INTO ticket_watchers (id, ticket_id, user_id, email, role, tenant_id)
+         VALUES ($1, $2, NULL, 'participant@example.com', 'participant', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(Uuid::now_v7())
     .bind(inquiry_id)

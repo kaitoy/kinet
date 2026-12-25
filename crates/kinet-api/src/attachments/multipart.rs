@@ -187,7 +187,14 @@ pub async fn create_upload_session(
 ) -> Result<impl IntoResponse, ApiError> {
     let store = storage(&state)?;
     let visibility = CommentVisibility::parse(req.visibility.trim())?;
-    validate_operator_target(&state.pool, ticket_id, req.comment_id, visibility).await?;
+    validate_operator_target(
+        &state.pool,
+        operator.user_id,
+        ticket_id,
+        req.comment_id,
+        visibility,
+    )
+    .await?;
     let session = init_upload_session(
         &state,
         store,
@@ -560,12 +567,13 @@ async fn init_upload_session(
         "INSERT INTO attachment_upload_sessions (
              id, ticket_id, comment_id, uploaded_by, workspace, visibility,
              filename, content_type, expected_size_bytes, part_size_bytes, total_parts,
-             storage_key, multipart_upload_id, sha256_state, expires_at
+             storage_key, multipart_upload_id, sha256_state, expires_at, tenant_id
          )
          VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, NOW() + INTERVAL '1 hour'
+             $12, $13, $14, NOW() + INTERVAL '1 hour',
+             (SELECT tenant_id FROM tickets WHERE id = $2)
          )
          RETURNING {SESSION_RESPONSE_COLUMNS}"
     );
@@ -855,6 +863,7 @@ async fn complete_upload_inner(
         let visibility = CommentVisibility::parse(&session.visibility)?;
         validate_operator_target(
             &state.pool,
+            actor_id,
             session.ticket_id,
             session.comment_id,
             visibility,
@@ -981,9 +990,10 @@ async fn finalize_completed_attachment(
     let insert_sql = format!(
         "INSERT INTO ticket_attachments (
              id, ticket_id, comment_id, uploaded_by, visibility, filename,
-             content_type, size_bytes, storage_key, sha256, is_archived
+             content_type, size_bytes, storage_key, sha256, is_archived, tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+                 (SELECT tenant_id FROM tickets WHERE id = $2))
          RETURNING {ATTACHMENT_COLUMNS}"
     );
     let record: TicketAttachmentRecord = match sqlx::query_as(&insert_sql)
@@ -1010,8 +1020,8 @@ async fn finalize_completed_attachment(
     };
 
     let audit_result = sqlx::query(
-        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
-         VALUES ($1, $2, $3, 'attachment_added', $4, $5)",
+        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id, tenant_id)
+         VALUES ($1, $2, $3, 'attachment_added', $4, $5, (SELECT tenant_id FROM tickets WHERE id = $2))",
     )
     .bind(audit_id)
     .bind(session.ticket_id)

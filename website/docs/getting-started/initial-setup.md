@@ -21,7 +21,7 @@ docker compose exec kinet-api kinet-api seed-admin \
 ### What `seed-admin` does
 
 1. Runs any pending database migrations automatically before modifying user records.
-2. Creates an active `admin` account with the normalized (lowercased, trimmed) email and an Argon2id-hashed password.
+2. Creates an active `admin` account in the [`default` tenant](../concepts/tenants.md#default-tenant) with the normalized (lowercased, trimmed) email and an Argon2id-hashed password.
 3. If an account with that email already exists, updates its display name, role, active status, and password idempotently.
 4. Automatically links any existing shadow-requester tickets created with that email address (see [Roles & permissions](../concepts/roles-and-permissions.md#shadow-requester-linking)).
 
@@ -55,4 +55,4 @@ Once your first administrator is signed in:
 
 ## Optional demo login hints
 
-If you deploy a public sandbox or evaluation instance, you can serve a static `/demo.json` file from `kinet-web`. When `/demo.json` is present, the `/login` screen displays quick-fill **Use** buttons for each listed demo account. When absent (the default), `/demo.json` returns `404` and the login page shows a standard email and password form.
+If you deploy a public sandbox or evaluation instance, you can serve a static `/demo.json` file from `kinet-web`. When `/demo.json` is present, the `/login` screen displays quick-fill **Use** buttons for each listed demo account. When absent (the default), `/demo.json` returns `404` and the login page shows a standard sign-in form.

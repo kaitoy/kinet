@@ -11,7 +11,7 @@ use axum::Router;
 use http_body_util::BodyExt;
 use kinet_api::auth::jwt::JwtService;
 use kinet_api::auth::password::hash_password;
-use kinet_api::auth::Role;
+use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
 use kinet_api::config::Config;
 use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
@@ -200,8 +200,8 @@ pub async fn create_local_user(
     let password_hash = hash_password(password).expect("password hash should succeed");
 
     sqlx::query(
-        "INSERT INTO users (id, display_name, email, role, is_active)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO users (id, display_name, email, role, is_active, tenant_id)
+         VALUES ($1, $2, $3, $4, $5, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(user_id)
     .bind(display_name)
@@ -228,7 +228,7 @@ pub async fn create_local_user(
 pub fn bearer_for(state: &AppState, user_id: Uuid, role: Role) -> String {
     let token = state
         .jwt
-        .issue_access_token(user_id, role)
+        .issue_access_token(user_id, role, DEFAULT_TENANT_ID)
         .expect("token issuance should succeed");
     format!("Bearer {token}")
 }

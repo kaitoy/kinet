@@ -103,11 +103,12 @@ pub struct UpdateUserGroupRequest {
 )]
 pub async fn list_groups(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let groups: Vec<UserGroupResponse> = sqlx::query_as(&format!(
-        "SELECT {GROUP_COLUMNS} FROM user_groups g ORDER BY lower(g.name), g.id"
+        "SELECT {GROUP_COLUMNS} FROM user_groups g WHERE g.tenant_id = $1 ORDER BY lower(g.name), g.id"
     ))
+    .bind(admin.tenant_id)
     .fetch_all(&state.pool)
     .await?;
     Ok(ApiOk(groups))
@@ -131,7 +132,7 @@ pub async fn list_groups(
 )]
 pub async fn create_group(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Json(req): Json<CreateUserGroupRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let name = validate_name(&req.name)?;
@@ -140,13 +141,14 @@ pub async fn create_group(
     let id = Uuid::now_v7();
 
     let group: UserGroupResponse = sqlx::query_as(&format!(
-        "INSERT INTO user_groups AS g (id, name, slug, description) VALUES ($1, $2, $3, $4)
+        "INSERT INTO user_groups AS g (id, name, slug, description, tenant_id) VALUES ($1, $2, $3, $4, $5)
          RETURNING {GROUP_COLUMNS}"
     ))
     .bind(id)
     .bind(&name)
     .bind(&slug)
     .bind(&description)
+    .bind(admin.tenant_id)
     .fetch_one(&state.pool)
     .await
     .map_err(|err| map_slug_conflict(err, &slug))?;
@@ -174,7 +176,7 @@ pub async fn create_group(
 )]
 pub async fn update_group(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Path(group_id): Path<Uuid>,
     Json(req): Json<UpdateUserGroupRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -202,7 +204,7 @@ pub async fn update_group(
              description = COALESCE($4, description),
              is_active = COALESCE($5, is_active),
              updated_at = NOW()
-         WHERE g.id = $1
+         WHERE g.id = $1 AND g.tenant_id = $6
          RETURNING {GROUP_COLUMNS}"
     ))
     .bind(group_id)
@@ -210,6 +212,7 @@ pub async fn update_group(
     .bind(&slug)
     .bind(&description)
     .bind(req.is_active)
+    .bind(admin.tenant_id)
     .fetch_optional(&state.pool)
     .await
     .map_err(|err| map_slug_conflict(err, slug.as_deref().unwrap_or_default()))?;
@@ -238,41 +241,46 @@ pub async fn update_group(
 )]
 pub async fn add_member(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Path((group_id, user_id)): Path<(Uuid, Uuid)>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut tx = state.pool.begin().await?;
     // Lock the user row so a concurrent demotion to requester cannot slip a requester into a group.
-    let role: String = sqlx::query_scalar("SELECT role FROM users WHERE id = $1 FOR SHARE")
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let role: String =
+        sqlx::query_scalar("SELECT role FROM users WHERE id = $1 AND tenant_id = $2 FOR SHARE")
+            .bind(user_id)
+            .bind(admin.tenant_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
     if !Role::parse(&role)?.is_workbench_role() {
         return Err(ApiError::Validation(
             "only operator or admin users can be group members".to_string(),
         ));
     }
-    let group_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM user_groups WHERE id = $1)")
-            .bind(group_id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let group_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM user_groups WHERE id = $1 AND tenant_id = $2)",
+    )
+    .bind(group_id)
+    .bind(admin.tenant_id)
+    .fetch_one(&mut *tx)
+    .await?;
     if !group_exists {
         return Err(ApiError::NotFound);
     }
     sqlx::query(
-        "INSERT INTO user_group_members (id, group_id, user_id) VALUES ($1, $2, $3)
+        "INSERT INTO user_group_members (id, group_id, user_id, tenant_id) VALUES ($1, $2, $3, $4)
          ON CONFLICT (group_id, user_id) DO NOTHING",
     )
     .bind(Uuid::now_v7())
     .bind(group_id)
     .bind(user_id)
+    .bind(admin.tenant_id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
 
-    Ok(ApiOk(fetch_group(&state, group_id).await?))
+    Ok(ApiOk(fetch_group(&state, admin.tenant_id, group_id).await?))
 }
 
 /// Remove a user from a group. Removing a non-member is a no-op.
@@ -295,22 +303,30 @@ pub async fn add_member(
 )]
 pub async fn remove_member(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Path((group_id, user_id)): Path<(Uuid, Uuid)>,
 ) -> Result<impl IntoResponse, ApiError> {
-    sqlx::query("DELETE FROM user_group_members WHERE group_id = $1 AND user_id = $2")
-        .bind(group_id)
-        .bind(user_id)
-        .execute(&state.pool)
-        .await?;
-    Ok(ApiOk(fetch_group(&state, group_id).await?))
+    sqlx::query(
+        "DELETE FROM user_group_members WHERE group_id = $1 AND user_id = $2 AND tenant_id = $3",
+    )
+    .bind(group_id)
+    .bind(user_id)
+    .bind(admin.tenant_id)
+    .execute(&state.pool)
+    .await?;
+    Ok(ApiOk(fetch_group(&state, admin.tenant_id, group_id).await?))
 }
 
-async fn fetch_group(state: &AppState, group_id: Uuid) -> Result<UserGroupResponse, ApiError> {
+async fn fetch_group(
+    state: &AppState,
+    tenant_id: Uuid,
+    group_id: Uuid,
+) -> Result<UserGroupResponse, ApiError> {
     sqlx::query_as(&format!(
-        "SELECT {GROUP_COLUMNS} FROM user_groups g WHERE g.id = $1"
+        "SELECT {GROUP_COLUMNS} FROM user_groups g WHERE g.id = $1 AND g.tenant_id = $2"
     ))
     .bind(group_id)
+    .bind(tenant_id)
     .fetch_optional(&state.pool)
     .await?
     .ok_or(ApiError::NotFound)

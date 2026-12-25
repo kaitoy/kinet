@@ -172,9 +172,11 @@ pub(crate) async fn emit_ticket_notifications(
                  FROM users
                  WHERE is_active = TRUE
                    AND role IN ('operator', 'admin')
-                   AND id <> $1",
+                   AND id <> $1
+                   AND tenant_id = (SELECT tenant_id FROM tickets WHERE id = $2)",
             )
             .bind(ctx.actor_id)
+            .bind(ctx.ticket_id)
             .fetch_all(&mut **tx)
             .await?;
             for uid in operator_ids {
@@ -339,7 +341,7 @@ pub(crate) async fn emit_ticket_notifications(
         .collect();
 
     let mut notif_qb = QueryBuilder::<Postgres>::new(
-        "INSERT INTO notifications (id, user_id, ticket_id, actor_id, notification_type, title, body, payload) ",
+        "INSERT INTO notifications (id, user_id, ticket_id, actor_id, notification_type, title, body, payload, tenant_id) ",
     );
     notif_qb.push_values(
         notification_entries.iter(),
@@ -354,7 +356,10 @@ pub(crate) async fn emit_ticket_notifications(
                 .push_bind(kind.as_str())
                 .push_bind(title.as_str())
                 .push_bind(body.as_deref())
-                .push_bind(payload);
+                .push_bind(payload)
+                .push("(SELECT tenant_id FROM tickets WHERE id = ")
+                .push_bind_unseparated(ctx.ticket_id)
+                .push_unseparated(")");
         },
     );
     notif_qb.build().execute(&mut **tx).await?;
@@ -596,7 +601,7 @@ async fn fetch_portal_subscribers_cached<'a>(
              UNION
              SELECT u.id
              FROM ticket_watchers w
-             JOIN users u ON lower(trim(u.email)) = w.email
+             JOIN users u ON u.tenant_id = w.tenant_id AND lower(trim(u.email)) = w.email
              WHERE w.ticket_id = $3
                AND w.role = 'participant'
                AND u.is_active = TRUE

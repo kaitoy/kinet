@@ -18,6 +18,24 @@ import { ApiClientError } from '@/shared/api';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { useAuth } from './AuthContext';
 
+const LAST_TENANT_STORAGE_KEY = 'kinet.lastTenant';
+
+function readLastTenant(): string {
+  try {
+    return window.localStorage.getItem(LAST_TENANT_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberTenant(tenant: string): void {
+  try {
+    window.localStorage.setItem(LAST_TENANT_STORAGE_KEY, tenant);
+  } catch {
+    // Storage may be blocked; the user then types the name again next time.
+  }
+}
+
 /** Public demo account credentials exposed by an opt-in `/demo.json` file. */
 interface DemoAccount {
   label: string;
@@ -74,6 +92,7 @@ export default function LoginPage() {
   useWorkspaceTheme('portal');
 
   const { login } = useAuth();
+  const [tenant, setTenant] = useState(readLastTenant);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -115,6 +134,7 @@ export default function LoginPage() {
   }, []);
 
   function applyDemoAccount(account: DemoAccount) {
+    setTenant('default');
     setEmail(account.email);
     setPassword(account.password);
     setEmailError(null);
@@ -163,13 +183,15 @@ export default function LoginPage() {
 
     setIsSubmitting(true);
     try {
-      await login(email.trim(), password);
+      const tenantName = tenant.trim().toLowerCase();
+      await login(tenantName, email.trim(), password);
+      rememberTenant(tenantName);
     } catch (error) {
       if (error instanceof ApiClientError) {
         if (error.status === 401) {
-          setSubmitError('Invalid email or password.');
+          setSubmitError('Invalid tenant, email, or password.');
         } else if (error.status === 403) {
-          setSubmitError('Your account is inactive. Contact an administrator.');
+          setSubmitError('Your account or tenant is inactive. Contact an administrator.');
         } else {
           setSubmitError(error.message);
         }
@@ -204,7 +226,7 @@ export default function LoginPage() {
             </h1>
           </CardTitle>
           <CardDescription className="text-[0.9375rem] leading-relaxed">
-            Use your kinet email and password to continue.
+            Enter your tenant name, email, and password to continue.
           </CardDescription>
         </CardHeader>
 
@@ -223,6 +245,25 @@ export default function LoginPage() {
             noValidate
             className="space-y-4"
           >
+            <div className="space-y-1.5">
+              <Label htmlFor="login-tenant">Tenant</Label>
+              <Input
+                id="login-tenant"
+                name="tenant"
+                autoComplete="organization"
+                spellCheck={false}
+                autoCorrect="off"
+                autoCapitalize="none"
+                enterKeyHint="next"
+                className="text-base"
+                value={tenant}
+                onChange={(event) => {
+                  setTenant(event.target.value);
+                  setSubmitError(null);
+                }}
+              />
+            </div>
+
             <div className="space-y-1.5">
               <Label htmlFor="login-email">Email</Label>
               <Input

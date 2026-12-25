@@ -303,12 +303,17 @@ pub async fn get_user_avatar(
         }
     }
 
-    let avatar: StoredAvatarRow =
-        sqlx::query_as("SELECT content_type, data FROM user_avatars WHERE user_id = $1")
-            .bind(target_user_id)
-            .fetch_optional(&state.pool)
-            .await?
-            .ok_or(ApiError::NotFound)?;
+    let avatar: StoredAvatarRow = sqlx::query_as(
+        "SELECT a.content_type, a.data
+             FROM user_avatars a
+             JOIN users u ON u.id = a.user_id
+             WHERE a.user_id = $1 AND u.tenant_id = $2",
+    )
+    .bind(target_user_id)
+    .bind(auth.tenant_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(ApiError::NotFound)?;
 
     let content_type = HeaderValue::from_str(&avatar.content_type)
         .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));

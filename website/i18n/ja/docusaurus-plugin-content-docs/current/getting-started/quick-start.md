@@ -49,7 +49,7 @@ docker compose exec kinet-api kinet-api seed-admin \
 | `http://localhost:8080/healthz` | API ライブネス確認（`/readyz` は PostgreSQL 接続のレディネス確認） |
 | `http://localhost:8080/.well-known/jwks.json` | PowerSync が参照する公開 RS256 JWKS エンドポイント |
 
-`http://localhost:3000/login` を開き、先ほど作成した `admin@kinet.local` とパスワードでサインインすると **Operator Workbench**（`/ops`）が開きます。
+`http://localhost:3000/login` を開き、テナント名 `default` と、先ほど作成した `admin@kinet.local` およびパスワードでサインインすると **Operator Workbench**（`/ops`）が開きます。
 
 ## 4. 追加アカウントを作成する {#4-create-additional-accounts}
 

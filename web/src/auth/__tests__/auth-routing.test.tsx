@@ -156,7 +156,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toMatch(/your account is inactive/i);
+    expect(alert.textContent).toMatch(/your account or tenant is inactive/i);
   });
 
   it('redirects an operator visiting /portal to /ops and loads OpsApp lazily', async () => {
@@ -266,6 +266,11 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
       if (url === '/api/v1/auth/login') {
         expect(init?.method).toBe('POST');
         expect(init?.credentials).toBe('include');
+        expect(JSON.parse(String(init?.body))).toEqual({
+          tenant: 'acme',
+          email: 'bob@kinet.local',
+          password: 'correct-horse-battery',
+        });
         return jsonResponse({
           access_token: 'login-req-token',
           token_type: 'Bearer',
@@ -297,6 +302,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
 
     fireEvent.change(emailInput, { target: { value: 'bob@kinet.local' } });
     fireEvent.change(passwordInput, { target: { value: 'correct-horse-battery' } });
+    fireEvent.change(screen.getByLabelText(/tenant/i), { target: { value: ' Acme ' } });
     fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
 
     await screen.findByRole('heading', { name: /requester portal/i });
@@ -312,6 +318,8 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     });
     expect(getAccessToken()).toBeNull();
     expect(document.documentElement.dataset.workspace).toBe('portal');
+    // The tenant name is remembered for the next sign-in.
+    expect((screen.getByLabelText(/tenant/i) as HTMLInputElement).value).toBe('acme');
   });
 
   it('shows an error alert when login fails with 401', async () => {
@@ -340,7 +348,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toMatch(/invalid email or password|unauthorized/i);
+    expect(alert.textContent).toMatch(/invalid tenant, email, or password/i);
   });
 
   it('keeps user logged out when Sign Out is clicked while a refreshSession request is in flight', async () => {

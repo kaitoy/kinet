@@ -81,7 +81,7 @@ docker compose exec kinet-api kinet-api seed-admin \
 | **<http://localhost:8080/healthz>** | Direct `kinet-api` liveness probe (`/readyz` checks PostgreSQL readiness) |
 | **<http://localhost:8080/.well-known/jwks.json>** | Public RS256 JWKS endpoint consumed by PowerSync |
 
-Sign in at **<http://localhost:3000/login>** with the administrator credentials you seeded above to open the **Operator Workbench** (`/ops`).
+Sign in at **<http://localhost:3000/login>** with the tenant name `default` and the administrator credentials you seeded above to open the **Operator Workbench** (`/ops`).
 
 To create and manage additional `admin`, `operator`, and `requester` accounts (requesters sign into `/portal`), open the **Users** screen under **Administration** in the Operator Workbench sidebar or call the `/api/v1/users` REST API (`GET /api/v1/users`, `POST /api/v1/users`, `PATCH /api/v1/users/{id}`, `POST /api/v1/users/{id}/reset-password`; see [scripts/e2e-verify.mjs](scripts/e2e-verify.mjs) for a full example).
 

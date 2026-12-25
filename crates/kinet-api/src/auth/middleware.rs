@@ -12,6 +12,8 @@ use crate::AppState;
 pub struct AuthUser {
     pub user_id: Uuid,
     pub role: Role,
+    /// Tenant the token is scoped to; every query on business data must filter by it.
+    pub tenant_id: Uuid,
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -156,9 +158,15 @@ mod tests {
             .with_state(state.clone());
 
         let uid = Uuid::now_v7();
-        let admin_tok = state.jwt.issue_access_token(uid, Role::Admin).unwrap();
-        let ops_tok = state.jwt.issue_access_token(uid, Role::Operator).unwrap();
-        let req_tok = state.jwt.issue_access_token(uid, Role::Requester).unwrap();
+        let admin_tok = state.jwt.issue_access_token(uid, Role::Admin, uid).unwrap();
+        let ops_tok = state
+            .jwt
+            .issue_access_token(uid, Role::Operator, uid)
+            .unwrap();
+        let req_tok = state
+            .jwt
+            .issue_access_token(uid, Role::Requester, uid)
+            .unwrap();
 
         // Missing or malformed Authorization header -> 401
         let missing = app

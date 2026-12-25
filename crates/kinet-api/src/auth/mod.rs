@@ -13,6 +13,9 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 
+/// Tenant that owns all data created before multi-tenancy and the CLI-seeded accounts.
+pub const DEFAULT_TENANT_ID: Uuid = Uuid::from_u128(0x01950000_0000_7000_8000_000000000001);
+
 pub use jwt::JwtService;
 pub use middleware::{AdminUser, AuthUser, OperatorUser, RequesterUser};
 
@@ -129,7 +132,7 @@ pub fn normalize_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
-/// Atomically link any shadow-requester tickets whose normalized email matches the user.
+/// Atomically link any shadow-requester tickets of the user's tenant whose normalized email matches the user.
 pub async fn link_shadow_tickets_tx(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
@@ -139,6 +142,7 @@ pub async fn link_shadow_tickets_tx(
         "UPDATE tickets
          SET requester_id = $1, updated_at = NOW()
          WHERE requester_id IS NULL
+           AND tenant_id = (SELECT tenant_id FROM users WHERE id = $1)
            AND lower(trim(requester_email)) = lower(trim($2))",
     )
     .bind(user_id)
@@ -148,7 +152,7 @@ pub async fn link_shadow_tickets_tx(
     Ok(result.rows_affected())
 }
 
-/// Create or update an active local admin account and link any matching shadow tickets.
+/// Create or update an active admin account of the default tenant and link any matching shadow tickets.
 pub async fn seed_admin(
     pool: &PgPool,
     email: &str,
@@ -158,7 +162,7 @@ pub async fn seed_admin(
     seed_user_with_role(pool, email, display_name, password_plain, Role::Admin).await
 }
 
-/// Create or update an active local operator account and link any matching shadow tickets.
+/// Create or update an active operator account of the default tenant and link any matching shadow tickets.
 pub async fn seed_operator(
     pool: &PgPool,
     email: &str,
@@ -188,11 +192,13 @@ async fn seed_user_with_role(
     let password_hash = password::hash_password_async(password_plain.to_string()).await?;
     let mut tx = pool.begin().await?;
 
-    let existing_id: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM users WHERE lower(trim(email)) = $1 FOR UPDATE")
-            .bind(&normalized_email)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let existing_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE tenant_id = $2 AND lower(trim(email)) = $1 FOR UPDATE",
+    )
+    .bind(&normalized_email)
+    .bind(DEFAULT_TENANT_ID)
+    .fetch_optional(&mut *tx)
+    .await?;
 
     let user_id = if let Some(id) = existing_id {
         sqlx::query(
@@ -227,13 +233,14 @@ async fn seed_user_with_role(
     } else {
         let id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO users (id, display_name, email, role, is_active)
-             VALUES ($1, $2, $3, $4, TRUE)",
+            "INSERT INTO users (id, display_name, email, role, is_active, tenant_id)
+             VALUES ($1, $2, $3, $4, TRUE, $5)",
         )
         .bind(id)
         .bind(trimmed_name)
         .bind(&normalized_email)
         .bind(role.as_str())
+        .bind(DEFAULT_TENANT_ID)
         .execute(&mut *tx)
         .await?;
 

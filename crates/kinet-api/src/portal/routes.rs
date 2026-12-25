@@ -126,7 +126,7 @@ pub(crate) fn portal_access_predicate(alias: &str, param: usize) -> String {
     format!(
         "({alias}.requester_id = ${param} OR EXISTS (
              SELECT 1 FROM ticket_watchers pw
-             JOIN users pu ON pw.email = lower(trim(pu.email))
+             JOIN users pu ON pu.tenant_id = pw.tenant_id AND pw.email = lower(trim(pu.email))
              WHERE pw.ticket_id = {alias}.id AND pw.role = 'participant' AND pu.id = ${param}
          )) AND {alias}.{PORTAL_TICKET_TYPES}"
     )
@@ -162,7 +162,7 @@ pub async fn list_tickets(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
 ) -> Result<impl IntoResponse, ApiError> {
-    let schema = TicketSchemaSnapshot::load(&state.pool).await?;
+    let schema = TicketSchemaSnapshot::load(&state.pool, requester.tenant_id).await?;
     let sql = format!(
         "SELECT {TICKET_COLUMNS}
          FROM tickets
@@ -171,7 +171,7 @@ pub async fn list_tickets(
                  UNION ALL
                  SELECT w.ticket_id
                  FROM ticket_watchers w
-                 JOIN users u ON w.email = lower(trim(u.email))
+                 JOIN users u ON u.tenant_id = w.tenant_id AND w.email = lower(trim(u.email))
                  WHERE u.id = $1 AND w.role = 'participant'
              )
            AND {PORTAL_TICKET_TYPES}
@@ -222,7 +222,7 @@ pub async fn create_ticket(
     let request_id = extract_request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
-    let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx, requester.tenant_id).await?;
 
     let priority = match req.priority.as_deref() {
         None => schema.default_priority()?.to_string(),
@@ -247,17 +247,17 @@ pub async fn create_ticket(
         return Err(ApiError::Forbidden);
     }
 
-    let seq_sql = format!("SELECT nextval('{}')", ticket_type.sequence_name());
-    let seq_num: i64 = sqlx::query_scalar(&seq_sql).fetch_one(&mut *tx).await?;
-    let ticket_key = format!("{}{}", ticket_type.key_prefix(), seq_num);
+    let ticket_key =
+        crate::tickets::next_ticket_key(&mut tx, requester.tenant_id, ticket_type).await?;
     let ticket_id = Uuid::now_v7();
 
     let insert_sql = format!(
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
-             requester_id, requester_email, requester_name, details, version, is_archived
+             requester_id, requester_email, requester_name, details, version, is_archived,
+             tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, FALSE)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, FALSE, $12)
          RETURNING {TICKET_COLUMNS}"
     );
     let mut ticket: TicketRecord = sqlx::query_as(&insert_sql)
@@ -272,6 +272,7 @@ pub async fn create_ticket(
         .bind(&profile.email)
         .bind(&profile.display_name)
         .bind(details)
+        .bind(requester.tenant_id)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -359,14 +360,17 @@ pub async fn get_ticket_detail(
            AND {}",
         portal_access_predicate("tickets", 2)
     );
-    let (schema, ticket) = tokio::try_join!(TicketSchemaSnapshot::load(&state.pool), async {
-        sqlx::query_as::<_, TicketRecord>(&ticket_sql)
-            .bind(ticket_id)
-            .bind(requester.user_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(ApiError::from)
-    })?;
+    let (schema, ticket) = tokio::try_join!(
+        TicketSchemaSnapshot::load(&state.pool, requester.tenant_id),
+        async {
+            sqlx::query_as::<_, TicketRecord>(&ticket_sql)
+                .bind(ticket_id)
+                .bind(requester.user_id)
+                .fetch_optional(&state.pool)
+                .await
+                .map_err(ApiError::from)
+        }
+    )?;
     let mut ticket = ticket.ok_or(ApiError::NotFound)?;
     if let Ok(tt) = TicketType::parse(&ticket.ticket_type) {
         ticket.details = schema.filter_portal_details(tt, &ticket.details);
@@ -438,7 +442,7 @@ pub async fn add_comment(
     let request_id = extract_request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
-    let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx, requester.tenant_id).await?;
     let row = lock_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
     let ticket_type = TicketType::parse(&row.ticket_type)?;
     if schema.is_closed_status(ticket_type, &row.status) {
@@ -451,8 +455,8 @@ pub async fn add_comment(
     let comment_id = Uuid::now_v7();
     let comment: TicketCommentItem = sqlx::query_as(
         "WITH inserted AS (
-             INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived)
-             VALUES ($1, $2, $3, 'public', $4, $5)
+             INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived, tenant_id)
+             VALUES ($1, $2, $3, 'public', $4, $5, $6)
              RETURNING id, ticket_id, author_id, visibility, body, is_archived, created_at, updated_at
          )
          SELECT
@@ -475,6 +479,7 @@ pub async fn add_comment(
     .bind(requester.user_id)
     .bind(&body)
     .bind(row.is_archived)
+    .bind(requester.tenant_id)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -595,7 +600,7 @@ pub async fn cancel_ticket(
     let request_id = extract_request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
-    let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx, requester.tenant_id).await?;
     let row = lock_own_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
     let ticket_type = TicketType::parse(&row.ticket_type)?;
     if !schema.is_initial_status(ticket_type, &row.status) {

@@ -25,7 +25,8 @@ export interface AuthContextValue {
   user: CurrentUser | null;
   accessToken: string | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<CurrentUser>;
+  /** Sign in to the tenant with the given name. */
+  login: (tenant: string, email: string, password: string) => Promise<CurrentUser>;
   logout: () => Promise<void>;
   /** Persist a new seed-avatar style for the signed-in user via `PATCH /api/v1/auth/me`. */
   updateAvatarStyle: (style: AvatarStyle) => Promise<CurrentUser>;
@@ -71,10 +72,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (email: string, password: string): Promise<CurrentUser> => {
+  const login = useCallback(async (tenant: string, email: string, password: string): Promise<CurrentUser> => {
     const session = await apiFetch<AuthSessionResponse>('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ tenant, email, password }),
     });
     applyAuthSession(session);
     return session.user;

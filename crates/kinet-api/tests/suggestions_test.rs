@@ -129,14 +129,14 @@ async fn insert_ticket(
     sqlx::query(
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
-             requester_id, details, version, is_archived, created_at, updated_at
+             requester_id, details, version, is_archived, created_at, updated_at, tenant_id
          )
          VALUES (
              $1, $2, $3, $4, $5, $6, $7,
              $8, $9, 1, $10,
              NOW() - make_interval(mins => $11 + 10),
              NOW() - make_interval(mins => $11)
-         )",
+         , '01950000-0000-7000-8000-000000000001')",
     )
     .bind(id)
     .bind(ticket_key)
@@ -165,9 +165,9 @@ async fn insert_link(
 ) {
     sqlx::query(
         "INSERT INTO ticket_links (
-             id, source_ticket_id, target_ticket_id, link_type, created_by, is_archived
+             id, source_ticket_id, target_ticket_id, link_type, created_by, is_archived, tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, FALSE)",
+         VALUES ($1, $2, $3, $4, $5, FALSE, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(Uuid::now_v7())
     .bind(source_ticket_id)

@@ -1178,7 +1178,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Authenticate with email and password, issuing an RS256 access token and HttpOnly refresh cookie.",
+        "summary": "Authenticate with tenant name, email, and password, issuing an RS256 access token and HttpOnly refresh cookie.",
         "operationId": "auth_login",
         "requestBody": {
           "content": {
@@ -1222,7 +1222,7 @@
             }
           },
           "403": {
-            "description": "Account is inactive",
+            "description": "Account or tenant is inactive",
             "content": {
               "application/json": {
                 "schema": {
@@ -9653,6 +9653,13 @@
           },
           "password": {
             "type": "string"
+          },
+          "tenant": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name (slug) of the tenant the account belongs to."
           }
         }
       },

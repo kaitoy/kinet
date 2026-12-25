@@ -457,25 +457,30 @@ fn is_value_present(kind: FieldKind, value: Option<&Value>) -> bool {
 }
 
 impl TicketSchemaSnapshot {
-    /// Load all ticket field definitions and options from a connection pool ordered by `display_order ASC, id ASC`.
-    pub async fn load(pool: &sqlx::PgPool) -> Result<Self, ApiError> {
+    /// Load all of a tenant's ticket field definitions and options from a connection pool ordered by `display_order ASC, id ASC`.
+    pub async fn load(pool: &sqlx::PgPool, tenant_id: Uuid) -> Result<Self, ApiError> {
         let mut conn = pool.acquire().await?;
-        Self::load_conn(&mut conn).await
+        Self::load_conn(&mut conn, tenant_id).await
     }
 
-    /// Load all ticket field definitions and options inside an active database transaction.
-    pub async fn load_tx(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<Self, ApiError> {
-        Self::load_conn(tx).await
+    /// Load all of a tenant's ticket field definitions and options inside an active database transaction.
+    pub async fn load_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        tenant_id: Uuid,
+    ) -> Result<Self, ApiError> {
+        Self::load_conn(tx, tenant_id).await
     }
 
-    async fn load_conn(conn: &mut sqlx::PgConnection) -> Result<Self, ApiError> {
+    async fn load_conn(conn: &mut sqlx::PgConnection, tenant_id: Uuid) -> Result<Self, ApiError> {
         let definitions: Vec<FieldDefinitionRecord> = sqlx::query_as(
             "SELECT id, field_key, label, scope, field_kind, storage_kind, is_system,
                     is_required, default_value, placeholder, display_order,
                     requester_visible, is_active, created_at, updated_at
              FROM ticket_field_definitions
+             WHERE tenant_id = $1
              ORDER BY scope ASC, display_order ASC, id ASC",
         )
+        .bind(tenant_id)
         .fetch_all(&mut *conn)
         .await?;
 
@@ -484,8 +489,10 @@ impl TicketSchemaSnapshot {
                     display_order, is_active, is_closed, is_initial, is_reopen_target,
                     created_at, updated_at
              FROM ticket_field_options
+             WHERE tenant_id = $1
              ORDER BY display_order ASC, id ASC",
         )
+        .bind(tenant_id)
         .fetch_all(&mut *conn)
         .await?;
 

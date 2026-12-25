@@ -17,9 +17,9 @@ async fn insert_test_ticket(
     sqlx::query(
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
-             requester_id, requester_email, requester_name, details, version, is_archived
+             requester_id, requester_email, requester_name, details, version, is_archived, tenant_id
          )
-         VALUES ($1, $2, 'incident', $3, '', 'new', 'medium', $4, 'req@example.com', 'Req', '{}'::jsonb, 1, FALSE)",
+         VALUES ($1, $2, 'incident', $3, '', 'new', 'medium', $4, 'req@example.com', 'Req', '{}'::jsonb, 1, FALSE, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(ticket_id)
     .bind(ticket_key)
@@ -47,9 +47,9 @@ async fn insert_notification(
     sqlx::query(
         "INSERT INTO notifications (
              id, user_id, ticket_id, actor_id, notification_type,
-             title, body, payload, read, created_at
+             title, body, payload, read, created_at, tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(id)
     .bind(user_id)

@@ -15,7 +15,7 @@ async fn login_and_get_refresh_cookie(
         Method::POST,
         "/api/v1/auth/login",
         Some(json!({
-            "email": email,
+            "tenant": "default", "email": email,
             "password": password,
         })),
         None,
@@ -497,8 +497,8 @@ async fn create_user_hashes_password_links_shadow_tickets_and_enforces_validatio
     // Seed shadow ticket for requester created below
     let shadow_ticket_id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email)
-         VALUES ($1, 'INQ-501', 'inquiry', 'Email provisioning', 'new', '  New.Requester@Example.COM ')",
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email, tenant_id)
+         VALUES ($1, 'INQ-501', 'inquiry', 'Email provisioning', 'new', '  New.Requester@Example.COM ', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(shadow_ticket_id)
     .execute(&pool)
@@ -745,8 +745,8 @@ async fn update_user_handles_metadata_case_insensitive_email_and_not_found(pool:
     // Seed shadow ticket for Alice's upcoming new email, then update email + role + is_active
     let shadow_id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email)
-         VALUES ($1, 'REQ-777', 'request', 'Hardware refresh', 'new', ' Alice.New@Example.COM ')",
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email, tenant_id)
+         VALUES ($1, 'REQ-777', 'request', 'Hardware refresh', 'new', ' Alice.New@Example.COM ', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(shadow_id)
     .execute(&pool)
@@ -1200,8 +1200,8 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     // Succeeds for a user with no existing user_credentials row
     let no_cred_user = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO users (id, display_name, email, role, is_active)
-         VALUES ($1, 'OIDC Only User', 'oidc-only@example.com', 'requester', TRUE)",
+        "INSERT INTO users (id, display_name, email, role, is_active, tenant_id)
+         VALUES ($1, 'OIDC Only User', 'oidc-only@example.com', 'requester', TRUE, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(no_cred_user)
     .execute(&pool)

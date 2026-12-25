@@ -53,6 +53,9 @@ pub struct JwksResponse {
 /// Request payload for `POST /api/v1/auth/login`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct LoginRequest {
+    /// Name (slug) of the tenant the account belongs to.
+    #[serde(default)]
+    pub tenant: Option<String>,
     pub email: String,
     pub password: String,
 }
@@ -112,6 +115,7 @@ struct LoginCredentialsRow {
 struct RefreshTokenRow {
     id: Uuid,
     user_id: Uuid,
+    tenant_id: Uuid,
     expires_at: DateTime<Utc>,
     revoked_at: Option<DateTime<Utc>>,
     display_name: String,
@@ -125,6 +129,7 @@ struct RefreshTokenRow {
 #[derive(Debug, sqlx::FromRow)]
 struct UserRow {
     id: Uuid,
+    tenant_id: Uuid,
     display_name: String,
     email: String,
     role: String,
@@ -147,7 +152,7 @@ pub async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
     (StatusCode::OK, Json(state.jwt.jwks_json()))
 }
 
-/// Authenticate with email and password, issuing an RS256 access token and HttpOnly refresh cookie.
+/// Authenticate with tenant name, email, and password, issuing an RS256 access token and HttpOnly refresh cookie.
 #[utoipa::path(
     post,
     path = "/api/v1/auth/login",
@@ -158,7 +163,7 @@ pub async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
         (status = 200, description = "Authenticated session with Bearer access token", body = ApiResponse<AuthTokenResponse>),
         (status = 400, description = "Invalid input", body = ErrorResponse),
         (status = 401, description = "Invalid credentials", body = ErrorResponse),
-        (status = 403, description = "Account is inactive", body = ErrorResponse),
+        (status = 403, description = "Account or tenant is inactive", body = ErrorResponse),
     )
 )]
 pub async fn login(
@@ -170,14 +175,20 @@ pub async fn login(
         return Err(ApiError::Validation("email must not be empty".to_string()));
     }
 
+    // A missing or unknown tenant fails like a wrong password, so names cannot be probed.
+    let tenant = req.tenant.unwrap_or_default().trim().to_lowercase();
+
     // Perform credential lookup and CPU-bound Argon2id verification before opening a DB transaction or locking rows.
     let creds: Option<LoginCredentialsRow> = sqlx::query_as(
         "SELECT u.id, c.password_hash
          FROM users u
          JOIN user_credentials c ON c.user_id = u.id
-         WHERE lower(trim(u.email)) = $1",
+         JOIN tenants t ON t.id = u.tenant_id
+         WHERE lower(trim(u.email)) = $1
+           AND t.slug = $2",
     )
     .bind(&email)
+    .bind(&tenant)
     .fetch_optional(&state.pool)
     .await?;
 
@@ -192,10 +203,12 @@ pub async fn login(
 
     let mut tx = state.pool.begin().await?;
     let user: Option<UserRow> = sqlx::query_as(
-        "SELECT id, display_name, email, role, is_active, avatar_style, avatar_updated_at
-         FROM users
-         WHERE id = $1
-         FOR UPDATE",
+        "SELECT u.id, u.display_name, u.email, u.role, u.is_active AND t.is_active AS is_active,
+                u.avatar_style, u.avatar_updated_at, u.tenant_id
+         FROM users u
+         JOIN tenants t ON t.id = u.tenant_id
+         WHERE u.id = $1
+         FOR UPDATE OF u",
     )
     .bind(creds.id)
     .fetch_optional(&mut *tx)
@@ -241,6 +254,7 @@ pub async fn login(
             avatar_updated_at: user.avatar_updated_at,
         },
         role,
+        user.tenant_id,
         &raw_refresh,
     )
 }
@@ -266,9 +280,11 @@ pub async fn refresh(
     let mut tx = state.pool.begin().await?;
     let row: Option<RefreshTokenRow> = sqlx::query_as(
         "SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at,
-                u.display_name, u.email, u.role, u.is_active, u.avatar_style, u.avatar_updated_at
+                u.display_name, u.email, u.role, u.is_active AND t.is_active AS is_active,
+                u.avatar_style, u.avatar_updated_at, u.tenant_id
          FROM refresh_tokens rt
          JOIN users u ON u.id = rt.user_id
+         JOIN tenants t ON t.id = u.tenant_id
          WHERE rt.token_hash = $1
          FOR UPDATE OF rt",
     )
@@ -337,6 +353,7 @@ pub async fn refresh(
             avatar_updated_at: row.avatar_updated_at,
         },
         role,
+        row.tenant_id,
         &new_raw_refresh,
     )
 }
@@ -386,7 +403,7 @@ pub async fn me(
     auth: AuthUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let row: Option<UserRow> = sqlx::query_as(
-        "SELECT id, display_name, email, role, is_active, avatar_style, avatar_updated_at
+        "SELECT id, tenant_id, display_name, email, role, is_active, avatar_style, avatar_updated_at
          FROM users
          WHERE id = $1",
     )
@@ -439,7 +456,7 @@ pub async fn update_me(
              updated_at = NOW()
          WHERE id = $2
            AND is_active = TRUE
-         RETURNING id, display_name, email, role, is_active, avatar_style, avatar_updated_at",
+         RETURNING id, tenant_id, display_name, email, role, is_active, avatar_style, avatar_updated_at",
     )
     .bind(next_style.as_str())
     .bind(auth.user_id)
@@ -475,9 +492,10 @@ fn issue_session_response(
     state: &AppState,
     user: AuthUserSummary,
     role: Role,
+    tenant_id: Uuid,
     raw_refresh_token: &str,
 ) -> Result<Response, ApiError> {
-    let access_token = state.jwt.issue_access_token(user.id, role)?;
+    let access_token = state.jwt.issue_access_token(user.id, role, tenant_id)?;
     let max_age_secs = state.config.refresh_ttl_days.saturating_mul(86_400);
     let cookie =
         build_refresh_cookie_header(raw_refresh_token, max_age_secs, state.config.cookie_secure)?;

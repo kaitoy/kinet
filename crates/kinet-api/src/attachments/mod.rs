@@ -362,7 +362,14 @@ pub async fn upload_ticket_attachment(
             .ok_or_else(|| ApiError::Validation("'visibility' is required".to_string()))?,
     )?;
 
-    validate_operator_target(&state.pool, ticket_id, form.comment_id, visibility).await?;
+    validate_operator_target(
+        &state.pool,
+        operator.user_id,
+        ticket_id,
+        form.comment_id,
+        visibility,
+    )
+    .await?;
 
     let record = store_attachment(
         &state.pool,
@@ -446,11 +453,11 @@ pub async fn portal_upload_attachment(
 )]
 pub async fn download_attachment(
     State(state): State<AppState>,
-    _operator: OperatorUser,
+    OperatorUser(operator): OperatorUser,
     Path(attachment_id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
     let store = storage(&state)?;
-    let stored = find_attachment(&state.pool, attachment_id).await?;
+    let stored = find_attachment(&state.pool, Some(operator.tenant_id), attachment_id).await?;
     file_response(store, stored, false).await
 }
 
@@ -472,11 +479,11 @@ pub async fn download_attachment(
 )]
 pub async fn attachment_download_link(
     State(state): State<AppState>,
-    _operator: OperatorUser,
+    OperatorUser(operator): OperatorUser,
     Path(attachment_id): Path<Uuid>,
 ) -> Result<ApiOk<AttachmentDownloadLink>, ApiError> {
     let store = storage(&state)?;
-    let stored = find_attachment(&state.pool, attachment_id).await?;
+    let stored = find_attachment(&state.pool, Some(operator.tenant_id), attachment_id).await?;
     download_link(&state, store, stored).await
 }
 
@@ -504,7 +511,7 @@ pub async fn download_attachment_with_token(
     let store = storage(&state)?;
     // ponytail: authorization happens when the link is issued; a visibility change inside
     // the token lifetime is not re-checked here.
-    let stored = find_attachment(&state.pool, attachment_id).await?;
+    let stored = find_attachment(&state.pool, None, attachment_id).await?;
     file_response(store, stored, true).await
 }
 
@@ -586,11 +593,19 @@ async fn download_link(
     }))
 }
 
-async fn find_attachment(pool: &PgPool, attachment_id: Uuid) -> Result<StoredAttachment, ApiError> {
-    let sql =
-        format!("SELECT {ATTACHMENT_COLUMNS}, storage_key FROM ticket_attachments WHERE id = $1");
+/// Load an attachment of `tenant_id`; `None` is only for an already authorized download token.
+async fn find_attachment(
+    pool: &PgPool,
+    tenant_id: Option<Uuid>,
+    attachment_id: Uuid,
+) -> Result<StoredAttachment, ApiError> {
+    let sql = format!(
+        "SELECT {ATTACHMENT_COLUMNS}, storage_key FROM ticket_attachments
+         WHERE id = $1 AND ($2::uuid IS NULL OR tenant_id = $2)"
+    );
     sqlx::query_as(&sql)
         .bind(attachment_id)
+        .bind(tenant_id)
         .fetch_optional(pool)
         .await?
         .ok_or(ApiError::NotFound)
@@ -652,11 +667,11 @@ pub async fn delete_attachment(
     let sql = format!(
         "WITH deleted AS (
              DELETE FROM ticket_attachments
-             WHERE id = $1
-             RETURNING {ATTACHMENT_COLUMNS}, storage_key
+             WHERE id = $1 AND tenant_id = $5
+             RETURNING {ATTACHMENT_COLUMNS}, storage_key, tenant_id
          ),
          audit AS (
-             INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
+             INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id, tenant_id)
              SELECT
                  $2,
                  d.ticket_id,
@@ -677,7 +692,8 @@ pub async fn delete_attachment(
                          )
                      ELSE '{{}}'::jsonb
                  END,
-                 $4
+                 $4,
+                 d.tenant_id
              FROM deleted d
          )
          SELECT {ATTACHMENT_COLUMNS}, storage_key FROM deleted"
@@ -687,6 +703,7 @@ pub async fn delete_attachment(
         .bind(audit_id)
         .bind(operator.user_id)
         .bind(&ctx.request_id)
+        .bind(operator.tenant_id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -700,6 +717,7 @@ pub async fn delete_attachment(
 /// to the ticket without exposing an attachment on an internal comment as `public`.
 pub(super) async fn validate_operator_target(
     pool: &PgPool,
+    actor_id: Uuid,
     ticket_id: Uuid,
     comment_id: Option<Uuid>,
     visibility: CommentVisibility,
@@ -707,11 +725,13 @@ pub(super) async fn validate_operator_target(
     let ticket_comment: Option<(Option<Uuid>, Option<String>)> = sqlx::query_as(
         "SELECT c.ticket_id, c.visibility
          FROM tickets t
-         LEFT JOIN ticket_comments c ON c.id = $2
-         WHERE t.id = $1",
+         LEFT JOIN ticket_comments c ON c.id = $2 AND c.tenant_id = t.tenant_id
+         WHERE t.id = $1
+           AND t.tenant_id = (SELECT tenant_id FROM users WHERE id = $3)",
     )
     .bind(ticket_id)
     .bind(comment_id)
+    .bind(actor_id)
     .fetch_optional(pool)
     .await?;
     let (comment_owner, comment_visibility) = ticket_comment.ok_or(ApiError::NotFound)?;
@@ -740,7 +760,8 @@ pub(super) async fn validate_portal_target(
         "SELECT t.status, COALESCE(o.is_closed, FALSE)
          FROM tickets t
          LEFT JOIN ticket_field_definitions f
-           ON f.scope = t.ticket_type
+           ON f.tenant_id = t.tenant_id
+          AND f.scope = t.ticket_type
           AND f.field_key = 'status'
           AND f.storage_kind = 'status'
          LEFT JOIN ticket_field_options o
@@ -803,21 +824,22 @@ async fn store_attachment(
     // FOR SHARE serializes with the archive sweep so the new row inherits the final archive flag.
     let sql = format!(
         "WITH locked_ticket AS (
-             SELECT is_archived FROM tickets WHERE id = $2 FOR SHARE
+             SELECT is_archived, tenant_id FROM tickets WHERE id = $2 FOR SHARE
          ),
          inserted AS (
              INSERT INTO ticket_attachments (
                  id, ticket_id, comment_id, uploaded_by, visibility, filename,
-                 content_type, size_bytes, storage_key, sha256, is_archived
+                 content_type, size_bytes, storage_key, sha256, is_archived, tenant_id
              )
-             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, locked_ticket.is_archived
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                    locked_ticket.is_archived, locked_ticket.tenant_id
              FROM locked_ticket
              RETURNING {ATTACHMENT_COLUMNS}
          ),
          audit AS (
-             INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
-             SELECT $11, inserted.ticket_id, $4, 'attachment_added', $12, $13
-             FROM inserted
+             INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id, tenant_id)
+             SELECT $11, inserted.ticket_id, $4, 'attachment_added', $12, $13, locked_ticket.tenant_id
+             FROM inserted, locked_ticket
          )
          SELECT {ATTACHMENT_COLUMNS} FROM inserted"
     );

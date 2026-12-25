@@ -231,6 +231,7 @@ impl UserSortDir {
 }
 
 struct ParsedListFilters {
+    tenant_id: Uuid,
     q_pattern: Option<String>,
     display_name_pattern: Option<String>,
     email_pattern: Option<String>,
@@ -259,10 +260,10 @@ struct ParsedListFilters {
 )]
 pub async fn list_users(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Query(params): Query<ListUsersQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let filters = parse_list_filters(&params)?;
+    let filters = parse_list_filters(admin.tenant_id, &params)?;
 
     let mut count_qb = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM users");
     apply_list_filters(&mut count_qb, &filters);
@@ -308,11 +309,12 @@ pub async fn list_users(
 )]
 pub async fn create_user(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Json(req): Json<CreateManagedUserRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let created = create_managed_user_tx(
         &state.pool,
+        admin.tenant_id,
         &req.display_name,
         &req.email,
         &req.role,
@@ -346,7 +348,7 @@ pub async fn create_user(
 )]
 pub async fn update_user(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Path(user_id): Path<Uuid>,
     Json(req): Json<UpdateUserRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -392,9 +394,11 @@ pub async fn update_user(
             .await?;
     }
 
-    let select_sql = format!("SELECT {USER_COLUMNS} FROM users WHERE id = $1 FOR UPDATE");
+    let select_sql =
+        format!("SELECT {USER_COLUMNS} FROM users WHERE id = $1 AND tenant_id = $2 FOR UPDATE");
     let current: UserRow = sqlx::query_as(&select_sql)
         .bind(user_id)
+        .bind(admin.tenant_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -412,8 +416,10 @@ pub async fn update_user(
         && (final_role != Role::Admin || !final_is_active);
     if loses_active_admin {
         let active_admin_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = TRUE",
+            "SELECT COUNT(*) FROM users
+             WHERE tenant_id = $1 AND role = 'admin' AND is_active = TRUE",
         )
+        .bind(admin.tenant_id)
         .fetch_one(&mut *tx)
         .await?;
         if active_admin_count <= 1 {
@@ -425,10 +431,14 @@ pub async fn update_user(
 
     if let Some(ref candidate_email) = next_email {
         let email_collision: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM users WHERE lower(trim(email)) = $1 AND id <> $2)",
+            "SELECT EXISTS (
+                 SELECT 1 FROM users
+                 WHERE tenant_id = $3 AND lower(trim(email)) = $1 AND id <> $2
+             )",
         )
         .bind(candidate_email)
         .bind(user_id)
+        .bind(admin.tenant_id)
         .fetch_one(&mut *tx)
         .await?;
         if email_collision {
@@ -523,7 +533,7 @@ pub async fn update_user(
 )]
 pub async fn reset_user_password(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Path(user_id): Path<Uuid>,
     Json(req): Json<ResetUserPasswordRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -531,10 +541,12 @@ pub async fn reset_user_password(
     let password_hash = password::hash_password_async(req.password).await?;
 
     let mut tx = state.pool.begin().await?;
-    let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 FOR UPDATE")
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let exists: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM users WHERE id = $1 AND tenant_id = $2 FOR UPDATE")
+            .bind(user_id)
+            .bind(admin.tenant_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     if exists.is_none() {
         return Err(ApiError::NotFound);
     }
@@ -566,6 +578,7 @@ pub async fn reset_user_password(
 /// with credentials and shadow-ticket linking.
 async fn create_managed_user_tx(
     pool: &PgPool,
+    tenant_id: Uuid,
     display_name: &str,
     email: &str,
     role: &str,
@@ -583,19 +596,21 @@ async fn create_managed_user_tx(
     let password_hash = password::hash_password_async(password_plain).await?;
 
     let mut tx = pool.begin().await?;
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE lower(trim(email)) = $1)")
-            .bind(&email)
-            .fetch_one(&mut *tx)
-            .await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $2 AND lower(trim(email)) = $1)",
+    )
+    .bind(&email)
+    .bind(tenant_id)
+    .fetch_one(&mut *tx)
+    .await?;
     if exists {
         return Err(duplicate_email_conflict(&email));
     }
 
     let user_id = Uuid::now_v7();
     let insert_sql = format!(
-        "INSERT INTO users (id, display_name, email, role, is_active, avatar_style)
-         VALUES ($1, $2, $3, $4, TRUE, $5)
+        "INSERT INTO users (id, display_name, email, role, is_active, avatar_style, tenant_id)
+         VALUES ($1, $2, $3, $4, TRUE, $5, $6)
          RETURNING {USER_COLUMNS}"
     );
     let user_res: Result<UserRow, sqlx::Error> = sqlx::query_as(&insert_sql)
@@ -604,6 +619,7 @@ async fn create_managed_user_tx(
         .bind(&email)
         .bind(role.as_str())
         .bind(avatar_style.as_str())
+        .bind(tenant_id)
         .fetch_one(&mut *tx)
         .await;
 
@@ -665,7 +681,10 @@ fn validate_and_trim_display_name(raw: &str) -> Result<String, ApiError> {
     Ok(trimmed.to_string())
 }
 
-fn parse_list_filters(params: &ListUsersQuery) -> Result<ParsedListFilters, ApiError> {
+fn parse_list_filters(
+    tenant_id: Uuid,
+    params: &ListUsersQuery,
+) -> Result<ParsedListFilters, ApiError> {
     let q_pattern = params
         .q
         .as_deref()
@@ -736,6 +755,7 @@ fn parse_list_filters(params: &ListUsersQuery) -> Result<ParsedListFilters, ApiE
     }
 
     Ok(ParsedListFilters {
+        tenant_id,
         q_pattern,
         display_name_pattern,
         email_pattern,
@@ -749,7 +769,8 @@ fn parse_list_filters(params: &ListUsersQuery) -> Result<ParsedListFilters, ApiE
 }
 
 fn apply_list_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filters: &'a ParsedListFilters) {
-    qb.push(" WHERE 1=1");
+    qb.push(" WHERE tenant_id = ");
+    qb.push_bind(filters.tenant_id);
     if let Some(role) = filters.role {
         qb.push(" AND role = ");
         qb.push_bind(role.as_str());
@@ -830,7 +851,7 @@ fn apply_list_order(qb: &mut QueryBuilder<'_, Postgres>, filters: &ParsedListFil
 )]
 pub async fn resolve_user_names(
     State(state): State<AppState>,
-    _operator: OperatorUser,
+    OperatorUser(operator): OperatorUser,
     Json(req): Json<ResolveIdsRequest>,
 ) -> Result<ApiOk<Vec<ResolvedUserName>>, ApiError> {
     let unique_ids = validate_resolve_ids(&req.ids)?;
@@ -840,9 +861,10 @@ pub async fn resolve_user_names(
     let rows: Vec<ResolvedUserName> = sqlx::query_as(
         "SELECT id, display_name, avatar_style, avatar_updated_at
          FROM users
-         WHERE id = ANY($1)",
+         WHERE id = ANY($1) AND tenant_id = $2",
     )
     .bind(&unique_ids)
+    .bind(operator.tenant_id)
     .fetch_all(&state.pool)
     .await?;
     Ok(ApiOk(rows))

@@ -226,8 +226,8 @@ async fn migration_seeds_builtin_fields_options_and_drops_priority_check(pool: P
     )
     .await;
     sqlx::query(
-        "INSERT INTO schema_audit_logs (id, actor_id, entity_type, entity_id, action, diffs)
-         VALUES ($1, $2, 'field_definition', $3, 'field_created', $4)",
+        "INSERT INTO schema_audit_logs (id, actor_id, entity_type, entity_id, action, diffs, tenant_id)
+         VALUES ($1, $2, 'field_definition', $3, 'field_created', $4, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(Uuid::now_v7())
     .bind(admin_id)
@@ -255,10 +255,10 @@ async fn insert_test_ticket(
     sqlx::query(
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
-             requester_id, details, version, is_archived, closed_at
+             requester_id, details, version, is_archived, closed_at, tenant_id
          )
          VALUES ($1, $2, $3, 'Test Ticket', '', $4, $5, $6, $7, 1, $8,
-                 CASE WHEN $8 THEN NOW() ELSE NULL END)",
+                 CASE WHEN $8 THEN NOW() ELSE NULL END, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(id)
     .bind(ticket_key)

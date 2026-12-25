@@ -23,9 +23,9 @@ async fn insert_test_ticket(
     sqlx::query(
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
-             requester_id, requester_email, requester_name, details, version, is_archived
+             requester_id, requester_email, requester_name, details, version, is_archived, tenant_id
          )
-         VALUES ($1, $2, $3, $4, '', 'new', 'medium', $5, 'req@example.com', 'Req', '{}'::jsonb, 1, FALSE)",
+         VALUES ($1, $2, $3, $4, '', 'new', 'medium', $5, 'req@example.com', 'Req', '{}'::jsonb, 1, FALSE, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(ticket_id)
     .bind(ticket_key)

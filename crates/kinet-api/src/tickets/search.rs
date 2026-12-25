@@ -254,6 +254,7 @@ enum TicketSortBy {
 }
 
 struct ParsedSearchFilters {
+    tenant_id: Uuid,
     q_pattern: Option<String>,
     ticket_key_pattern: Option<String>,
     title_pattern: Option<String>,
@@ -298,11 +299,11 @@ impl ParsedSearchFilters {
 )]
 pub async fn search_tickets(
     State(state): State<AppState>,
-    _operator: OperatorUser,
+    OperatorUser(operator): OperatorUser,
     Query(params): Query<TicketSearchParams>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let schema = TicketSchemaSnapshot::load(&state.pool).await?;
-    let filters = parse_search_filters(&params, &schema)?;
+    let schema = TicketSchemaSnapshot::load(&state.pool, operator.tenant_id).await?;
+    let filters = parse_search_filters(operator.tenant_id, &params, &schema)?;
 
     let mut count_qb = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM tickets t");
     if filters.needs_requester_join() {
@@ -355,13 +356,15 @@ pub async fn search_tickets(
 )]
 pub async fn get_ticket_detail(
     State(state): State<AppState>,
-    _operator: OperatorUser,
+    OperatorUser(operator): OperatorUser,
     Path(ticket_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let ticket_sql = format!("SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1");
+    let ticket_sql =
+        format!("SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1 AND tenant_id = $2");
     let (ticket, comments, links, attachments, watchers) = tokio::try_join!(
         sqlx::query_as::<_, TicketRecord>(&ticket_sql)
             .bind(ticket_id)
+            .bind(operator.tenant_id)
             .fetch_optional(&state.pool),
         sqlx::query_as::<_, TicketCommentItem>(
             "SELECT
@@ -451,11 +454,11 @@ pub async fn get_ticket_detail(
 )]
 pub async fn get_ticket_audit_logs(
     State(state): State<AppState>,
-    _operator: OperatorUser,
+    OperatorUser(operator): OperatorUser,
     Path(ticket_id): Path<Uuid>,
     RawQuery(raw_query): RawQuery,
 ) -> Result<ApiOk<Vec<AuditLogItem>>, ApiError> {
-    query_ticket_audit_logs(&state, ticket_id, raw_query.as_deref())
+    query_ticket_audit_logs(&state, operator.tenant_id, ticket_id, raw_query.as_deref())
         .await
         .map(ApiOk)
 }
@@ -480,7 +483,7 @@ pub async fn get_ticket_audit_logs(
 )]
 pub async fn resolve_ticket_names(
     State(state): State<AppState>,
-    _operator: OperatorUser,
+    OperatorUser(operator): OperatorUser,
     Json(req): Json<ResolveIdsRequest>,
 ) -> Result<ApiOk<Vec<ResolvedTicketName>>, ApiError> {
     let unique_ids = validate_resolve_ids(&req.ids)?;
@@ -490,9 +493,10 @@ pub async fn resolve_ticket_names(
     let rows: Vec<ResolvedTicketName> = sqlx::query_as(
         "SELECT id, ticket_key, title
          FROM tickets
-         WHERE id = ANY($1)",
+         WHERE id = ANY($1) AND tenant_id = $2",
     )
     .bind(&unique_ids)
+    .bind(operator.tenant_id)
     .fetch_all(&state.pool)
     .await?;
     Ok(ApiOk(rows))
@@ -535,6 +539,7 @@ impl AuditLogColumn {
 
 async fn query_ticket_audit_logs(
     state: &AppState,
+    tenant_id: Uuid,
     ticket_id: Uuid,
     raw_query: Option<&str>,
 ) -> Result<Vec<AuditLogItem>, ApiError> {
@@ -553,10 +558,13 @@ async fn query_ticket_audit_logs(
         .map(|spec| Ok((AuditLogColumn::parse(&spec.field)?, spec)))
         .collect::<Result<_, ApiError>>()?;
 
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tickets WHERE id = $1)")
-        .bind(ticket_id)
-        .fetch_one(&state.pool)
-        .await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tickets WHERE id = $1 AND tenant_id = $2)",
+    )
+    .bind(ticket_id)
+    .bind(tenant_id)
+    .fetch_one(&state.pool)
+    .await?;
     if !exists {
         return Err(ApiError::NotFound);
     }
@@ -952,6 +960,7 @@ fn parse_sort_by(
 }
 
 fn parse_search_filters(
+    tenant_id: Uuid,
     params: &TicketSearchParams,
     schema: &TicketSchemaSnapshot,
 ) -> Result<ParsedSearchFilters, ApiError> {
@@ -1017,6 +1026,7 @@ fn parse_search_filters(
     };
 
     Ok(ParsedSearchFilters {
+        tenant_id,
         q_pattern,
         ticket_key_pattern,
         title_pattern,
@@ -1049,7 +1059,8 @@ fn parse_assignee_filter(
 }
 
 fn apply_search_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filters: &'a ParsedSearchFilters) {
-    qb.push(" WHERE 1=1");
+    qb.push(" WHERE t.tenant_id = ");
+    qb.push_bind(filters.tenant_id);
 
     if !filters.include_archived {
         qb.push(" AND t.is_archived = FALSE");

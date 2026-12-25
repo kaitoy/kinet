@@ -282,7 +282,7 @@ async function run() {
 
   const adminLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
     method: 'POST',
-    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+    body: { tenant: 'default', email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
   });
   assert.equal(adminLogin.status, 200, `Admin login failed: ${adminLogin.text}`);
   const adminToken = adminLogin.json?.access_token;
@@ -343,7 +343,7 @@ async function run() {
   if (OPERATOR_EMAIL && OPERATOR_PASSWORD) {
     const opLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
       method: 'POST',
-      body: { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD },
+      body: { tenant: 'default', email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD },
     });
     assert.equal(opLogin.status, 200, `Seeded operator login failed: ${opLogin.text}`);
     seededOperatorToken = opLogin.json?.access_token;
@@ -392,7 +392,7 @@ async function run() {
 
   const e2eOpLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
     method: 'POST',
-    body: { email: e2eOpEmail, password: e2eOpInitialPassword },
+    body: { tenant: 'default', email: e2eOpEmail, password: e2eOpInitialPassword },
   });
   assert.equal(e2eOpLogin.status, 200, `Created operator login failed: ${e2eOpLogin.text}`);
   assert.equal(e2eOpLogin.json?.user?.role, 'operator');
@@ -481,13 +481,13 @@ async function run() {
 
   const oldPwLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
     method: 'POST',
-    body: { email: e2eOpEmail, password: e2eOpInitialPassword },
+    body: { tenant: 'default', email: e2eOpEmail, password: e2eOpInitialPassword },
   });
   assert.equal(oldPwLogin.status, 401, 'Old password must fail after reset-password');
 
   const newPwLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
     method: 'POST',
-    body: { email: e2eOpEmail, password: e2eOpResetPassword },
+    body: { tenant: 'default', email: e2eOpEmail, password: e2eOpResetPassword },
   });
   assert.equal(newPwLogin.status, 200, `Login with reset password failed: ${newPwLogin.text}`);
   const operatorToken = seededOperatorToken ?? newPwLogin.json?.access_token;
@@ -681,7 +681,7 @@ async function run() {
 
   const aliceLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
     method: 'POST',
-    body: { email: aliceCanonicalEmail, password: alicePassword },
+    body: { tenant: 'default', email: aliceCanonicalEmail, password: alicePassword },
   });
   assert.equal(aliceLogin.status, 200, `Alice login failed: ${aliceLogin.text}`);
   assert.equal(aliceLogin.json?.user?.role, 'requester');
@@ -1173,7 +1173,7 @@ async function run() {
     assert.equal(created.status, 201, `Creating ${label} operator failed: ${created.text}`);
     const login = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
       method: 'POST',
-      body: { email, password },
+      body: { tenant: 'default', email, password },
     });
     assert.equal(login.status, 200, `${label} operator login failed: ${login.text}`);
     return { id: created.json.id, token: login.json.access_token };
@@ -1290,7 +1290,7 @@ async function run() {
   assert.equal(createCarol.status, 201, `Creating Carol failed: ${createCarol.text}`);
   const carolLogin = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
     method: 'POST',
-    body: { email: carolEmail, password: carolPassword },
+    body: { tenant: 'default', email: carolEmail, password: carolPassword },
   });
   assert.equal(carolLogin.status, 200, `Carol login failed: ${carolLogin.text}`);
   const carolToken = carolLogin.json.access_token;
