@@ -12,6 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::{normalize_email, OperatorUser};
+use crate::config::Config;
 use crate::domain::comment::validate_visibility_unchanged;
 use crate::domain::conflict::parse_details_value;
 use crate::domain::link::validate_not_self_link;
@@ -92,6 +93,7 @@ pub async fn handle_upload(
         process_op(
             &mut tx,
             &schema,
+            &state.config,
             operator.user_id,
             request_id.as_deref(),
             op,
@@ -128,6 +130,7 @@ fn resolve_request_id(headers: &HeaderMap, req: &SyncUploadRequest) -> Option<St
 async fn process_op(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
+    config: &Config,
     operator_id: Uuid,
     request_id: Option<&str>,
     op: &CrudOp,
@@ -135,13 +138,15 @@ async fn process_op(
 ) -> Result<(), ApiError> {
     match (op.table.as_str(), op.op.as_str()) {
         ("tickets", "PUT") => {
-            put_ticket(tx, schema, operator_id, request_id, op, ticket_keys).await
+            put_ticket(tx, schema, config, operator_id, request_id, op, ticket_keys).await
         }
-        ("tickets", "PATCH") => patch_ticket(tx, schema, operator_id, request_id, op).await,
+        ("tickets", "PATCH") => patch_ticket(tx, schema, config, operator_id, request_id, op).await,
         ("tickets", "DELETE") => Err(ApiError::MethodNotAllowed(
             "tickets cannot be deleted; transition to cancelled instead".to_string(),
         )),
-        ("ticket_comments", "PUT") => put_comment(tx, operator_id, request_id, op).await,
+        ("ticket_comments", "PUT") => {
+            put_comment(tx, schema, config, operator_id, request_id, op).await
+        }
         ("ticket_comments", "PATCH") => patch_comment(tx, operator_id, request_id, op).await,
         ("ticket_comments", "DELETE") => Err(ApiError::MethodNotAllowed(
             "ticket comments cannot be deleted".to_string(),
@@ -172,6 +177,7 @@ async fn process_op(
 async fn put_ticket(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
+    config: &Config,
     operator_id: Uuid,
     request_id: Option<&str>,
     op: &CrudOp,
@@ -314,14 +320,20 @@ async fn put_ticket(
                     ticket_key: &committed_key,
                     ticket_type,
                     title: &title,
+                    description: &description,
                     actor_id: operator_id,
                     current_assignee_id: assignee_id,
                     current_assignee_group_id: assignee_group_id,
                     current_requester_id: requester_id,
+                    app_base_url: config.app_base_url.as_deref(),
+                    email_max_attempts: config.email_worker.max_attempts,
                 },
                 &TicketNotificationChange {
+                    ticket_created: true,
                     newly_assigned_user_id: assignee_id,
                     newly_assigned_group_id: assignee_group_id,
+                    comment_added: None,
+                    priority_escalated: None,
                     status_changed: None,
                 },
             )
@@ -363,6 +375,7 @@ struct TicketLockRow {
 async fn patch_ticket(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
+    config: &Config,
     operator_id: Uuid,
     request_id: Option<&str>,
     op: &CrudOp,
@@ -524,6 +537,19 @@ async fn patch_ticket(
     } else {
         None
     };
+    let priority_escalated = if merged.priority != row.priority {
+        match (
+            schema.priority_display_order(&row.priority),
+            schema.priority_display_order(&merged.priority),
+        ) {
+            (Some(old_order), Some(new_order)) if new_order < old_order => {
+                Some((row.priority.as_str(), merged.priority.as_str()))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
     emit_ticket_notifications(
         tx,
         schema,
@@ -532,14 +558,20 @@ async fn patch_ticket(
             ticket_key: &row.ticket_key,
             ticket_type,
             title: &merged.title,
+            description: &merged.description,
             actor_id: operator_id,
             current_assignee_id: merged.assignee_id,
             current_assignee_group_id: merged.assignee_group_id,
             current_requester_id: merged.requester_id,
+            app_base_url: config.app_base_url.as_deref(),
+            email_max_attempts: config.email_worker.max_attempts,
         },
         &TicketNotificationChange {
+            ticket_created: false,
             newly_assigned_user_id,
             newly_assigned_group_id,
+            comment_added: None,
+            priority_escalated,
             status_changed: status_changed.then_some((row.status.as_str(), merged.status.as_str())),
         },
     )
@@ -678,8 +710,22 @@ fn normalize_previous_map(previous: Option<&Map<String, Value>>) -> Map<String, 
     map
 }
 
+#[derive(Debug, sqlx::FromRow)]
+struct CommentTicketMetaRow {
+    ticket_key: String,
+    ticket_type: String,
+    title: String,
+    description: String,
+    assignee_id: Option<Uuid>,
+    assignee_group_id: Option<Uuid>,
+    requester_id: Option<Uuid>,
+    is_archived: bool,
+}
+
 async fn put_comment(
     tx: &mut Transaction<'_, Postgres>,
+    schema: &TicketSchemaSnapshot,
+    config: &Config,
     operator_id: Uuid,
     request_id: Option<&str>,
     op: &CrudOp,
@@ -698,12 +744,16 @@ async fn put_comment(
     let visibility = CommentVisibility::parse(require_str(data, "visibility")?)?;
     let body = require_non_empty_trimmed_str(data, "body")?;
 
-    let parent_is_archived: bool =
-        sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1")
-            .bind(ticket_id)
-            .fetch_optional(&mut **tx)
-            .await?
-            .ok_or(ApiError::NotFound)?;
+    let ticket: CommentTicketMetaRow = sqlx::query_as(
+        "SELECT ticket_key, ticket_type, title, description,
+                assignee_id, assignee_group_id, requester_id, is_archived
+         FROM tickets
+         WHERE id = $1",
+    )
+    .bind(ticket_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
 
     let inserted_id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived)
@@ -716,7 +766,7 @@ async fn put_comment(
     .bind(operator_id)
     .bind(visibility.as_str())
     .bind(&body)
-    .bind(parent_is_archived)
+    .bind(ticket.is_archived)
     .fetch_optional(&mut **tx)
     .await?;
 
@@ -733,6 +783,34 @@ async fn put_comment(
             "comment_added",
             &diffs,
             request_id,
+        )
+        .await?;
+
+        let ticket_type = TicketType::parse(&ticket.ticket_type)?;
+        emit_ticket_notifications(
+            tx,
+            schema,
+            &TicketNotificationContext {
+                ticket_id,
+                ticket_key: &ticket.ticket_key,
+                ticket_type,
+                title: &ticket.title,
+                description: &ticket.description,
+                actor_id: operator_id,
+                current_assignee_id: ticket.assignee_id,
+                current_assignee_group_id: ticket.assignee_group_id,
+                current_requester_id: ticket.requester_id,
+                app_base_url: config.app_base_url.as_deref(),
+                email_max_attempts: config.email_worker.max_attempts,
+            },
+            &TicketNotificationChange {
+                ticket_created: false,
+                newly_assigned_user_id: None,
+                newly_assigned_group_id: None,
+                comment_added: Some((visibility, &body)),
+                priority_escalated: None,
+                status_changed: None,
+            },
         )
         .await?;
     }

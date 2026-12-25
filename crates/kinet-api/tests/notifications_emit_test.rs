@@ -420,6 +420,12 @@ async fn patch_ticket_emits_assignment_status_dedup_and_enforces_boundaries(pool
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{body}");
+    // Clear ticket_created notifications from unassigned creation before asserting PATCH behavior.
+    sqlx::query("DELETE FROM notifications WHERE ticket_id = $1")
+        .bind(inc_1)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let (st, body) = ops_upload(
         &app,
@@ -483,6 +489,12 @@ async fn patch_ticket_emits_assignment_status_dedup_and_enforces_boundaries(pool
     add_watcher(&pool, inc_2, dave_id).await;
     add_watcher(&pool, inc_2, inactive_watcher_id).await;
     add_watcher(&pool, inc_2, actor_id).await;
+    // Clear ticket_created notifications from unassigned creation before asserting combined PATCH.
+    sqlx::query("DELETE FROM notifications WHERE ticket_id = $1")
+        .bind(inc_2)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let (st, body) = ops_upload(
         &app,
@@ -621,6 +633,12 @@ async fn patch_ticket_emits_assignment_status_dedup_and_enforces_boundaries(pool
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{body}");
+    // Clear ticket_created notifications from unassigned creation before asserting PATCH exclusions.
+    sqlx::query("DELETE FROM notifications WHERE ticket_id = $1")
+        .bind(inq_inactive)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let (st, body) = ops_upload(
         &app,
@@ -839,7 +857,7 @@ async fn reopen_portal_comment_auto_resume_and_cancel_emit_status_notifications(
         .await
         .unwrap();
 
-    // Regular comment while in_progress -> 0 notifications.
+    // Regular comment while in_progress -> emits public_comment_added to bob, charlie, dave, eve (excl alice).
     let regular_resp = common::send_request(
         &app,
         Method::POST,
@@ -851,14 +869,24 @@ async fn reopen_portal_comment_auto_resume_and_cancel_emit_status_notifications(
     .await;
     let (reg_st, _, reg_body) = common::read_response_json(regular_resp).await;
     assert_eq!(reg_st, StatusCode::CREATED, "regular comment: {reg_body}");
-    assert!(
-        fetch_ticket_notifications(&pool, inq_comment)
-            .await
-            .is_empty(),
-        "regular comment without status change must emit 0 notifications"
+    let regular_notifs = fetch_ticket_notifications(&pool, inq_comment).await;
+    assert_eq!(
+        regular_notifs.len(),
+        4,
+        "regular public comment notifies bob, charlie, dave, eve: {regular_notifs:?}"
     );
+    for uid in [bob_id, charlie_id, dave_id, eve_id] {
+        let n = regular_notifs
+            .iter()
+            .find(|n| n.user_id == uid)
+            .unwrap_or_else(|| panic!("missing regular comment notif for {uid}"));
+        assert_eq!(n.notification_type, "public_comment_added");
+        assert_eq!(n.actor_id, Some(alice_id));
+    }
+    assert!(!regular_notifs.iter().any(|n| n.user_id == alice_id));
 
-    // Move to waiting_on_requester, clear notifications, then alice replies -> auto-resume notifies bob, charlie, dave, eve (excl alice).
+    // Move to waiting_on_requester, clear notifications, then alice replies -> auto-resume deduplicates
+    // to a single public_comment_added notification (precedence 4 > 6) for bob, charlie, dave, eve.
     let (st, body) = ops_upload(
         &app,
         &actor_auth,
@@ -904,10 +932,9 @@ async fn reopen_portal_comment_auto_resume_and_cancel_emit_status_notifications(
             .iter()
             .find(|n| n.user_id == uid)
             .unwrap_or_else(|| panic!("missing auto-resume notif for {uid}"));
-        assert_eq!(n.notification_type, "ticket_status_changed");
+        assert_eq!(n.notification_type, "public_comment_added");
         assert_eq!(n.actor_id, Some(alice_id));
-        assert_eq!(n.payload["from_status"], "waiting_on_requester");
-        assert_eq!(n.payload["to_status"], "in_progress");
+        assert_eq!(n.body.as_deref(), Some("Here are the logs you asked for"));
     }
     assert!(!resume_notifs.iter().any(|n| n.user_id == alice_id));
 
@@ -1074,6 +1101,11 @@ async fn demoting_operator_to_requester_purges_workbench_and_inaccessible_notifi
     .await;
     assert_eq!(st, StatusCode::OK, "{body}");
     add_participant_row(&pool, participant_request_id, "demote-me@example.com").await;
+    // Clear ticket_created notifications emitted during fixture setup before seeding explicit cases.
+    sqlx::query("DELETE FROM notifications")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     async fn seed_notif(
         pool: &PgPool,
@@ -1204,4 +1236,1202 @@ async fn demoting_operator_to_requester_purges_workbench_and_inaccessible_notifi
             .await
             .unwrap();
     assert!(other_still_exists, "other user's notifications must remain");
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct OutboxRow {
+    id: Uuid,
+    channel: String,
+    notification_id: Option<Uuid>,
+    ticket_id: Option<Uuid>,
+    recipient_user_id: Option<Uuid>,
+    notification_type: String,
+    recipient: String,
+    subject: Option<String>,
+    payload: Value,
+    status: String,
+    attempts: i32,
+    max_attempts: i32,
+}
+
+async fn enable_smtp(pool: &PgPool) {
+    sqlx::query(
+        "UPDATE smtp_settings
+         SET enabled = TRUE,
+             host = 'smtp.example.com',
+             port = 587,
+             security = 'starttls',
+             from_email = 'noreply@kinet.example.com',
+             from_name = 'kinet'
+         WHERE id = $1",
+    )
+    .bind(kinet_api::notifications::smtp::SMTP_SETTINGS_SINGLETON_ID)
+    .execute(pool)
+    .await
+    .expect("enable smtp settings");
+}
+
+async fn fetch_ticket_outbox(pool: &PgPool, ticket_id: Uuid) -> Vec<OutboxRow> {
+    sqlx::query_as(
+        "SELECT id, channel, notification_id, ticket_id, recipient_user_id,
+                notification_type, recipient, subject, payload, status, attempts, max_attempts
+         FROM notification_outbox
+         WHERE ticket_id = $1
+         ORDER BY created_at ASC, id ASC",
+    )
+    .bind(ticket_id)
+    .fetch_all(pool)
+    .await
+    .expect("fetch outbox rows")
+}
+
+fn test_app_with_base_url(pool: PgPool, base_url: &str) -> (axum::Router, kinet_api::AppState) {
+    let mut cfg =
+        kinet_api::config::Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    cfg.app_base_url = Some(base_url.to_string());
+    cfg.email_worker.max_attempts = 7;
+    common::test_app_with_config(pool, cfg)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn emits_ticket_created_and_enqueues_email_for_unassigned_vs_assigned_tickets(pool: PgPool) {
+    enable_smtp(&pool).await;
+    let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
+
+    let actor_id = common::create_local_user(
+        &pool,
+        "actor@example.com",
+        "Actor Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let bob_id = common::create_local_user(
+        &pool,
+        "bob@example.com",
+        "Bob Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin@example.com",
+        "Admin User",
+        "Password123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let inactive_op_id = common::create_local_user(
+        &pool,
+        "inactive-op@example.com",
+        "Inactive Ops",
+        "Password123!",
+        Role::Operator,
+        false,
+    )
+    .await;
+    let alice_id = common::create_local_user(
+        &pool,
+        "alice@example.com",
+        "Alice Requester",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let actor_auth = common::bearer_for(&state, actor_id, Role::Operator);
+    let alice_auth = common::bearer_for(&state, alice_id, Role::Requester);
+
+    // 1. Portal ticket creation notifies all active operators/admins (excl actor) and enqueues outbox rows.
+    let portal_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/portal/tickets",
+        Some(json!({
+            "ticket_type": "inquiry",
+            "title": "Need Wi-Fi certificate",
+            "description": "My laptop lost the corp cert."
+        })),
+        Some(&alice_auth),
+        None,
+    )
+    .await;
+    let (st, _, portal_ticket) = common::read_response_json(portal_resp).await;
+    assert_eq!(st, StatusCode::CREATED, "{portal_ticket}");
+    let portal_tid = Uuid::parse_str(portal_ticket["id"].as_str().unwrap()).unwrap();
+
+    let portal_notifs = fetch_ticket_notifications(&pool, portal_tid).await;
+    assert_eq!(portal_notifs.len(), 3, "expected actor, bob, admin");
+    for uid in [actor_id, bob_id, admin_id] {
+        let n = portal_notifs.iter().find(|n| n.user_id == uid).unwrap();
+        assert_eq!(n.notification_type, "ticket_created");
+        assert_eq!(n.actor_id, Some(alice_id));
+    }
+    assert!(!portal_notifs.iter().any(|n| n.user_id == alice_id));
+    assert!(!portal_notifs.iter().any(|n| n.user_id == inactive_op_id));
+
+    let portal_outbox = fetch_ticket_outbox(&pool, portal_tid).await;
+    assert_eq!(portal_outbox.len(), 3);
+    for row in &portal_outbox {
+        assert_eq!(row.channel, "email");
+        assert_eq!(row.status, "pending");
+        assert_eq!(row.attempts, 0);
+        assert_eq!(row.max_attempts, 7);
+        assert_eq!(row.notification_type, "ticket_created");
+        assert!(row.notification_id.is_some());
+        assert_eq!(row.ticket_id, Some(portal_tid));
+        let subj = row.subject.as_deref().unwrap();
+        assert!(subj.starts_with("[INQ-1] New Inquiry: Need Wi-Fi certificate"));
+        assert_eq!(row.payload["ticket_key"], "INQ-1");
+        assert_eq!(
+            row.payload["message_id"],
+            format!("<notif-{}@kinet.example.com>", row.id)
+        );
+        assert!(row.payload.get("in_reply_to").is_none() || row.payload["in_reply_to"].is_null());
+        assert_eq!(
+            row.payload["references"],
+            json!([format!("<ticket-{portal_tid}@kinet.example.com>")])
+        );
+        assert_eq!(
+            row.payload["deep_link"],
+            format!("https://kinet.example.com/ops/tickets/{portal_tid}")
+        );
+        assert!(row.payload["body"]
+            .as_str()
+            .unwrap()
+            .contains("My laptop lost the corp cert."));
+    }
+
+    // 2. Operator creating assigned inquiry notifies assignee via ticket_assigned (no all-op broadcast)
+    // and notifies requester via ticket_created.
+    let inq_assigned = Uuid::now_v7();
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": inq_assigned,
+                "data": {
+                    "ticket_type": "inquiry",
+                    "title": "Onboarding laptop request",
+                    "description": "Assigned directly to Bob.",
+                    "requester_id": alice_id,
+                    "assignee_id": bob_id
+                }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    let inq_notifs = fetch_ticket_notifications(&pool, inq_assigned).await;
+    assert_eq!(inq_notifs.len(), 2, "expected bob and alice only");
+    let bob_n = inq_notifs.iter().find(|n| n.user_id == bob_id).unwrap();
+    assert_eq!(bob_n.notification_type, "ticket_assigned");
+    let alice_n = inq_notifs.iter().find(|n| n.user_id == alice_id).unwrap();
+    assert_eq!(alice_n.notification_type, "ticket_created");
+    assert!(!inq_notifs.iter().any(|n| n.user_id == admin_id));
+
+    let inq_outbox = fetch_ticket_outbox(&pool, inq_assigned).await;
+    assert_eq!(inq_outbox.len(), 2);
+    let alice_mail = inq_outbox
+        .iter()
+        .find(|r| r.recipient_user_id == Some(alice_id))
+        .unwrap();
+    assert_eq!(alice_mail.recipient, "alice@example.com");
+    assert_eq!(alice_mail.notification_type, "ticket_created");
+    assert_eq!(
+        alice_mail.payload["deep_link"],
+        format!("https://kinet.example.com/portal/tickets/{inq_assigned}")
+    );
+    let bob_mail = inq_outbox
+        .iter()
+        .find(|r| r.recipient_user_id == Some(bob_id))
+        .unwrap();
+    assert_eq!(bob_mail.notification_type, "ticket_assigned");
+    assert_eq!(
+        bob_mail.payload["in_reply_to"],
+        format!("<ticket-{inq_assigned}@kinet.example.com>")
+    );
+
+    // 3. Operator creating assigned incident notifies assignee only (never requester).
+    let inc_assigned = Uuid::now_v7();
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": inc_assigned,
+                "data": {
+                    "ticket_type": "incident",
+                    "title": "Internal DB outage",
+                    "requester_id": alice_id,
+                    "assignee_id": bob_id
+                }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    let inc_notifs = fetch_ticket_notifications(&pool, inc_assigned).await;
+    assert_eq!(inc_notifs.len(), 1);
+    assert_eq!(inc_notifs[0].user_id, bob_id);
+    assert_eq!(inc_notifs[0].notification_type, "ticket_assigned");
+    let inc_outbox = fetch_ticket_outbox(&pool, inc_assigned).await;
+    assert_eq!(inc_outbox.len(), 1);
+    assert_eq!(inc_outbox[0].recipient_user_id, Some(bob_id));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn emits_public_and_internal_comments_with_strict_requester_isolation(pool: PgPool) {
+    enable_smtp(&pool).await;
+    let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
+
+    let actor_id = common::create_local_user(
+        &pool,
+        "actor@example.com",
+        "Actor Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let bob_id = common::create_local_user(
+        &pool,
+        "bob@example.com",
+        "Bob Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let charlie_id = common::create_local_user(
+        &pool,
+        "charlie@example.com",
+        "Charlie Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let dave_id = common::create_local_user(
+        &pool,
+        "dave@example.com",
+        "Dave Watcher",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let alice_id = common::create_local_user(
+        &pool,
+        "alice@example.com",
+        "Alice Requester",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+    let eve_id = common::create_local_user(
+        &pool,
+        "eve@example.com",
+        "Eve Participant",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let group_id = create_group(&pool, "Secret Tier 3", "secret-tier-3", &[charlie_id]).await;
+    let actor_auth = common::bearer_for(&state, actor_id, Role::Operator);
+
+    let inq_id = Uuid::now_v7();
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": inq_id,
+                "data": {
+                    "ticket_type": "inquiry",
+                    "title": "SSO issue",
+                    "requester_id": alice_id,
+                    "assignee_id": bob_id,
+                    "assignee_group_id": group_id
+                }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    add_watcher(&pool, inq_id, dave_id).await;
+    add_participant_row(&pool, inq_id, "eve@example.com").await;
+
+    sqlx::query("DELETE FROM notification_outbox WHERE ticket_id = $1")
+        .bind(inq_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM notifications WHERE ticket_id = $1")
+        .bind(inq_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // 1. Internal comment notifies workbench recipients only; zero in-app or outbox rows for requester/participant.
+    let internal_comment_id = Uuid::now_v7();
+    let internal_op = json!([
+        {
+            "op": "PUT",
+            "table": "ticket_comments",
+            "id": internal_comment_id,
+            "data": {
+                "ticket_id": inq_id,
+                "visibility": "internal",
+                "body": "Internal triage note: check IdP logs"
+            }
+        }
+    ]);
+    let (st, body) = ops_upload(&app, &actor_auth, internal_op.clone()).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    let internal_notifs = fetch_ticket_notifications(&pool, inq_id).await;
+    assert_eq!(internal_notifs.len(), 3, "expected bob, charlie, dave only");
+    for uid in [bob_id, charlie_id, dave_id] {
+        let n = internal_notifs.iter().find(|n| n.user_id == uid).unwrap();
+        assert_eq!(n.notification_type, "internal_comment_added");
+    }
+    assert!(!internal_notifs.iter().any(|n| n.user_id == alice_id));
+    assert!(!internal_notifs.iter().any(|n| n.user_id == eve_id));
+
+    let internal_outbox = fetch_ticket_outbox(&pool, inq_id).await;
+    assert_eq!(internal_outbox.len(), 3);
+    for row in &internal_outbox {
+        assert_eq!(row.notification_type, "internal_comment_added");
+        assert!(row.payload["body"]
+            .as_str()
+            .unwrap()
+            .contains("[Internal Note]"));
+        assert!(row.payload["body"]
+            .as_str()
+            .unwrap()
+            .contains("Internal triage note: check IdP logs"));
+        assert_eq!(
+            row.payload["in_reply_to"],
+            format!("<ticket-{inq_id}@kinet.example.com>")
+        );
+    }
+
+    // Idempotent replay produces zero extra notifications or outbox rows.
+    let (st, body) = ops_upload(&app, &actor_auth, internal_op).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(fetch_ticket_notifications(&pool, inq_id).await.len(), 3);
+    assert_eq!(fetch_ticket_outbox(&pool, inq_id).await.len(), 3);
+
+    sqlx::query("DELETE FROM notification_outbox WHERE ticket_id = $1")
+        .bind(inq_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM notifications WHERE ticket_id = $1")
+        .bind(inq_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // 2. Public comment notifies both workbench and portal recipients, without leaking group name to requesters.
+    let public_comment_id = Uuid::now_v7();
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PUT",
+                "table": "ticket_comments",
+                "id": public_comment_id,
+                "data": {
+                    "ticket_id": inq_id,
+                    "visibility": "public",
+                    "body": "Please try signing in again."
+                }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    let public_notifs = fetch_ticket_notifications(&pool, inq_id).await;
+    assert_eq!(
+        public_notifs.len(),
+        5,
+        "expected bob, charlie, dave, alice, eve"
+    );
+    for uid in [bob_id, charlie_id, dave_id, alice_id, eve_id] {
+        let n = public_notifs.iter().find(|n| n.user_id == uid).unwrap();
+        assert_eq!(n.notification_type, "public_comment_added");
+    }
+
+    let public_outbox = fetch_ticket_outbox(&pool, inq_id).await;
+    assert_eq!(public_outbox.len(), 5);
+    for uid in [alice_id, eve_id] {
+        let mail = public_outbox
+            .iter()
+            .find(|r| r.recipient_user_id == Some(uid))
+            .unwrap();
+        let body_text = mail.payload["body"].as_str().unwrap();
+        assert!(body_text.contains("Please try signing in again."));
+        assert!(!body_text.contains("Secret Tier 3"));
+        assert!(!body_text.contains("[Internal Note]"));
+        assert_eq!(
+            mail.payload["deep_link"],
+            format!("https://kinet.example.com/portal/tickets/{inq_id}")
+        );
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn portal_comment_auto_resume_deduplicates_to_single_comment_notification(pool: PgPool) {
+    enable_smtp(&pool).await;
+    let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
+
+    let actor_id = common::create_local_user(
+        &pool,
+        "actor@example.com",
+        "Actor Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let bob_id = common::create_local_user(
+        &pool,
+        "bob@example.com",
+        "Bob Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let charlie_id = common::create_local_user(
+        &pool,
+        "charlie@example.com",
+        "Charlie Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let alice_id = common::create_local_user(
+        &pool,
+        "alice@example.com",
+        "Alice Requester",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+    let eve_id = common::create_local_user(
+        &pool,
+        "eve@example.com",
+        "Eve Participant",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let group_id = create_group(&pool, "Desk Support", "desk-support", &[charlie_id]).await;
+    let actor_auth = common::bearer_for(&state, actor_id, Role::Operator);
+    let alice_auth = common::bearer_for(&state, alice_id, Role::Requester);
+
+    let inq_id = Uuid::now_v7();
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": inq_id,
+                "data": {
+                    "ticket_type": "inquiry",
+                    "title": "Printer offline",
+                    "status": "waiting_on_requester",
+                    "requester_id": alice_id,
+                    "assignee_id": bob_id,
+                    "assignee_group_id": group_id
+                }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    add_participant_row(&pool, inq_id, "eve@example.com").await;
+
+    sqlx::query("DELETE FROM notification_outbox WHERE ticket_id = $1")
+        .bind(inq_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM notifications WHERE ticket_id = $1")
+        .bind(inq_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let resp = common::send_request(
+        &app,
+        Method::POST,
+        &format!("/api/v1/portal/tickets/{inq_id}/comments"),
+        Some(json!({ "body": "I rebooted the printer." })),
+        Some(&alice_auth),
+        None,
+    )
+    .await;
+    let (st, _, resp_body) = common::read_response_json(resp).await;
+    assert_eq!(st, StatusCode::CREATED, "{resp_body}");
+    assert_eq!(resp_body["ticket_status"], "in_progress");
+
+    let notifs = fetch_ticket_notifications(&pool, inq_id).await;
+    assert_eq!(
+        notifs.len(),
+        3,
+        "exactly 1 notification each for bob, charlie, eve"
+    );
+    for uid in [bob_id, charlie_id, eve_id] {
+        let matching: Vec<_> = notifs.iter().filter(|n| n.user_id == uid).collect();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].notification_type, "public_comment_added");
+    }
+
+    let outbox = fetch_ticket_outbox(&pool, inq_id).await;
+    assert_eq!(
+        outbox.len(),
+        3,
+        "exactly 1 outbox row each for bob, charlie, eve"
+    );
+    for uid in [bob_id, charlie_id, eve_id] {
+        let matching: Vec<_> = outbox
+            .iter()
+            .filter(|r| r.recipient_user_id == Some(uid))
+            .collect();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].notification_type, "public_comment_added");
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn emits_priority_escalated_only_when_display_order_decreases_and_never_to_requesters(
+    pool: PgPool,
+) {
+    enable_smtp(&pool).await;
+    let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
+
+    let actor_id = common::create_local_user(
+        &pool,
+        "actor@example.com",
+        "Actor Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let bob_id = common::create_local_user(
+        &pool,
+        "bob@example.com",
+        "Bob Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let dave_id = common::create_local_user(
+        &pool,
+        "dave@example.com",
+        "Dave Watcher",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let alice_id = common::create_local_user(
+        &pool,
+        "alice@example.com",
+        "Alice Requester",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+    let eve_id = common::create_local_user(
+        &pool,
+        "eve@example.com",
+        "Eve Participant",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let actor_auth = common::bearer_for(&state, actor_id, Role::Operator);
+    let inq_id = Uuid::now_v7();
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": inq_id,
+                "data": {
+                    "ticket_type": "inquiry",
+                    "title": "Slow export job",
+                    "priority": "low",
+                    "requester_id": alice_id,
+                    "assignee_id": bob_id
+                }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    add_watcher(&pool, inq_id, dave_id).await;
+    add_participant_row(&pool, inq_id, "eve@example.com").await;
+
+    sqlx::query("DELETE FROM notification_outbox WHERE ticket_id = $1")
+        .bind(inq_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM notifications WHERE ticket_id = $1")
+        .bind(inq_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // 1. Escalate low -> urgent notifies workbench recipients only.
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PATCH",
+                "table": "tickets",
+                "id": inq_id,
+                "expected_version": 1,
+                "data": { "priority": "urgent" }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    let notifs = fetch_ticket_notifications(&pool, inq_id).await;
+    assert_eq!(notifs.len(), 2, "expected bob and dave only");
+    for uid in [bob_id, dave_id] {
+        let n = notifs.iter().find(|n| n.user_id == uid).unwrap();
+        assert_eq!(n.notification_type, "priority_escalated");
+        assert_eq!(n.payload["from_priority"], "low");
+        assert_eq!(n.payload["to_priority"], "urgent");
+    }
+    assert!(!notifs.iter().any(|n| n.user_id == alice_id));
+    assert!(!notifs.iter().any(|n| n.user_id == eve_id));
+
+    let outbox = fetch_ticket_outbox(&pool, inq_id).await;
+    assert_eq!(outbox.len(), 2);
+    for row in &outbox {
+        assert_eq!(row.notification_type, "priority_escalated");
+        assert!(row.payload["body"]
+            .as_str()
+            .unwrap()
+            .contains("Priority: Low -> Urgent"));
+    }
+
+    sqlx::query("DELETE FROM notification_outbox WHERE ticket_id = $1")
+        .bind(inq_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM notifications WHERE ticket_id = $1")
+        .bind(inq_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // 2. De-escalate urgent -> low emits nothing.
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PATCH",
+                "table": "tickets",
+                "id": inq_id,
+                "expected_version": 2,
+                "data": { "priority": "low" }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(fetch_ticket_notifications(&pool, inq_id).await.is_empty());
+    assert!(fetch_ticket_outbox(&pool, inq_id).await.is_empty());
+
+    // 3. Combined escalation + status change: workbench gets priority_escalated, portal gets ticket_status_changed.
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PATCH",
+                "table": "tickets",
+                "id": inq_id,
+                "expected_version": 3,
+                "data": { "priority": "high", "status": "in_progress" }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    let combined_notifs = fetch_ticket_notifications(&pool, inq_id).await;
+    assert_eq!(combined_notifs.len(), 4);
+    for uid in [bob_id, dave_id] {
+        assert_eq!(
+            combined_notifs
+                .iter()
+                .find(|n| n.user_id == uid)
+                .unwrap()
+                .notification_type,
+            "priority_escalated"
+        );
+    }
+    for uid in [alice_id, eve_id] {
+        assert_eq!(
+            combined_notifs
+                .iter()
+                .find(|n| n.user_id == uid)
+                .unwrap()
+                .notification_type,
+            "ticket_status_changed"
+        );
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn skips_outbox_when_smtp_disabled_or_user_opted_out(pool: PgPool) {
+    let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
+
+    let actor_id = common::create_local_user(
+        &pool,
+        "actor@example.com",
+        "Actor Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let opted_out_id = common::create_local_user(
+        &pool,
+        "opted-out@example.com",
+        "Opted Out",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let default_on_id = common::create_local_user(
+        &pool,
+        "default-on@example.com",
+        "Default On",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let req_id = common::create_local_user(
+        &pool,
+        "req@example.com",
+        "Req User",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let actor_auth = common::bearer_for(&state, actor_id, Role::Operator);
+    let group_id = create_group(
+        &pool,
+        "Ops Team",
+        "ops-team",
+        &[opted_out_id, default_on_id],
+    )
+    .await;
+
+    // 1. SMTP disabled -> notifications saved, 0 outbox rows.
+    let ticket_disabled = Uuid::now_v7();
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": ticket_disabled,
+                "data": {
+                    "ticket_type": "incident",
+                    "title": "SMTP disabled test",
+                    "requester_id": req_id,
+                    "assignee_group_id": group_id
+                }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(
+        fetch_ticket_notifications(&pool, ticket_disabled)
+            .await
+            .len(),
+        2
+    );
+    assert!(fetch_ticket_outbox(&pool, ticket_disabled).await.is_empty());
+
+    // 2. SMTP enabled, opted_out_id opts out of ticket_group_assigned -> gets in-app only; default_on_id gets both.
+    enable_smtp(&pool).await;
+    sqlx::query(
+        "INSERT INTO user_notification_preferences (user_id, notification_type, email_enabled)
+         VALUES ($1, 'ticket_group_assigned', FALSE)",
+    )
+    .bind(opted_out_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let ticket_opt_out = Uuid::now_v7();
+    let (st, body) = ops_upload(
+        &app,
+        &actor_auth,
+        json!([
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": ticket_opt_out,
+                "data": {
+                    "ticket_type": "incident",
+                    "title": "Opt-out preference test",
+                    "requester_id": req_id,
+                    "assignee_group_id": group_id
+                }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(
+        fetch_ticket_notifications(&pool, ticket_opt_out)
+            .await
+            .len(),
+        2
+    );
+    let outbox = fetch_ticket_outbox(&pool, ticket_opt_out).await;
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].recipient_user_id, Some(default_on_id));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin@example.com",
+        "Admin User",
+        "Password123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let demoted_id = common::create_local_user(
+        &pool,
+        "demote-outbox@example.com",
+        "Demoted Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let deactivate_id = common::create_local_user(
+        &pool,
+        "deactivate-me@example.com",
+        "Deactivate Ops",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let other_req_id = common::create_local_user(
+        &pool,
+        "other-req@example.com",
+        "Other Req",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+    let incident_id = Uuid::now_v7();
+    let other_request_id = Uuid::now_v7();
+    let own_inquiry_id = Uuid::now_v7();
+    let participant_request_id = Uuid::now_v7();
+
+    let (st, body) = ops_upload(
+        &app,
+        &admin_auth,
+        json!([
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": incident_id,
+                "data": {
+                    "ticket_type": "incident",
+                    "title": "Internal outage",
+                    "requester_id": demoted_id
+                }
+            },
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": other_request_id,
+                "data": {
+                    "ticket_type": "request",
+                    "title": "Other request",
+                    "requester_id": other_req_id
+                }
+            },
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": own_inquiry_id,
+                "data": {
+                    "ticket_type": "inquiry",
+                    "title": "Own inquiry",
+                    "requester_id": demoted_id
+                }
+            },
+            {
+                "op": "PUT",
+                "table": "tickets",
+                "id": participant_request_id,
+                "data": {
+                    "ticket_type": "request",
+                    "title": "Shared request",
+                    "requester_id": other_req_id
+                }
+            }
+        ]),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    add_participant_row(&pool, participant_request_id, "demote-outbox@example.com").await;
+
+    async fn seed_outbox(
+        pool: &PgPool,
+        user_id: Uuid,
+        ticket_id: Uuid,
+        kind: &str,
+        status: &str,
+    ) -> Uuid {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO notification_outbox (
+                 id, channel, ticket_id, recipient_user_id, notification_type,
+                 recipient, subject, payload, status, attempts, max_attempts
+             )
+             VALUES ($1, 'email', $2, $3, $4, 'u@example.com', 'subj', '{}'::jsonb, $5, 0, 9)",
+        )
+        .bind(id)
+        .bind(ticket_id)
+        .bind(user_id)
+        .bind(kind)
+        .bind(status)
+        .execute(pool)
+        .await
+        .expect("seed outbox row");
+        id
+    }
+
+    // Must be purged on demotion:
+    let _p_assigned = seed_outbox(
+        &pool,
+        demoted_id,
+        own_inquiry_id,
+        "ticket_assigned",
+        "pending",
+    )
+    .await;
+    let _p_internal = seed_outbox(
+        &pool,
+        demoted_id,
+        own_inquiry_id,
+        "internal_comment_added",
+        "pending",
+    )
+    .await;
+    let _p_priority = seed_outbox(
+        &pool,
+        demoted_id,
+        own_inquiry_id,
+        "priority_escalated",
+        "pending",
+    )
+    .await;
+    let _p_inc = seed_outbox(
+        &pool,
+        demoted_id,
+        incident_id,
+        "ticket_status_changed",
+        "pending",
+    )
+    .await;
+    let _p_other = seed_outbox(
+        &pool,
+        demoted_id,
+        other_request_id,
+        "ticket_status_changed",
+        "pending",
+    )
+    .await;
+
+    // Must be kept on demotion:
+    let k_own_comment = seed_outbox(
+        &pool,
+        demoted_id,
+        own_inquiry_id,
+        "public_comment_added",
+        "pending",
+    )
+    .await;
+    let k_part_created = seed_outbox(
+        &pool,
+        demoted_id,
+        participant_request_id,
+        "ticket_created",
+        "pending",
+    )
+    .await;
+    let k_sent = seed_outbox(
+        &pool,
+        demoted_id,
+        incident_id,
+        "internal_comment_added",
+        "sent",
+    )
+    .await;
+    let k_failed = seed_outbox(
+        &pool,
+        demoted_id,
+        incident_id,
+        "priority_escalated",
+        "failed",
+    )
+    .await;
+
+    // Deactivate user rows:
+    let _deact_pending = seed_outbox(
+        &pool,
+        deactivate_id,
+        own_inquiry_id,
+        "public_comment_added",
+        "pending",
+    )
+    .await;
+    let k_deact_sent =
+        seed_outbox(&pool, deactivate_id, incident_id, "ticket_assigned", "sent").await;
+    let k_deact_failed = seed_outbox(
+        &pool,
+        deactivate_id,
+        incident_id,
+        "priority_escalated",
+        "failed",
+    )
+    .await;
+
+    // Other user's pending row must remain untouched.
+    let k_other_user = seed_outbox(
+        &pool,
+        admin_id,
+        incident_id,
+        "internal_comment_added",
+        "pending",
+    )
+    .await;
+
+    // Demote operator -> requester.
+    let resp = common::send_request(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{demoted_id}"),
+        Some(json!({ "role": "requester" })),
+        Some(&admin_auth),
+        None,
+    )
+    .await;
+    let (st, _, body) = common::read_response_json(resp).await;
+    assert_eq!(st, StatusCode::OK, "demote: {body}");
+
+    let remaining_demoted: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM notification_outbox WHERE recipient_user_id = $1")
+            .bind(demoted_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining_demoted.len(), 4);
+    for id in [k_own_comment, k_part_created, k_sent, k_failed] {
+        assert!(remaining_demoted.contains(&id), "missing kept row {id}");
+    }
+
+    // Deactivate user.
+    let resp = common::send_request(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{deactivate_id}"),
+        Some(json!({ "is_active": false })),
+        Some(&admin_auth),
+        None,
+    )
+    .await;
+    let (st, _, body) = common::read_response_json(resp).await;
+    assert_eq!(st, StatusCode::OK, "deactivate: {body}");
+
+    let remaining_deact: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM notification_outbox WHERE recipient_user_id = $1")
+            .bind(deactivate_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining_deact.len(), 2);
+    assert!(remaining_deact.contains(&k_deact_sent));
+    assert!(remaining_deact.contains(&k_deact_failed));
+
+    let other_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM notification_outbox WHERE id = $1)")
+            .bind(k_other_user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(other_exists, "other user's pending outbox row must remain");
 }

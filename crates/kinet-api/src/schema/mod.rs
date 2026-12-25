@@ -419,6 +419,26 @@ fn validate_typed_value(
     }
 }
 
+fn title_case_key(key: &str) -> String {
+    let title_cased: Vec<String> = key
+        .split('_')
+        .filter(|segment| !segment.is_empty())
+        .map(|segment| {
+            let mut chars = segment.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect();
+
+    if title_cased.is_empty() {
+        key.to_string()
+    } else {
+        title_cased.join(" ")
+    }
+}
+
 fn is_value_present(kind: FieldKind, value: Option<&Value>) -> bool {
     let Some(val) = value else {
         return false;
@@ -678,24 +698,26 @@ impl TicketSchemaSnapshot {
         {
             return opt.label.clone();
         }
+        title_case_key(status_key)
+    }
 
-        let title_cased: Vec<String> = status_key
-            .split('_')
-            .filter(|segment| !segment.is_empty())
-            .map(|segment| {
-                let mut chars = segment.chars();
-                match chars.next() {
-                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                    None => String::new(),
-                }
-            })
-            .collect();
+    /// Return the configured `display_order` for priority option `key`, where lower values indicate higher urgency.
+    pub fn priority_display_order(&self, key: &str) -> Option<i32> {
+        self.priority_field()
+            .and_then(|f| f.options.iter().find(|opt| opt.option_key == key))
+            .map(|opt| opt.display_order)
+    }
 
-        if title_cased.is_empty() {
-            status_key.to_string()
-        } else {
-            title_cased.join(" ")
+    /// Resolve the human-readable label for priority option `key`, falling back to a
+    /// title-cased form of the snake_case key when no matching option is configured.
+    pub fn priority_label(&self, key: &str) -> String {
+        if let Some(opt) = self
+            .priority_field()
+            .and_then(|f| f.options.iter().find(|opt| opt.option_key == key))
+        {
+            return opt.label.clone();
         }
+        title_case_key(key)
     }
 
     /// Return whether `status` is the active `is_initial = true` status for `ticket_type`.
@@ -1675,5 +1697,40 @@ mod tests {
             snap.status_label(TicketType::Incident, "custom_wait"),
             "Custom Wait"
         );
+    }
+
+    #[test]
+    fn resolves_priority_display_order_and_label_with_title_case_fallback() {
+        let priority_id = Uuid::now_v7();
+        let snap = TicketSchemaSnapshot::from_parts(vec![make_field(
+            "priority",
+            "global",
+            "select",
+            "priority",
+            true,
+            true,
+            Some(json!("medium")),
+            true,
+            true,
+            vec![
+                make_opt(
+                    priority_id,
+                    "urgent",
+                    "Urgent",
+                    0,
+                    true,
+                    false,
+                    false,
+                    false,
+                ),
+                make_opt(priority_id, "low", "Low", 3, true, false, false, false),
+            ],
+        )]);
+
+        assert_eq!(snap.priority_display_order("urgent"), Some(0));
+        assert_eq!(snap.priority_display_order("low"), Some(3));
+        assert_eq!(snap.priority_display_order("unknown"), None);
+        assert_eq!(snap.priority_label("urgent"), "Urgent");
+        assert_eq!(snap.priority_label("super_high"), "Super High");
     }
 }

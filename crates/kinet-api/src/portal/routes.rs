@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::{normalize_email, RequesterUser};
-use crate::domain::TicketType;
+use crate::domain::{CommentVisibility, TicketType};
 use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::emit::{
     emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
@@ -297,6 +297,33 @@ pub async fn create_ticket(
     )
     .await?;
 
+    emit_ticket_notifications(
+        &mut tx,
+        &schema,
+        &TicketNotificationContext {
+            ticket_id: ticket.id,
+            ticket_key: &ticket.ticket_key,
+            ticket_type,
+            title: &ticket.title,
+            description: &ticket.description,
+            actor_id: requester.user_id,
+            current_assignee_id: ticket.assignee_id,
+            current_assignee_group_id: ticket.assignee_group_id,
+            current_requester_id: ticket.requester_id,
+            app_base_url: state.config.app_base_url.as_deref(),
+            email_max_attempts: state.config.email_worker.max_attempts,
+        },
+        &TicketNotificationChange {
+            ticket_created: true,
+            newly_assigned_user_id: None,
+            newly_assigned_group_id: None,
+            comment_added: None,
+            priority_escalated: None,
+            status_changed: None,
+        },
+    )
+    .await?;
+
     tx.commit().await?;
 
     ticket.details = schema.filter_portal_details(ticket_type, &ticket.details);
@@ -466,7 +493,7 @@ pub async fn add_comment(
     )
     .await?;
 
-    let ticket_status = if row.status == "waiting_on_requester"
+    let (ticket_status, status_changed) = if row.status == "waiting_on_requester"
         && schema.has_active_open_status(ticket_type, "in_progress")
     {
         let next_status = "in_progress";
@@ -495,31 +522,40 @@ pub async fn add_comment(
         )
         .await?;
 
-        emit_ticket_notifications(
-            &mut tx,
-            &schema,
-            &TicketNotificationContext {
-                ticket_id,
-                ticket_key: &row.ticket_key,
-                ticket_type,
-                title: &row.title,
-                actor_id: requester.user_id,
-                current_assignee_id: row.assignee_id,
-                current_assignee_group_id: row.assignee_group_id,
-                current_requester_id: row.requester_id,
-            },
-            &TicketNotificationChange {
-                newly_assigned_user_id: None,
-                newly_assigned_group_id: None,
-                status_changed: Some((&row.status, next_status)),
-            },
+        (
+            next_status.to_string(),
+            Some((row.status.as_str(), next_status)),
         )
-        .await?;
-
-        next_status.to_string()
     } else {
-        row.status
+        (row.status.clone(), None)
     };
+
+    emit_ticket_notifications(
+        &mut tx,
+        &schema,
+        &TicketNotificationContext {
+            ticket_id,
+            ticket_key: &row.ticket_key,
+            ticket_type,
+            title: &row.title,
+            description: "",
+            actor_id: requester.user_id,
+            current_assignee_id: row.assignee_id,
+            current_assignee_group_id: row.assignee_group_id,
+            current_requester_id: row.requester_id,
+            app_base_url: state.config.app_base_url.as_deref(),
+            email_max_attempts: state.config.email_worker.max_attempts,
+        },
+        &TicketNotificationChange {
+            ticket_created: false,
+            newly_assigned_user_id: None,
+            newly_assigned_group_id: None,
+            comment_added: Some((CommentVisibility::Public, &body)),
+            priority_escalated: None,
+            status_changed,
+        },
+    )
+    .await?;
 
     tx.commit().await?;
 
@@ -607,14 +643,20 @@ pub async fn cancel_ticket(
             ticket_key: &row.ticket_key,
             ticket_type,
             title: &row.title,
+            description: "",
             actor_id: requester.user_id,
             current_assignee_id: row.assignee_id,
             current_assignee_group_id: row.assignee_group_id,
             current_requester_id: row.requester_id,
+            app_base_url: state.config.app_base_url.as_deref(),
+            email_max_attempts: state.config.email_worker.max_attempts,
         },
         &TicketNotificationChange {
+            ticket_created: false,
             newly_assigned_user_id: None,
             newly_assigned_group_id: None,
+            comment_added: None,
+            priority_escalated: None,
             status_changed: Some((&row.status, &cancel_status)),
         },
     )
