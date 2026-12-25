@@ -3,6 +3,8 @@ pub mod api_doc;
 pub mod attachments;
 pub mod auth;
 pub mod config;
+/// Pure-Rust AES-256-GCM encryption for stored secrets with key-rotation support.
+pub mod crypto;
 /// Jev-compatible Decision API client and wire types.
 pub mod decision;
 pub mod domain;

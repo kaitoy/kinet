@@ -25,14 +25,17 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
     .unwrap();
 
     for expected in [
+        "notification_outbox",
         "notifications",
         "refresh_tokens",
+        "smtp_settings",
         "ticket_audit_logs",
         "ticket_comments",
         "ticket_links",
         "tickets",
         "user_credentials",
         "user_identities",
+        "user_notification_preferences",
         "users",
     ] {
         assert!(
@@ -59,19 +62,83 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
         );
     }
 
-    let in_powersync_pub: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1
-            FROM pg_publication_tables
-            WHERE pubname = 'powersync' AND tablename = 'notifications'
-        )",
+    let outbox_indexes: Vec<String> = sqlx::query_scalar(
+        "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'notification_outbox' ORDER BY indexname",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+
+    for expected in [
+        "idx_notification_outbox_channel_due",
+        "idx_notification_outbox_channel_sending_lease",
+        "idx_notification_outbox_created",
+        "idx_notification_outbox_notification_id",
+        "idx_notification_outbox_ticket_id",
+    ] {
+        assert!(
+            outbox_indexes.contains(&expected.to_string()),
+            "missing notification_outbox index {expected}; found: {outbox_indexes:?}"
+        );
+    }
+
+    let smtp_row: (Uuid, bool, i32, String) =
+        sqlx::query_as("SELECT id, enabled, port, security FROM smtp_settings")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        smtp_row,
+        (
+            Uuid::parse_str("00000000-0000-0000-0000-000000000001").unwrap(),
+            false,
+            587,
+            "starttls".to_string(),
+        )
+    );
+
+    let notification_check_def: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(oid)
+         FROM pg_constraint
+         WHERE conname = 'notifications_notification_type_check'
+           AND conrelid = 'notifications'::regclass",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
+    for event_type in [
+        "ticket_created",
+        "ticket_assigned",
+        "ticket_group_assigned",
+        "ticket_status_changed",
+        "public_comment_added",
+        "internal_comment_added",
+        "priority_escalated",
+    ] {
+        assert!(
+            notification_check_def.contains(event_type),
+            "expected {event_type} in notifications_notification_type_check: {notification_check_def}"
+        );
+    }
+
+    let in_powersync_pub: Vec<String> = sqlx::query_scalar(
+        "SELECT tablename
+         FROM pg_publication_tables
+         WHERE pubname = 'powersync'
+           AND tablename = ANY($1)",
+    )
+    .bind(vec![
+        "notifications",
+        "smtp_settings",
+        "user_notification_preferences",
+        "notification_outbox",
+    ])
+    .fetch_all(&pool)
+    .await
+    .unwrap();
     assert!(
-        !in_powersync_pub,
-        "notifications table must not be included in the powersync publication"
+        in_powersync_pub.is_empty(),
+        "notification tables must not be included in the powersync publication; found: {in_powersync_pub:?}"
     );
 
     let sequences: Vec<String> = sqlx::query_scalar(
