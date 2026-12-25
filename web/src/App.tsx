@@ -15,11 +15,36 @@ function homeRouteForRole(role: UserRole): string {
 }
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const SAFE_ORIGIN = 'http://local.invalid';
+
+function hasUnsafePathSegment(pathname: string): boolean {
+  for (const segment of pathname.split('/')) {
+    if (segment === '.' || segment === '..') {
+      return true;
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return true;
+    }
+    if (
+      decoded === '.' ||
+      decoded === '..' ||
+      decoded.includes('/') ||
+      decoded.includes('\\') ||
+      CONTROL_CHAR_RE.test(decoded)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Validates a post-login redirect location captured in `location.state.from` and returns it
- * only when it is a safe, relative, same-workspace path matching `role`; otherwise returns
- * the role's default home route (`/ops` or `/portal`).
+ * only when it is a safe, relative, normalized, same-workspace path matching `role`; otherwise
+ * returns the role's default home route (`/ops` or `/portal`).
  */
 export function resolveSafePostLoginRoute(from: unknown, role: UserRole): string {
   const fallback = homeRouteForRole(role);
@@ -44,7 +69,8 @@ export function resolveSafePostLoginRoute(from: unknown, role: UserRole): string
     CONTROL_CHAR_RE.test(search) ||
     CONTROL_CHAR_RE.test(hash) ||
     (search.length > 0 && !search.startsWith('?')) ||
-    (hash.length > 0 && !hash.startsWith('#'))
+    (hash.length > 0 && !hash.startsWith('#')) ||
+    hasUnsafePathSegment(pathname)
   ) {
     return fallback;
   }
@@ -54,7 +80,21 @@ export function resolveSafePostLoginRoute(from: unknown, role: UserRole): string
     return fallback;
   }
 
-  return `${pathname}${search}${hash}`;
+  let resolved: URL;
+  try {
+    resolved = new URL(`${pathname}${search}${hash}`, SAFE_ORIGIN);
+  } catch {
+    return fallback;
+  }
+
+  if (
+    resolved.origin !== SAFE_ORIGIN ||
+    (resolved.pathname !== allowedPrefix && !resolved.pathname.startsWith(`${allowedPrefix}/`))
+  ) {
+    return fallback;
+  }
+
+  return `${resolved.pathname}${resolved.search}${resolved.hash}`;
 }
 
 function SessionLoading({ label }: { label: string }) {

@@ -273,4 +273,55 @@ describe('OpsWorkspaceShell /ops/tickets/:ticketId deep-link handling', () => {
       expect(screen.getByTestId('ops-location').textContent).toBe('/ops');
     });
   });
+
+  it('waits until hasSynced flips from false to true before opening ArchiveSearchView and replacing URL to /ops', async () => {
+    storeActiveTickets = [];
+    mockHasSynced = false;
+    const mockDb = makeMockDb([]);
+    const onSignOut = vi.fn(async () => undefined);
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={[`/ops/tickets/${ARCHIVED_TICKET.id}`]}>
+        <LocationProbe />
+        <PowerSyncContext.Provider value={mockDb}>
+          <OpsWorkspaceShell onSignOut={onSignOut} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(mockDb.getOptional).toHaveBeenCalledWith('SELECT id FROM tickets WHERE id = ?', [
+        ARCHIVED_TICKET.id,
+      ]);
+    });
+    // Flush microtasks so resolveDeepLink finishes its false-branch check.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(screen.queryByRole('heading', { name: /archive & full history search/i })).toBeNull();
+    expect(screen.getByTestId('ops-location').textContent).toBe(
+      `/ops/tickets/${ARCHIVED_TICKET.id}`,
+    );
+    expect(globalThis.fetch).not.toHaveBeenCalledWith(
+      `/api/v1/tickets/${ARCHIVED_TICKET.id}`,
+      expect.anything(),
+    );
+
+    mockHasSynced = true;
+    rerender(
+      <MemoryRouter initialEntries={[`/ops/tickets/${ARCHIVED_TICKET.id}`]}>
+        <LocationProbe />
+        <PowerSyncContext.Provider value={mockDb}>
+          <OpsWorkspaceShell onSignOut={onSignOut} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: /archive & full history search/i }),
+    ).toBeTruthy();
+    expect(await screen.findByText('Historical edge outage details')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('ops-location').textContent).toBe('/ops');
+    });
+  });
 });

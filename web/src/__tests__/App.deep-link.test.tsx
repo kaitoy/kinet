@@ -66,6 +66,48 @@ describe('resolveSafePostLoginRoute', () => {
     expect(
       resolveSafePostLoginRoute({ pathname: '/ops-evil', search: '', hash: '' }, 'admin'),
     ).toBe('/ops');
+    expect(
+      resolveSafePostLoginRoute(
+        { pathname: '/portal/../ops/tickets/abc', search: '', hash: '' },
+        'requester',
+      ),
+    ).toBe('/portal');
+    expect(
+      resolveSafePostLoginRoute(
+        { pathname: '/portal/%2e%2e/ops/tickets/abc', search: '', hash: '' },
+        'requester',
+      ),
+    ).toBe('/portal');
+    expect(
+      resolveSafePostLoginRoute(
+        { pathname: '/portal/%2E%2E/ops/tickets/abc', search: '', hash: '' },
+        'requester',
+      ),
+    ).toBe('/portal');
+    expect(
+      resolveSafePostLoginRoute(
+        { pathname: '/portal/..%2fops/tickets/abc', search: '', hash: '' },
+        'requester',
+      ),
+    ).toBe('/portal');
+    expect(
+      resolveSafePostLoginRoute(
+        { pathname: '/ops/../..//evil.example', search: '', hash: '' },
+        'operator',
+      ),
+    ).toBe('/ops');
+    expect(
+      resolveSafePostLoginRoute(
+        { pathname: '/portal/./tickets/abc', search: '', hash: '' },
+        'requester',
+      ),
+    ).toBe('/portal');
+    expect(
+      resolveSafePostLoginRoute(
+        { pathname: '/portal/tickets/%E0%A4%A', search: '', hash: '' },
+        'requester',
+      ),
+    ).toBe('/portal');
     expect(resolveSafePostLoginRoute(null, 'requester')).toBe('/portal');
     expect(resolveSafePostLoginRoute('/portal/tickets/abc', 'requester')).toBe('/portal');
     expect(resolveSafePostLoginRoute(['/portal/tickets/abc'], 'requester')).toBe('/portal');
