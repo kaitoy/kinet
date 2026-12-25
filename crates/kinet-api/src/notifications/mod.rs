@@ -2,6 +2,7 @@
 
 pub(crate) mod emit;
 pub mod routes;
+pub mod smtp;
 
 pub use routes::router;
 
