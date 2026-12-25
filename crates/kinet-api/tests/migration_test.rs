@@ -257,6 +257,8 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         decision: None,
         storage: None,
         upload_semaphore,
+        cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
+        email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
     });
 
     let health_resp = app
@@ -395,6 +397,8 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         decision: None,
         storage: None,
         upload_semaphore,
+        cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
+        email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
     });
 
     let preflight = app

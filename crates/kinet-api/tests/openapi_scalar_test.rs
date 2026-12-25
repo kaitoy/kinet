@@ -34,6 +34,8 @@ fn stateless_app() -> (axum::Router, AppState) {
         decision: None,
         storage: None,
         upload_semaphore,
+        cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
+        email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
     };
     let app = build_router(state.clone());
     (app, state)

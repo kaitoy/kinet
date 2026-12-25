@@ -3,6 +3,7 @@
 pub(crate) mod emit;
 pub mod routes;
 pub mod smtp;
+pub mod worker;
 
 pub use routes::router;
 

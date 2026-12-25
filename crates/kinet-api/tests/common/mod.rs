@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
@@ -11,12 +13,141 @@ use kinet_api::auth::jwt::JwtService;
 use kinet_api::auth::password::hash_password;
 use kinet_api::auth::Role;
 use kinet_api::config::Config;
+use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
+use kinet_api::notifications::smtp::{
+    BoxFuture, EmailSendError, EmailSender, EmailSession, OutboundEmailMessage, ResolvedSmtpConfig,
+};
 use kinet_api::{build_router, AppState};
 use serde_json::Value;
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+/// Recorded outbound email captured by [`MockEmailSender`].
+#[derive(Debug, Clone)]
+pub struct SentEmailRecord {
+    pub config: ResolvedSmtpConfig,
+    pub message: OutboundEmailMessage,
+}
+
+/// Deterministic test double implementing [`EmailSender`] without touching the network.
+#[derive(Default)]
+pub struct MockEmailSender {
+    sent: Arc<Mutex<Vec<SentEmailRecord>>>,
+    open_session_errors: Arc<Mutex<VecDeque<EmailSendError>>>,
+    send_errors: Arc<Mutex<VecDeque<EmailSendError>>>,
+    open_session_calls: Arc<AtomicUsize>,
+}
+
+impl MockEmailSender {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn sent_messages(&self) -> Vec<SentEmailRecord> {
+        self.sent.lock().expect("mock sent lock").clone()
+    }
+
+    pub fn open_session_calls(&self) -> usize {
+        self.open_session_calls.load(Ordering::SeqCst)
+    }
+
+    pub fn enqueue_open_session_error(&self, err: EmailSendError) {
+        self.open_session_errors
+            .lock()
+            .expect("mock open_session_errors lock")
+            .push_back(err);
+    }
+
+    pub fn enqueue_send_error(&self, err: EmailSendError) {
+        self.send_errors
+            .lock()
+            .expect("mock send_errors lock")
+            .push_back(err);
+    }
+
+    pub fn clear(&self) {
+        self.sent.lock().expect("mock sent lock").clear();
+        self.open_session_errors
+            .lock()
+            .expect("mock open_session_errors lock")
+            .clear();
+        self.send_errors
+            .lock()
+            .expect("mock send_errors lock")
+            .clear();
+        self.open_session_calls.store(0, Ordering::SeqCst);
+    }
+}
+
+struct MockEmailSession {
+    config: ResolvedSmtpConfig,
+    sent: Arc<Mutex<Vec<SentEmailRecord>>>,
+    send_errors: Arc<Mutex<VecDeque<EmailSendError>>>,
+}
+
+impl EmailSession for MockEmailSession {
+    fn send<'a>(
+        &'a self,
+        message: &'a OutboundEmailMessage,
+    ) -> BoxFuture<'a, Result<(), EmailSendError>> {
+        Box::pin(async move {
+            let next_err = self
+                .send_errors
+                .lock()
+                .expect("mock send_errors lock")
+                .pop_front();
+            if let Some(err) = next_err {
+                return Err(err);
+            }
+            self.sent
+                .lock()
+                .expect("mock sent lock")
+                .push(SentEmailRecord {
+                    config: self.config.clone(),
+                    message: message.clone(),
+                });
+            Ok(())
+        })
+    }
+}
+
+impl EmailSender for MockEmailSender {
+    fn open_session<'a>(
+        &'a self,
+        config: &'a ResolvedSmtpConfig,
+    ) -> BoxFuture<'a, Result<Box<dyn EmailSession>, EmailSendError>> {
+        Box::pin(async move {
+            self.open_session_calls.fetch_add(1, Ordering::SeqCst);
+            let next_err = self
+                .open_session_errors
+                .lock()
+                .expect("mock open_session_errors lock")
+                .pop_front();
+            if let Some(err) = next_err {
+                return Err(err);
+            }
+            let session: Box<dyn EmailSession> = Box::new(MockEmailSession {
+                config: config.clone(),
+                sent: Arc::clone(&self.sent),
+                send_errors: Arc::clone(&self.send_errors),
+            });
+            Ok(session)
+        })
+    }
+
+    fn send_one<'a>(
+        &'a self,
+        config: &'a ResolvedSmtpConfig,
+        message: &'a OutboundEmailMessage,
+    ) -> BoxFuture<'a, Result<(), EmailSendError>> {
+        Box::pin(async move {
+            let session = self.open_session(config).await?;
+            session.send(message).await
+        })
+    }
+}
 
 pub fn test_app(pool: PgPool) -> (Router, AppState) {
     let config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
@@ -24,6 +155,14 @@ pub fn test_app(pool: PgPool) -> (Router, AppState) {
 }
 
 pub fn test_app_with_config(pool: PgPool, config: Config) -> (Router, AppState) {
+    test_app_with_email_sender(pool, config, Arc::new(MockEmailSender::new()))
+}
+
+pub fn test_app_with_email_sender(
+    pool: PgPool,
+    config: Config,
+    email_sender: Arc<dyn EmailSender>,
+) -> (Router, AppState) {
     let jwt = Arc::new(
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .expect("ephemeral RS256 keypair generation should succeed"),
@@ -41,6 +180,8 @@ pub fn test_app_with_config(pool: PgPool, config: Config) -> (Router, AppState) 
         decision,
         storage: Some(Arc::new(object_store::memory::InMemory::new())),
         upload_semaphore,
+        cipher: Arc::new(SecretCipher::for_test_ephemeral()),
+        email_sender,
     };
     let app = build_router(state.clone());
     (app, state)
