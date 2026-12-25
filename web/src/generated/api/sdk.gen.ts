@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AttachmentsAbortUploadData, AttachmentsAbortUploadErrors, AttachmentsAbortUploadResponses, AttachmentsCompleteUploadData, AttachmentsCompleteUploadErrors, AttachmentsCompleteUploadResponses, AttachmentsCreateUploadData, AttachmentsCreateUploadErrors, AttachmentsCreateUploadResponses, AttachmentsDeleteData, AttachmentsDeleteErrors, AttachmentsDeleteResponses, AttachmentsDownloadData, AttachmentsDownloadErrors, AttachmentsDownloadLinkData, AttachmentsDownloadLinkErrors, AttachmentsDownloadLinkResponses, AttachmentsDownloadResponses, AttachmentsDownloadWithTokenData, AttachmentsDownloadWithTokenErrors, AttachmentsDownloadWithTokenResponses, AttachmentsGetUploadData, AttachmentsGetUploadErrors, AttachmentsGetUploadResponses, AttachmentsUploadData, AttachmentsUploadErrors, AttachmentsUploadPartData, AttachmentsUploadPartErrors, AttachmentsUploadPartResponses, AttachmentsUploadResponses, AuthDeleteMyAvatarData, AuthDeleteMyAvatarErrors, AuthDeleteMyAvatarResponses, AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, AuthUpdateMeData, AuthUpdateMeErrors, AuthUpdateMeResponses, AuthUploadMyAvatarData, AuthUploadMyAvatarErrors, AuthUploadMyAvatarResponses, HealthzData, HealthzResponses, NotificationsDeleteData, NotificationsDeleteErrors, NotificationsDeleteResponses, NotificationsListData, NotificationsListErrors, NotificationsListResponses, NotificationsMarkAllReadData, NotificationsMarkAllReadErrors, NotificationsMarkAllReadResponses, NotificationsUpdateData, NotificationsUpdateErrors, NotificationsUpdateResponses, PortalAbortAttachmentUploadData, PortalAbortAttachmentUploadErrors, PortalAbortAttachmentUploadResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalAddParticipantData, PortalAddParticipantErrors, PortalAddParticipantResponses, PortalAttachmentDownloadLinkData, PortalAttachmentDownloadLinkErrors, PortalAttachmentDownloadLinkResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCompleteAttachmentUploadData, PortalCompleteAttachmentUploadErrors, PortalCompleteAttachmentUploadResponses, PortalCreateAttachmentUploadData, PortalCreateAttachmentUploadErrors, PortalCreateAttachmentUploadResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalDownloadAttachmentData, PortalDownloadAttachmentErrors, PortalDownloadAttachmentResponses, PortalGetAttachmentUploadData, PortalGetAttachmentUploadErrors, PortalGetAttachmentUploadResponses, PortalGetSchemaData, PortalGetSchemaErrors, PortalGetSchemaResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListParticipantsData, PortalListParticipantsErrors, PortalListParticipantsResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, PortalRemoveParticipantData, PortalRemoveParticipantErrors, PortalRemoveParticipantResponses, PortalUploadAttachmentData, PortalUploadAttachmentErrors, PortalUploadAttachmentPartData, PortalUploadAttachmentPartErrors, PortalUploadAttachmentPartResponses, PortalUploadAttachmentResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SchemaCreateFieldData, SchemaCreateFieldErrors, SchemaCreateFieldResponses, SchemaCreateOptionData, SchemaCreateOptionErrors, SchemaCreateOptionResponses, SchemaDeleteFieldData, SchemaDeleteFieldErrors, SchemaDeleteFieldResponses, SchemaDeleteOptionData, SchemaDeleteOptionErrors, SchemaDeleteOptionResponses, SchemaGetData, SchemaGetErrors, SchemaGetResponses, SchemaListAuditLogsData, SchemaListAuditLogsErrors, SchemaListAuditLogsResponses, SchemaReorderFieldsData, SchemaReorderFieldsErrors, SchemaReorderFieldsResponses, SchemaReorderOptionsData, SchemaReorderOptionsErrors, SchemaReorderOptionsResponses, SchemaUpdateFieldData, SchemaUpdateFieldErrors, SchemaUpdateFieldResponses, SchemaUpdateOptionData, SchemaUpdateOptionErrors, SchemaUpdateOptionResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketQueuesCreateData, TicketQueuesCreateErrors, TicketQueuesCreateResponses, TicketQueuesDeleteData, TicketQueuesDeleteErrors, TicketQueuesDeleteResponses, TicketQueuesListData, TicketQueuesListErrors, TicketQueuesListResponses, TicketQueuesUpdateData, TicketQueuesUpdateErrors, TicketQueuesUpdateResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsResolveNamesData, TicketsResolveNamesErrors, TicketsResolveNamesResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UserGroupsAddMemberData, UserGroupsAddMemberErrors, UserGroupsAddMemberResponses, UserGroupsCreateData, UserGroupsCreateErrors, UserGroupsCreateResponses, UserGroupsListData, UserGroupsListErrors, UserGroupsListResponses, UserGroupsRemoveMemberData, UserGroupsRemoveMemberErrors, UserGroupsRemoveMemberResponses, UserGroupsUpdateData, UserGroupsUpdateErrors, UserGroupsUpdateResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersGetAvatarData, UsersGetAvatarErrors, UsersGetAvatarResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersResolveNamesData, UsersResolveNamesErrors, UsersResolveNamesResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
+import type { AdminDeleteNotificationOutboxItemData, AdminDeleteNotificationOutboxItemErrors, AdminDeleteNotificationOutboxItemResponses, AdminGetNotificationOutboxItemData, AdminGetNotificationOutboxItemErrors, AdminGetNotificationOutboxItemResponses, AdminGetSmtpSettingsData, AdminGetSmtpSettingsErrors, AdminGetSmtpSettingsResponses, AdminListNotificationOutboxData, AdminListNotificationOutboxErrors, AdminListNotificationOutboxResponses, AdminRetryNotificationOutboxItemData, AdminRetryNotificationOutboxItemErrors, AdminRetryNotificationOutboxItemResponses, AdminSendSmtpTestEmailData, AdminSendSmtpTestEmailErrors, AdminSendSmtpTestEmailResponses, AdminUpdateSmtpSettingsData, AdminUpdateSmtpSettingsErrors, AdminUpdateSmtpSettingsResponses, AttachmentsAbortUploadData, AttachmentsAbortUploadErrors, AttachmentsAbortUploadResponses, AttachmentsCompleteUploadData, AttachmentsCompleteUploadErrors, AttachmentsCompleteUploadResponses, AttachmentsCreateUploadData, AttachmentsCreateUploadErrors, AttachmentsCreateUploadResponses, AttachmentsDeleteData, AttachmentsDeleteErrors, AttachmentsDeleteResponses, AttachmentsDownloadData, AttachmentsDownloadErrors, AttachmentsDownloadLinkData, AttachmentsDownloadLinkErrors, AttachmentsDownloadLinkResponses, AttachmentsDownloadResponses, AttachmentsDownloadWithTokenData, AttachmentsDownloadWithTokenErrors, AttachmentsDownloadWithTokenResponses, AttachmentsGetUploadData, AttachmentsGetUploadErrors, AttachmentsGetUploadResponses, AttachmentsUploadData, AttachmentsUploadErrors, AttachmentsUploadPartData, AttachmentsUploadPartErrors, AttachmentsUploadPartResponses, AttachmentsUploadResponses, AuthDeleteMyAvatarData, AuthDeleteMyAvatarErrors, AuthDeleteMyAvatarResponses, AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, AuthUpdateMeData, AuthUpdateMeErrors, AuthUpdateMeResponses, AuthUploadMyAvatarData, AuthUploadMyAvatarErrors, AuthUploadMyAvatarResponses, HealthzData, HealthzResponses, NotificationsDeleteData, NotificationsDeleteErrors, NotificationsDeleteResponses, NotificationsGetPreferencesData, NotificationsGetPreferencesErrors, NotificationsGetPreferencesResponses, NotificationsListData, NotificationsListErrors, NotificationsListResponses, NotificationsMarkAllReadData, NotificationsMarkAllReadErrors, NotificationsMarkAllReadResponses, NotificationsUpdateData, NotificationsUpdateErrors, NotificationsUpdatePreferencesData, NotificationsUpdatePreferencesErrors, NotificationsUpdatePreferencesResponses, NotificationsUpdateResponses, PortalAbortAttachmentUploadData, PortalAbortAttachmentUploadErrors, PortalAbortAttachmentUploadResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalAddParticipantData, PortalAddParticipantErrors, PortalAddParticipantResponses, PortalAttachmentDownloadLinkData, PortalAttachmentDownloadLinkErrors, PortalAttachmentDownloadLinkResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCompleteAttachmentUploadData, PortalCompleteAttachmentUploadErrors, PortalCompleteAttachmentUploadResponses, PortalCreateAttachmentUploadData, PortalCreateAttachmentUploadErrors, PortalCreateAttachmentUploadResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalDownloadAttachmentData, PortalDownloadAttachmentErrors, PortalDownloadAttachmentResponses, PortalGetAttachmentUploadData, PortalGetAttachmentUploadErrors, PortalGetAttachmentUploadResponses, PortalGetSchemaData, PortalGetSchemaErrors, PortalGetSchemaResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListParticipantsData, PortalListParticipantsErrors, PortalListParticipantsResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, PortalRemoveParticipantData, PortalRemoveParticipantErrors, PortalRemoveParticipantResponses, PortalUploadAttachmentData, PortalUploadAttachmentErrors, PortalUploadAttachmentPartData, PortalUploadAttachmentPartErrors, PortalUploadAttachmentPartResponses, PortalUploadAttachmentResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SchemaCreateFieldData, SchemaCreateFieldErrors, SchemaCreateFieldResponses, SchemaCreateOptionData, SchemaCreateOptionErrors, SchemaCreateOptionResponses, SchemaDeleteFieldData, SchemaDeleteFieldErrors, SchemaDeleteFieldResponses, SchemaDeleteOptionData, SchemaDeleteOptionErrors, SchemaDeleteOptionResponses, SchemaGetData, SchemaGetErrors, SchemaGetResponses, SchemaListAuditLogsData, SchemaListAuditLogsErrors, SchemaListAuditLogsResponses, SchemaReorderFieldsData, SchemaReorderFieldsErrors, SchemaReorderFieldsResponses, SchemaReorderOptionsData, SchemaReorderOptionsErrors, SchemaReorderOptionsResponses, SchemaUpdateFieldData, SchemaUpdateFieldErrors, SchemaUpdateFieldResponses, SchemaUpdateOptionData, SchemaUpdateOptionErrors, SchemaUpdateOptionResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketQueuesCreateData, TicketQueuesCreateErrors, TicketQueuesCreateResponses, TicketQueuesDeleteData, TicketQueuesDeleteErrors, TicketQueuesDeleteResponses, TicketQueuesListData, TicketQueuesListErrors, TicketQueuesListResponses, TicketQueuesUpdateData, TicketQueuesUpdateErrors, TicketQueuesUpdateResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsResolveNamesData, TicketsResolveNamesErrors, TicketsResolveNamesResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UserGroupsAddMemberData, UserGroupsAddMemberErrors, UserGroupsAddMemberResponses, UserGroupsCreateData, UserGroupsCreateErrors, UserGroupsCreateResponses, UserGroupsListData, UserGroupsListErrors, UserGroupsListResponses, UserGroupsRemoveMemberData, UserGroupsRemoveMemberErrors, UserGroupsRemoveMemberResponses, UserGroupsUpdateData, UserGroupsUpdateErrors, UserGroupsUpdateResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersGetAvatarData, UsersGetAvatarErrors, UsersGetAvatarResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersResolveNamesData, UsersResolveNamesErrors, UsersResolveNamesResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -22,6 +22,73 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
  * Publish the active RS256 public key set for JWT verification.
  */
 export const authJwks = <ThrowOnError extends boolean = false>(options?: Options<AuthJwksData, ThrowOnError>): RequestResult<AuthJwksResponses, unknown, ThrowOnError> => (options?.client ?? client).get<AuthJwksResponses, unknown, ThrowOnError>({ url: '/.well-known/jwks.json', ...options });
+
+/**
+ * List outbound notification outbox entries with filtering, sorting, pagination, and global status counts.
+ */
+export const adminListNotificationOutbox = <ThrowOnError extends boolean = false>(options?: Options<AdminListNotificationOutboxData, ThrowOnError>): RequestResult<AdminListNotificationOutboxResponses, AdminListNotificationOutboxErrors, ThrowOnError> => (options?.client ?? client).get<AdminListNotificationOutboxResponses, AdminListNotificationOutboxErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/admin/notifications/outbox',
+    ...options
+});
+
+/**
+ * Delete a terminal (`sent` or `failed`) notification outbox entry.
+ */
+export const adminDeleteNotificationOutboxItem = <ThrowOnError extends boolean = false>(options: Options<AdminDeleteNotificationOutboxItemData, ThrowOnError>): RequestResult<AdminDeleteNotificationOutboxItemResponses, AdminDeleteNotificationOutboxItemErrors, ThrowOnError> => (options.client ?? client).delete<AdminDeleteNotificationOutboxItemResponses, AdminDeleteNotificationOutboxItemErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/admin/notifications/outbox/{id}',
+    ...options
+});
+
+/**
+ * Fetch a single notification outbox entry by ID including payload and last error.
+ */
+export const adminGetNotificationOutboxItem = <ThrowOnError extends boolean = false>(options: Options<AdminGetNotificationOutboxItemData, ThrowOnError>): RequestResult<AdminGetNotificationOutboxItemResponses, AdminGetNotificationOutboxItemErrors, ThrowOnError> => (options.client ?? client).get<AdminGetNotificationOutboxItemResponses, AdminGetNotificationOutboxItemErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/admin/notifications/outbox/{id}',
+    ...options
+});
+
+/**
+ * Manually requeue a dead-letter (`failed`) outbox entry after re-verifying recipient eligibility.
+ */
+export const adminRetryNotificationOutboxItem = <ThrowOnError extends boolean = false>(options: Options<AdminRetryNotificationOutboxItemData, ThrowOnError>): RequestResult<AdminRetryNotificationOutboxItemResponses, AdminRetryNotificationOutboxItemErrors, ThrowOnError> => (options.client ?? client).post<AdminRetryNotificationOutboxItemResponses, AdminRetryNotificationOutboxItemErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/admin/notifications/outbox/{id}/retry',
+    ...options
+});
+
+/**
+ * Fetch the singleton SMTP settings without exposing any stored password ciphertext or plaintext.
+ */
+export const adminGetSmtpSettings = <ThrowOnError extends boolean = false>(options?: Options<AdminGetSmtpSettingsData, ThrowOnError>): RequestResult<AdminGetSmtpSettingsResponses, AdminGetSmtpSettingsErrors, ThrowOnError> => (options?.client ?? client).get<AdminGetSmtpSettingsResponses, AdminGetSmtpSettingsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/admin/notifications/smtp',
+    ...options
+});
+
+/**
+ * Partially update and validate the singleton SMTP settings.
+ */
+export const adminUpdateSmtpSettings = <ThrowOnError extends boolean = false>(options: Options<AdminUpdateSmtpSettingsData, ThrowOnError>): RequestResult<AdminUpdateSmtpSettingsResponses, AdminUpdateSmtpSettingsErrors, ThrowOnError> => (options.client ?? client).patch<AdminUpdateSmtpSettingsResponses, AdminUpdateSmtpSettingsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/admin/notifications/smtp',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Send a fixed SMTP test email solely to the signed-in administrator's own account email.
+ */
+export const adminSendSmtpTestEmail = <ThrowOnError extends boolean = false>(options?: Options<AdminSendSmtpTestEmailData, ThrowOnError>): RequestResult<AdminSendSmtpTestEmailResponses, AdminSendSmtpTestEmailErrors, ThrowOnError> => (options?.client ?? client).post<AdminSendSmtpTestEmailResponses, AdminSendSmtpTestEmailErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/admin/notifications/smtp/test',
+    ...options
+});
 
 /**
  * Download an attachment authorized by a `download-link` token instead of a bearer token.
@@ -172,6 +239,28 @@ export const notificationsList = <ThrowOnError extends boolean = false>(options?
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/notifications',
     ...options
+});
+
+/**
+ * Fetch the authenticated user's email notification preferences for all role-allowed event types.
+ */
+export const notificationsGetPreferences = <ThrowOnError extends boolean = false>(options?: Options<NotificationsGetPreferencesData, ThrowOnError>): RequestResult<NotificationsGetPreferencesResponses, NotificationsGetPreferencesErrors, ThrowOnError> => (options?.client ?? client).get<NotificationsGetPreferencesResponses, NotificationsGetPreferencesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/notifications/preferences',
+    ...options
+});
+
+/**
+ * Update one or more email notification preferences for the authenticated user.
+ */
+export const notificationsUpdatePreferences = <ThrowOnError extends boolean = false>(options: Options<NotificationsUpdatePreferencesData, ThrowOnError>): RequestResult<NotificationsUpdatePreferencesResponses, NotificationsUpdatePreferencesErrors, ThrowOnError> => (options.client ?? client).patch<NotificationsUpdatePreferencesResponses, NotificationsUpdatePreferencesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/notifications/preferences',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**

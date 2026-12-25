@@ -48,7 +48,7 @@ impl Modify for SecurityAddon {
         (name = "schema", description = "Ticket field and selectable option schema management"),
         (name = "users", description = "Admin user account and user group management"),
         (name = "queues", description = "Admin custom ticket queue management"),
-        (name = "notifications", description = "In-app user notifications")
+        (name = "notifications", description = "In-app user notifications, email preferences, and admin SMTP/outbox management")
     ),
     paths(
         crate::healthz,
@@ -124,6 +124,15 @@ impl Modify for SecurityAddon {
         crate::notifications::routes::mark_all_read,
         crate::notifications::routes::update_notification,
         crate::notifications::routes::delete_notification,
+        crate::notifications::preferences::get_preferences,
+        crate::notifications::preferences::update_preferences,
+        crate::notifications::admin_routes::admin_get_smtp_settings,
+        crate::notifications::admin_routes::admin_update_smtp_settings,
+        crate::notifications::admin_routes::admin_send_smtp_test_email,
+        crate::notifications::admin_routes::admin_list_notification_outbox,
+        crate::notifications::admin_routes::admin_get_notification_outbox_item,
+        crate::notifications::admin_routes::admin_retry_notification_outbox_item,
+        crate::notifications::admin_routes::admin_delete_notification_outbox_item,
     ),
     components(
         schemas(
@@ -211,6 +220,16 @@ impl Modify for SecurityAddon {
             crate::notifications::NotificationListResponse,
             crate::notifications::UpdateNotificationRequest,
             crate::notifications::MarkAllReadResponse,
+            crate::notifications::preferences::NotificationPreferenceItem,
+            crate::notifications::preferences::NotificationPreferencesResponse,
+            crate::notifications::preferences::UpdateNotificationPreferencesRequest,
+            crate::notifications::smtp::SmtpSecurity,
+            crate::notifications::smtp::SmtpSettingsResponse,
+            crate::notifications::smtp::UpdateSmtpSettingsRequest,
+            crate::notifications::admin_routes::SendTestEmailResponse,
+            crate::notifications::admin_routes::NotificationOutboxStatus,
+            crate::notifications::admin_routes::NotificationOutboxRecord,
+            crate::notifications::admin_routes::NotificationOutboxListResponse,
         )
     )
 )]
@@ -303,7 +322,13 @@ mod tests {
             "/api/v1/ticket-queues/{id}",
             "/api/v1/notifications",
             "/api/v1/notifications/read-all",
+            "/api/v1/notifications/preferences",
             "/api/v1/notifications/{id}",
+            "/api/v1/admin/notifications/smtp",
+            "/api/v1/admin/notifications/smtp/test",
+            "/api/v1/admin/notifications/outbox",
+            "/api/v1/admin/notifications/outbox/{id}",
+            "/api/v1/admin/notifications/outbox/{id}/retry",
         ];
 
         for expected in expected_paths {

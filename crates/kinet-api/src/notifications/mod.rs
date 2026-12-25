@@ -1,13 +1,14 @@
 //! In-app and outbound email notification core types, role filtering, and formatting helpers.
 
+pub mod admin_routes;
 pub(crate) mod emit;
+pub mod preferences;
 pub mod routes;
 pub mod smtp;
 pub mod worker;
 
-pub use routes::router;
-
 use axum::http::Uri;
+use axum::Router;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,6 +18,14 @@ use uuid::Uuid;
 use crate::auth::Role;
 use crate::domain::TicketType;
 use crate::error::ApiError;
+use crate::AppState;
+
+/// Build the combined router for user notifications, email preferences, and admin SMTP/outbox endpoints.
+pub fn router() -> Router<AppState> {
+    routes::router()
+        .merge(preferences::router())
+        .merge(admin_routes::router())
+}
 
 const MAX_BODY_CHARS: usize = 200;
 const MAX_EMAIL_TITLE_CHARS: usize = 120;
@@ -236,7 +245,10 @@ const fn ticket_type_label(ticket_type: TicketType) -> &'static str {
     }
 }
 
-fn resolve_message_id_domain(app_base_url: Option<&str>, smtp_from_email: Option<&str>) -> String {
+pub(crate) fn resolve_message_id_domain(
+    app_base_url: Option<&str>,
+    smtp_from_email: Option<&str>,
+) -> String {
     if let Some(base) = app_base_url.map(str::trim).filter(|s| !s.is_empty()) {
         if let Ok(uri) = base.parse::<Uri>() {
             if let Some(host) = uri

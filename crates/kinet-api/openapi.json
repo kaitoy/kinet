@@ -27,6 +27,496 @@
         }
       }
     },
+    "/api/v1/admin/notifications/outbox": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List outbound notification outbox entries with filtering, sorting, pagination, and global status counts.",
+        "operationId": "admin_list_notification_outbox",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=100`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields (`created_at`, `updated_at`, `next_attempt_at`, `sent_at`, `status`, `attempts`, `channel`, `notification_type`, `recipient` and camelCase aliases); prefix `-` for descending (defaults to `-created_at`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters (`channel`, `status`, `notification_type`, `recipient`, `ticket_id`, `created_at`).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated notification outbox entries with status counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_NotificationOutboxListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/notifications/outbox/{id}": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Fetch a single notification outbox entry by ID including payload and last error.",
+        "operationId": "admin_get_notification_outbox_item",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Notification outbox entry UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notification outbox entry details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_NotificationOutboxRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Outbox entry not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Delete a terminal (`sent` or `failed`) notification outbox entry.",
+        "operationId": "admin_delete_notification_outbox_item",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Notification outbox entry UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Outbox entry deleted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Outbox entry not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot delete a pending or sending outbox entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/notifications/outbox/{id}/retry": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Manually requeue a dead-letter (`failed`) outbox entry after re-verifying recipient eligibility.",
+        "operationId": "admin_retry_notification_outbox_item",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Notification outbox entry UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Outbox entry reset to pending for immediate retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_NotificationOutboxRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Outbox entry not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Entry is not failed or recipient is no longer eligible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/notifications/smtp": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Fetch the singleton SMTP settings without exposing any stored password ciphertext or plaintext.",
+        "operationId": "admin_get_smtp_settings",
+        "responses": {
+          "200": {
+            "description": "Current singleton SMTP configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_SmtpSettingsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Partially update and validate the singleton SMTP settings.",
+        "operationId": "admin_update_smtp_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSmtpSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated singleton SMTP configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_SmtpSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error in merged SMTP configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/notifications/smtp/test": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Send a fixed SMTP test email solely to the signed-in administrator's own account email.",
+        "operationId": "admin_send_smtp_test_email",
+        "responses": {
+          "200": {
+            "description": "Test email handed to the configured SMTP relay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_SendTestEmailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "SMTP is disabled, incomplete, undecryptable, or admin has no email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "SMTP relay failed to accept the test email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/attachments/download": {
       "get": {
         "tags": [
@@ -1072,6 +1562,96 @@
           },
           "400": {
             "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/preferences": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Fetch the authenticated user's email notification preferences for all role-allowed event types.",
+        "operationId": "notifications_get_preferences",
+        "responses": {
+          "200": {
+            "description": "Role-allowed email notification preferences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_NotificationPreferencesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Update one or more email notification preferences for the authenticated user.",
+        "operationId": "notifications_update_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationPreferencesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated role-allowed email notification preferences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_NotificationPreferencesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty list, duplicate type, or disallowed notification type",
             "content": {
               "application/json": {
                 "schema": {
@@ -6163,6 +6743,280 @@
           }
         }
       },
+      "ApiResponse_NotificationOutboxListResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Paginated list of outbox entries accompanied by global per-status counts.",
+            "required": [
+              "items",
+              "total",
+              "pending_count",
+              "sending_count",
+              "sent_count",
+              "failed_count",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "failed_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Global count of `failed` (dead-letter) outbox entries across all rows."
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NotificationOutboxRecord"
+                },
+                "description": "Page of outbox entries matching the active filter and sort parameters."
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Maximum number of items requested for this page."
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Zero-based pagination offset."
+              },
+              "pending_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Global count of `pending` outbox entries across all rows."
+              },
+              "sending_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Global count of `sending` outbox entries across all rows."
+              },
+              "sent_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Global count of `sent` outbox entries across all rows."
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Total number of entries matching the active filter parameters."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_NotificationOutboxRecord": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Serialized row from `notification_outbox` returned to administrators.",
+            "required": [
+              "id",
+              "channel",
+              "notification_type",
+              "recipient",
+              "payload",
+              "status",
+              "attempts",
+              "max_attempts",
+              "next_attempt_at",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "attempts": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Number of delivery attempts executed so far."
+              },
+              "channel": {
+                "type": "string",
+                "description": "Outbound delivery channel (currently `\"email\"`)."
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timestamp when the outbox row was enqueued."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Unique identifier of the outbox entry."
+              },
+              "last_error": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Truncated last error message recorded for failed or retried attempts."
+              },
+              "lease_expires_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Lease expiry timestamp while in `sending` state."
+              },
+              "max_attempts": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Maximum attempts permitted before becoming a dead letter (`failed`)."
+              },
+              "next_attempt_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Earliest timestamp at which the worker may attempt delivery again."
+              },
+              "notification_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Related in-app notification UUID, if it still exists."
+              },
+              "notification_type": {
+                "$ref": "#/components/schemas/NotificationType",
+                "description": "Event category associated with this outbound message."
+              },
+              "payload": {
+                "type": "object",
+                "description": "Frozen channel-specific delivery payload (body, threading headers, deep link)."
+              },
+              "recipient": {
+                "type": "string",
+                "description": "Target recipient address frozen at enqueue time."
+              },
+              "recipient_user_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Recipient user account UUID, if it still exists."
+              },
+              "sent_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Timestamp when the message was successfully delivered."
+              },
+              "status": {
+                "$ref": "#/components/schemas/NotificationOutboxStatus",
+                "description": "Current delivery lifecycle state."
+              },
+              "subject": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Rendered message subject line, if applicable to the channel."
+              },
+              "ticket_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Related ticket UUID, if it still exists."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timestamp when the outbox row was last modified."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_NotificationPreferencesResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Response returned by `GET` and `PATCH /api/v1/notifications/preferences`.",
+            "required": [
+              "email_delivery_enabled",
+              "items"
+            ],
+            "properties": {
+              "email_delivery_enabled": {
+                "type": "boolean",
+                "description": "Whether SMTP email delivery is currently enabled globally for this deployment."
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NotificationPreferenceItem"
+                },
+                "description": "Role-allowed notification preferences in canonical order (absent rows default to `true`)."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_NotificationRecord": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -6214,7 +7068,7 @@
               },
               "payload": {
                 "type": "object",
-                "description": "Structured metadata describing the ticket, group, or status transition."
+                "description": "Structured metadata describing the ticket, group, status, or priority transition."
               },
               "read": {
                 "type": "boolean",
@@ -6499,6 +7353,135 @@
               "total": {
                 "type": "integer",
                 "format": "int64"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_SendTestEmailResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Response body returned after sending a self-addressed SMTP test email.",
+            "required": [
+              "sent_to"
+            ],
+            "properties": {
+              "sent_to": {
+                "type": "string",
+                "description": "Email address of the signed-in administrator that received the test message."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_SmtpSettingsResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Public representation of the singleton SMTP configuration returned to administrators.",
+            "required": [
+              "enabled",
+              "port",
+              "security",
+              "password_set",
+              "app_base_url_configured",
+              "updated_at"
+            ],
+            "properties": {
+              "app_base_url_configured": {
+                "type": "boolean",
+                "description": "Whether `APP_BASE_URL` is configured on the server for deep links in notification emails."
+              },
+              "enabled": {
+                "type": "boolean",
+                "description": "Master switch enabling outbound email delivery and outbox enqueueing."
+              },
+              "from_email": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Sender email address used in the `From` header."
+              },
+              "from_name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional sender display name used in the `From` header."
+              },
+              "host": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Configured SMTP relay hostname or IP address, if any."
+              },
+              "password_set": {
+                "type": "boolean",
+                "description": "Whether an encrypted SMTP AUTH password is currently stored (plaintext is never returned)."
+              },
+              "port": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Configured SMTP relay TCP port (`1..=65535`)."
+              },
+              "security": {
+                "$ref": "#/components/schemas/SmtpSecurity",
+                "description": "Configured transport security mode."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timestamp when the singleton SMTP settings row was last updated."
+              },
+              "username": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional SMTP AUTH username."
               }
             }
           },
@@ -8786,6 +9769,236 @@
           }
         }
       },
+      "NotificationOutboxListResponse": {
+        "type": "object",
+        "description": "Paginated list of outbox entries accompanied by global per-status counts.",
+        "required": [
+          "items",
+          "total",
+          "pending_count",
+          "sending_count",
+          "sent_count",
+          "failed_count",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "failed_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Global count of `failed` (dead-letter) outbox entries across all rows."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationOutboxRecord"
+            },
+            "description": "Page of outbox entries matching the active filter and sort parameters."
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Maximum number of items requested for this page."
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Zero-based pagination offset."
+          },
+          "pending_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Global count of `pending` outbox entries across all rows."
+          },
+          "sending_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Global count of `sending` outbox entries across all rows."
+          },
+          "sent_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Global count of `sent` outbox entries across all rows."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total number of entries matching the active filter parameters."
+          }
+        }
+      },
+      "NotificationOutboxRecord": {
+        "type": "object",
+        "description": "Serialized row from `notification_outbox` returned to administrators.",
+        "required": [
+          "id",
+          "channel",
+          "notification_type",
+          "recipient",
+          "payload",
+          "status",
+          "attempts",
+          "max_attempts",
+          "next_attempt_at",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of delivery attempts executed so far."
+          },
+          "channel": {
+            "type": "string",
+            "description": "Outbound delivery channel (currently `\"email\"`)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the outbox row was enqueued."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Unique identifier of the outbox entry."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Truncated last error message recorded for failed or retried attempts."
+          },
+          "lease_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Lease expiry timestamp while in `sending` state."
+          },
+          "max_attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Maximum attempts permitted before becoming a dead letter (`failed`)."
+          },
+          "next_attempt_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Earliest timestamp at which the worker may attempt delivery again."
+          },
+          "notification_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Related in-app notification UUID, if it still exists."
+          },
+          "notification_type": {
+            "$ref": "#/components/schemas/NotificationType",
+            "description": "Event category associated with this outbound message."
+          },
+          "payload": {
+            "type": "object",
+            "description": "Frozen channel-specific delivery payload (body, threading headers, deep link)."
+          },
+          "recipient": {
+            "type": "string",
+            "description": "Target recipient address frozen at enqueue time."
+          },
+          "recipient_user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Recipient user account UUID, if it still exists."
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Timestamp when the message was successfully delivered."
+          },
+          "status": {
+            "$ref": "#/components/schemas/NotificationOutboxStatus",
+            "description": "Current delivery lifecycle state."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rendered message subject line, if applicable to the channel."
+          },
+          "ticket_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Related ticket UUID, if it still exists."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the outbox row was last modified."
+          }
+        }
+      },
+      "NotificationOutboxStatus": {
+        "type": "string",
+        "description": "Delivery lifecycle state of a row in `notification_outbox`.",
+        "enum": [
+          "pending",
+          "sending",
+          "sent",
+          "failed"
+        ]
+      },
+      "NotificationPreferenceItem": {
+        "type": "object",
+        "description": "Email delivery preference for a single notification event type.",
+        "required": [
+          "notification_type",
+          "email_enabled"
+        ],
+        "properties": {
+          "email_enabled": {
+            "type": "boolean",
+            "description": "Whether outbound email notifications are enabled for this event type."
+          },
+          "notification_type": {
+            "$ref": "#/components/schemas/NotificationType",
+            "description": "Notification event type governed by this preference."
+          }
+        }
+      },
+      "NotificationPreferencesResponse": {
+        "type": "object",
+        "description": "Response returned by `GET` and `PATCH /api/v1/notifications/preferences`.",
+        "required": [
+          "email_delivery_enabled",
+          "items"
+        ],
+        "properties": {
+          "email_delivery_enabled": {
+            "type": "boolean",
+            "description": "Whether SMTP email delivery is currently enabled globally for this deployment."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationPreferenceItem"
+            },
+            "description": "Role-allowed notification preferences in canonical order (absent rows default to `true`)."
+          }
+        }
+      },
       "NotificationRecord": {
         "type": "object",
         "description": "Serialized notification record returned by the notifications REST API.",
@@ -8830,7 +10043,7 @@
           },
           "payload": {
             "type": "object",
-            "description": "Structured metadata describing the ticket, group, or status transition."
+            "description": "Structured metadata describing the ticket, group, status, or priority transition."
           },
           "read": {
             "type": "boolean",
@@ -8849,11 +10062,15 @@
       },
       "NotificationType": {
         "type": "string",
-        "description": "Supported in-app system notification event types.",
+        "description": "Supported unified in-app and outbound email notification event types.",
         "enum": [
+          "ticket_created",
           "ticket_assigned",
           "ticket_group_assigned",
-          "ticket_status_changed"
+          "ticket_status_changed",
+          "public_comment_added",
+          "internal_comment_added",
+          "priority_escalated"
         ]
       },
       "PortalCommentResponse": {
@@ -9198,6 +10415,96 @@
           "total": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "SendTestEmailResponse": {
+        "type": "object",
+        "description": "Response body returned after sending a self-addressed SMTP test email.",
+        "required": [
+          "sent_to"
+        ],
+        "properties": {
+          "sent_to": {
+            "type": "string",
+            "description": "Email address of the signed-in administrator that received the test message."
+          }
+        }
+      },
+      "SmtpSecurity": {
+        "type": "string",
+        "description": "Transport security mode used when connecting to the configured SMTP relay.",
+        "enum": [
+          "none",
+          "starttls",
+          "ssl"
+        ]
+      },
+      "SmtpSettingsResponse": {
+        "type": "object",
+        "description": "Public representation of the singleton SMTP configuration returned to administrators.",
+        "required": [
+          "enabled",
+          "port",
+          "security",
+          "password_set",
+          "app_base_url_configured",
+          "updated_at"
+        ],
+        "properties": {
+          "app_base_url_configured": {
+            "type": "boolean",
+            "description": "Whether `APP_BASE_URL` is configured on the server for deep links in notification emails."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Master switch enabling outbound email delivery and outbox enqueueing."
+          },
+          "from_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Sender email address used in the `From` header."
+          },
+          "from_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional sender display name used in the `From` header."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Configured SMTP relay hostname or IP address, if any."
+          },
+          "password_set": {
+            "type": "boolean",
+            "description": "Whether an encrypted SMTP AUTH password is currently stored (plaintext is never returned)."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Configured SMTP relay TCP port (`1..=65535`)."
+          },
+          "security": {
+            "$ref": "#/components/schemas/SmtpSecurity",
+            "description": "Configured transport security mode."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the singleton SMTP settings row was last updated."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional SMTP AUTH username."
           }
         }
       },
@@ -9894,6 +11201,22 @@
           }
         }
       },
+      "UpdateNotificationPreferencesRequest": {
+        "type": "object",
+        "description": "Request body for `PATCH /api/v1/notifications/preferences`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationPreferenceItem"
+            },
+            "description": "Non-empty list of unique role-allowed preference updates to upsert."
+          }
+        }
+      },
       "UpdateNotificationRequest": {
         "type": "object",
         "description": "Request body for updating a single notification's read state.",
@@ -9953,6 +11276,73 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "UpdateSmtpSettingsRequest": {
+        "type": "object",
+        "description": "Partial `PATCH` request body for updating the singleton SMTP settings.",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Optional new master enabled flag."
+          },
+          "from_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional sender email address (`null` or blank string clears it)."
+          },
+          "from_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional sender display name (`null` or blank string clears it)."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional SMTP relay hostname (`null` or blank string clears it)."
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Write-only SMTP AUTH password (omitted or `\"\"` preserves existing; `null` clears it)."
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optional SMTP relay TCP port (`1..=65535`)."
+          },
+          "security": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SmtpSecurity",
+                "description": "Optional transport security mode."
+              }
+            ]
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional SMTP AUTH username (`null` or blank string clears it)."
           }
         }
       },
@@ -10293,7 +11683,7 @@
     },
     {
       "name": "notifications",
-      "description": "In-app user notifications"
+      "description": "In-app user notifications, email preferences, and admin SMTP/outbox management"
     }
   ]
 }

@@ -310,6 +310,177 @@ export type ApiResponseNotificationListResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseNotificationOutboxListResponse = {
+    /**
+     * Paginated list of outbox entries accompanied by global per-status counts.
+     */
+    data?: {
+        /**
+         * Global count of `failed` (dead-letter) outbox entries across all rows.
+         */
+        failed_count: number;
+        /**
+         * Page of outbox entries matching the active filter and sort parameters.
+         */
+        items: Array<NotificationOutboxRecord>;
+        /**
+         * Maximum number of items requested for this page.
+         */
+        limit: number;
+        /**
+         * Zero-based pagination offset.
+         */
+        offset: number;
+        /**
+         * Global count of `pending` outbox entries across all rows.
+         */
+        pending_count: number;
+        /**
+         * Global count of `sending` outbox entries across all rows.
+         */
+        sending_count: number;
+        /**
+         * Global count of `sent` outbox entries across all rows.
+         */
+        sent_count: number;
+        /**
+         * Total number of entries matching the active filter parameters.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseNotificationOutboxRecord = {
+    /**
+     * Serialized row from `notification_outbox` returned to administrators.
+     */
+    data?: {
+        /**
+         * Number of delivery attempts executed so far.
+         */
+        attempts: number;
+        /**
+         * Outbound delivery channel (currently `"email"`).
+         */
+        channel: string;
+        /**
+         * Timestamp when the outbox row was enqueued.
+         */
+        created_at: string;
+        /**
+         * Unique identifier of the outbox entry.
+         */
+        id: string;
+        /**
+         * Truncated last error message recorded for failed or retried attempts.
+         */
+        last_error?: string | null;
+        /**
+         * Lease expiry timestamp while in `sending` state.
+         */
+        lease_expires_at?: string | null;
+        /**
+         * Maximum attempts permitted before becoming a dead letter (`failed`).
+         */
+        max_attempts: number;
+        /**
+         * Earliest timestamp at which the worker may attempt delivery again.
+         */
+        next_attempt_at: string;
+        /**
+         * Related in-app notification UUID, if it still exists.
+         */
+        notification_id?: string | null;
+        /**
+         * Event category associated with this outbound message.
+         */
+        notification_type: NotificationType;
+        /**
+         * Frozen channel-specific delivery payload (body, threading headers, deep link).
+         */
+        payload: {
+            [key: string]: unknown;
+        };
+        /**
+         * Target recipient address frozen at enqueue time.
+         */
+        recipient: string;
+        /**
+         * Recipient user account UUID, if it still exists.
+         */
+        recipient_user_id?: string | null;
+        /**
+         * Timestamp when the message was successfully delivered.
+         */
+        sent_at?: string | null;
+        /**
+         * Current delivery lifecycle state.
+         */
+        status: NotificationOutboxStatus;
+        /**
+         * Rendered message subject line, if applicable to the channel.
+         */
+        subject?: string | null;
+        /**
+         * Related ticket UUID, if it still exists.
+         */
+        ticket_id?: string | null;
+        /**
+         * Timestamp when the outbox row was last modified.
+         */
+        updated_at: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseNotificationPreferencesResponse = {
+    /**
+     * Response returned by `GET` and `PATCH /api/v1/notifications/preferences`.
+     */
+    data?: {
+        /**
+         * Whether SMTP email delivery is currently enabled globally for this deployment.
+         */
+        email_delivery_enabled: boolean;
+        /**
+         * Role-allowed notification preferences in canonical order (absent rows default to `true`).
+         */
+        items: Array<NotificationPreferenceItem>;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseNotificationRecord = {
     /**
      * Serialized notification record returned by the notifications REST API.
@@ -336,7 +507,7 @@ export type ApiResponseNotificationRecord = {
          */
         notification_type: NotificationType;
         /**
-         * Structured metadata describing the ticket, group, or status transition.
+         * Structured metadata describing the ticket, group, status, or priority transition.
          */
         payload: {
             [key: string]: unknown;
@@ -491,6 +662,88 @@ export type ApiResponseSchemaAuditLogsResponse = {
         limit: number;
         offset: number;
         total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseSendTestEmailResponse = {
+    /**
+     * Response body returned after sending a self-addressed SMTP test email.
+     */
+    data?: {
+        /**
+         * Email address of the signed-in administrator that received the test message.
+         */
+        sent_to: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseSmtpSettingsResponse = {
+    /**
+     * Public representation of the singleton SMTP configuration returned to administrators.
+     */
+    data?: {
+        /**
+         * Whether `APP_BASE_URL` is configured on the server for deep links in notification emails.
+         */
+        app_base_url_configured: boolean;
+        /**
+         * Master switch enabling outbound email delivery and outbox enqueueing.
+         */
+        enabled: boolean;
+        /**
+         * Sender email address used in the `From` header.
+         */
+        from_email?: string | null;
+        /**
+         * Optional sender display name used in the `From` header.
+         */
+        from_name?: string | null;
+        /**
+         * Configured SMTP relay hostname or IP address, if any.
+         */
+        host?: string | null;
+        /**
+         * Whether an encrypted SMTP AUTH password is currently stored (plaintext is never returned).
+         */
+        password_set: boolean;
+        /**
+         * Configured SMTP relay TCP port (`1..=65535`).
+         */
+        port: number;
+        /**
+         * Configured transport security mode.
+         */
+        security: SmtpSecurity;
+        /**
+         * Timestamp when the singleton SMTP settings row was last updated.
+         */
+        updated_at: string;
+        /**
+         * Optional SMTP AUTH username.
+         */
+        username?: string | null;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -1739,6 +1992,167 @@ export type NotificationListResponse = {
 };
 
 /**
+ * Paginated list of outbox entries accompanied by global per-status counts.
+ */
+export type NotificationOutboxListResponse = {
+    /**
+     * Global count of `failed` (dead-letter) outbox entries across all rows.
+     */
+    failed_count: number;
+    /**
+     * Page of outbox entries matching the active filter and sort parameters.
+     */
+    items: Array<NotificationOutboxRecord>;
+    /**
+     * Maximum number of items requested for this page.
+     */
+    limit: number;
+    /**
+     * Zero-based pagination offset.
+     */
+    offset: number;
+    /**
+     * Global count of `pending` outbox entries across all rows.
+     */
+    pending_count: number;
+    /**
+     * Global count of `sending` outbox entries across all rows.
+     */
+    sending_count: number;
+    /**
+     * Global count of `sent` outbox entries across all rows.
+     */
+    sent_count: number;
+    /**
+     * Total number of entries matching the active filter parameters.
+     */
+    total: number;
+};
+
+/**
+ * Serialized row from `notification_outbox` returned to administrators.
+ */
+export type NotificationOutboxRecord = {
+    /**
+     * Number of delivery attempts executed so far.
+     */
+    attempts: number;
+    /**
+     * Outbound delivery channel (currently `"email"`).
+     */
+    channel: string;
+    /**
+     * Timestamp when the outbox row was enqueued.
+     */
+    created_at: string;
+    /**
+     * Unique identifier of the outbox entry.
+     */
+    id: string;
+    /**
+     * Truncated last error message recorded for failed or retried attempts.
+     */
+    last_error?: string | null;
+    /**
+     * Lease expiry timestamp while in `sending` state.
+     */
+    lease_expires_at?: string | null;
+    /**
+     * Maximum attempts permitted before becoming a dead letter (`failed`).
+     */
+    max_attempts: number;
+    /**
+     * Earliest timestamp at which the worker may attempt delivery again.
+     */
+    next_attempt_at: string;
+    /**
+     * Related in-app notification UUID, if it still exists.
+     */
+    notification_id?: string | null;
+    /**
+     * Event category associated with this outbound message.
+     */
+    notification_type: NotificationType;
+    /**
+     * Frozen channel-specific delivery payload (body, threading headers, deep link).
+     */
+    payload: {
+        [key: string]: unknown;
+    };
+    /**
+     * Target recipient address frozen at enqueue time.
+     */
+    recipient: string;
+    /**
+     * Recipient user account UUID, if it still exists.
+     */
+    recipient_user_id?: string | null;
+    /**
+     * Timestamp when the message was successfully delivered.
+     */
+    sent_at?: string | null;
+    /**
+     * Current delivery lifecycle state.
+     */
+    status: NotificationOutboxStatus;
+    /**
+     * Rendered message subject line, if applicable to the channel.
+     */
+    subject?: string | null;
+    /**
+     * Related ticket UUID, if it still exists.
+     */
+    ticket_id?: string | null;
+    /**
+     * Timestamp when the outbox row was last modified.
+     */
+    updated_at: string;
+};
+
+/**
+ * Delivery lifecycle state of a row in `notification_outbox`.
+ */
+export const NotificationOutboxStatus = {
+    PENDING: 'pending',
+    SENDING: 'sending',
+    SENT: 'sent',
+    FAILED: 'failed'
+} as const;
+
+/**
+ * Delivery lifecycle state of a row in `notification_outbox`.
+ */
+export type NotificationOutboxStatus = typeof NotificationOutboxStatus[keyof typeof NotificationOutboxStatus];
+
+/**
+ * Email delivery preference for a single notification event type.
+ */
+export type NotificationPreferenceItem = {
+    /**
+     * Whether outbound email notifications are enabled for this event type.
+     */
+    email_enabled: boolean;
+    /**
+     * Notification event type governed by this preference.
+     */
+    notification_type: NotificationType;
+};
+
+/**
+ * Response returned by `GET` and `PATCH /api/v1/notifications/preferences`.
+ */
+export type NotificationPreferencesResponse = {
+    /**
+     * Whether SMTP email delivery is currently enabled globally for this deployment.
+     */
+    email_delivery_enabled: boolean;
+    /**
+     * Role-allowed notification preferences in canonical order (absent rows default to `true`).
+     */
+    items: Array<NotificationPreferenceItem>;
+};
+
+/**
  * Serialized notification record returned by the notifications REST API.
  */
 export type NotificationRecord = {
@@ -1763,7 +2177,7 @@ export type NotificationRecord = {
      */
     notification_type: NotificationType;
     /**
-     * Structured metadata describing the ticket, group, or status transition.
+     * Structured metadata describing the ticket, group, status, or priority transition.
      */
     payload: {
         [key: string]: unknown;
@@ -1783,16 +2197,20 @@ export type NotificationRecord = {
 };
 
 /**
- * Supported in-app system notification event types.
+ * Supported unified in-app and outbound email notification event types.
  */
 export const NotificationType = {
+    TICKET_CREATED: 'ticket_created',
     TICKET_ASSIGNED: 'ticket_assigned',
     TICKET_GROUP_ASSIGNED: 'ticket_group_assigned',
-    TICKET_STATUS_CHANGED: 'ticket_status_changed'
+    TICKET_STATUS_CHANGED: 'ticket_status_changed',
+    PUBLIC_COMMENT_ADDED: 'public_comment_added',
+    INTERNAL_COMMENT_ADDED: 'internal_comment_added',
+    PRIORITY_ESCALATED: 'priority_escalated'
 } as const;
 
 /**
- * Supported in-app system notification event types.
+ * Supported unified in-app and outbound email notification event types.
  */
 export type NotificationType = typeof NotificationType[keyof typeof NotificationType];
 
@@ -1993,6 +2411,76 @@ export type SchemaAuditLogsResponse = {
     limit: number;
     offset: number;
     total: number;
+};
+
+/**
+ * Response body returned after sending a self-addressed SMTP test email.
+ */
+export type SendTestEmailResponse = {
+    /**
+     * Email address of the signed-in administrator that received the test message.
+     */
+    sent_to: string;
+};
+
+/**
+ * Transport security mode used when connecting to the configured SMTP relay.
+ */
+export const SmtpSecurity = {
+    NONE: 'none',
+    STARTTLS: 'starttls',
+    SSL: 'ssl'
+} as const;
+
+/**
+ * Transport security mode used when connecting to the configured SMTP relay.
+ */
+export type SmtpSecurity = typeof SmtpSecurity[keyof typeof SmtpSecurity];
+
+/**
+ * Public representation of the singleton SMTP configuration returned to administrators.
+ */
+export type SmtpSettingsResponse = {
+    /**
+     * Whether `APP_BASE_URL` is configured on the server for deep links in notification emails.
+     */
+    app_base_url_configured: boolean;
+    /**
+     * Master switch enabling outbound email delivery and outbox enqueueing.
+     */
+    enabled: boolean;
+    /**
+     * Sender email address used in the `From` header.
+     */
+    from_email?: string | null;
+    /**
+     * Optional sender display name used in the `From` header.
+     */
+    from_name?: string | null;
+    /**
+     * Configured SMTP relay hostname or IP address, if any.
+     */
+    host?: string | null;
+    /**
+     * Whether an encrypted SMTP AUTH password is currently stored (plaintext is never returned).
+     */
+    password_set: boolean;
+    /**
+     * Configured SMTP relay TCP port (`1..=65535`).
+     */
+    port: number;
+    /**
+     * Configured transport security mode.
+     */
+    security: SmtpSecurity;
+    /**
+     * Timestamp when the singleton SMTP settings row was last updated.
+     */
+    updated_at: string;
+    /**
+     * Optional SMTP AUTH username.
+     */
+    username?: string | null;
 };
 
 /**
@@ -2315,6 +2803,16 @@ export type UpdateMyProfileRequest = {
 };
 
 /**
+ * Request body for `PATCH /api/v1/notifications/preferences`.
+ */
+export type UpdateNotificationPreferencesRequest = {
+    /**
+     * Non-empty list of unique role-allowed preference updates to upsert.
+     */
+    items: Array<NotificationPreferenceItem>;
+};
+
+/**
  * Request body for updating a single notification's read state.
  */
 export type UpdateNotificationRequest = {
@@ -2335,6 +2833,41 @@ export type UpdateOptionRequest = {
     is_initial?: boolean | null;
     is_reopen_target?: boolean | null;
     label?: string | null;
+};
+
+/**
+ * Partial `PATCH` request body for updating the singleton SMTP settings.
+ */
+export type UpdateSmtpSettingsRequest = {
+    /**
+     * Optional new master enabled flag.
+     */
+    enabled?: boolean | null;
+    /**
+     * Optional sender email address (`null` or blank string clears it).
+     */
+    from_email?: string | null;
+    /**
+     * Optional sender display name (`null` or blank string clears it).
+     */
+    from_name?: string | null;
+    /**
+     * Optional SMTP relay hostname (`null` or blank string clears it).
+     */
+    host?: string | null;
+    /**
+     * Write-only SMTP AUTH password (omitted or `""` preserves existing; `null` clears it).
+     */
+    password?: string | null;
+    /**
+     * Optional SMTP relay TCP port (`1..=65535`).
+     */
+    port?: number | null;
+    security?: null | SmtpSecurity;
+    /**
+     * Optional SMTP AUTH username (`null` or blank string clears it).
+     */
+    username?: string | null;
 };
 
 /**
@@ -2535,6 +3068,277 @@ export type AuthJwksResponses = {
 };
 
 export type AuthJwksResponse = AuthJwksResponses[keyof AuthJwksResponses];
+
+export type AdminListNotificationOutboxData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=100`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields (`created_at`, `updated_at`, `next_attempt_at`, `sent_at`, `status`, `attempts`, `channel`, `notification_type`, `recipient` and camelCase aliases); prefix `-` for descending (defaults to `-created_at`).
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters (`channel`, `status`, `notification_type`, `recipient`, `ticket_id`, `created_at`).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/admin/notifications/outbox';
+};
+
+export type AdminListNotificationOutboxErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type AdminListNotificationOutboxError = AdminListNotificationOutboxErrors[keyof AdminListNotificationOutboxErrors];
+
+export type AdminListNotificationOutboxResponses = {
+    /**
+     * Paginated notification outbox entries with status counts
+     */
+    200: ApiResponseNotificationOutboxListResponse;
+};
+
+export type AdminListNotificationOutboxResponse = AdminListNotificationOutboxResponses[keyof AdminListNotificationOutboxResponses];
+
+export type AdminDeleteNotificationOutboxItemData = {
+    body?: never;
+    path: {
+        /**
+         * Notification outbox entry UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/notifications/outbox/{id}';
+};
+
+export type AdminDeleteNotificationOutboxItemErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Outbox entry not found
+     */
+    404: ErrorResponse;
+    /**
+     * Cannot delete a pending or sending outbox entry
+     */
+    409: ErrorResponse;
+};
+
+export type AdminDeleteNotificationOutboxItemError = AdminDeleteNotificationOutboxItemErrors[keyof AdminDeleteNotificationOutboxItemErrors];
+
+export type AdminDeleteNotificationOutboxItemResponses = {
+    /**
+     * Outbox entry deleted
+     */
+    204: void;
+};
+
+export type AdminDeleteNotificationOutboxItemResponse = AdminDeleteNotificationOutboxItemResponses[keyof AdminDeleteNotificationOutboxItemResponses];
+
+export type AdminGetNotificationOutboxItemData = {
+    body?: never;
+    path: {
+        /**
+         * Notification outbox entry UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/notifications/outbox/{id}';
+};
+
+export type AdminGetNotificationOutboxItemErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Outbox entry not found
+     */
+    404: ErrorResponse;
+};
+
+export type AdminGetNotificationOutboxItemError = AdminGetNotificationOutboxItemErrors[keyof AdminGetNotificationOutboxItemErrors];
+
+export type AdminGetNotificationOutboxItemResponses = {
+    /**
+     * Notification outbox entry details
+     */
+    200: ApiResponseNotificationOutboxRecord;
+};
+
+export type AdminGetNotificationOutboxItemResponse = AdminGetNotificationOutboxItemResponses[keyof AdminGetNotificationOutboxItemResponses];
+
+export type AdminRetryNotificationOutboxItemData = {
+    body?: never;
+    path: {
+        /**
+         * Notification outbox entry UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/notifications/outbox/{id}/retry';
+};
+
+export type AdminRetryNotificationOutboxItemErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Outbox entry not found
+     */
+    404: ErrorResponse;
+    /**
+     * Entry is not failed or recipient is no longer eligible
+     */
+    409: ErrorResponse;
+};
+
+export type AdminRetryNotificationOutboxItemError = AdminRetryNotificationOutboxItemErrors[keyof AdminRetryNotificationOutboxItemErrors];
+
+export type AdminRetryNotificationOutboxItemResponses = {
+    /**
+     * Outbox entry reset to pending for immediate retry
+     */
+    200: ApiResponseNotificationOutboxRecord;
+};
+
+export type AdminRetryNotificationOutboxItemResponse = AdminRetryNotificationOutboxItemResponses[keyof AdminRetryNotificationOutboxItemResponses];
+
+export type AdminGetSmtpSettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/notifications/smtp';
+};
+
+export type AdminGetSmtpSettingsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type AdminGetSmtpSettingsError = AdminGetSmtpSettingsErrors[keyof AdminGetSmtpSettingsErrors];
+
+export type AdminGetSmtpSettingsResponses = {
+    /**
+     * Current singleton SMTP configuration
+     */
+    200: ApiResponseSmtpSettingsResponse;
+};
+
+export type AdminGetSmtpSettingsResponse = AdminGetSmtpSettingsResponses[keyof AdminGetSmtpSettingsResponses];
+
+export type AdminUpdateSmtpSettingsData = {
+    body: UpdateSmtpSettingsRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/notifications/smtp';
+};
+
+export type AdminUpdateSmtpSettingsErrors = {
+    /**
+     * Validation error in merged SMTP configuration
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type AdminUpdateSmtpSettingsError = AdminUpdateSmtpSettingsErrors[keyof AdminUpdateSmtpSettingsErrors];
+
+export type AdminUpdateSmtpSettingsResponses = {
+    /**
+     * Updated singleton SMTP configuration
+     */
+    200: ApiResponseSmtpSettingsResponse;
+};
+
+export type AdminUpdateSmtpSettingsResponse = AdminUpdateSmtpSettingsResponses[keyof AdminUpdateSmtpSettingsResponses];
+
+export type AdminSendSmtpTestEmailData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/notifications/smtp/test';
+};
+
+export type AdminSendSmtpTestEmailErrors = {
+    /**
+     * SMTP is disabled, incomplete, undecryptable, or admin has no email
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * SMTP relay failed to accept the test email
+     */
+    502: ErrorResponse;
+};
+
+export type AdminSendSmtpTestEmailError = AdminSendSmtpTestEmailErrors[keyof AdminSendSmtpTestEmailErrors];
+
+export type AdminSendSmtpTestEmailResponses = {
+    /**
+     * Test email handed to the configured SMTP relay
+     */
+    200: ApiResponseSendTestEmailResponse;
+};
+
+export type AdminSendSmtpTestEmailResponse = AdminSendSmtpTestEmailResponses[keyof AdminSendSmtpTestEmailResponses];
 
 export type AttachmentsDownloadWithTokenData = {
     body?: never;
@@ -3134,6 +3938,60 @@ export type NotificationsListResponses = {
 };
 
 export type NotificationsListResponse = NotificationsListResponses[keyof NotificationsListResponses];
+
+export type NotificationsGetPreferencesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/notifications/preferences';
+};
+
+export type NotificationsGetPreferencesErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+};
+
+export type NotificationsGetPreferencesError = NotificationsGetPreferencesErrors[keyof NotificationsGetPreferencesErrors];
+
+export type NotificationsGetPreferencesResponses = {
+    /**
+     * Role-allowed email notification preferences
+     */
+    200: ApiResponseNotificationPreferencesResponse;
+};
+
+export type NotificationsGetPreferencesResponse = NotificationsGetPreferencesResponses[keyof NotificationsGetPreferencesResponses];
+
+export type NotificationsUpdatePreferencesData = {
+    body: UpdateNotificationPreferencesRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/notifications/preferences';
+};
+
+export type NotificationsUpdatePreferencesErrors = {
+    /**
+     * Empty list, duplicate type, or disallowed notification type
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+};
+
+export type NotificationsUpdatePreferencesError = NotificationsUpdatePreferencesErrors[keyof NotificationsUpdatePreferencesErrors];
+
+export type NotificationsUpdatePreferencesResponses = {
+    /**
+     * Updated role-allowed email notification preferences
+     */
+    200: ApiResponseNotificationPreferencesResponse;
+};
+
+export type NotificationsUpdatePreferencesResponse = NotificationsUpdatePreferencesResponses[keyof NotificationsUpdatePreferencesResponses];
 
 export type NotificationsMarkAllReadData = {
     body?: never;
