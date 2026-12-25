@@ -30,6 +30,8 @@ export interface TicketSidebarProps {
   groupsOpen?: boolean;
   /** Whether the Queues management view is currently active. */
   queuesOpen?: boolean;
+  /** Whether the Notifications & Integrations admin view is currently active. */
+  notificationsAdminOpen?: boolean;
   /** Whether the Administration navigation section should be shown (admin-only). */
   showUsersNav?: boolean;
   /** Total active ticket count across all types from local SQLite. */
@@ -52,6 +54,8 @@ export interface TicketSidebarProps {
   onOpenGroups?: () => void;
   /** Called when an admin selects Queues in the sidebar. */
   onOpenQueues?: () => void;
+  /** Called when an admin selects Notifications & Integrations in the sidebar. */
+  onOpenNotificationsAdmin?: () => void;
 }
 
 const TICKET_TYPE_PREFIX_CLASSES: Record<TicketType, string> = {
@@ -130,7 +134,7 @@ function SidebarNavButton({
  * Left navigation sidebar for the Operator Workbench displaying All Tickets,
  * the six ITSM ticket types and built-in/custom queues with live active counts,
  * Archive Search and Notifications history access, and admin-only Users,
- * User Groups, Queues & Ticket Fields navigation.
+ * User Groups, Queues, Ticket Fields & Notifications & Integrations navigation.
  */
 export function TicketSidebar({
   selectedView,
@@ -141,6 +145,7 @@ export function TicketSidebar({
   fieldsOpen = false,
   groupsOpen = false,
   queuesOpen = false,
+  notificationsAdminOpen = false,
   showUsersNav = false,
   totalCount,
   countsByType,
@@ -152,11 +157,19 @@ export function TicketSidebar({
   onOpenFields,
   onOpenGroups,
   onOpenQueues,
+  onOpenNotificationsAdmin,
 }: TicketSidebarProps) {
   const showQueueSelection =
-    !archiveOpen && !notificationsOpen && !usersOpen && !fieldsOpen && !groupsOpen && !queuesOpen;
+    !archiveOpen &&
+    !notificationsOpen &&
+    !usersOpen &&
+    !fieldsOpen &&
+    !groupsOpen &&
+    !queuesOpen &&
+    !notificationsAdminOpen;
   const showAdminSection = Boolean(
-    showUsersNav && (onOpenUsers || onOpenFields || onOpenGroups || onOpenQueues),
+    showUsersNav &&
+      (onOpenUsers || onOpenFields || onOpenGroups || onOpenQueues || onOpenNotificationsAdmin),
   );
 
   return (
@@ -297,6 +310,16 @@ export function TicketSidebar({
                       prefix="FLD"
                       label="Ticket Fields"
                       onClick={onOpenFields}
+                    />
+                  </li>
+                )}
+                {onOpenNotificationsAdmin && (
+                  <li>
+                    <SidebarNavButton
+                      active={notificationsAdminOpen}
+                      prefix="INT"
+                      label="Notifications & Integrations"
+                      onClick={onOpenNotificationsAdmin}
                     />
                   </li>
                 )}

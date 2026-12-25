@@ -58,6 +58,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { ConflictToast } from './components/ConflictToast';
 import { CreateTicketModal } from './components/CreateTicketModal';
 import { FieldCustomizationView } from './components/FieldCustomizationView';
+import { NotificationsAdminView } from './components/NotificationsAdminView';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
 import { TicketSidebar, type SidebarTicketView } from './components/TicketSidebar';
@@ -348,7 +349,15 @@ function OpsWorkspaceShellContent({
     parseOpsTicketDeepLink(location.pathname),
   );
   const [activeView, setActiveView] = useState<
-    'tickets' | 'archive' | 'notifications' | 'profile' | 'users' | 'groups' | 'queues' | 'fields'
+    | 'tickets'
+    | 'archive'
+    | 'notifications'
+    | 'profile'
+    | 'users'
+    | 'groups'
+    | 'queues'
+    | 'fields'
+    | 'notificationsAdmin'
   >('tickets');
   const [archiveTargetRequest, setArchiveTargetRequest] = useState<{
     ticketId: string;
@@ -372,7 +381,8 @@ function OpsWorkspaceShellContent({
         | 'users'
         | 'groups'
         | 'queues'
-        | 'fields',
+        | 'fields'
+        | 'notificationsAdmin',
     ) => {
       notificationNavSeqRef.current += 1;
       setPendingDeepLinkTicketId(null);
@@ -897,6 +907,7 @@ function OpsWorkspaceShellContent({
                 fieldsOpen={activeView === 'fields'}
                 groupsOpen={activeView === 'groups'}
                 queuesOpen={activeView === 'queues'}
+                notificationsAdminOpen={activeView === 'notificationsAdmin'}
                 showUsersNav={isAdmin}
                 totalCount={totalActiveTickets}
                 countsByType={countsByType}
@@ -911,6 +922,9 @@ function OpsWorkspaceShellContent({
                 onOpenFields={isAdmin ? () => navigateToView('fields') : undefined}
                 onOpenGroups={isAdmin ? () => navigateToView('groups') : undefined}
                 onOpenQueues={isAdmin ? () => navigateToView('queues') : undefined}
+                onOpenNotificationsAdmin={
+                  isAdmin ? () => navigateToView('notificationsAdmin') : undefined
+                }
               />
 
               <div
@@ -975,6 +989,8 @@ function OpsWorkspaceShellContent({
                   />
                 ) : activeView === 'fields' && isAdmin ? (
                   <FieldCustomizationView onBackToActive={() => navigateToView('tickets')} />
+                ) : activeView === 'notificationsAdmin' && isAdmin ? (
+                  <NotificationsAdminView onBack={() => navigateToView('tickets')} />
                 ) : (
                   <WorkspaceTabs
                     activeTabId={activeTabId}
