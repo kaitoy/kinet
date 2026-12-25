@@ -39,6 +39,16 @@ Pass the contents of `jwt-private.pem` into `JWT_PRIVATE_KEY_PEM` (either raw mu
 
 For rotating keys later without dropping active sessions, follow [Zero-downtime RS256 key rotation](../architecture/authentication.md#zero-downtime-rs256-key-rotation).
 
+## Email delivery worker process layout
+
+Outbound email notifications run inside a single-active-sender background worker with automatic PostgreSQL-coordinated failover:
+
+- **In-process default (`EMAIL_WORKER_IN_PROCESS=true`)**: By default, every `kinet-api` server process runs the email delivery worker alongside the HTTP API. This requires no extra container and is used by the default Docker Compose and AWS reference stacks.
+- **Dedicated worker container (`kinet-api email-worker`)**: To isolate email delivery from API serving—for example, to control outbound egress or restart workers independently—set `EMAIL_WORKER_IN_PROCESS=false` on your `kinet-api` API replicas and run `kinet-api email-worker` as a separate container or process (with the same `DATABASE_URL` and email queue settings). Note that `kinet-api email-worker` does not run database migrations or apply `SMTP_*` startup overrides; keep the `kinet-api` server process running those.
+- **Single-active-sender HA failover**: Whether running in-process or as standalone worker containers, only one active worker drains the delivery queue at a time so the configured SMTP send rate (`EMAIL_SEND_RATE_PER_SECOND`) stays exact across the relay. Additional replicas remain on warm standby and take over automatically within one poll interval (`EMAIL_QUEUE_POLL_INTERVAL_SECONDS`, default 5 seconds) if the active sender exits or loses its database connection. Scaling replicas increases failover availability rather than parallel SMTP throughput.
+- **Crash-safe lease reclamation**: If an active sender crashes while sending a batch, its in-flight deliveries expire after 15 minutes and are reclaimed automatically without consuming retry attempts.
+- **Share encryption keys across API and worker**: Every `kinet-api` API replica and `kinet-api email-worker` container must share the same `SECRET_ENCRYPTION_KEY` (or shared `SECRET_KEY_FILE`), plus any active `SECRET_ENCRYPTION_KEY_FALLBACKS` during key rotation, so the worker can decrypt saved SMTP credentials. See [Secret encryption](./configuration.md#secret-encryption) and [Outgoing email queue worker](./configuration.md#outgoing-email-queue-worker).
+
 ## AWS deployment reference (`infra/aws/`)
 
 The repository includes a self-contained CloudFormation and Docker Compose deployment under `infra/aws/` tailored for an AWS Free Tier demo or single-node cloud deployment:

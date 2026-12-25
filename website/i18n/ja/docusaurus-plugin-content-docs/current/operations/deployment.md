@@ -39,6 +39,16 @@ openssl pkey -in jwt-private.pem -pubout -out jwt-public.pem
 
 運用開始後にアクティブセッションを切断せず鍵を更新する手順は [無停止での RS256 鍵ローテーション](../architecture/authentication.md#zero-downtime-rs256-key-rotation) を参照してください。
 
+## メール配信ワーカーのプロセス構成 {#email-delivery-worker-process-layout}
+
+送信メール通知は、PostgreSQL による自動フェイルオーバーを備えた単一アクティブ送信ワーカーで処理されます。
+
+- **インプロセス既定 (`EMAIL_WORKER_IN_PROCESS=true`)**: デフォルトでは、`kinet-api` サーバープロセス内で HTTP API と同居してメール配信ワーカーが動作します。追加コンテナは不要で、同梱の Docker Compose および AWS リファレンス構成はこの方式を使用します。
+- **専用ワーカーコンテナ (`kinet-api email-worker`)**: アウトバウンド通信の分離やワーカーの独立再起動が必要な場合は、`kinet-api` API レプリカで `EMAIL_WORKER_IN_PROCESS=false` を設定し、同じ `DATABASE_URL` とメールキュー設定で `kinet-api email-worker` を別コンテナ・別プロセスとして起動します。なお `kinet-api email-worker` はデータベースマイグレーションや `SMTP_*` の起動時上書きを行わないため、それらは `kinet-api` サーバー側で実行してください。
+- **単一アクティブ送信の HA フェイルオーバー**: インプロセス構成・専用ワーカー構成のいずれでも、設定された送信レート（`EMAIL_SEND_RATE_PER_SECOND`）をリレー全体で厳密に守るため、同時に配信キューを処理するアクティブ送信ノードは 1 つだけです。他のレプリカは待機系として動作し、アクティブ送信ノードが停止または DB 接続を失うと、1 ポーリング間隔（`EMAIL_QUEUE_POLL_INTERVAL_SECONDS`、既定 5 秒）以内に自動引き継ぎを行います。レプリカの増設は並列 SMTP スループットではなくフェイルオーバー可用性を高めます。
+- **クラッシュ時の安全なリース回収**: 送信処理中にアクティブ送信ノードが異常終了した場合、処理中だった配信は 15 分後にリース期限切れとなり、試行回数を消費せずに自動的に再回収されます。
+- **API とワーカー間での暗号化鍵の共有**: すべての `kinet-api` API レプリカと `kinet-api email-worker` コンテナで、保存済み SMTP 認証情報を復号できるよう同一の `SECRET_ENCRYPTION_KEY`（または共有の `SECRET_KEY_FILE`）と、ローテーション中は同じ `SECRET_ENCRYPTION_KEY_FALLBACKS` を設定してください。詳細は [シークレット暗号化](./configuration.md#secret-encryption) および [送信メールキューワーカー](./configuration.md#outgoing-email-queue-worker) を参照してください。
+
 ## AWS デプロイリファレンス (`infra/aws/`) {#aws-deployment-reference-infraaws}
 
 リポジトリの `infra/aws/` には、AWS Free Tier デモや単一ノードクラウド展開向けの完結した CloudFormation と Docker Compose デプロイ構成が含まれています。

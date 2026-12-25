@@ -1,6 +1,6 @@
 ---
 title: Configuration reference
-description: Complete reference of environment variables for kinet-api, optional Decision API suggestions, Docker Compose, and PowerSync.
+description: Complete reference of environment variables for kinet-api, secret encryption, outbound email notifications, optional Decision API suggestions, attachment storage, Docker Compose, and PowerSync.
 ---
 
 # Configuration reference
@@ -23,7 +23,59 @@ This page collects every environment variable and configuration file setting acr
 | `JWT_PRIVATE_KEY_PEM` | *(unset — ephemeral 2048-bit RSA keypair)* | RSA >=2048-bit PKCS#8 or PKCS#1 PEM (`\n` escapes supported) | Active RS256 signing private key. Required in production and across multiple replicas. |
 | `JWT_PUBLIC_KEY_PEM` | *(unset — derived from private key)* | SPKI or PKCS#1 PEM | Optional public key verified against `JWT_PRIVATE_KEY_PEM` at startup. |
 | `JWT_SECONDARY_PUBLIC_KEY_PEM` | *(unset)* | SPKI or PKCS#1 PEM | Previous public key published alongside the active key in `/.well-known/jwks.json` during zero-downtime key rotation. |
+| `APP_BASE_URL` | *(unset)* | `http://` or `https://` origin only (no path, query, fragment, or userinfo; single trailing `/` stripped) | Public origin used for clickable ticket deep links (`/ops/tickets/{id}`, `/portal/tickets/{id}`) and email threading header domains. Invalid values fail startup. When unset, emails omit links. |
 | `RUST_LOG` | `kinet_api=info,tower_http=info` | Tracing filter syntax | Controls structured log verbosity. |
+
+## Secret encryption
+
+`kinet-api` encrypts stored secrets (such as the SMTP relay password) at rest using AES-256-GCM.
+
+| Variable | Default | Valid Values / Constraints | Description |
+|---|---|---|---|
+| `SECRET_ENCRYPTION_KEY` | *(unset)* | 32-byte key encoded as URL-safe base64 (43–44 chars) | Primary encryption key. Invalid values fail startup immediately so a typo never falls back to a generated key. |
+| `SECRET_KEY_FILE` | `.secret_key` | File path | Used when `SECRET_ENCRYPTION_KEY` is unset. If the file exists, its content is read and validated (invalid content fails startup). Otherwise, a fresh 32-byte key is generated and written (`0600` on Unix) with a warning reminding you to back it up or set `SECRET_ENCRYPTION_KEY`. |
+| `SECRET_ENCRYPTION_KEY_FALLBACKS` | *(unset)* | Comma-separated 32-byte URL-safe base64 keys | Previous keys tried in order after the primary key when decrypting stored secrets during rotation. |
+
+### Rotating the secret encryption key
+
+1. Generate a new 32-byte URL-safe base64 key (for example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`).
+2. Keep the previous primary key in `SECRET_ENCRYPTION_KEY_FALLBACKS`, set `SECRET_ENCRYPTION_KEY` to the new key, and roll out the same values to every `kinet-api` API and `email-worker` container.
+3. On server startup (after migrations), `kinet-api` automatically detects any stored SMTP password encrypted with a fallback key, re-encrypts it with the new primary key, and logs a warning confirming the rotation.
+4. Once startup confirms rotation and all instances use the new primary key, remove the old key from `SECRET_ENCRYPTION_KEY_FALLBACKS`.
+
+## Notification email (SMTP)
+
+Outbound ticket notification emails are **disabled by default**. Administrators can configure SMTP settings from **Administration → Notifications & Integrations** (see [Administration](../guides/administration.md#notifications-and-integrations)), or override them with environment variables:
+
+| Variable | Default | Valid Values / Constraints | Description |
+|---|---|---|---|
+| `SMTP_ENABLED` | *(unset — DB default `false`)* | `true` or `false` | Master switch for queuing and sending outbound emails. Never inferred from other `SMTP_*` variables. |
+| `SMTP_HOST` | *(unset)* | Hostname or IP literal (no CR/LF) | SMTP relay host. Required when enabled. |
+| `SMTP_PORT` | *(unset — DB default `587`)* | `1`–`65535` | SMTP relay TCP port. |
+| `SMTP_SECURITY` | *(unset — DB default `starttls`)* | `none`, `starttls`, or `ssl` | Transport security mode (`STARTTLS` and `SSL/TLS` enforce TLS certificate verification). |
+| `SMTP_USERNAME` | *(unset)* | String (no CR/LF) | Optional SMTP AUTH username. When non-empty and enabled, a password must be provided via env or already saved. |
+| `SMTP_PASSWORD` | *(unset)* | Secret string | Optional SMTP AUTH password. Encrypted before saving and never returned or logged. |
+| `SMTP_FROM_EMAIL` | *(unset)* | Valid email address | Sender address used in the `From` header. Required when enabled. |
+| `SMTP_FROM_NAME` | *(unset)* | String (no CR/LF) | Optional sender display name used in the `From` header. |
+
+Startup override rules:
+
+- Overrides are re-applied on every `kinet-api` server startup (after migrations), **not** by `seed-admin`, `seed-operator`, or `kinet-api email-worker`.
+- Only variables that are explicitly set and non-empty after trimming are applied; unset variables preserve whatever is currently saved in the database (including edits made through the UI).
+- If any `SMTP_*` variable is malformed or the merged configuration would be unusable (for example, enabled without a host or `From` address, or a username without a password), `kinet-api` logs a warning listing **only the offending field names (never their values)** and leaves the saved settings untouched so startup continues normally.
+
+## Outgoing email queue worker
+
+These variables tune the HA-safe outbound email delivery worker. See [Email delivery worker process layout](./deployment.md#email-delivery-worker-process-layout) for running it in-process versus as a dedicated container.
+
+| Variable | Default | Valid Values / Constraints | Description |
+|---|---|---|---|
+| `EMAIL_WORKER_IN_PROCESS` | `true` | `true` or `false` | Runs the email worker inside the `kinet-api` server process. Set `false` when running a dedicated `kinet-api email-worker` container. |
+| `EMAIL_SEND_RATE_PER_SECOND` | `5.0` | `0.05`–`100.0` | Maximum messages per second handed to the SMTP relay. |
+| `EMAIL_QUEUE_BATCH_SIZE` | `20` | `1`–`500` | Maximum queued emails claimed per drain pass. |
+| `EMAIL_QUEUE_POLL_INTERVAL_SECONDS` | `5.0` | `0.5`–`300.0` | Sleep interval between drain passes and standby failover lock retries. |
+| `EMAIL_MAX_ATTEMPTS` | `9` | `1`–`50` | Delivery attempts before temporary failures become **Failed** dead letters. |
+| `EMAIL_SENT_RETENTION_DAYS` | `30` | `1`–`3650` | Days to retain **Sent** delivery records before automatic cleanup. **Failed** dead letters are never auto-purged. |
 
 ## Decision API (optional)
 
@@ -74,6 +126,10 @@ When someone clicks a download icon, the browser receives a link that is valid f
 | `POSTGRES_PORT` | `5432` | Host port bound to primary `postgres`. |
 | `KINET_DATABASE_URL` | `postgres://kinet:kinet@postgres:5432/kinet` | Overrides `DATABASE_URL` passed to `kinet-api` in Compose. |
 | `STORAGE_*`, `ATTACHMENT_MAX_BYTES`, `ATTACHMENT_UPLOAD_CONCURRENCY` | Bundled `object-storage` service | Override to point the local stack at another bucket; set `STORAGE_BUCKET=` (empty) to disable attachments. |
+| `APP_BASE_URL` | *(empty)* | Passed through to `kinet-api` for email deep links (defaults to `${APP_URL}` in `infra/aws/docker-compose.yml`). |
+| `SECRET_ENCRYPTION_KEY`, `SECRET_KEY_FILE`, `SECRET_ENCRYPTION_KEY_FALLBACKS` | *(empty)* | Passed through to `kinet-api` for secret encryption and key rotation. |
+| `SMTP_*` | *(empty — disabled)* | Optional startup overrides for outbound SMTP email settings. |
+| `EMAIL_*` | *(empty — built-in defaults)* | Optional tuning variables for the outbound email delivery worker. |
 
 ## PowerSync configuration (`powersync.yaml`)
 

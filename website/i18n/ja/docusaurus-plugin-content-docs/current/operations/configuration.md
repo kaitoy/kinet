@@ -1,6 +1,6 @@
 ---
 title: 設定リファレンス
-description: kinet-api、オプションの Decision API 提案、Docker Compose、PowerSync の全環境変数と設定項目リファレンス。
+description: kinet-api、シークレット暗号化、送信メール通知、オプションの Decision API 提案、添付ファイルストレージ、Docker Compose、PowerSync の全環境変数と設定項目リファレンス。
 ---
 
 # 設定リファレンス
@@ -23,7 +23,59 @@ description: kinet-api、オプションの Decision API 提案、Docker Compose
 | `JWT_PRIVATE_KEY_PEM` | *(未設定 — 一時 2048 bit RSA 鍵ペア)* | RSA 2048 bit 以上の PKCS#8 または PKCS#1 PEM（`\n` エスケープ対応） | アクティブな RS256 署名秘密鍵。本番および複数レプリカ構成では必須。 |
 | `JWT_PUBLIC_KEY_PEM` | *(未設定 — 秘密鍵から導出)* | SPKI または PKCS#1 PEM | 起動時に `JWT_PRIVATE_KEY_PEM` との整合を検証する任意の公開鍵。 |
 | `JWT_SECONDARY_PUBLIC_KEY_PEM` | *(未設定)* | SPKI または PKCS#1 PEM | 無停止鍵ローテーション時に `/.well-known/jwks.json` へ併記する旧公開鍵。 |
+| `APP_BASE_URL` | *(未設定)* | `http://` または `https://` のオリジンのみ（パス・クエリ・フラグメント・認証情報不可、末尾の `/` 1 つは除去） | メール内のチケット直接リンク（`/ops/tickets/{id}`、`/portal/tickets/{id}`）およびスレッドヘッダーのドメイン生成に使う公開オリジン。不正な値は起動エラーになります。未設定時はリンクを省略して送信します。 |
 | `RUST_LOG` | `kinet_api=info,tower_http=info` | Tracing フィルタ構文 | 構造化ログの出力レベルを制御。 |
+
+## シークレット暗号化 {#secret-encryption}
+
+`kinet-api` は保存されるシークレット（SMTP リレーパスワードなど）を AES-256-GCM で暗号化して保管します。
+
+| 変数名 | デフォルト | 有効値・制約 | 説明 |
+|---|---|---|---|
+| `SECRET_ENCRYPTION_KEY` | *(未設定)* | URL-safe base64 エンコードの 32 バイト鍵（43〜44 文字） | プライマリ暗号化鍵。入力ミスが自動生成鍵へフォールバックしないよう、不正な値は即座に起動エラーになります。 |
+| `SECRET_KEY_FILE` | `.secret_key` | ファイルパス | `SECRET_ENCRYPTION_KEY` が未設定の場合に使用します。既存ファイルがあれば内容を検証して読み込み（不正な場合は起動エラー）、存在しなければ新しい 32 バイト鍵を生成して書き込みます（Unix では `0600`）。バックアップまたは `SECRET_ENCRYPTION_KEY` 設定を促す警告が出力されます。 |
+| `SECRET_ENCRYPTION_KEY_FALLBACKS` | *(未設定)* | カンマ区切りの 32 バイト URL-safe base64 鍵リスト | 鍵ローテーション中に保存済みシークレットを復号する際、プライマリ鍵に続けて順に試す旧鍵。 |
+
+### シークレット暗号化鍵のローテーション {#rotating-the-secret-encryption-key}
+
+1. 新しい 32 バイトの URL-safe base64 鍵を生成します（例: `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`）。
+2. 旧プライマリ鍵を `SECRET_ENCRYPTION_KEY_FALLBACKS` に移し、新しい鍵を `SECRET_ENCRYPTION_KEY` に設定して、すべての `kinet-api` API および `email-worker` コンテナへ同じ値を反映します。
+3. サーバー起動時（マイグレーション完了後）、フォールバック鍵で暗号化されていた保存済み SMTP パスワードが検出されると、新しいプライマリ鍵で自動的に再暗号化され、ローテーション完了を示す警告ログが出力されます。
+4. 再暗号化の完了と全インスタンスへの新鍵反映を確認したら、旧鍵を `SECRET_ENCRYPTION_KEY_FALLBACKS` から削除します。
+
+## 通知メール (SMTP) {#notification-email-smtp}
+
+チケット通知のメール送信は**デフォルトで無効**です。管理者は **Administration → Notifications & Integrations**（[管理機能](../guides/administration.md#notifications-and-integrations) を参照）から設定できるほか、環境変数でも上書きできます。
+
+| 変数名 | デフォルト | 有効値・制約 | 説明 |
+|---|---|---|---|
+| `SMTP_ENABLED` | *(未設定 — DB 既定 `false`)* | `true` または `false` | 送信メールのキュー登録・送信を切り替えるマスタースイッチ。他の `SMTP_*` 変数から暗黙的に有効化されることはありません。 |
+| `SMTP_HOST` | *(未設定)* | ホスト名または IP アドレス（改行不可） | SMTP リレーホスト。有効時は必須。 |
+| `SMTP_PORT` | *(未設定 — DB 既定 `587`)* | `1`–`65535` | SMTP リレーの TCP ポート。 |
+| `SMTP_SECURITY` | *(未設定 — DB 既定 `starttls`)* | `none`, `starttls`, `ssl` | 転送セキュリティ方式（`STARTTLS` と `SSL/TLS` は TLS 証明書検証を実施）。 |
+| `SMTP_USERNAME` | *(未設定)* | 文字列（改行不可） | 任意の SMTP AUTH ユーザー名。有効時かつ空でない場合は、環境変数または保存済みパスワードが必須。 |
+| `SMTP_PASSWORD` | *(未設定)* | シークレット文字列 | 任意の SMTP AUTH パスワード。暗号化して保存され、返却やログ出力は一切されません。 |
+| `SMTP_FROM_EMAIL` | *(未設定)* | 有効なメールアドレス | `From` ヘッダーの送信元メールアドレス。有効時は必須。 |
+| `SMTP_FROM_NAME` | *(未設定)* | 文字列（改行不可） | 任意の `From` ヘッダー送信者表示名。 |
+
+起動時の上書きルール:
+
+- 上書きは `kinet-api` サーバー起動のたび（マイグレーション後）に再適用されます。`seed-admin`、`seed-operator`、`kinet-api email-worker` では適用されません。
+- 明示的に設定され、前後の空白除去後に空でない環境変数だけが適用されます。未設定の変数はデータベース上の既存値（UI での変更を含む）をそのまま保持します。
+- いずれかの `SMTP_*` 変数が不正、またはマージ後の設定が利用不能（例: 有効状態でホストや送信元アドレスが未設定、ユーザー名ありでパスワードなし）な場合、**問題のフィールド名のみ（値は出力しません）**を警告ログに記録し、保存済み設定を変更せず起動を継続します。
+
+## 送信メールキューワーカー {#outgoing-email-queue-worker}
+
+以下の変数で HA 対応の送信メール配信ワーカーを調整できます。インプロセス実行と専用コンテナ構成の違いは [メール配信ワーカーのプロセス構成](./deployment.md#email-delivery-worker-process-layout) を参照してください。
+
+| 変数名 | デフォルト | 有効値・制約 | 説明 |
+|---|---|---|---|
+| `EMAIL_WORKER_IN_PROCESS` | `true` | `true` または `false` | `kinet-api` サーバープロセス内でメールワーカーを実行します。専用の `kinet-api email-worker` コンテナを使う場合は `false` を指定します。 |
+| `EMAIL_SEND_RATE_PER_SECOND` | `5.0` | `0.05`–`100.0` | SMTP リレーへ渡す 1 秒あたりの最大送信通数。 |
+| `EMAIL_QUEUE_BATCH_SIZE` | `20` | `1`–`500` | 1 回のドレイン処理で取得するキュー件数の上限。 |
+| `EMAIL_QUEUE_POLL_INTERVAL_SECONDS` | `5.0` | `0.5`–`300.0` | ドレイン処理および待機系フェイルオーバーロック再試行の待機間隔（秒）。 |
+| `EMAIL_MAX_ATTEMPTS` | `9` | `1`–`50` | 一時的エラーが **Failed**（デッドレター）へ遷移するまでの試行回数。 |
+| `EMAIL_SENT_RETENTION_DAYS` | `30` | `1`–`3650` | **Sent** の配信レコードを自動削除するまでの保持日数。**Failed**（デッドレター）は自動削除されません。 |
 
 ## Decision API（任意） {#decision-api-optional}
 
@@ -74,6 +126,10 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `POSTGRES_PORT` | `5432` | プライマリ `postgres` に割り当てるホストポート。 |
 | `KINET_DATABASE_URL` | `postgres://kinet:kinet@postgres:5432/kinet` | Compose 内で `kinet-api` に渡す `DATABASE_URL` を上書き。 |
 | `STORAGE_*`、`ATTACHMENT_MAX_BYTES`、`ATTACHMENT_UPLOAD_CONCURRENCY` | 同梱の `object-storage` サービス | ローカル環境で別のバケットを使う場合に上書き。`STORAGE_BUCKET=`（空）で添付ファイルを無効化。 |
+| `APP_BASE_URL` | *(空)* | メール内ディープリンク用に `kinet-api` へ渡す公開オリジン（`infra/aws/docker-compose.yml` では `${APP_URL}` が既定値）。 |
+| `SECRET_ENCRYPTION_KEY`、`SECRET_KEY_FILE`、`SECRET_ENCRYPTION_KEY_FALLBACKS` | *(空)* | シークレット暗号化および鍵ローテーション用に `kinet-api` へ渡す変数。 |
+| `SMTP_*` | *(空 — 無効)* | 送信メール（SMTP）設定の起動時上書き（任意）。 |
+| `EMAIL_*` | *(空 — 組み込み既定値)* | 送信メール配信ワーカーの調整パラメータ（任意）。 |
 
 ## PowerSync 設定 (`powersync.yaml`) {#powersync-configuration-powersyncyaml}
 
