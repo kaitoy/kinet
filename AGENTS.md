@@ -15,6 +15,7 @@ kinet/
 │       │   └── ui/    # Shared shadcn/ui primitives (Radix UI + cmdk, zero PowerSync/WASM imports)
 │       ├── lib/       # Shared UI helpers (cn, Radix Select empty-value sentinels)
 │       ├── ops/       # /ops/* Operator Workbench (PowerSync + WA-SQLite WASM/OPFS)
+│       ├── platform/  # /platform/* super admin workspace (REST-only, zero WASM)
 │       ├── portal/    # /portal/* Requester Portal (lightweight REST-only, zero WASM)
 │       └── shared/    # Shared API client, domain types, schema helpers, DesignPrimitives, theme hooks
 ├── infra/             # Container and service configuration (nginx/, postgres/, powersync/)
@@ -107,10 +108,17 @@ Colors, typography, spacing, surfaces, and component styles are defined in [DESI
 
 ### Architectural UI boundaries (CRITICAL)
 
-`kinet-web` serves two strictly separated workspaces from a single origin via route-level `React.lazy` code splitting in `web/src/App.tsx`:
+`kinet-web` serves strictly separated workspaces from a single origin via route-level `React.lazy` code splitting in `web/src/App.tsx`:
 
 - **Operator Workbench (`/ops/*`, `web/src/ops/`)**: 0ms local-first experience backed by PowerSync Web SDK + WA-SQLite (WASM + OPFS) and optimistic local mutations. Routine list, filter, sort, detail, and status transitions must read/write locally without network-blocking spinners.
-- **Requester Portal (`/portal/*`, `web/src/portal/`)**: Lightweight, REST-only UI with **zero WASM and zero PowerSync overhead**. Never import anything from `web/src/ops/`, `@powersync/*`, or `@journeyapps/wa-sqlite` into `web/src/components/ui/`, `web/src/lib/`, `web/src/portal/`, `web/src/auth/`, or `web/src/shared/`. This boundary is automatically enforced by `web/src/ops/__tests__/bundle-isolation.test.ts`.
+- **Requester Portal (`/portal/*`, `web/src/portal/`)**: Lightweight, REST-only UI with **zero WASM and zero PowerSync overhead**. Never import anything from `web/src/ops/`, `@powersync/*`, or `@journeyapps/wa-sqlite` into `web/src/components/ui/`, `web/src/lib/`, `web/src/portal/`, `web/src/auth/`, or `web/src/shared/`. The same rule covers **Platform Administration** (`/platform/*`, `web/src/platform/`). This boundary is automatically enforced by `web/src/ops/__tests__/bundle-isolation.test.ts`.
+
+### Tenant isolation (CRITICAL)
+
+- Every query on business data filters by the caller's `tenant_id` (from `AdminUser` / `OperatorUser` / `RequesterUser`), and an ID of another tenant yields `404`. Match emails only within one tenant.
+- New business tables carry `tenant_id NOT NULL` without a default, with composite foreign keys `(tenant_id, …)`. Synced tables also need `tenant_id = bucket.tenant_id` in `infra/powersync/sync-rules.yaml`.
+- A super admin browsing a tenant is read-only: the extractors reject their non-`GET` requests, and the workbench hides controls with `EditOnly` (`web/src/ops/readOnly.tsx`).
+- Cover new endpoints in `crates/kinet-api/tests/tenancy_test.rs`.
 
 ## Keeping tests in sync
 

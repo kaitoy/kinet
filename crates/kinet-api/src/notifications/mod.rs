@@ -103,6 +103,7 @@ impl NotificationType {
     /// Return the notification event types allowed for `role` in canonical order.
     pub const fn allowed_for_role(role: Role) -> &'static [NotificationType] {
         match role {
+            Role::SuperAdmin => &[],
             Role::Requester => &REQUESTER_NOTIFICATION_TYPES,
             Role::Operator | Role::Admin => &ALL_NOTIFICATION_TYPES,
         }

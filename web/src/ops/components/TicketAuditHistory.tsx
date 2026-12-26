@@ -29,6 +29,7 @@ import type {
   UserGroupRecord,
   UserRecord,
 } from '@/shared/types';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import {
   AUDIT_ACTION_OPTIONS,
@@ -39,7 +40,6 @@ import {
   formatAuditFieldLabel,
 } from '../auditHistoryMeta';
 import { useResolvedTicketNames, useResolvedUsers } from '../hooks/useResolvedNames';
-import { formatTimestamp } from '../ticketFieldMeta';
 
 /** Stable default so memoized consumers do not recompute on every render. */
 const NO_GROUPS: readonly UserGroupRecord[] = [];

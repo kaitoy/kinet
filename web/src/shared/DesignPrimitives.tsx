@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Ban,
   Bug,
+  Building2,
   Check,
   Circle,
   CircleDot,
@@ -11,6 +12,7 @@ import {
   Dot,
   Flame,
   GitBranch,
+  Globe,
   Inbox,
   Lock,
   Minus,
@@ -23,7 +25,6 @@ import {
   Sun,
   User,
   UserCog,
-  Globe,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useState, type ComponentProps, type ReactNode } from 'react';
@@ -141,6 +142,11 @@ const TICKET_TYPE_META: Record<TicketType, { classes: string; Icon: LucideIcon }
 };
 
 const USER_ROLE_META: Record<UserRole, { classes: string; Icon: LucideIcon }> = {
+  super_admin: {
+    classes:
+      'border-[var(--color-problem-border)] bg-[var(--color-problem-bg)] text-[var(--color-problem-fg)]',
+    Icon: Building2,
+  },
   admin: {
     classes:
       'border-[var(--color-problem-border)] bg-[var(--color-problem-bg)] text-[var(--color-problem-fg)]',

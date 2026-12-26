@@ -48,6 +48,7 @@ const MAX_PASSWORD_BYTES = 1024;
 const MAX_DISPLAY_NAME_CHARS = 200;
 
 const ROLE_PRIVILEGE_RANK: Record<UserRole, number> = {
+  super_admin: 3,
   requester: 0,
   operator: 1,
   admin: 2,

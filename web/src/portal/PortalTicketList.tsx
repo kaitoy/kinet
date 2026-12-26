@@ -12,7 +12,7 @@ import {
 } from '@/shared/DesignPrimitives';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
 import type { TicketRecord, TicketSchemaBundle } from '@/shared/types';
-import { formatPortalDate } from './portalFormat';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 
 /** Props for {@link PortalTicketList}. */
 export interface PortalTicketListProps {
@@ -161,7 +161,7 @@ export function PortalTicketList({
                     dateTime={ticket.updated_at}
                     className="font-mono text-xs font-medium text-muted-foreground tabular-nums"
                   >
-                    Updated {formatPortalDate(ticket.updated_at)}
+                    Updated {formatTimestamp(ticket.updated_at)}
                   </time>
                 </button>
               </li>

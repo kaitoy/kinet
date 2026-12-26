@@ -33,9 +33,13 @@ pub struct AccessTokenClaims {
     pub iss: String,
     pub aud: Vec<String>,
     pub kinet_role: String,
-    /// Tenant UUID every business record access is scoped to.
+    /// Tenant UUID every business record access is scoped to; absent for a super admin who
+    /// has not selected one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kinet_tenant: Option<String>,
+    /// Impersonation the token was issued for; it stops working when that impersonation ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinet_impersonation: Option<String>,
     pub iat: u64,
     pub exp: u64,
     pub jti: String,
@@ -190,7 +194,18 @@ impl JwtService {
         &self,
         user_id: Uuid,
         role: Role,
-        tenant_id: Uuid,
+        tenant_id: impl Into<Option<Uuid>>,
+    ) -> Result<String, ApiError> {
+        self.issue_session_token(user_id, role, tenant_id.into(), None)
+    }
+
+    /// Like [`Self::issue_access_token`], tying the token to an impersonation, if any.
+    pub fn issue_session_token(
+        &self,
+        user_id: Uuid,
+        role: Role,
+        tenant_id: Option<Uuid>,
+        impersonation_event_id: Option<Uuid>,
     ) -> Result<String, ApiError> {
         let iat = now_secs()?;
         let claims = AccessTokenClaims {
@@ -201,7 +216,8 @@ impl JwtService {
                 KINET_POWERSYNC_AUDIENCE.to_string(),
             ],
             kinet_role: role.as_str().to_string(),
-            kinet_tenant: Some(tenant_id.to_string()),
+            kinet_tenant: tenant_id.map(|id| id.to_string()),
+            kinet_impersonation: impersonation_event_id.map(|id| id.to_string()),
             iat,
             exp: iat + self.access_ttl_secs,
             jti: Uuid::now_v7().to_string(),
@@ -269,6 +285,9 @@ impl JwtService {
     }
 
     /// Verify an RS256 access token's signature, expiry, issuer, and `kinet-api` audience.
+    ///
+    /// To authenticate a request use [`AuthUser::from_access_token`], which also rejects tokens
+    /// of an ended impersonation.
     pub fn verify_access_token(&self, token: &str) -> Result<AuthUser, ApiError> {
         let claims: AccessTokenClaims = self.verify(token, KINET_API_AUDIENCE)?;
 
@@ -278,13 +297,21 @@ impl JwtService {
         // Tokens issued before multi-tenancy carry no tenant; a 401 makes the client refresh.
         let tenant_id = claims
             .kinet_tenant
-            .and_then(|raw| Uuid::parse_str(&raw).ok())
-            .ok_or(ApiError::Unauthorized)?;
+            .map(|raw| Uuid::parse_str(&raw).map_err(|_| ApiError::Unauthorized))
+            .transpose()?;
+        if tenant_id.is_none() && role != Role::SuperAdmin {
+            return Err(ApiError::Unauthorized);
+        }
+        let impersonation_event_id = claims
+            .kinet_impersonation
+            .map(|raw| Uuid::parse_str(&raw).map_err(|_| ApiError::Unauthorized))
+            .transpose()?;
 
         Ok(AuthUser {
             user_id,
             role,
             tenant_id,
+            impersonation_event_id,
         })
     }
 
@@ -358,6 +385,7 @@ mod tests {
             aud: vec![KINET_API_AUDIENCE.to_string()],
             kinet_role: "operator".to_string(),
             kinet_tenant: Some(Uuid::now_v7().to_string()),
+            kinet_impersonation: None,
             iat: past - 60,
             exp: past,
             jti: Uuid::now_v7().to_string(),
@@ -376,6 +404,7 @@ mod tests {
             aud: vec![KINET_POWERSYNC_AUDIENCE.to_string()],
             kinet_role: "operator".to_string(),
             kinet_tenant: Some(Uuid::now_v7().to_string()),
+            kinet_impersonation: None,
             iat: future - 300,
             exp: future,
             jti: Uuid::now_v7().to_string(),

@@ -11,7 +11,7 @@ kinet uses asymmetric **RS256** JWTs published through a standard RFC 7517 JWKS 
 
 | Token | Storage & Transport | Lifetime | Purpose |
 |---|---|---|---|
-| **Access token (RS256 JWT)** | Held in browser memory; sent as `Authorization: Bearer <token>` | Up to 15 minutes (`JWT_ACCESS_TTL_SECS`, default `900`) | Authenticates API requests (`aud: kinet-api`) and PowerSync sync streams (`aud: kinet-powersync`). Carries `sub`, `iss`, `aud`, `exp`, `kinet_role`, and `kinet_tenant`. |
+| **Access token (RS256 JWT)** | Held in browser memory; sent as `Authorization: Bearer <token>` | Up to 15 minutes (`JWT_ACCESS_TTL_SECS`, default `900`) | Authenticates API requests (`aud: kinet-api`) and PowerSync sync streams (`aud: kinet-powersync`). Carries `sub`, `iss`, `aud`, `exp`, `kinet_role`, and `kinet_tenant`. While a super admin impersonates a user it also carries `kinet_impersonation`, and the API rejects it as soon as the impersonation ends. |
 | **Refresh token (opaque)** | `kinet_refresh` `HttpOnly; SameSite=Lax; Path=/api/v1/auth` cookie (`Secure` when `COOKIE_SECURE=true`) | 30 days (`REFRESH_TTL_DAYS`, default `30`) | Rotated on every refresh; stored server-side only as a SHA-256 hash. |
 
 Passwords for local accounts are hashed with **Argon2id**.
@@ -25,6 +25,7 @@ Active refresh tokens are also revoked immediately whenever an administrator:
 - Deactivates a user
 - Downgrades a user's role
 - Resets a user's password
+- Runs a `seed-*` command for an existing account
 
 ```mermaid
 sequenceDiagram

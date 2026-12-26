@@ -53,7 +53,8 @@ import {
   type TicketFieldOption,
   type TicketSchemaBundle,
 } from '@/shared/types';
-import { formatTimestamp } from '../ticketFieldMeta';
+import { formatTimestamp } from '@/shared/formatTimestamp';
+import { EditOnly } from '../readOnly';
 
 /** Props for {@link FieldCustomizationView}. */
 export interface FieldCustomizationViewProps {
@@ -888,20 +889,22 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                       Fields ({scopeFields.length})
                     </h3>
                   </CardTitle>
-                  <Button
-                    type="button"
-                    size="compact"
-                    onClick={() => setCreateFieldOpen((prev) => !prev)}
-                  >
-                    {createFieldOpen ? (
-                      'Cancel'
-                    ) : (
-                      <>
-                        <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                        <span>Add Custom Field</span>
-                      </>
-                    )}
-                  </Button>
+                  <EditOnly>
+                    <Button
+                      type="button"
+                      size="compact"
+                      onClick={() => setCreateFieldOpen((prev) => !prev)}
+                    >
+                      {createFieldOpen ? (
+                        'Cancel'
+                      ) : (
+                        <>
+                          <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                          <span>Add Custom Field</span>
+                        </>
+                      )}
+                    </Button>
+                  </EditOnly>
                 </CardHeader>
 
                 <CardContent className="flex flex-col gap-3 px-4">
@@ -1130,85 +1133,87 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="compact"
-                              disabled={busy || index === 0}
-                              onClick={() => void handleReorderField(index, -1)}
-                            >
-                              <ArrowUp
-                                className="size-3.5 shrink-0"
-                                aria-hidden="true"
-                                focusable="false"
-                              />
-                              <span>Move Up</span>
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="compact"
-                              disabled={busy || index === scopeFields.length - 1}
-                              onClick={() => void handleReorderField(index, 1)}
-                            >
-                              <ArrowDown
-                                className="size-3.5 shrink-0"
-                                aria-hidden="true"
-                                focusable="false"
-                              />
-                              <span>Move Down</span>
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="compact"
-                              disabled={busy}
-                              onClick={() =>
-                                isEditing ? setEditingFieldId(null) : startEditField(field)
-                              }
-                            >
-                              <Pencil
-                                className="size-3.5 shrink-0"
-                                aria-hidden="true"
-                                focusable="false"
-                              />
-                              <span>{isEditing ? 'Cancel Edit' : 'Edit'}</span>
-                            </Button>
-                            {!field.is_system && (
-                              <>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="compact"
-                                  disabled={busy}
-                                  onClick={() => void handleToggleFieldActive(field)}
-                                >
-                                  <Power
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                    focusable="false"
-                                  />
-                                  <span>{field.is_active ? 'Deactivate' : 'Reactivate'}</span>
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="compact"
-                                  className="border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]"
-                                  disabled={busy}
-                                  onClick={() => void handleDeleteField(field)}
-                                >
-                                  <Trash2
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                    focusable="false"
-                                  />
-                                  <span>Delete</span>
-                                </Button>
-                              </>
-                            )}
-                          </div>
+                          <EditOnly>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="compact"
+                                disabled={busy || index === 0}
+                                onClick={() => void handleReorderField(index, -1)}
+                              >
+                                <ArrowUp
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden="true"
+                                  focusable="false"
+                                />
+                                <span>Move Up</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="compact"
+                                disabled={busy || index === scopeFields.length - 1}
+                                onClick={() => void handleReorderField(index, 1)}
+                              >
+                                <ArrowDown
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden="true"
+                                  focusable="false"
+                                />
+                                <span>Move Down</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="compact"
+                                disabled={busy}
+                                onClick={() =>
+                                  isEditing ? setEditingFieldId(null) : startEditField(field)
+                                }
+                              >
+                                <Pencil
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden="true"
+                                  focusable="false"
+                                />
+                                <span>{isEditing ? 'Cancel Edit' : 'Edit'}</span>
+                              </Button>
+                              {!field.is_system && (
+                                <>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="compact"
+                                    disabled={busy}
+                                    onClick={() => void handleToggleFieldActive(field)}
+                                  >
+                                    <Power
+                                      className="size-3.5 shrink-0"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    />
+                                    <span>{field.is_active ? 'Deactivate' : 'Reactivate'}</span>
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="compact"
+                                    className="border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]"
+                                    disabled={busy}
+                                    onClick={() => void handleDeleteField(field)}
+                                  >
+                                    <Trash2
+                                      className="size-3.5 shrink-0"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    />
+                                    <span>Delete</span>
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          </EditOnly>
 
                           {isEditing && (
                             <form
@@ -1329,20 +1334,22 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                     </h3>
                   </CardTitle>
                   {canManageOptions && (
-                    <Button
-                      type="button"
-                      size="compact"
-                      onClick={() => setCreateOptionOpen((prev) => !prev)}
-                    >
-                      {createOptionOpen ? (
-                        'Cancel'
-                      ) : (
-                        <>
-                          <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                          <span>Add Option</span>
-                        </>
-                      )}
-                    </Button>
+                    <EditOnly>
+                      <Button
+                        type="button"
+                        size="compact"
+                        onClick={() => setCreateOptionOpen((prev) => !prev)}
+                      >
+                        {createOptionOpen ? (
+                          'Cancel'
+                        ) : (
+                          <>
+                            <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                            <span>Add Option</span>
+                          </>
+                        )}
+                      </Button>
+                    </EditOnly>
                   )}
                 </CardHeader>
 
@@ -1531,81 +1538,83 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                                 </p>
                               )}
 
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="compact"
-                                  disabled={busy || index === 0}
-                                  onClick={() => void handleReorderOption(index, -1)}
-                                >
-                                  <ArrowUp
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                    focusable="false"
-                                  />
-                                  <span>Move Up</span>
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="compact"
-                                  disabled={busy || index === selectedFieldOptions.length - 1}
-                                  onClick={() => void handleReorderOption(index, 1)}
-                                >
-                                  <ArrowDown
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                    focusable="false"
-                                  />
-                                  <span>Move Down</span>
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="compact"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    isEditing ? setEditingOptionId(null) : startEditOption(opt)
-                                  }
-                                >
-                                  <Pencil
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                    focusable="false"
-                                  />
-                                  <span>{isEditing ? 'Cancel Edit' : 'Edit'}</span>
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="compact"
-                                  disabled={busy}
-                                  onClick={() => void handleToggleOptionActive(opt)}
-                                >
-                                  <Power
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                    focusable="false"
-                                  />
-                                  <span>{opt.is_active ? 'Deactivate' : 'Reactivate'}</span>
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="compact"
-                                  className="border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]"
-                                  disabled={busy}
-                                  onClick={() => void handleDeleteOption(opt)}
-                                >
-                                  <Trash2
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                    focusable="false"
-                                  />
-                                  <span>Delete</span>
-                                </Button>
-                              </div>
+                              <EditOnly>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="compact"
+                                    disabled={busy || index === 0}
+                                    onClick={() => void handleReorderOption(index, -1)}
+                                  >
+                                    <ArrowUp
+                                      className="size-3.5 shrink-0"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    />
+                                    <span>Move Up</span>
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="compact"
+                                    disabled={busy || index === selectedFieldOptions.length - 1}
+                                    onClick={() => void handleReorderOption(index, 1)}
+                                  >
+                                    <ArrowDown
+                                      className="size-3.5 shrink-0"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    />
+                                    <span>Move Down</span>
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="compact"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      isEditing ? setEditingOptionId(null) : startEditOption(opt)
+                                    }
+                                  >
+                                    <Pencil
+                                      className="size-3.5 shrink-0"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    />
+                                    <span>{isEditing ? 'Cancel Edit' : 'Edit'}</span>
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="compact"
+                                    disabled={busy}
+                                    onClick={() => void handleToggleOptionActive(opt)}
+                                  >
+                                    <Power
+                                      className="size-3.5 shrink-0"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    />
+                                    <span>{opt.is_active ? 'Deactivate' : 'Reactivate'}</span>
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="compact"
+                                    className="border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]"
+                                    disabled={busy}
+                                    onClick={() => void handleDeleteOption(opt)}
+                                  >
+                                    <Trash2
+                                      className="size-3.5 shrink-0"
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    />
+                                    <span>Delete</span>
+                                  </Button>
+                                </div>
+                              </EditOnly>
 
                               {isEditing && (
                                 <form

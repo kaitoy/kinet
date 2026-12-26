@@ -31,8 +31,8 @@ export interface CommandPaletteProps {
   tickets?: TicketRecord[];
   /** Called when a ticket row is selected from the palette. */
   onSelectTicket: (ticketId: string) => void;
-  /** Called when a "New <Type>" creation action is selected. */
-  onCreateTicket: (ticketType: TicketType) => void;
+  /** Called when a "New <Type>" creation action is selected; omitted when read-only. */
+  onCreateTicket?: (ticketType: TicketType) => void;
   /** Called when the "Search Archive" action is selected. */
   onOpenArchive: () => void;
   /** Optional callback to open User Management (provided for `admin` users only). */
@@ -178,14 +178,14 @@ export function CommandPalette({
             },
           ]
         : []),
-      ...TICKET_TYPES.map((type) => ({
+      ...(onCreateTicket ? TICKET_TYPES : []).map((type) => ({
         id: `action-create-${type}`,
         label: `New ${TICKET_TYPE_LABELS[type]} (${TICKET_KEY_PREFIXES[type]})`,
         hint: 'Create',
         icon: 'create' as const,
         run: () => {
           onOpenChange(false);
-          onCreateTicket(type);
+          onCreateTicket?.(type);
         },
       })),
     ];

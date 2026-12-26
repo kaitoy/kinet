@@ -76,15 +76,3 @@ export function formatNotificationRelativeTime(isoTimestamp: string): string {
 
   return new Date(ms).toISOString().slice(0, 10);
 }
-
-/**
- * Formats an ISO-8601 timestamp as a locale-aware full date and time string for tooltips.
- * Falls back to the raw input if the timestamp cannot be parsed.
- */
-export function formatNotificationFullTimestamp(isoTimestamp: string): string {
-  const date = new Date(isoTimestamp);
-  if (Number.isNaN(date.getTime())) {
-    return isoTimestamp;
-  }
-  return date.toLocaleString();
-}

@@ -11,8 +11,9 @@ import {
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import type { NotificationRecord } from '@/shared/types';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import { useNotifications } from './NotificationsContext';
-import { formatNotificationFullTimestamp, formatNotificationRelativeTime } from './format';
+import { formatNotificationRelativeTime } from './format';
 
 /** Props for {@link NotificationPanel}. */
 export interface NotificationPanelProps {
@@ -253,7 +254,7 @@ export function NotificationPanel({
                     )}
                     <time
                       dateTime={notification.created_at}
-                      title={formatNotificationFullTimestamp(notification.created_at)}
+                      title={formatTimestamp(notification.created_at)}
                       className="mt-0.5 block font-mono text-[0.6875rem] text-muted-foreground tabular-nums"
                     >
                       {formatNotificationRelativeTime(notification.created_at)}

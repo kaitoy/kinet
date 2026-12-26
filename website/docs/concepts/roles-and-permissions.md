@@ -23,6 +23,8 @@ kinet enforces role-based access control at three layers: the web router, the AP
 | **User Management (`Users`)** | Yes | No | No |
 | **Ticket Fields customization (`Ticket Fields`)** | Yes | No | No |
 
+A fourth role, **Super Admin** (`super_admin`), sits above the tenants: it manages them in its own workspace, browses any one of them read-only, and impersonates their users. See [Platform administration](../guides/platform-administration.md).
+
 ## Workspace isolation
 
 - **Administrators and Operators** sign in and are routed to `/ops`. Their browser downloads the Operator Workbench bundle, connects to PowerSync, and maintains a local OPFS SQLite copy of active tickets.

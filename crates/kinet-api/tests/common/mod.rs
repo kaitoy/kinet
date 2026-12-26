@@ -208,6 +208,7 @@ pub async fn create_local_user(
 }
 
 /// Like [`create_local_user`], but in the given tenant instead of the default one.
+/// Super admins belong to no tenant, so `tenant_id` is ignored for them.
 pub async fn create_tenant_user(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -230,7 +231,7 @@ pub async fn create_tenant_user(
     .bind(normalized_email)
     .bind(role.as_str())
     .bind(is_active)
-    .bind(tenant_id)
+    .bind((role != Role::SuperAdmin).then_some(tenant_id))
     .execute(pool)
     .await
     .expect("insert test user");
@@ -251,7 +252,11 @@ pub async fn create_tenant_user(
 pub fn bearer_for(state: &AppState, user_id: Uuid, role: Role) -> String {
     let token = state
         .jwt
-        .issue_access_token(user_id, role, DEFAULT_TENANT_ID)
+        .issue_access_token(
+            user_id,
+            role,
+            (role != Role::SuperAdmin).then_some(DEFAULT_TENANT_ID),
+        )
         .expect("token issuance should succeed");
     format!("Bearer {token}")
 }

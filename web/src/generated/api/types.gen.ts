@@ -91,7 +91,12 @@ export type ApiResponseAuthTokenResponse = {
          */
         attachments: AttachmentSettings;
         expires_in: number;
+        impersonated_by?: null | ImpersonatorSummary;
+        tenant?: null | TenantSummary;
         token_type: string;
+        /**
+         * The effective user: the impersonated one while an impersonation is active.
+         */
         user: AuthUserSummary;
     };
     error?: null | ApiEnvelopeError;
@@ -781,6 +786,38 @@ export type ApiResponseSyncUploadResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseTenantResponse = {
+    /**
+     * Tenant as managed by super admins.
+     */
+    data?: {
+        created_at: string;
+        display_name: string;
+        id: string;
+        /**
+         * Users of an inactive tenant cannot sign in or refresh their session.
+         */
+        is_active: boolean;
+        /**
+         * Name typed at sign-in; fixed after creation.
+         */
+        slug: string;
+        updated_at: string;
+        user_count: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseTicketAttachmentRecord = {
     /**
      * Attachment metadata record returned by upload, detail, and portal endpoints.
@@ -1198,6 +1235,37 @@ export type ApiResponseVecAuditLogItem = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseVecImpersonationItem = {
+    data?: Array<{
+        /**
+         * `None` while in progress, and when the session expired without being stopped.
+         */
+        ended_at?: string | null;
+        id: string;
+        impersonator_name: string;
+        /**
+         * Whether a live session still acts through this impersonation.
+         */
+        in_progress: boolean;
+        started_at: string;
+        target_email: string;
+        target_name: string;
+        target_user_id: string;
+        tenant_name: string;
+    }>;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseVecResolvedTicketName = {
     data?: Array<{
         /**
@@ -1244,6 +1312,56 @@ export type ApiResponseVecResolvedUserName = {
          * User UUID.
          */
         id: string;
+    }>;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseVecTenantResponse = {
+    data?: Array<{
+        created_at: string;
+        display_name: string;
+        id: string;
+        /**
+         * Users of an inactive tenant cannot sign in or refresh their session.
+         */
+        is_active: boolean;
+        /**
+         * Name typed at sign-in; fixed after creation.
+         */
+        slug: string;
+        updated_at: string;
+        user_count: number;
+    }>;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseVecTenantUserItem = {
+    data?: Array<{
+        display_name: string;
+        email: string;
+        id: string;
+        is_active: boolean;
+        role: string;
     }>;
     error?: null | ApiEnvelopeError;
     /**
@@ -1439,7 +1557,12 @@ export type AuthTokenResponse = {
      */
     attachments: AttachmentSettings;
     expires_in: number;
+    impersonated_by?: null | ImpersonatorSummary;
+    tenant?: null | TenantSummary;
     token_type: string;
+    /**
+     * The effective user: the impersonated one while an impersonation is active.
+     */
     user: AuthUserSummary;
 };
 
@@ -1571,6 +1694,20 @@ export type CreatePortalTicketRequest = {
     priority?: string | null;
     ticket_type: string;
     title: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/platform/tenants`.
+ */
+export type CreateTenantRequest = {
+    admin_display_name: string;
+    /**
+     * First admin of the tenant, who creates the other accounts.
+     */
+    admin_email: string;
+    admin_password: string;
+    display_name: string;
+    slug: string;
 };
 
 /**
@@ -1815,6 +1952,45 @@ export type HealthStatusResponse = {
 };
 
 /**
+ * Request payload for `POST /api/v1/auth/impersonate`.
+ */
+export type ImpersonateRequest = {
+    /**
+     * Active user of an active tenant to act as.
+     */
+    user_id: string;
+};
+
+/**
+ * One impersonation session, newest first in the history.
+ */
+export type ImpersonationItem = {
+    /**
+     * `None` while in progress, and when the session expired without being stopped.
+     */
+    ended_at?: string | null;
+    id: string;
+    impersonator_name: string;
+    /**
+     * Whether a live session still acts through this impersonation.
+     */
+    in_progress: boolean;
+    started_at: string;
+    target_email: string;
+    target_name: string;
+    target_user_id: string;
+    tenant_name: string;
+};
+
+/**
+ * The real super admin behind an impersonated session.
+ */
+export type ImpersonatorSummary = {
+    display_name: string;
+    id: string;
+};
+
+/**
  * Public RSA JSON Web Key entry (RFC 7517) published by `GET /.well-known/jwks.json`.
  */
 export type JwkKey = {
@@ -1912,7 +2088,7 @@ export type LoginRequest = {
     email: string;
     password: string;
     /**
-     * Name (slug) of the tenant the account belongs to.
+     * Name (slug) of the tenant the account belongs to; empty for a super admin.
      */
     tenant?: string | null;
 };
@@ -2380,6 +2556,7 @@ export type ResolvedUserName = {
  * Authorization role assigned to kinet users and embedded in JWT claims.
  */
 export const Role = {
+    SUPER_ADMIN: 'super_admin',
     ADMIN: 'admin',
     OPERATOR: 'operator',
     REQUESTER: 'requester'
@@ -2415,6 +2592,16 @@ export type SchemaAuditLogsResponse = {
     limit: number;
     offset: number;
     total: number;
+};
+
+/**
+ * Request payload for `POST /api/v1/auth/tenant`.
+ */
+export type SelectTenantRequest = {
+    /**
+     * Tenant to browse read-only, or `null` to leave the current one.
+     */
+    tenant_id?: string | null;
 };
 
 /**
@@ -2518,6 +2705,48 @@ export type SyncUploadResponse = {
     ticket_keys: {
         [key: string]: string;
     };
+};
+
+/**
+ * Tenant as managed by super admins.
+ */
+export type TenantResponse = {
+    created_at: string;
+    display_name: string;
+    id: string;
+    /**
+     * Users of an inactive tenant cannot sign in or refresh their session.
+     */
+    is_active: boolean;
+    /**
+     * Name typed at sign-in; fixed after creation.
+     */
+    slug: string;
+    updated_at: string;
+    user_count: number;
+};
+
+/**
+ * Tenant shown to the signed-in client.
+ */
+export type TenantSummary = {
+    display_name: string;
+    id: string;
+    /**
+     * Name typed at sign-in.
+     */
+    slug: string;
+};
+
+/**
+ * User of a tenant, listed to pick whom to impersonate.
+ */
+export type TenantUserItem = {
+    display_name: string;
+    email: string;
+    id: string;
+    is_active: boolean;
+    role: string;
 };
 
 /**
@@ -2872,6 +3101,14 @@ export type UpdateSmtpSettingsRequest = {
      * Optional SMTP AUTH username (`null` or blank string clears it).
      */
     username?: string | null;
+};
+
+/**
+ * Request payload for `PATCH /api/v1/platform/tenants/{id}`.
+ */
+export type UpdateTenantRequest = {
+    display_name?: string | null;
+    is_active?: boolean | null;
 };
 
 /**
@@ -3258,7 +3495,7 @@ export type AdminGetSmtpSettingsErrors = {
      */
     401: ErrorResponse;
     /**
-     * Admin role required
+     * Super admin role required
      */
     403: ErrorResponse;
 };
@@ -3291,7 +3528,7 @@ export type AdminUpdateSmtpSettingsErrors = {
      */
     401: ErrorResponse;
     /**
-     * Admin role required
+     * Super admin role required
      */
     403: ErrorResponse;
 };
@@ -3324,7 +3561,7 @@ export type AdminSendSmtpTestEmailErrors = {
      */
     401: ErrorResponse;
     /**
-     * Admin role required
+     * Super admin role required
      */
     403: ErrorResponse;
     /**
@@ -3699,6 +3936,68 @@ export type AttachmentsDownloadLinkResponses = {
 
 export type AttachmentsDownloadLinkResponse = AttachmentsDownloadLinkResponses[keyof AttachmentsDownloadLinkResponses];
 
+export type AuthImpersonateData = {
+    body: ImpersonateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/impersonate';
+};
+
+export type AuthImpersonateErrors = {
+    /**
+     * Missing, expired, or revoked refresh cookie
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * No active user of an active tenant has this ID
+     */
+    404: ErrorResponse;
+};
+
+export type AuthImpersonateError = AuthImpersonateErrors[keyof AuthImpersonateErrors];
+
+export type AuthImpersonateResponses = {
+    /**
+     * Rotated session acting as the user
+     */
+    200: ApiResponseAuthTokenResponse;
+};
+
+export type AuthImpersonateResponse = AuthImpersonateResponses[keyof AuthImpersonateResponses];
+
+export type AuthStopImpersonatingData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/impersonate/stop';
+};
+
+export type AuthStopImpersonatingErrors = {
+    /**
+     * Missing, expired, or revoked refresh cookie
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type AuthStopImpersonatingError = AuthStopImpersonatingErrors[keyof AuthStopImpersonatingErrors];
+
+export type AuthStopImpersonatingResponses = {
+    /**
+     * Rotated session of the super admin
+     */
+    200: ApiResponseAuthTokenResponse;
+};
+
+export type AuthStopImpersonatingResponse = AuthStopImpersonatingResponses[keyof AuthStopImpersonatingResponses];
+
 export type AuthLoginData = {
     body: LoginRequest;
     path?: never;
@@ -3897,6 +4196,39 @@ export type AuthRefreshResponses = {
 
 export type AuthRefreshResponse = AuthRefreshResponses[keyof AuthRefreshResponses];
 
+export type AuthSelectTenantData = {
+    body: SelectTenantRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/tenant';
+};
+
+export type AuthSelectTenantErrors = {
+    /**
+     * Missing, expired, or revoked refresh cookie
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Tenant not found
+     */
+    404: ErrorResponse;
+};
+
+export type AuthSelectTenantError = AuthSelectTenantErrors[keyof AuthSelectTenantErrors];
+
+export type AuthSelectTenantResponses = {
+    /**
+     * Rotated session scoped to the selected tenant
+     */
+    200: ApiResponseAuthTokenResponse;
+};
+
+export type AuthSelectTenantResponse = AuthSelectTenantResponses[keyof AuthSelectTenantResponses];
+
 export type NotificationsListData = {
     body?: never;
     path?: never;
@@ -4093,6 +4425,224 @@ export type NotificationsUpdateResponses = {
 };
 
 export type NotificationsUpdateResponse = NotificationsUpdateResponses[keyof NotificationsUpdateResponses];
+
+export type PlatformListImpersonationsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/platform/impersonations';
+};
+
+export type PlatformListImpersonationsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type PlatformListImpersonationsError = PlatformListImpersonationsErrors[keyof PlatformListImpersonationsErrors];
+
+export type PlatformListImpersonationsResponses = {
+    /**
+     * The 200 most recent impersonations
+     */
+    200: ApiResponseVecImpersonationItem;
+};
+
+export type PlatformListImpersonationsResponse = PlatformListImpersonationsResponses[keyof PlatformListImpersonationsResponses];
+
+export type PlatformListTenantsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/platform/tenants';
+};
+
+export type PlatformListTenantsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type PlatformListTenantsError = PlatformListTenantsErrors[keyof PlatformListTenantsErrors];
+
+export type PlatformListTenantsResponses = {
+    /**
+     * All tenants
+     */
+    200: ApiResponseVecTenantResponse;
+};
+
+export type PlatformListTenantsResponse = PlatformListTenantsResponses[keyof PlatformListTenantsResponses];
+
+export type PlatformCreateTenantData = {
+    body: CreateTenantRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/platform/tenants';
+};
+
+export type PlatformCreateTenantErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * The slug is taken
+     */
+    409: ErrorResponse;
+};
+
+export type PlatformCreateTenantError = PlatformCreateTenantErrors[keyof PlatformCreateTenantErrors];
+
+export type PlatformCreateTenantResponses = {
+    /**
+     * Created tenant
+     */
+    201: ApiResponseTenantResponse;
+};
+
+export type PlatformCreateTenantResponse = PlatformCreateTenantResponses[keyof PlatformCreateTenantResponses];
+
+export type PlatformGetTenantData = {
+    body?: never;
+    path: {
+        /**
+         * Tenant UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/platform/tenants/{id}';
+};
+
+export type PlatformGetTenantErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Tenant not found
+     */
+    404: ErrorResponse;
+};
+
+export type PlatformGetTenantError = PlatformGetTenantErrors[keyof PlatformGetTenantErrors];
+
+export type PlatformGetTenantResponses = {
+    /**
+     * The tenant
+     */
+    200: ApiResponseTenantResponse;
+};
+
+export type PlatformGetTenantResponse = PlatformGetTenantResponses[keyof PlatformGetTenantResponses];
+
+export type PlatformUpdateTenantData = {
+    body: UpdateTenantRequest;
+    path: {
+        /**
+         * Tenant UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/platform/tenants/{id}';
+};
+
+export type PlatformUpdateTenantErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Tenant not found
+     */
+    404: ErrorResponse;
+};
+
+export type PlatformUpdateTenantError = PlatformUpdateTenantErrors[keyof PlatformUpdateTenantErrors];
+
+export type PlatformUpdateTenantResponses = {
+    /**
+     * Updated tenant
+     */
+    200: ApiResponseTenantResponse;
+};
+
+export type PlatformUpdateTenantResponse = PlatformUpdateTenantResponses[keyof PlatformUpdateTenantResponses];
+
+export type PlatformListTenantUsersData = {
+    body?: never;
+    path: {
+        /**
+         * Tenant UUID
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * Case-insensitive substring of the display name or email.
+         */
+        q?: string;
+    };
+    url: '/api/v1/platform/tenants/{id}/users';
+};
+
+export type PlatformListTenantUsersErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Tenant not found
+     */
+    404: ErrorResponse;
+};
+
+export type PlatformListTenantUsersError = PlatformListTenantUsersErrors[keyof PlatformListTenantUsersErrors];
+
+export type PlatformListTenantUsersResponses = {
+    /**
+     * Up to 200 matching users
+     */
+    200: ApiResponseVecTenantUserItem;
+};
+
+export type PlatformListTenantUsersResponse = PlatformListTenantUsersResponses[keyof PlatformListTenantUsersResponses];
 
 export type PortalAbortAttachmentUploadData = {
     body?: never;

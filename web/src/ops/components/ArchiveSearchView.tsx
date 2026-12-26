@@ -44,6 +44,7 @@ import type {
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { TicketDetail } from './TicketDetail';
 import { buildTicketColumns } from './ticketColumns';
+import { useReadOnly } from '../readOnly';
 
 /** Paginated response returned by `GET /api/v1/tickets/search`. */
 export interface TicketSearchResponse {
@@ -149,6 +150,7 @@ export function ArchiveSearchView({
   onTicketReopened,
   onBackToActive,
 }: ArchiveSearchViewProps) {
+  const workspaceReadOnly = useReadOnly();
   const idPrefix = useId();
   const schema = useOpsTicketSchema();
   const [draftQ, setDraftQ] = useState('');
@@ -627,7 +629,7 @@ export function ArchiveSearchView({
           usersById={usersById}
           readOnly={true}
           isLoading={showDetailLoading}
-          onReopen={handleReopenSelected}
+          onReopen={workspaceReadOnly ? undefined : handleReopenSelected}
         />
       </div>
     </section>

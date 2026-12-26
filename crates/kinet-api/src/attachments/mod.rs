@@ -31,7 +31,7 @@ use tokio::sync::OwnedSemaphorePermit;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{OperatorUser, RequesterUser};
+use crate::auth::{OperatorReader, OperatorUser, RequesterUser};
 use crate::config::StorageConfig;
 use crate::domain::comment::CommentVisibility;
 use crate::error::{ApiError, ErrorResponse};
@@ -479,7 +479,7 @@ pub async fn download_attachment(
 )]
 pub async fn attachment_download_link(
     State(state): State<AppState>,
-    OperatorUser(operator): OperatorUser,
+    OperatorReader(operator): OperatorReader,
     Path(attachment_id): Path<Uuid>,
 ) -> Result<ApiOk<AttachmentDownloadLink>, ApiError> {
     let store = storage(&state)?;

@@ -55,7 +55,7 @@ description: アプリ内通知、メール送信、メールスレッド化、�
 
 ## 送信メール通知 {#outbound-email-notifications}
 
-管理者が [管理機能 → Notifications & Integrations](./administration.md#notifications-and-integrations) で SMTP 配信を有効にすると、対象イベントでプレーンテキスト形式のメール通知もキューに登録されます（[メール通知設定](#email-notification-preferences) で無効化しているイベントを除く）。
+スーパー管理者が [プラットフォーム管理 → Email Delivery](./platform-administration.md#email-delivery) で SMTP 配信を有効にすると、対象イベントでプレーンテキスト形式のメール通知もキューに登録されます（[メール通知設定](#email-notification-preferences) で無効化しているイベントを除く）。
 
 - **チケットキー付き件名**: すべてのメール件名は `[KEY]` で始まります（例: `[INQ-12] New comment: Password reset`）。メールクライアントでの振り分けや検索が容易です。
 - **スレッド化**: 同一チケットに対する後続メールには標準のスレッドヘッダー（`Message-ID`、`In-Reply-To`、`References`）が付与され、メールクライアント上で 1 つのスレッドにまとめられます。

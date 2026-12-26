@@ -136,7 +136,7 @@ pub async fn create_group(
     Json(req): Json<CreateUserGroupRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let name = validate_name(&req.name)?;
-    let slug = validate_slug(&req.slug)?;
+    let slug = validate_slug(&req.slug, MAX_SLUG_CHARS)?;
     let description = validate_description(req.description.as_deref().unwrap_or(""))?;
     let id = Uuid::now_v7();
 
@@ -190,7 +190,11 @@ pub async fn update_group(
         ));
     }
     let name = req.name.as_deref().map(validate_name).transpose()?;
-    let slug = req.slug.as_deref().map(validate_slug).transpose()?;
+    let slug = req
+        .slug
+        .as_deref()
+        .map(|slug| validate_slug(slug, MAX_SLUG_CHARS))
+        .transpose()?;
     let description = req
         .description
         .as_deref()
@@ -351,10 +355,10 @@ pub(crate) fn validate_name(raw: &str) -> Result<String, ApiError> {
     Ok(name.to_string())
 }
 
-fn validate_slug(raw: &str) -> Result<String, ApiError> {
+pub(crate) fn validate_slug(raw: &str, max_chars: usize) -> Result<String, ApiError> {
     let slug = raw.trim();
     let valid = !slug.is_empty()
-        && slug.len() <= MAX_SLUG_CHARS
+        && slug.len() <= max_chars
         && slug.split('-').all(|part| {
             !part.is_empty()
                 && part
@@ -363,7 +367,7 @@ fn validate_slug(raw: &str) -> Result<String, ApiError> {
         });
     if !valid {
         return Err(ApiError::Validation(format!(
-            "slug must be 1..={MAX_SLUG_CHARS} lowercase letters, digits, and single hyphens"
+            "slug must be 1..={max_chars} lowercase letters, digits, and single hyphens"
         )));
     }
     Ok(slug.to_string())
@@ -381,15 +385,18 @@ pub(crate) fn validate_description(raw: &str) -> Result<String, ApiError> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_slug;
+    use super::{validate_slug, MAX_SLUG_CHARS};
 
     #[test]
     fn slug_validation() {
         for ok in ["infra", "service-desk", "l2-network"] {
-            assert_eq!(validate_slug(ok).unwrap(), ok);
+            assert_eq!(validate_slug(ok, MAX_SLUG_CHARS).unwrap(), ok);
         }
         for bad in ["", "Infra", "a--b", "-a", "a-", "a b", "ä"] {
-            assert!(validate_slug(bad).is_err(), "{bad} should be rejected");
+            assert!(
+                validate_slug(bad, MAX_SLUG_CHARS).is_err(),
+                "{bad} should be rejected"
+            );
         }
     }
 }

@@ -29,6 +29,7 @@ import {
   isEditableKeyboardTarget,
 } from '../ticketFieldMeta';
 import { buildTicketColumns } from './ticketColumns';
+import { useReadOnly } from '../readOnly';
 
 /** Props for {@link TicketList}. */
 export interface TicketListProps {
@@ -91,6 +92,7 @@ export function TicketList({
   viewTitle,
   db: dbProp,
 }: TicketListProps) {
+  const readOnly = useReadOnly();
   const scrollToIndexRef = useRef<((index: number) => void) | null>(null);
   const schema = useOpsTicketSchema();
   const contextDb = usePowerSyncOrNull();
@@ -131,7 +133,7 @@ export function TicketList({
         includeInactiveOptions: false,
         showArchivedColumn: false,
         onActivateTicket: activateTicket,
-        onUpdateTicket: updateTicket,
+        onUpdateTicket: readOnly ? undefined : updateTicket,
       }),
     [
       activateTicket,
@@ -355,7 +357,9 @@ export function TicketList({
             </span>
           </div>
           <span className="font-mono text-[0.71875rem] font-medium text-muted-foreground">
-            j / k navigate · Enter open · F2 edit · / search · c new
+            {readOnly
+              ? 'j / k navigate · Enter open · / search'
+              : 'j / k navigate · Enter open · F2 edit · / search · c new'}
           </span>
         </div>
 

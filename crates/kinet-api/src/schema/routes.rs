@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::routes::is_unique_violation;
-use crate::auth::{AdminUser, AuthUser, OperatorUser, RequesterUser};
+use crate::auth::{AdminUser, OperatorUser, RequesterUser, TenantUser};
 use crate::error::{ApiError, ErrorResponse};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{
@@ -1920,7 +1920,7 @@ fn record_diff_if_changed(diffs: &mut Map<String, Value>, key: &str, before: Val
 
 async fn insert_schema_audit_log(
     tx: &mut Transaction<'_, Postgres>,
-    actor: AuthUser,
+    actor: TenantUser,
     entity_type: &str,
     entity_id: Uuid,
     action: &str,

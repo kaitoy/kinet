@@ -45,7 +45,7 @@ This page collects every environment variable and configuration file setting acr
 
 ## Notification email (SMTP)
 
-Outbound ticket notification emails are **disabled by default**. Administrators can configure SMTP settings from **Administration → Notifications & Integrations** (see [Administration](../guides/administration.md#notifications-and-integrations)), or override them with environment variables:
+Outbound ticket notification emails are **disabled by default**. Super admins can configure SMTP settings under **Email Delivery** (see [Platform administration](../guides/platform-administration.md#email-delivery)), or override them with environment variables:
 
 | Variable | Default | Valid Values / Constraints | Description |
 |---|---|---|---|

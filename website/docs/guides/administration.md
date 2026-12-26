@@ -1,11 +1,11 @@
 ---
 title: Administration
-description: Manage users, roles, password resets, user groups, ticket queues, custom ticket fields, and outbound email notification settings and delivery queues.
+description: Manage users, roles, password resets, user groups, ticket queues, custom ticket fields, and the outbound email delivery queue.
 ---
 
 # Administration
 
-Administrators (`admin` role) have access to five management views under **Administration** in the Operator Workbench sidebar: **Users**, **User Groups**, **Queues**, **Ticket Fields**, and **Notifications & Integrations**.
+Administrators (`admin` role) have access to five management views under **Administration** in the Operator Workbench sidebar: **Users**, **User Groups**, **Queues**, **Ticket Fields**, and **Delivery Queue**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and the mail server belong to [Platform administration](./platform-administration.md).
 
 ## User management
 
@@ -97,28 +97,9 @@ Deactivating a field or option hides it from new ticket forms while preserving a
 
 All schema changes replicate automatically to connected Operator Workbench browsers via PowerSync and are picked up by the Requester Portal on its next schema fetch.
 
-## Notifications & Integrations {#notifications-and-integrations}
+## Delivery Queue {#delivery-queue}
 
-Open **Administration → Notifications & Integrations** (`INT`) to configure outbound SMTP email notifications, send test messages, and manage the outbound delivery queue. This view is available only to `admin` accounts and has two tabs: **SMTP Settings** and **Delivery Queue**.
-
-### SMTP Settings
-
-Use the **SMTP Settings** tab (**Outbound SMTP Relay**) to connect kinet to an SMTP server:
-
-- **Enable email notifications**: Master switch controlling whether new outbound email deliveries are queued and sent. Disabling it keeps in-app notifications active while pausing email queuing and delivery.
-- **SMTP Host** and **SMTP Port**: Relay hostname or IP address and TCP port (`1`–`65535`, default `587`).
-- **Security**: Choose `STARTTLS` (default), `SSL/TLS`, or `None`.
-- **SMTP Username** and **SMTP Password**: Optional relay authentication credentials. Saved passwords are encrypted at rest and never sent back to the browser; when a password is stored, the input shows a `Saved` placeholder. Leaving it blank preserves the existing password. Check **Clear saved password** to remove the saved password (for example, when switching to an unauthenticated relay).
-- **From Address** and **From Name**: Sender email address (required when enabled) and optional display name.
-- **`APP_BASE_URL` notice**: If the server does not have `APP_BASE_URL` configured, an informational alert notes that notification emails will omit direct ticket deep links until it is set.
-- **Save Settings**: Validates and saves your changes immediately. When enabled, **SMTP Host**, **From Address**, and a password (if **SMTP Username** is set) are required.
-- **Send Test Email**: Sends a fixed test email using the **saved** SMTP settings (unsaved form edits are ignored) exclusively to your own signed-in administrator email address.
-
-If environment variables (`SMTP_*`) are also configured on the server, they are re-applied on every server startup; see [Configuration reference](../operations/configuration.md#notification-email-smtp) for precedence details.
-
-### Delivery Queue
-
-Use the **Delivery Queue** tab to monitor outbound email delivery and resolve dead letters. The queue shows only the emails of your own tenant:
+Open **Administration → Delivery Queue** (`EML`) to monitor your own tenant's outbound emails and resolve dead letters. The mail server itself is configured in [Platform administration](./platform-administration.md#email-delivery).
 
 - **Status summary filters**: Click **All**, **Failed**, **Pending**, **Sending**, or **Sent** filter buttons (each showing its live count) to focus the table.
 - **Columns and filtering**: View **Status**, **Event Type**, **Recipient**, **Subject**, **Attempts** (`attempts / max_attempts`), **Created / Sent**, and **Actions**. Sort column headers or filter by **Event Type** and **Recipient**.

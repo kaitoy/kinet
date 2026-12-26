@@ -85,6 +85,7 @@ import {
   type UserGroupRecord,
   type UserRecord,
 } from '@/shared/types';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { useTicketSuggestions } from '../hooks/useTicketSuggestions';
 import {
@@ -101,11 +102,11 @@ import {
   buildAssigneeOptions,
   buildGroupOptions,
   formatSnakeLabel,
-  formatTimestamp,
 } from '../ticketFieldMeta';
 import { SuggestionChip, formatConfidencePercent } from './SuggestionChip';
 import { TicketAuditHistory } from './TicketAuditHistory';
 import { TicketDetailsFields } from './TicketDetailsFields';
+import { useReadOnly } from '../readOnly';
 
 /**
  * Props for {@link TicketDetail}.
@@ -175,12 +176,14 @@ export function TicketDetail({
   usersById,
   groups = NO_GROUPS,
   activeTickets = [],
-  readOnly = false,
+  readOnly: readOnlyProp = false,
   isLoading = false,
   onSelectTicket,
   onReopen,
   db: dbProp,
 }: TicketDetailProps) {
+  const workspaceReadOnly = useReadOnly();
+  const readOnly = readOnlyProp || workspaceReadOnly;
   const contextDb = usePowerSyncOrNull();
   const db = dbProp ?? contextDb;
   const schema = useOpsTicketSchema();
@@ -951,7 +954,7 @@ export function TicketDetail({
           )}
         </div>
 
-        {readOnly && (
+        {readOnlyProp && !workspaceReadOnly && (
           <div
             role="status"
             className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-info-border)] bg-[var(--color-info-bg)] px-3 py-2 text-xs font-medium text-[var(--color-info-fg)]"

@@ -199,11 +199,11 @@ async fn admin_smtp_settings_lifecycle_password_semantics_and_validation(pool: P
         "admin@example.com",
         "Admin User",
         "Password123!",
-        Role::Admin,
+        Role::SuperAdmin,
         true,
     )
     .await;
-    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+    let admin_auth = common::bearer_for(&state, admin_id, Role::SuperAdmin);
 
     // Default state: disabled, port 587, starttls, no password, app_base_url_configured=true.
     let resp = common::send_request(
@@ -426,11 +426,11 @@ async fn admin_smtp_test_email_behaviors_and_safety(pool: PgPool) {
         "admin-smtp@example.com",
         "Admin SMTP",
         "Password123!",
-        Role::Admin,
+        Role::SuperAdmin,
         true,
     )
     .await;
-    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+    let admin_auth = common::bearer_for(&state, admin_id, Role::SuperAdmin);
 
     // Disabled SMTP -> 400.
     let resp = common::send_request(
@@ -601,7 +601,7 @@ async fn user_notification_preferences_role_scoping_defaults_and_validation(pool
     )
     .await;
 
-    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+    let root_auth = common::bearer_for(&state, admin_id, Role::SuperAdmin);
     let op_auth = common::bearer_for(&state, op_id, Role::Operator);
     let req_auth = common::bearer_for(&state, req_id, Role::Requester);
 
@@ -675,7 +675,7 @@ async fn user_notification_preferences_role_scoping_defaults_and_validation(pool
             "host": "smtp.example.com",
             "from_email": "noreply@example.com"
         })),
-        Some(&admin_auth),
+        Some(&root_auth),
         None,
     )
     .await;

@@ -255,6 +255,7 @@ export default function LoginPage() {
                 autoCorrect="off"
                 autoCapitalize="none"
                 enterKeyHint="next"
+                aria-describedby="login-tenant-hint"
                 className="text-base"
                 value={tenant}
                 onChange={(event) => {
@@ -262,6 +263,9 @@ export default function LoginPage() {
                   setSubmitError(null);
                 }}
               />
+              <p id="login-tenant-hint" className="text-xs text-muted-foreground">
+                Platform administrators leave this empty.
+              </p>
             </div>
 
             <div className="space-y-1.5">

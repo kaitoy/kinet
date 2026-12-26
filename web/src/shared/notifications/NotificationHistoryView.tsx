@@ -38,11 +38,11 @@ import { cn } from '@/lib/utils';
 import { useDelayedPending } from '@/shared/DesignPrimitives';
 import { getErrorMessage } from '@/shared/api';
 import type { NotificationRecord, NotificationType } from '@/shared/types';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import { useNotifications } from './NotificationsContext';
 import { listNotifications } from './api';
 import {
   NOTIFICATION_TYPE_LABELS,
-  formatNotificationFullTimestamp,
   formatNotificationRelativeTime,
   formatNotificationTypeLabel,
 } from './format';
@@ -404,7 +404,7 @@ export function NotificationHistoryView({
         cell: (notification) => (
           <time
             dateTime={notification.created_at}
-            title={formatNotificationFullTimestamp(notification.created_at)}
+            title={formatTimestamp(notification.created_at)}
             className="font-mono text-xs text-muted-foreground tabular-nums"
           >
             {formatNotificationRelativeTime(notification.created_at)}

@@ -10,7 +10,7 @@ use sqlx::{Postgres, QueryBuilder};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::OperatorUser;
+use crate::auth::{OperatorReader, OperatorUser};
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
 use crate::query::{
@@ -483,7 +483,7 @@ pub async fn get_ticket_audit_logs(
 )]
 pub async fn resolve_ticket_names(
     State(state): State<AppState>,
-    OperatorUser(operator): OperatorUser,
+    OperatorReader(operator): OperatorReader,
     Json(req): Json<ResolveIdsRequest>,
 ) -> Result<ApiOk<Vec<ResolvedTicketName>>, ApiError> {
     let unique_ids = validate_resolve_ids(&req.ids)?;

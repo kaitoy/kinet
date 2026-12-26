@@ -281,7 +281,8 @@ pub async fn get_user_avatar(
     auth: AuthUser,
     Path(target_user_id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
-    if !auth.role.is_workbench_role() && auth.user_id != target_user_id {
+    let is_super_admin = auth.role == Role::SuperAdmin;
+    if !auth.role.is_workbench_role() && !is_super_admin && auth.user_id != target_user_id {
         let visible_sql = format!(
             "SELECT EXISTS (
                  SELECT 1
@@ -307,10 +308,11 @@ pub async fn get_user_avatar(
         "SELECT a.content_type, a.data
              FROM user_avatars a
              JOIN users u ON u.id = a.user_id
-             WHERE a.user_id = $1 AND u.tenant_id = $2",
+             WHERE a.user_id = $1 AND (u.tenant_id = $2 OR $3)",
     )
     .bind(target_user_id)
     .bind(auth.tenant_id)
+    .bind(is_super_admin)
     .fetch_optional(&state.pool)
     .await?
     .ok_or(ApiError::NotFound)?;

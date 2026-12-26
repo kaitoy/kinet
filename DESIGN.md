@@ -392,6 +392,13 @@ The Workbench is a viewport-locked application frame (`max-inline-size: 104rem`,
 - **Fixed Sidebar (`15rem` / `240px`) + Fluid Main Canvas (`minmax(0, 1fr)`)**: Above `900px`, `OpsApp` lays out the `15rem` `TicketSidebar` beside a `minmax(0, 1fr)` main canvas (`min-[901px]:grid-cols-[15rem_minmax(0,1fr)]`). Selecting `Archive Search`, `Users`, or `Ticket Fields` swaps only the right-hand canvas while keeping the header and `240px` sidebar anchored.
 - **Archive Master-Detail Split**: When `Archive Search` previews a selected historical ticket alongside search results, the layout switches to a two-column split (`lg:grid-cols-[minmax(21rem,27rem)_minmax(0,1fr)]`).
 
+### Platform Administration (`/platform/*`, `data-workspace="ops"`)
+
+The super admins' workspace reuses the `ops` sub-theme with a single `72rem` column, a header navigation, and plain tables. Two shared pieces follow a super admin into the other workspaces:
+
+- **Session strip** (`web/src/shared/SessionBanner.tsx`): a full-width strip above the app header, always visible. Impersonation uses the `high` tokens and holds the **Stop impersonating** button (in the workbench, stopping or signing out with unsent changes asks for confirmation in an `AlertDialog`); read-only browsing uses the `info` tokens.
+- **Tenant switcher** (`web/src/shared/TenantSwitcher.tsx`): a compact `Select` in the header of `/platform` and `/ops`, rendered for super admins only. While a tenant is selected, `/platform` shows an **Open workbench** link next to it.
+
 ### Requester Portal & Auth Flow (`data-workspace="portal"`)
 
 The Portal avoids dense multi-pane application chrome in favor of a calm, document-scrolled single column:
@@ -563,7 +570,7 @@ All Operator Workbench views mount inside `data-workspace="ops"` (`OpsApp` / `Op
 
 #### Sortable, Filterable & Resizable Data Tables (`DataTable`, `TableHeaderMenu`, `ColumnPicker`, `TruncatedCell`)
 
-Record list views across the Operator Workbench (`TicketList`, `ArchiveSearchView`, `UserManagementView`, and `FieldCustomizationView` Schema Audit Log) share one semantic `DataTable` architecture ([web/src/components/ui/data-table.tsx](web/src/components/ui/data-table.tsx)):
+Record list views across the Operator Workbench (`TicketList`, `ArchiveSearchView`, `UserManagementView`, and `FieldCustomizationView` Schema Audit Log) and Platform Administration (`TenantsView`, `TenantDetailView`, and `ImpersonationsView`, through `PlatformTable`) share one semantic `DataTable` architecture ([web/src/components/ui/data-table.tsx](web/src/components/ui/data-table.tsx)):
 
 - **Semantic structure & sticky headers**: Renders a standard `<table>` with `sr-only` `<caption>`, `<colgroup>`, `border-separate border-spacing-0`, and sticky `<thead>` (`sticky top-0 z-10 bg-muted`) inside a keyboard-scrollable `role="region" tabIndex={0}` container (`aria-labelledby` pointing to the caption). Active sort direction is conveyed exclusively via `aria-sort="ascending" | "descending"` on the sorted `<th>` (never `"none"`, never on the `<button>`), paired with an `sr-only` polite live region announcing sort updates.
 - **Unified column header menus (`TableHeaderMenu`)**: Interactive column headers render a full-width `<button type="button">` opening an opaque `z-50` portaled `role="dialog"` panel (`bg-popover`, `border-border`, `--surfaces-shadow-dialog`) with explicit **Sort ascending** / **Sort descending** toggles and a kind-aware column filter (debounced text `Input`, Radix `Select`, or conjunctive multi-select `Checkbox` list). A single `16px` status slot parked in the header's right padding displays `ArrowUp`/`ArrowDown` (sorted), `Funnel` (filtered), subtle `ChevronDown` (idle), and a corner primary dot whenever filtered (`data-header-indicator="idle | sort | filter | sort-filter"`) without widening columns or shifting labels.

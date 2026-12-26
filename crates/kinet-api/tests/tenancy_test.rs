@@ -125,7 +125,7 @@ async fn login_resolves_the_account_inside_the_named_tenant(pool: PgPool) {
     let token = body["access_token"].as_str().unwrap();
     assert_eq!(
         state.jwt.verify_access_token(token).unwrap().tenant_id,
-        b.id
+        Some(b.id)
     );
     let cookie = common::extract_cookie_value(&headers, "kinet_refresh").unwrap();
 

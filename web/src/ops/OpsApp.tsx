@@ -25,6 +25,19 @@ import {
 } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
+import { SessionBanner } from '@/shared/SessionBanner';
+import { TenantSwitcher } from '@/shared/TenantSwitcher';
+import { getCurrentTenant, getCurrentUser } from '@/shared/api';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -47,7 +60,9 @@ import {
   NOTIFICATION_TYPES,
   TICKET_TYPE_LABELS,
   TICKET_TYPES,
-  isWorkbenchRole,
+  canOpenWorkbench,
+  type CurrentUser,
+  type TenantSummary,
   type NotificationRecord,
   type TicketRecord,
   type TicketType,
@@ -57,8 +72,8 @@ import { ArchiveSearchView } from './components/ArchiveSearchView';
 import { CommandPalette } from './components/CommandPalette';
 import { ConflictToast } from './components/ConflictToast';
 import { CreateTicketModal } from './components/CreateTicketModal';
+import { DeliveryQueueView } from './components/DeliveryQueueView';
 import { FieldCustomizationView } from './components/FieldCustomizationView';
-import { NotificationsAdminView } from './components/NotificationsAdminView';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
 import { TicketSidebar, type SidebarTicketView } from './components/TicketSidebar';
@@ -91,6 +106,7 @@ import {
   hasOpenModalOverlay,
   isEditableKeyboardTarget,
 } from './ticketFieldMeta';
+import { EditOnly, ReadOnlyProvider, useReadOnly } from './readOnly';
 
 export const LAST_OPERATOR_META_ID = 'last_operator_id';
 
@@ -107,8 +123,19 @@ function enqueueLifecycle<T>(task: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * Identifies whose data the local database holds. A super admin's copy also depends on the
+ * tenant they are browsing.
+ */
+function localSessionKey(
+  user: Pick<CurrentUser, 'id' | 'role'>,
+  tenant: TenantSummary | null,
+): string {
+  return user.role === 'super_admin' ? `${user.id}:${tenant?.id}` : user.id;
+}
+
+/**
  * Ensures OPFS local SQLite state and pending `ps_crud` mutations are cleared whenever
- * the authenticated operator differs from the last persisted operator ID in `ops_meta`
+ * the session (see {@link localSessionKey}) differs from the last one persisted in `ops_meta`
  * (including across full page reloads where sign-out was skipped), then connects PowerSync.
  */
 export async function ensureOperatorDatabaseSession(
@@ -289,9 +316,14 @@ function sameListFilters(a: TicketListFilters, b: TicketListFilters): boolean {
  */
 export function OpsWorkspaceShell(props: OpsWorkspaceShellProps) {
   const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'super_admin';
   return (
-    <NotificationsProvider userId={user?.id ?? null}>
-      <OpsWorkspaceShellContent {...props} />
+    // Super admins receive no notifications, so there is nothing to poll for.
+    <NotificationsProvider userId={isSuperAdmin ? null : (user?.id ?? null)}>
+      {/* A super admin browsing a tenant sees what its admins see, but changes nothing. */}
+      <ReadOnlyProvider value={isSuperAdmin}>
+        <OpsWorkspaceShellContent {...props} />
+      </ReadOnlyProvider>
     </NotificationsProvider>
   );
 }
@@ -319,6 +351,22 @@ function OpsWorkspaceShellContent({
 
   const { user } = useAuth();
   const db = usePowerSyncOrNull();
+  // Signing out and stopping an impersonation clear the local database, unsent changes included.
+  const [discarding, setDiscarding] = useState<{ leave: () => Promise<void> } | null>(null);
+  const leaveUnlessUnsent = async (leave: () => Promise<void>) => {
+    // Not knowing whether there are any is no reason to drop them silently.
+    const unsent =
+      db !== null &&
+      (await db.getUploadQueueStats().then(
+        (stats) => stats.count > 0,
+        () => true,
+      ));
+    if (unsent) {
+      setDiscarding({ leave });
+    } else {
+      await leave();
+    }
+  };
   const status = useStatus();
   const location = useLocation();
   const navigate = useNavigate();
@@ -357,7 +405,7 @@ function OpsWorkspaceShellContent({
     | 'groups'
     | 'queues'
     | 'fields'
-    | 'notificationsAdmin'
+    | 'deliveryQueue'
   >('tickets');
   const [archiveTargetRequest, setArchiveTargetRequest] = useState<{
     ticketId: string;
@@ -382,7 +430,7 @@ function OpsWorkspaceShellContent({
         | 'groups'
         | 'queues'
         | 'fields'
-        | 'notificationsAdmin',
+        | 'deliveryQueue',
     ) => {
       notificationNavSeqRef.current += 1;
       setPendingDeepLinkTicketId(null);
@@ -397,7 +445,8 @@ function OpsWorkspaceShellContent({
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createInitialType, setCreateInitialType] = useState<TicketType>('incident');
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const isAdmin = user?.role === 'admin';
+  const readOnly = useReadOnly();
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
 
   const { schema: ticketSchema } = useTicketSchema();
   const { total: totalActiveTickets, countsByType } = useActiveTicketCountsByType();
@@ -748,7 +797,7 @@ function OpsWorkspaceShellContent({
       }
 
       const key = event.key.toLowerCase();
-      if (key === 'c') {
+      if (key === 'c' && !readOnly) {
         event.preventDefault();
         setCreateInitialType(defaultCreateType);
         setCreateModalOpen(true);
@@ -767,7 +816,7 @@ function OpsWorkspaceShellContent({
     return () => {
       window.removeEventListener('keydown', handleWorkspaceShortcut);
     };
-  }, [activeTabId, activeView, closeTicketTab, createModalOpen, defaultCreateType, paletteOpen]);
+  }, [activeTabId, activeView, closeTicketTab, createModalOpen, defaultCreateType, paletteOpen, readOnly]);
 
   const openTabEntries = useMemo<WorkspaceTabEntry[]>(() => {
     return openTabIds.map((id) => {
@@ -823,6 +872,8 @@ function OpsWorkspaceShellContent({
             Skip to main content
           </a>
 
+          <SessionBanner confirmStop={leaveUnlessUnsent} />
+
           <header className="@container/ops-header shrink-0 border-b border-border bg-card px-4 py-2">
             <div className="grid grid-cols-1 items-center gap-x-4 gap-y-2 @min-[34rem]/ops-header:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
               <div className="flex min-w-0 flex-wrap items-center gap-2.5 justify-self-start @min-[34rem]/ops-header:col-span-3 @min-[66rem]/ops-header:col-span-1">
@@ -861,20 +912,23 @@ function OpsWorkspaceShellContent({
                   </kbd>
                 </Button>
 
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => {
-                    setCreateInitialType(defaultCreateType);
-                    setCreateModalOpen(true);
-                  }}
-                >
-                  <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                  <span>New Ticket</span>
-                </Button>
+                <EditOnly>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setCreateInitialType(defaultCreateType);
+                      setCreateModalOpen(true);
+                    }}
+                  >
+                    <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                    <span>New Ticket</span>
+                  </Button>
+                </EditOnly>
               </nav>
 
               <div className="flex shrink-0 items-center gap-2 justify-self-end @min-[34rem]/ops-header:col-start-3">
+                <TenantSwitcher />
                 <NotificationBell
                   buttonSize="sm"
                   onOpenTicket={(notification) => {
@@ -886,7 +940,7 @@ function OpsWorkspaceShellContent({
                 <UserProfileMenu
                   compact
                   onOpenProfile={() => navigateToView('profile')}
-                  onSignOut={onSignOut}
+                  onSignOut={() => leaveUnlessUnsent(onSignOut)}
                 />
               </div>
             </div>
@@ -907,7 +961,7 @@ function OpsWorkspaceShellContent({
                 fieldsOpen={activeView === 'fields'}
                 groupsOpen={activeView === 'groups'}
                 queuesOpen={activeView === 'queues'}
-                notificationsAdminOpen={activeView === 'notificationsAdmin'}
+                deliveryQueueOpen={activeView === 'deliveryQueue'}
                 showUsersNav={isAdmin}
                 totalCount={totalActiveTickets}
                 countsByType={countsByType}
@@ -922,9 +976,7 @@ function OpsWorkspaceShellContent({
                 onOpenFields={isAdmin ? () => navigateToView('fields') : undefined}
                 onOpenGroups={isAdmin ? () => navigateToView('groups') : undefined}
                 onOpenQueues={isAdmin ? () => navigateToView('queues') : undefined}
-                onOpenNotificationsAdmin={
-                  isAdmin ? () => navigateToView('notificationsAdmin') : undefined
-                }
+                onOpenDeliveryQueue={isAdmin ? () => navigateToView('deliveryQueue') : undefined}
               />
 
               <div
@@ -989,8 +1041,8 @@ function OpsWorkspaceShellContent({
                   />
                 ) : activeView === 'fields' && isAdmin ? (
                   <FieldCustomizationView onBackToActive={() => navigateToView('tickets')} />
-                ) : activeView === 'notificationsAdmin' && isAdmin ? (
-                  <NotificationsAdminView onBack={() => navigateToView('tickets')} />
+                ) : activeView === 'deliveryQueue' && isAdmin ? (
+                  <DeliveryQueueView onBack={() => navigateToView('tickets')} />
                 ) : (
                   <WorkspaceTabs
                     activeTabId={activeTabId}
@@ -1068,10 +1120,14 @@ function OpsWorkspaceShellContent({
             onSelectTicket={(id) => {
               openTicketTab(id);
             }}
-            onCreateTicket={(ticketType) => {
-              setCreateInitialType(ticketType);
-              setCreateModalOpen(true);
-            }}
+            onCreateTicket={
+              readOnly
+                ? undefined
+                : (ticketType) => {
+                    setCreateInitialType(ticketType);
+                    setCreateModalOpen(true);
+                  }
+            }
             onOpenArchive={() => {
               setArchiveTargetRequest(null);
               navigateToView('archive');
@@ -1080,9 +1136,34 @@ function OpsWorkspaceShellContent({
             onOpenFields={isAdmin ? () => navigateToView('fields') : undefined}
           />
 
+          <AlertDialog
+            open={discarding !== null}
+            onOpenChange={(open) => {
+              if (!open) {
+                setDiscarding(null);
+              }
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Discard unsent changes?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Some of your changes have not reached the server yet. If you leave now, they are
+                  lost. To keep them, cancel and try again once they have been sent.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={() => void discarding?.leave()}>
+                  Discard and leave
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
           <ConflictToast
             connector={connector ?? undefined}
-            suppressed={createModalOpen || paletteOpen}
+            suppressed={createModalOpen || paletteOpen || discarding !== null}
           />
         </div>
       </TooltipProvider>
@@ -1095,12 +1176,16 @@ function OpsWorkspaceShellContent({
  * for workbench-authorized (`admin` and `operator`) sessions.
  */
 export default function OpsApp() {
-  const { user, logout, ensureFreshToken } = useAuth();
+  const { user, tenant, logout, ensureFreshToken } = useAuth();
   const db = useMemo(() => getOpsDatabase(), []);
   const connector = useMemo(
     () => new KinetPowerSyncConnector({ ensureFreshToken }),
     [ensureFreshToken],
   );
+
+  const sessionKey =
+    user && canOpenWorkbench(user.role, tenant) ? localSessionKey(user, tenant) : null;
+  const isSuperAdmin = user?.role === 'super_admin';
 
   useEffect(() => {
     document.title = 'Operator Workbench | kinet';
@@ -1109,7 +1194,7 @@ export default function OpsApp() {
   useEffect(() => {
     let cancelled = false;
 
-    if (!user || !isWorkbenchRole(user.role)) {
+    if (!sessionKey) {
       void enqueueLifecycle(() => db.disconnectAndClear().catch(() => undefined));
       return () => {
         cancelled = true;
@@ -1117,16 +1202,25 @@ export default function OpsApp() {
     }
 
     void enqueueLifecycle(() =>
-      ensureOperatorDatabaseSession(db, connector, user.id, () => cancelled).catch(
+      ensureOperatorDatabaseSession(db, connector, sessionKey, () => cancelled).catch(
         () => undefined,
       ),
     );
 
     return () => {
       cancelled = true;
-      void enqueueLifecycle(() => db.disconnect().catch(() => undefined));
+      // Leaving for another identity (impersonation ended, tenant left) must not leave the
+      // tenant's data behind. An expired session keeps it, with any unsent edits, for the
+      // same user's next sign-in. A browsing super admin has no edits to keep, and nothing
+      // clears the data once they are back in Platform Administration.
+      const nextUser = getCurrentUser();
+      const replaced =
+        nextUser !== null && localSessionKey(nextUser, getCurrentTenant()) !== sessionKey;
+      void enqueueLifecycle(() =>
+        (replaced || isSuperAdmin ? db.disconnectAndClear() : db.disconnect()).catch(() => undefined),
+      );
     };
-  }, [user?.id, user?.role, db, connector]);
+  }, [sessionKey, isSuperAdmin, db, connector]);
 
   const handleSignOut = useCallback(async () => {
     await enqueueLifecycle(() => db.disconnectAndClear().catch(() => undefined));
@@ -1136,7 +1230,8 @@ export default function OpsApp() {
   return (
     <PowerSyncContext.Provider value={db}>
       <OpsConnectorContext.Provider value={connector}>
-        <OpsWorkspaceShell onSignOut={handleSignOut} />
+        {/* Open tabs and filters belong to one session's data. */}
+        <OpsWorkspaceShell key={sessionKey} onSignOut={handleSignOut} />
       </OpsConnectorContext.Provider>
     </PowerSyncContext.Provider>
   );

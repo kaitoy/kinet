@@ -1,11 +1,11 @@
 ---
 title: 管理機能
-description: ユーザー・ロール・パスワード・ユーザーグループ・チケットキュー、実行時のカスタムチケット項目、およびメール通知設定・配信キューの管理。
+description: ユーザー・ロール・パスワード・ユーザーグループ・チケットキュー、実行時のカスタムチケット項目、およびメール配信キューの管理。
 ---
 
 # 管理機能
 
-管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**User Groups**、**Queues**、**Ticket Fields**、**Notifications & Integrations** の 5 つの管理画面を利用できます。
+管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**User Groups**、**Queues**、**Ticket Fields**、**Delivery Queue** の 5 つの管理画面を利用できます。管理できるのは自分の[テナント](../concepts/tenants.md)だけです。テナントそのものとメールサーバーの管理は[プラットフォーム管理](./platform-administration.md)で行います。
 
 ## ユーザー管理 {#user-management}
 
@@ -97,28 +97,9 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 
 スキーマ変更は PowerSync を通じて接続中の全 Operator Workbench ブラウザへ自動同期され、Requester Portal にも次回のスキーマ取得時に反映されます。
 
-## 通知と連携 {#notifications-and-integrations}
+## 配信キュー {#delivery-queue}
 
-**Administration → Notifications & Integrations**（`INT`）から、送信メール（SMTP）通知の設定、テストメール送信、および配信キューの管理を行えます。この画面は `admin` アカウントのみ利用でき、**SMTP Settings** と **Delivery Queue** の 2 つのタブがあります。
-
-### SMTP 設定 {#smtp-settings}
-
-**SMTP Settings** タブ（**Outbound SMTP Relay**）で SMTP サーバー接続を構成します。
-
-- **Enable email notifications**: メール通知のキュー登録と送信を切り替えるマスタースイッチです。無効にしてもアプリ内通知はそのまま動作し、メールのキュー登録と送信のみ停止します。
-- **SMTP Host**・**SMTP Port**: リレーサーバーのホスト名または IP アドレスと TCP ポート（`1`〜`65535`、既定値 `587`）。
-- **Security**: `STARTTLS`（既定）、`SSL/TLS`、`None` から選択します。
-- **SMTP Username**・**SMTP Password**: 任意の SMTP 認証情報です。保存済みパスワードは暗号化されて保管され、ブラウザには返却されません。設定済みの場合は入力欄に `Saved` プレースホルダーが表示され、空欄のまま保存すると既存パスワードが維持されます。認証なしのリレーへ切り替える場合などは **Clear saved password** にチェックを入れて削除します。
-- **From Address**・**From Name**: 送信元メールアドレス（有効時は必須）と任意の送信者表示名。
-- **`APP_BASE_URL` の案内**: サーバーで `APP_BASE_URL` が未設定の場合、設定されるまで通知メールからチケットへの直接リンクが省略される旨の案内が表示されます。
-- **Save Settings**: 入力内容を検証して即座に保存します。有効時は **SMTP Host**・**From Address** に加え、**SMTP Username** を指定している場合はパスワードが必須です。
-- **Send Test Email**: **保存済み**の SMTP 設定のみを使用し（未保存の編集内容は反映されません）、サインイン中の管理者自身のメールアドレス宛てに固定のテストメールを送信します。
-
-サーバー側で環境変数（`SMTP_*`）が設定されている場合は起動のたびに再適用されます。優先順位やバリデーションの詳細は [設定リファレンス](../operations/configuration.md#notification-email-smtp) を参照してください。
-
-### 配信キュー {#delivery-queue}
-
-**Delivery Queue** タブでは送信メールの配信状況を確認し、デッドレター（失敗した配信）を操作できます。表示されるのは自分のテナントのメールだけです。
+**Administration → Delivery Queue**（`EML`）では、自分のテナントの送信メールの配信状況を確認し、デッドレター（失敗した配信）を操作できます。メールサーバーの設定は[プラットフォーム管理](./platform-administration.md#email-delivery)で行います。
 
 - **ステータス絞り込み**: 件数付きの **All**、**Failed**、**Pending**、**Sending**、**Sent** ボタンをクリックして一覧を絞り込めます。
 - **列とフィルタ**: **Status**、**Event Type**、**Recipient**、**Subject**、**Attempts**（`試行回数 / 最大回数`）、**Created / Sent**、**Actions** を表示します。列ヘッダーでソートし、**Event Type** や **Recipient** で絞り込めます。

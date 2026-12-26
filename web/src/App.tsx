@@ -3,14 +3,23 @@ import { Suspense, lazy, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { KineticLogoMark } from '@/shared/DesignPrimitives';
 import { useWorkspaceTheme } from '@/shared/theme';
-import { isWorkbenchRole, type UserRole } from '@/shared/types';
+import {
+  canOpenWorkbench,
+  isWorkbenchRole,
+  type TenantSummary,
+  type UserRole,
+} from '@/shared/types';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import LoginPage from './auth/LoginPage';
 
 const OpsApp = lazy(() => import('./ops/OpsApp'));
+const PlatformApp = lazy(() => import('./platform/PlatformApp'));
 const PortalApp = lazy(() => import('./portal/PortalApp'));
 
 function homeRouteForRole(role: UserRole): string {
+  if (role === 'super_admin') {
+    return '/platform';
+  }
   return isWorkbenchRole(role) ? '/ops' : '/portal';
 }
 
@@ -44,7 +53,7 @@ function hasUnsafePathSegment(pathname: string): boolean {
 /**
  * Validates a post-login redirect location captured in `location.state.from` and returns it
  * only when it is a safe, relative, normalized, same-workspace path matching `role`; otherwise
- * returns the role's default home route (`/ops` or `/portal`).
+ * returns the role's default home route (`/platform`, `/ops`, or `/portal`).
  */
 export function resolveSafePostLoginRoute(from: unknown, role: UserRole): string {
   const fallback = homeRouteForRole(role);
@@ -75,7 +84,7 @@ export function resolveSafePostLoginRoute(from: unknown, role: UserRole): string
     return fallback;
   }
 
-  const allowedPrefix = isWorkbenchRole(role) ? '/ops' : '/portal';
+  const allowedPrefix = fallback;
   if (pathname !== allowedPrefix && !pathname.startsWith(`${allowedPrefix}/`)) {
     return fallback;
   }
@@ -122,13 +131,13 @@ function SessionLoading({ label }: { label: string }) {
 }
 
 function RequireRole({
-  allowedRoles,
+  allows,
   children,
 }: {
-  allowedRoles: readonly UserRole[];
+  allows: (role: UserRole, tenant: TenantSummary | null) => boolean;
   children: ReactNode;
 }) {
-  const { user, loading } = useAuth();
+  const { user, tenant, loading } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -139,7 +148,7 @@ function RequireRole({
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
-  if (!allowedRoles.includes(user.role)) {
+  if (!allows(user.role, tenant)) {
     return <Navigate to={homeRouteForRole(user.role)} replace />;
   }
 
@@ -178,7 +187,8 @@ function HomeRedirect() {
 
 /**
  * Top-level route definitions enforcing role-based workspace isolation
- * between Operator Workbench (`/ops/*`) and Requester Portal (`/portal/*`).
+ * between Operator Workbench (`/ops/*`), Requester Portal (`/portal/*`), and the super admins'
+ * Platform Administration (`/platform/*`). A super admin enters `/ops` only with a tenant selected.
  */
 export function AppRoutes() {
   return (
@@ -187,15 +197,23 @@ export function AppRoutes() {
       <Route
         path="/ops/*"
         element={
-          <RequireRole allowedRoles={['admin', 'operator']}>
+          <RequireRole allows={canOpenWorkbench}>
             <OpsApp />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/platform/*"
+        element={
+          <RequireRole allows={(role) => role === 'super_admin'}>
+            <PlatformApp />
           </RequireRole>
         }
       />
       <Route
         path="/portal/*"
         element={
-          <RequireRole allowedRoles={['requester']}>
+          <RequireRole allows={(role) => role === 'requester'}>
             <PortalApp />
           </RequireRole>
         }

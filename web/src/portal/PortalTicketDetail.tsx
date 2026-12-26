@@ -53,8 +53,8 @@ import type {
   TicketSchemaBundle,
   TicketStatus,
 } from '@/shared/types';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import {
-  formatPortalDate,
   getPortalErrorMessage,
   isAbortError,
 } from './portalFormat';
@@ -459,7 +459,7 @@ export function PortalTicketDetail({
                   dateTime={ticket.created_at}
                   className="font-mono text-[0.8125rem] font-medium tabular-nums"
                 >
-                  {formatPortalDate(ticket.created_at)}
+                  {formatTimestamp(ticket.created_at)}
                 </time>
               </dd>
             </div>
@@ -472,7 +472,7 @@ export function PortalTicketDetail({
                   dateTime={ticket.updated_at}
                   className="font-mono text-[0.8125rem] font-medium tabular-nums"
                 >
-                  {formatPortalDate(ticket.updated_at)}
+                  {formatTimestamp(ticket.updated_at)}
                 </time>
               </dd>
             </div>
@@ -486,7 +486,7 @@ export function PortalTicketDetail({
                     dateTime={ticket.closed_at}
                     className="font-mono text-[0.8125rem] font-medium tabular-nums"
                   >
-                    {formatPortalDate(ticket.closed_at)}
+                    {formatTimestamp(ticket.closed_at)}
                   </time>
                 </dd>
               </div>
@@ -581,7 +581,7 @@ export function PortalTicketDetail({
                         dateTime={comment.created_at}
                         className="font-mono text-xs font-medium text-muted-foreground tabular-nums"
                       >
-                        {formatPortalDate(comment.created_at)}
+                        {formatTimestamp(comment.created_at)}
                       </time>
                     </CardHeader>
                     <CardContent className="px-4 py-0">

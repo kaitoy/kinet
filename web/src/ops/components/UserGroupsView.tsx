@@ -17,7 +17,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
 import type { UserGroupRecord, UserRecord } from '@/shared/types';
-import { useAdminRequest } from '../useAdminRequest';
+import { useAdminRequest } from '@/shared/useAdminRequest';
+import { EditOnly } from '../readOnly';
 
 /** Props for {@link UserGroupsView}. */
 export interface UserGroupsViewProps {
@@ -74,22 +75,24 @@ export function UserGroupsView({ groups, operators, usersById, onBackToActive }:
           onBack={onBackToActive}
         />
 
-        <form
-          aria-label="New user group"
-          className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_2fr_auto]"
-          onSubmit={(event) => void handleCreate(event)}
-        >
-          <GroupFields
-            idPrefix={`${idPrefix}-new`}
-            draft={createDraft}
-            onChange={setCreateDraft}
-            multilineDescription={false}
-          />
-          <Button type="submit" size="compact" disabled={pending}>
-            <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-            <span>New Group</span>
-          </Button>
-        </form>
+        <EditOnly>
+          <form
+            aria-label="New user group"
+            className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_2fr_auto]"
+            onSubmit={(event) => void handleCreate(event)}
+          >
+            <GroupFields
+              idPrefix={`${idPrefix}-new`}
+              draft={createDraft}
+              onChange={setCreateDraft}
+              multilineDescription={false}
+            />
+            <Button type="submit" size="compact" disabled={pending}>
+              <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+              <span>New Group</span>
+            </Button>
+          </form>
+        </EditOnly>
       </Card>
 
       {error && (
@@ -150,38 +153,40 @@ export function UserGroupsView({ groups, operators, usersById, onBackToActive }:
                         <p className="text-[0.8125rem] text-muted-foreground">{group.description}</p>
                       )}
                     </div>
-                    <div className="inline-flex gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="compact"
-                        onClick={() => {
-                          setEditingId(group.id);
-                          setEditDraft({
-                            name: group.name,
-                            slug: group.slug,
-                            description: group.description,
-                          });
-                        }}
-                      >
-                        <Pencil className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                        <span>Edit</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="compact"
-                        disabled={pending}
-                        onClick={() =>
-                          void run(`/api/v1/user-groups/${group.id}`, 'PATCH', {
-                            is_active: !group.is_active,
-                          })
-                        }
-                      >
-                        <Power className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                        <span>{group.is_active ? 'Deactivate' : 'Activate'}</span>
-                      </Button>
-                    </div>
+                    <EditOnly>
+                      <div className="inline-flex gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="compact"
+                          onClick={() => {
+                            setEditingId(group.id);
+                            setEditDraft({
+                              name: group.name,
+                              slug: group.slug,
+                              description: group.description,
+                            });
+                          }}
+                        >
+                          <Pencil className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                          <span>Edit</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="compact"
+                          disabled={pending}
+                          onClick={() =>
+                            void run(`/api/v1/user-groups/${group.id}`, 'PATCH', {
+                              is_active: !group.is_active,
+                            })
+                          }
+                        >
+                          <Power className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                          <span>{group.is_active ? 'Deactivate' : 'Activate'}</span>
+                        </Button>
+                      </div>
+                    </EditOnly>
                   </div>
                 )}
 
@@ -194,43 +199,47 @@ export function UserGroupsView({ groups, operators, usersById, onBackToActive }:
                     return (
                       <Badge key={memberId} variant="outline" className="gap-1 pe-0.5">
                         <span>{name}</span>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${name} from ${group.name}`}
-                          disabled={pending}
-                          className="cursor-pointer rounded-sm p-0.5 hover:bg-muted"
-                          onClick={() =>
-                            void run(`/api/v1/user-groups/${group.id}/members/${memberId}`, 'DELETE')
-                          }
-                        >
-                          <X className="size-3" aria-hidden="true" focusable="false" />
-                        </button>
+                        <EditOnly>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${name} from ${group.name}`}
+                            disabled={pending}
+                            className="cursor-pointer rounded-sm p-0.5 hover:bg-muted"
+                            onClick={() =>
+                              void run(`/api/v1/user-groups/${group.id}/members/${memberId}`, 'DELETE')
+                            }
+                          >
+                            <X className="size-3" aria-hidden="true" focusable="false" />
+                          </button>
+                        </EditOnly>
                       </Badge>
                     );
                   })}
-                  {candidates.length > 0 && (
-                    <Select
-                      value=""
-                      disabled={pending}
-                      onValueChange={(userId) =>
-                        void run(`/api/v1/user-groups/${group.id}/members/${userId}`, 'PUT')
-                      }
-                    >
-                      <SelectTrigger
-                        aria-label={`Add member to ${group.name}`}
-                        className="h-7 w-auto text-xs"
+                  <EditOnly>
+                    {candidates.length > 0 && (
+                      <Select
+                        value=""
+                        disabled={pending}
+                        onValueChange={(userId) =>
+                          void run(`/api/v1/user-groups/${group.id}/members/${userId}`, 'PUT')
+                        }
                       >
-                        <SelectValue placeholder="Add member" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {candidates.map((op) => (
-                          <SelectItem key={op.id} value={op.id}>
-                            {op.display_name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
+                        <SelectTrigger
+                          aria-label={`Add member to ${group.name}`}
+                          className="h-7 w-auto text-xs"
+                        >
+                          <SelectValue placeholder="Add member" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {candidates.map((op) => (
+                            <SelectItem key={op.id} value={op.id}>
+                              {op.display_name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </EditOnly>
                 </div>
               </Card>
             </li>

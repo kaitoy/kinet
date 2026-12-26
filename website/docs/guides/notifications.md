@@ -55,7 +55,7 @@ Requester notifications and emails never include internal notes (`internal_comme
 
 ## Outbound email notifications
 
-When an administrator enables SMTP delivery under [Administration → Notifications & Integrations](./administration.md#notifications-and-integrations), matching events also queue a plain-text email notification (unless you opt out in [Email notification preferences](#email-notification-preferences)).
+When a super admin enables SMTP delivery under [Platform administration → Email Delivery](./platform-administration.md#email-delivery), matching events also queue a plain-text email notification (unless you opt out in [Email notification preferences](#email-notification-preferences)).
 
 - **Ticket key subjects**: Every email subject starts with `[KEY]` (for example, `[INQ-12] New comment: Password reset`), making notifications easy to filter and group in mail clients.
 - **Conversation threading**: Follow-up emails for the same ticket carry standard threading headers (`Message-ID`, `In-Reply-To`, and `References`) tied to the ticket so mail clients group updates into a single thread.

@@ -10,19 +10,29 @@ import {
 import {
   apiFetch,
   applyAuthSession,
+  changeSession,
   clearAuthSession,
   ensureFreshToken,
-  getAccessToken,
-  getCurrentUser,
+  getAuthSession,
   getSessionEpoch,
   refreshSession,
   subscribeAuthSession,
   updateCurrentUser,
 } from '../shared/api';
-import type { AuthSessionResponse, AvatarStyle, CurrentUser } from '../shared/types';
+import type {
+  AuthSessionResponse,
+  AvatarStyle,
+  CurrentUser,
+  ImpersonatorSummary,
+  TenantSummary,
+} from '../shared/types';
 
 export interface AuthContextValue {
   user: CurrentUser | null;
+  /** The user's tenant, or the one a super admin is browsing read-only. */
+  tenant: TenantSummary | null;
+  /** The super admin acting as `user`, if any. */
+  impersonatedBy: ImpersonatorSummary | null;
   accessToken: string | null;
   loading: boolean;
   /** Sign in to the tenant with the given name. */
@@ -34,29 +44,30 @@ export interface AuthContextValue {
   uploadAvatar: (file: File) => Promise<CurrentUser>;
   /** Remove the signed-in user's custom avatar image via `DELETE /api/v1/auth/me/avatar`. */
   deleteAvatar: () => Promise<CurrentUser>;
+  /** Browse a tenant read-only as a super admin, or leave it with `null`. */
+  selectTenant: (tenantId: string | null) => Promise<void>;
+  /** Act as a tenant user, with that user's permissions. */
+  impersonate: (userId: string) => Promise<void>;
+  /** Return to the super admin's own session. */
+  stopImpersonating: () => Promise<void>;
   ensureFreshToken: () => Promise<string>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<CurrentUser | null>(() => getCurrentUser());
-  const [accessToken, setAccessTokenState] = useState<string | null>(() => getAccessToken());
+  const [session, setSession] = useState<AuthSessionResponse | null>(() => getAuthSession());
+  const user = session?.user ?? null;
+  const tenant = session?.tenant ?? null;
+  const impersonatedBy = session?.impersonated_by ?? null;
+  const accessToken = session?.access_token ?? null;
   const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
     let active = true;
 
-    const unsubscribe = subscribeAuthSession((session) => {
-      if (!active) {
-        return;
-      }
-      setUser(session?.user ?? null);
-      setAccessTokenState(session?.access_token ?? null);
-    });
-
-    setUser(getCurrentUser());
-    setAccessTokenState(getAccessToken());
+    const unsubscribe = subscribeAuthSession(setSession);
+    setSession(getAuthSession());
 
     void refreshSession()
       .catch(() => undefined)
@@ -129,9 +140,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return updated;
   }, []);
 
+  const selectTenant = useCallback(
+    (tenantId: string | null) => changeSession('/api/v1/auth/tenant', { tenant_id: tenantId }),
+    [],
+  );
+  const impersonate = useCallback(
+    (userId: string) => changeSession('/api/v1/auth/impersonate', { user_id: userId }),
+    [],
+  );
+  const stopImpersonating = useCallback(
+    () => changeSession('/api/v1/auth/impersonate/stop'),
+    [],
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
+      tenant,
+      impersonatedBy,
       accessToken,
       loading,
       login,
@@ -139,9 +165,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       updateAvatarStyle,
       uploadAvatar,
       deleteAvatar,
+      selectTenant,
+      impersonate,
+      stopImpersonating,
       ensureFreshToken,
     }),
-    [user, accessToken, loading, login, logout, updateAvatarStyle, uploadAvatar, deleteAvatar],
+    [
+      user,
+      tenant,
+      impersonatedBy,
+      accessToken,
+      loading,
+      login,
+      logout,
+      updateAvatarStyle,
+      uploadAvatar,
+      deleteAvatar,
+      selectTenant,
+      impersonate,
+      stopImpersonating,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

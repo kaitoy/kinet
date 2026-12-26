@@ -12,7 +12,7 @@ use sqlx::{Postgres, QueryBuilder};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::AdminUser;
+use crate::auth::{AdminUser, SuperAdminUser};
 use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::routes::{parse_rfc3339_utc, sql_comparison_op, unsupported_op_error};
 use crate::notifications::smtp::{
@@ -332,12 +332,12 @@ impl OutboxSortColumn {
     responses(
         (status = 200, description = "Current singleton SMTP configuration", body = ApiResponse<SmtpSettingsResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
     )
 )]
 pub async fn admin_get_smtp_settings(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    _admin: SuperAdminUser,
 ) -> Result<ApiOk<SmtpSettingsResponse>, ApiError> {
     let settings = get_smtp_settings(&state.pool, state.config.app_base_url.is_some()).await?;
     Ok(ApiOk(settings))
@@ -355,12 +355,12 @@ pub async fn admin_get_smtp_settings(
         (status = 200, description = "Updated singleton SMTP configuration", body = ApiResponse<SmtpSettingsResponse>),
         (status = 400, description = "Validation error in merged SMTP configuration", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
     )
 )]
 pub async fn admin_update_smtp_settings(
     State(state): State<AppState>,
-    admin: AdminUser,
+    admin: SuperAdminUser,
     Json(req): Json<UpdateSmtpSettingsRequest>,
 ) -> Result<ApiOk<SmtpSettingsResponse>, ApiError> {
     let updated = update_smtp_settings(
@@ -385,13 +385,13 @@ pub async fn admin_update_smtp_settings(
         (status = 200, description = "Test email handed to the configured SMTP relay", body = ApiResponse<SendTestEmailResponse>),
         (status = 400, description = "SMTP is disabled, incomplete, undecryptable, or admin has no email", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
         (status = 502, description = "SMTP relay failed to accept the test email", body = ErrorResponse),
     )
 )]
 pub async fn admin_send_smtp_test_email(
     State(state): State<AppState>,
-    admin: AdminUser,
+    admin: SuperAdminUser,
 ) -> Result<ApiOk<SendTestEmailResponse>, ApiError> {
     let smtp_config = match resolve_smtp_config(&state.pool, &state.cipher).await? {
         SmtpResolveState::Disabled => {

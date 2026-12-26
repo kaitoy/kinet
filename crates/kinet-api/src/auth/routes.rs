@@ -5,7 +5,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,9 @@ use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{link_shadow_tickets_tx, normalize_email, password, AuthUser, AvatarStyle, Role};
+use crate::auth::{
+    link_shadow_tickets_tx, normalize_email, password, session, AuthUser, AvatarStyle, Role,
+};
 use crate::error::{ApiError, ErrorResponse, FieldConflict};
 use crate::response::{ApiOk, ApiResponse};
 use crate::AppState;
@@ -27,7 +29,13 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/.well-known/jwks.json", get(jwks))
         .route("/api/v1/auth/login", post(login))
-        .route("/api/v1/auth/refresh", post(refresh))
+        .route("/api/v1/auth/refresh", post(session::refresh))
+        .route("/api/v1/auth/tenant", post(session::select_tenant))
+        .route("/api/v1/auth/impersonate", post(session::impersonate))
+        .route(
+            "/api/v1/auth/impersonate/stop",
+            post(session::stop_impersonating),
+        )
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me).patch(update_me))
 }
@@ -53,7 +61,7 @@ pub struct JwksResponse {
 /// Request payload for `POST /api/v1/auth/login`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct LoginRequest {
-    /// Name (slug) of the tenant the account belongs to.
+    /// Name (slug) of the tenant the account belongs to; empty for a super admin.
     #[serde(default)]
     pub tenant: Option<String>,
     pub email: String,
@@ -79,7 +87,12 @@ pub struct AuthTokenResponse {
     pub access_token: String,
     pub token_type: &'static str,
     pub expires_in: u64,
+    /// The effective user: the impersonated one while an impersonation is active.
     pub user: AuthUserSummary,
+    /// The user's tenant, or the one a super admin is browsing read-only.
+    pub tenant: Option<session::TenantSummary>,
+    /// The super admin acting as `user`, if any.
+    pub impersonated_by: Option<session::ImpersonatorSummary>,
     /// Attachment availability and size limit for the signed-in client.
     pub attachments: crate::attachments::AttachmentSettings,
 }
@@ -111,31 +124,17 @@ struct LoginCredentialsRow {
     password_hash: String,
 }
 
+/// Account columns behind a session or a profile.
 #[derive(Debug, sqlx::FromRow)]
-struct RefreshTokenRow {
-    id: Uuid,
-    user_id: Uuid,
-    tenant_id: Uuid,
-    expires_at: DateTime<Utc>,
-    revoked_at: Option<DateTime<Utc>>,
-    display_name: String,
-    email: String,
-    role: String,
-    is_active: bool,
-    avatar_style: String,
-    avatar_updated_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, sqlx::FromRow)]
-struct UserRow {
-    id: Uuid,
-    tenant_id: Uuid,
-    display_name: String,
-    email: String,
-    role: String,
-    is_active: bool,
-    avatar_style: String,
-    avatar_updated_at: Option<DateTime<Utc>>,
+pub(crate) struct UserRow {
+    pub(crate) id: Uuid,
+    pub(crate) tenant_id: Option<Uuid>,
+    pub(crate) display_name: String,
+    pub(crate) email: String,
+    pub(crate) role: String,
+    pub(crate) is_active: bool,
+    pub(crate) avatar_style: String,
+    pub(crate) avatar_updated_at: Option<DateTime<Utc>>,
 }
 
 /// Publish the active RS256 public key set for JWT verification.
@@ -183,9 +182,9 @@ pub async fn login(
         "SELECT u.id, c.password_hash
          FROM users u
          JOIN user_credentials c ON c.user_id = u.id
-         JOIN tenants t ON t.id = u.tenant_id
+         LEFT JOIN tenants t ON t.id = u.tenant_id
          WHERE lower(trim(u.email)) = $1
-           AND t.slug = $2",
+           AND COALESCE(t.slug, '') = $2",
     )
     .bind(&email)
     .bind(&tenant)
@@ -204,10 +203,10 @@ pub async fn login(
 
     let mut tx = state.pool.begin().await?;
     let user: Option<UserRow> = sqlx::query_as(
-        "SELECT u.id, u.display_name, u.email, u.role, u.is_active AND t.is_active AS is_active,
+        "SELECT u.id, u.display_name, u.email, u.role, u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
                 u.avatar_style, u.avatar_updated_at, u.tenant_id
          FROM users u
-         JOIN tenants t ON t.id = u.tenant_id
+         LEFT JOIN tenants t ON t.id = u.tenant_id
          WHERE u.id = $1
          FOR UPDATE OF u",
     )
@@ -223,140 +222,15 @@ pub async fn login(
         return Err(ApiError::Forbidden);
     }
 
-    let role = Role::parse(&user.role)?;
-    let avatar_style = AvatarStyle::parse(&user.avatar_style)?;
     link_shadow_tickets_tx(&mut tx, user.id, &email).await?;
-
-    let raw_refresh = generate_refresh_token();
-    let token_hash = hash_refresh_token(&raw_refresh);
-    let expires_at = Utc::now() + Duration::days(state.config.refresh_ttl_days);
-
-    sqlx::query(
-        "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at)
-         VALUES ($1, $2, $3, $4)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(user.id)
-    .bind(&token_hash)
-    .bind(expires_at)
-    .execute(&mut *tx)
-    .await?;
-
+    let raw_refresh =
+        session::insert_refresh_token(&mut tx, user.id, state.config.refresh_ttl_days, None, None)
+            .await?;
+    let tenant = session::load_tenant(&mut *tx, user.tenant_id).await?;
+    let session = session::SessionIdentity::new(user, tenant, None, None)?;
     tx.commit().await?;
 
-    issue_session_response(
-        &state,
-        AuthUserSummary {
-            id: user.id,
-            display_name: user.display_name,
-            email: user.email,
-            role: role.as_str(),
-            avatar_style: avatar_style.as_str(),
-            avatar_updated_at: user.avatar_updated_at,
-        },
-        role,
-        user.tenant_id,
-        &raw_refresh,
-    )
-}
-
-/// Rotate the HttpOnly refresh cookie and issue a fresh RS256 access token.
-#[utoipa::path(
-    post,
-    path = "/api/v1/auth/refresh",
-    operation_id = "auth_refresh",
-    tag = "auth",
-    responses(
-        (status = 200, description = "Rotated session with fresh Bearer access token", body = ApiResponse<AuthTokenResponse>),
-        (status = 401, description = "Missing, expired, or revoked refresh cookie", body = ErrorResponse),
-    )
-)]
-pub async fn refresh(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<impl IntoResponse, ApiError> {
-    let raw_cookie = extract_cookie(&headers, REFRESH_COOKIE_NAME).ok_or(ApiError::Unauthorized)?;
-    let token_hash = hash_refresh_token(&raw_cookie);
-
-    let mut tx = state.pool.begin().await?;
-    let row: Option<RefreshTokenRow> = sqlx::query_as(
-        "SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at,
-                u.display_name, u.email, u.role, u.is_active AND t.is_active AS is_active,
-                u.avatar_style, u.avatar_updated_at, u.tenant_id
-         FROM refresh_tokens rt
-         JOIN users u ON u.id = rt.user_id
-         JOIN tenants t ON t.id = u.tenant_id
-         WHERE rt.token_hash = $1
-         FOR UPDATE OF rt",
-    )
-    .bind(&token_hash)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some(row) = row else {
-        return Err(ApiError::Unauthorized);
-    };
-
-    // Reuse detection: presenting an already-revoked token compromises the family -> revoke all active tokens.
-    if row.revoked_at.is_some() {
-        revoke_all_active_tokens(&mut tx, row.user_id).await?;
-        tx.commit().await?;
-        return Err(ApiError::Unauthorized);
-    }
-
-    if row.expires_at <= Utc::now() {
-        return Err(ApiError::Unauthorized);
-    }
-
-    if !row.is_active {
-        revoke_all_active_tokens(&mut tx, row.user_id).await?;
-        tx.commit().await?;
-        return Err(ApiError::Unauthorized);
-    }
-
-    let role = Role::parse(&row.role)?;
-    let avatar_style = AvatarStyle::parse(&row.avatar_style)?;
-    let revoked = sqlx::query(
-        "UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL",
-    )
-    .bind(row.id)
-    .execute(&mut *tx)
-    .await?;
-    if revoked.rows_affected() != 1 {
-        return Err(ApiError::Unauthorized);
-    }
-
-    let new_raw_refresh = generate_refresh_token();
-    let new_hash = hash_refresh_token(&new_raw_refresh);
-    let expires_at = Utc::now() + Duration::days(state.config.refresh_ttl_days);
-
-    sqlx::query(
-        "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at)
-         VALUES ($1, $2, $3, $4)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(row.user_id)
-    .bind(&new_hash)
-    .bind(expires_at)
-    .execute(&mut *tx)
-    .await?;
-
-    tx.commit().await?;
-
-    issue_session_response(
-        &state,
-        AuthUserSummary {
-            id: row.user_id,
-            display_name: row.display_name,
-            email: row.email,
-            role: role.as_str(),
-            avatar_style: avatar_style.as_str(),
-            avatar_updated_at: row.avatar_updated_at,
-        },
-        role,
-        row.tenant_id,
-        &new_raw_refresh,
-    )
+    issue_session_response(&state, session, &raw_refresh)
 }
 
 /// Revoke the current refresh token (if present) and clear the HttpOnly refresh cookie.
@@ -375,12 +249,10 @@ pub async fn logout(
 ) -> Result<impl IntoResponse, ApiError> {
     if let Some(raw_cookie) = extract_cookie(&headers, REFRESH_COOKIE_NAME) {
         let token_hash = hash_refresh_token(&raw_cookie);
-        sqlx::query(
-            "UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL",
-        )
-        .bind(&token_hash)
-        .execute(&state.pool)
-        .await?;
+        sqlx::query(&revoke_tokens_sql("token_hash = $1"))
+            .bind(&token_hash)
+            .execute(&state.pool)
+            .await?;
     }
 
     let cleared = build_refresh_cookie_header("", 0, state.config.cookie_secure)?;
@@ -489,14 +361,17 @@ pub async fn update_me(
     }))
 }
 
-fn issue_session_response(
+pub(crate) fn issue_session_response(
     state: &AppState,
-    user: AuthUserSummary,
-    role: Role,
-    tenant_id: Uuid,
+    session: session::SessionIdentity,
     raw_refresh_token: &str,
 ) -> Result<Response, ApiError> {
-    let access_token = state.jwt.issue_access_token(user.id, role, tenant_id)?;
+    let access_token = state.jwt.issue_session_token(
+        session.user.id,
+        session.role,
+        session.tenant.as_ref().map(|tenant| tenant.id),
+        session.impersonation_event_id,
+    )?;
     let max_age_secs = state.config.refresh_ttl_days.saturating_mul(86_400);
     let cookie =
         build_refresh_cookie_header(raw_refresh_token, max_age_secs, state.config.cookie_secure)?;
@@ -508,23 +383,38 @@ fn issue_session_response(
             access_token,
             token_type: "Bearer",
             expires_in: state.config.jwt_access_ttl_secs,
-            user,
+            user: session.user,
+            tenant: session.tenant,
+            impersonated_by: session.impersonated_by,
             attachments: crate::attachments::AttachmentSettings::from_state(state),
         }),
     )
         .into_response())
 }
 
+/// SQL revoking the active refresh tokens that match `condition`, and ending the impersonations
+/// they carried.
+fn revoke_tokens_sql(condition: &'static str) -> String {
+    format!(
+        "WITH revoked AS (
+             UPDATE refresh_tokens SET revoked_at = NOW()
+             WHERE {condition} AND revoked_at IS NULL
+             RETURNING impersonation_event_id
+         )
+         UPDATE impersonation_events SET ended_at = NOW()
+         WHERE ended_at IS NULL AND id IN (SELECT impersonation_event_id FROM revoked)"
+    )
+}
+
+/// Revoke every active session of a user, ending any impersonation they were carrying out.
 pub(crate) async fn revoke_all_active_tokens(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL",
-    )
-    .bind(user_id)
-    .execute(&mut **tx)
-    .await?;
+    sqlx::query(&revoke_tokens_sql("user_id = $1"))
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 
@@ -545,7 +435,7 @@ pub(crate) fn is_unique_violation(err: &sqlx::Error) -> bool {
     )
 }
 
-fn generate_refresh_token() -> String {
+pub(crate) fn generate_refresh_token() -> String {
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
