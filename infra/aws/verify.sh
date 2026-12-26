@@ -16,6 +16,8 @@ require_cmd curl
 require_cmd node
 
 APP_URL="$(get_stack_output AppUrl)"
+APP_HOST="$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$APP_URL")"
+APP_HOST="${APP_HOST%$'\r'}"
 log "Verifying live deployment at ${APP_URL}"
 
 log "1. Checking /healthz, /readyz, /.well-known/jwks.json, and /demo.json..."
@@ -25,9 +27,44 @@ curl -fsS "${APP_URL}/.well-known/jwks.json" | grep -q '"RS256"' || die "JWKS ch
 curl -fsS "${APP_URL}/demo.json" | grep -q '"accounts"' || die "/demo.json check failed"
 log "HTTP probe checks passed."
 
-log "2. Running full-stack E2E suite (scripts/e2e-verify.mjs) through CloudFront..."
 ADMIN_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/admin/password")"
 DEMO_OPERATOR_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/demo/operator-password")"
+
+if [[ "$APP_HOST" != *.cloudfront.net ]]; then
+  SUBDOMAIN_URL="https://default.${APP_HOST}"
+  log "2. Checking wildcard DNS, TLS, and tenant subdomain sign-in at ${SUBDOMAIN_URL}..."
+
+  APEX_OPTIONS="$(curl -fsS "${APP_URL}/api/v1/auth/login-options")"
+  node -e '
+    const body = JSON.parse(process.argv[1]);
+    if (body?.data?.tenant !== null) {
+      console.error("Expected apex login-options tenant to be null, got:", process.argv[1]);
+      process.exit(1);
+    }
+  ' "$APEX_OPTIONS" || die "Apex /api/v1/auth/login-options check failed"
+
+  SUB_OPTIONS="$(curl -fsS "${SUBDOMAIN_URL}/api/v1/auth/login-options")"
+  node -e '
+    const body = JSON.parse(process.argv[1]);
+    if (body?.data?.tenant !== "default") {
+      console.error("Expected default subdomain login-options tenant to be \"default\", got:", process.argv[1]);
+      process.exit(1);
+    }
+  ' "$SUB_OPTIONS" || die "Subdomain /api/v1/auth/login-options check failed"
+
+  LOGIN_PAYLOAD="$(node -e 'console.log(JSON.stringify({ email: process.argv[1], password: process.argv[2] }))' "$DEMO_OPERATOR_EMAIL" "$DEMO_OPERATOR_PASSWORD")"
+  SUB_LOGIN="$(curl -fsS -X POST -H 'Content-Type: application/json' -d "$LOGIN_PAYLOAD" "${SUBDOMAIN_URL}/api/v1/auth/login")"
+  node -e '
+    const body = JSON.parse(process.argv[1]);
+    if (!body?.data?.access_token) {
+      console.error("Expected access_token from subdomain login without tenant field, got:", process.argv[1]);
+      process.exit(1);
+    }
+  ' "$SUB_LOGIN" || die "Subdomain login without tenant field failed at ${SUBDOMAIN_URL}"
+  log "Wildcard tenant subdomain checks passed."
+fi
+
+log "3. Running full-stack E2E suite (scripts/e2e-verify.mjs) through CloudFront..."
 
 KINET_WEB_URL="$APP_URL" \
 KINET_API_URL="$APP_URL" \
@@ -41,6 +78,9 @@ log "Verification passed!"
 log ""
 log "Manual browser checklist:"
 log "  - Open ${APP_URL}/login and confirm the Demo Accounts panel appears."
+if [[ "$APP_HOST" != *.cloudfront.net ]]; then
+  log "  - Open https://default.${APP_HOST}/login and confirm the Tenant input is hidden and sign-in targets 'default'."
+fi
 log "  - Click 'Use' on Operator, sign in, and confirm /ops loads and syncs tickets via OPFS + PowerSync."
 log "  - Sign out, click 'Use' on Requester, sign in, and confirm /portal shows the seeded requests/inquiries."
 log "  - Note: e2e-verify.mjs creates test users/tickets; run a demo reset to restore a clean public demo."

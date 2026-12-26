@@ -62,6 +62,8 @@ load_demo_env() {
   export DEMO_NOTICE="${DEMO_NOTICE:-Public demo — data resets daily at 03:00 JST.}"
   export BUDGET_EMAIL="${BUDGET_EMAIL:-}"
   export BUDGET_LIMIT_USD="${BUDGET_LIMIT_USD:-3}"
+  export CUSTOM_DOMAIN="${CUSTOM_DOMAIN:-}"
+  export ACM_CERTIFICATE_ARN="${ACM_CERTIFICATE_ARN:-}"
   export DECISION_API_PROVIDER="${DECISION_API_PROVIDER:-}"
   export DECISION_API_BASE_URL="${DECISION_API_BASE_URL:-}"
   export DECISION_API_PATH="${DECISION_API_PATH:-}"
@@ -79,12 +81,235 @@ load_demo_env() {
   export SSM_PREFIX="/${PROJECT_NAME}"
 }
 
-aws_cli() {
-  local args=(--region "$AWS_REGION")
+aws_cli_in_region() {
+  local region="$1"
+  shift
+  local args=(--region "$region")
   if [ -n "${AWS_PROFILE:-}" ]; then
     args=(--profile "$AWS_PROFILE" "${args[@]}")
   fi
   MSYS_NO_PATHCONV=1 aws "${args[@]}" "$@"
+}
+
+aws_cli() {
+  aws_cli_in_region "$AWS_REGION" "$@"
+}
+
+# Validate CUSTOM_DOMAIN as a lowercase multi-label DNS hostname (no scheme, wildcard, path, or port).
+validate_custom_domain() {
+  local domain="$1"
+  if [ -z "$domain" ]; then
+    die "CUSTOM_DOMAIN must not be empty"
+  fi
+  if [ "${#domain}" -gt 253 ]; then
+    die "CUSTOM_DOMAIN exceeds 253 characters: '${domain}'"
+  fi
+  if ! LC_ALL=C bash -c '[[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]' _ "$domain"; then
+    die "CUSTOM_DOMAIN must be a lowercase multi-label hostname without scheme, wildcard, port, or path (got: '${domain}', expected e.g. 'kinet-demo.kaitoy.xyz')"
+  fi
+}
+
+# Ensure an ISSUED us-east-1 ACM certificate covering <domain> and *.<domain>,
+# printing its ARN to stdout (all logs and CNAME instructions go to stderr).
+ensure_us_east_1_acm_cert() {
+  local domain="$1"
+  local explicit_arn="${2:-}"
+  local wildcard="*.${domain}"
+
+  if [ -n "$explicit_arn" ]; then
+    if ! LC_ALL=C bash -c '[[ "$1" =~ ^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/[a-zA-Z0-9-]+$ ]]' _ "$explicit_arn"; then
+      die "ACM_CERTIFICATE_ARN for CloudFront must be a valid us-east-1 ACM certificate ARN (got: '${explicit_arn}')"
+    fi
+    local desc_json
+    desc_json="$(aws_cli_in_region us-east-1 acm describe-certificate \
+      --certificate-arn "$explicit_arn" \
+      --output json)" || die "Failed to describe ACM certificate in us-east-1: ${explicit_arn}"
+
+    node -e '
+      const cert = JSON.parse(process.argv[1]).Certificate;
+      const domain = process.argv[2].toLowerCase();
+      const wildcard = process.argv[3].toLowerCase();
+      if (!cert) {
+        console.error("Certificate payload missing");
+        process.exit(1);
+      }
+      if (cert.Status !== "ISSUED") {
+        console.error(`ACM certificate status must be ISSUED (got: ${cert.Status})`);
+        process.exit(1);
+      }
+      const names = new Set([cert.DomainName, ...(cert.SubjectAlternativeNames || [])].filter(Boolean).map((s) => s.toLowerCase()));
+      if (!names.has(domain) || !names.has(wildcard)) {
+        console.error(`ACM certificate must cover both ${domain} and ${wildcard} (found: ${[...names].join(", ")})`);
+        process.exit(1);
+      }
+    ' "$desc_json" "$domain" "$wildcard" || die "Explicit ACM_CERTIFICATE_ARN is invalid for ${domain} and ${wildcard}: ${explicit_arn}"
+
+    log "Using explicit us-east-1 ACM certificate: ${explicit_arn}" >&2
+    printf '%s' "$explicit_arn"
+    return 0
+  fi
+
+  local list_json
+  list_json="$(aws_cli_in_region us-east-1 acm list-certificates \
+    --certificate-statuses ISSUED PENDING_VALIDATION \
+    --includes keyTypes=RSA_2048,EC_prime256v1,EC_secp384r1 \
+    --output json)"
+
+  local candidate_arns
+  candidate_arns="$(node -e '
+    const list = JSON.parse(process.argv[1]).CertificateSummaryList || [];
+    const domain = process.argv[2].toLowerCase();
+    const wildcard = process.argv[3].toLowerCase();
+    const matches = list
+      .filter((c) => {
+        const names = new Set([c.DomainName, ...(c.SubjectAlternativeNameSummaries || [])].filter(Boolean).map((s) => s.toLowerCase()));
+        return names.has(domain) || names.has(wildcard);
+      })
+      .sort((a, b) => (a.Status === "ISSUED" ? 0 : 1) - (b.Status === "ISSUED" ? 0 : 1));
+    for (const c of matches) {
+      if (c.CertificateArn) console.log(c.CertificateArn);
+    }
+  ' "$list_json" "$domain" "$wildcard")"
+
+  local chosen_arn=""
+  local chosen_priority=99
+  local cand_arn desc_json tags_json priority
+  while IFS= read -r cand_arn; do
+    cand_arn="${cand_arn%$'\r'}"
+    [ -z "$cand_arn" ] && continue
+    desc_json="$(aws_cli_in_region us-east-1 acm describe-certificate \
+      --certificate-arn "$cand_arn" \
+      --output json 2>/dev/null || true)"
+    [ -z "$desc_json" ] && continue
+    tags_json="$(aws_cli_in_region us-east-1 acm list-tags-for-certificate \
+      --certificate-arn "$cand_arn" \
+      --output json 2>/dev/null || echo '{"Tags":[]}')"
+
+    priority="$(node -e '
+      const cert = JSON.parse(process.argv[1]).Certificate;
+      const tags = JSON.parse(process.argv[2]).Tags || [];
+      const domain = process.argv[3].toLowerCase();
+      const wildcard = process.argv[4].toLowerCase();
+      const project = process.argv[5];
+      if (!cert || (cert.Status !== "ISSUED" && cert.Status !== "PENDING_VALIDATION")) {
+        process.exit(0);
+      }
+      const names = new Set([cert.DomainName, ...(cert.SubjectAlternativeNames || [])].filter(Boolean).map((s) => s.toLowerCase()));
+      if (!names.has(domain) || !names.has(wildcard)) {
+        process.exit(0);
+      }
+      const sameProject = tags.some((t) => t.Key === "Project" && t.Value === project);
+      const isIssued = cert.Status === "ISSUED";
+      // Lower number wins: 0=ISSUED+Project, 1=ISSUED, 2=PENDING+Project, 3=PENDING
+      console.log((isIssued ? 0 : 2) + (sameProject ? 0 : 1));
+    ' "$desc_json" "$tags_json" "$domain" "$wildcard" "$PROJECT_NAME")"
+    priority="${priority%$'\r'}"
+    if [ -n "$priority" ] && [ "$priority" -lt "$chosen_priority" ]; then
+      chosen_priority="$priority"
+      chosen_arn="$cand_arn"
+    fi
+  done <<< "$candidate_arns"
+
+  if [ -z "$chosen_arn" ]; then
+    log "Requesting us-east-1 ACM certificate for ${domain} and ${wildcard} (DNS validation)..." >&2
+    chosen_arn="$(aws_cli_in_region us-east-1 acm request-certificate \
+      --domain-name "$domain" \
+      --subject-alternative-names "$wildcard" \
+      --validation-method DNS \
+      --tags "Key=Project,Value=${PROJECT_NAME}" "Key=ManagedBy,Value=kinet-aws-deploy" \
+      --query 'CertificateArn' \
+      --output text)"
+    chosen_arn="${chosen_arn%$'\r'}"
+    if [ -z "$chosen_arn" ] || [ "$chosen_arn" = "None" ]; then
+      die "Failed to request ACM certificate in us-east-1 for ${domain}"
+    fi
+    log "Requested ACM certificate: ${chosen_arn}" >&2
+  fi
+
+  local status=""
+  desc_json="$(aws_cli_in_region us-east-1 acm describe-certificate \
+    --certificate-arn "$chosen_arn" \
+    --output json)"
+  status="$(node -e 'console.log(JSON.parse(process.argv[1]).Certificate?.Status || "")' "$desc_json")"
+  status="${status%$'\r'}"
+
+  if [ "$status" = "ISSUED" ]; then
+    log "Reusing issued us-east-1 ACM certificate: ${chosen_arn}" >&2
+    printf '%s' "$chosen_arn"
+    return 0
+  fi
+
+  if [ "$status" != "PENDING_VALIDATION" ]; then
+    die "ACM certificate ${chosen_arn} has unexpected status: ${status}"
+  fi
+
+  # Wait briefly for ACM to populate DNS validation CNAME records after creation.
+  local cname_lines=""
+  for _ in $(seq 1 15); do
+    cname_lines="$(node -e '
+      const opts = JSON.parse(process.argv[1]).Certificate?.DomainValidationOptions || [];
+      const seen = new Set();
+      for (const opt of opts) {
+        const rr = opt.ResourceRecord;
+        if (!rr || !rr.Name || !rr.Value) continue;
+        const name = rr.Name.replace(/\.$/, "");
+        const value = rr.Value.replace(/\.$/, "");
+        const key = `${rr.Type}\t${name}\t${value}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          console.log(key);
+        }
+      }
+    ' "$desc_json")"
+    if [ -n "$cname_lines" ]; then
+      break
+    fi
+    sleep 3
+    desc_json="$(aws_cli_in_region us-east-1 acm describe-certificate \
+      --certificate-arn "$chosen_arn" \
+      --output json)"
+  done
+
+  log "" >&2
+  log "ACM certificate is pending DNS validation (${chosen_arn})." >&2
+  log "Add the following CNAME record(s) in your DNS provider (on Cloudflare: Proxy status = DNS only / gray cloud):" >&2
+  if [ -n "$cname_lines" ]; then
+    while IFS=$'\t' read -r rr_type rr_name rr_val; do
+      rr_val="${rr_val%$'\r'}"
+      log "  Type: ${rr_type} | Name: ${rr_name} | Target: ${rr_val}" >&2
+    done <<< "$cname_lines"
+  else
+    log "  (ACM has not populated the validation record yet; inspect ${chosen_arn} in us-east-1 ACM console.)" >&2
+  fi
+  log "" >&2
+  log "Waiting for ACM DNS validation to complete (you can Ctrl-C and re-run deploy.sh after DNS propagates)..." >&2
+
+  aws_cli_in_region us-east-1 acm wait certificate-validated --certificate-arn "$chosen_arn"
+  log "ACM certificate validated and issued: ${chosen_arn}" >&2
+  printf '%s' "$chosen_arn"
+}
+
+# Delete us-east-1 ACM certificates created by deploy.sh for this project (never deletes externally managed certs).
+delete_managed_acm_certs() {
+  local raw_arns
+  raw_arns="$(aws_cli_in_region us-east-1 resourcegroupstaggingapi get-resources \
+    --tag-filters "Key=Project,Values=${PROJECT_NAME}" "Key=ManagedBy,Values=kinet-aws-deploy" \
+    --resource-type-filters acm:certificate \
+    --query 'ResourceTagMappingList[].ResourceARN' \
+    --output text 2>/dev/null || true)"
+
+  if [ -z "$raw_arns" ] || [ "$raw_arns" = "None" ]; then
+    log "No deploy-managed us-east-1 ACM certificates found for Project=${PROJECT_NAME}."
+    return 0
+  fi
+
+  local arn
+  while IFS= read -r arn; do
+    arn="${arn%$'\r'}"
+    [ -z "$arn" ] || [ "$arn" = "None" ] && continue
+    log "Deleting deploy-managed us-east-1 ACM certificate: ${arn}"
+    aws_cli_in_region us-east-1 acm delete-certificate --certificate-arn "$arn"
+  done < <(printf '%s\n' "$raw_arns" | tr '\t' '\n')
 }
 
 # Create an SSM SecureString parameter only if it does not already exist.

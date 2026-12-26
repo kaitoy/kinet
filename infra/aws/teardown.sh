@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cleanly tear down all AWS resources created by deploy.sh:
-#   1. Delete the CloudFormation stack (EC2, VPC, SG, CloudFront, Budget)
+#   1. Delete the CloudFormation stack (EC2, VPC, SG, CloudFront, Budget) and deploy-managed us-east-1 ACM cert
 #   2. Delete all SSM Parameter Store parameters under /<PROJECT_NAME>/
 #   3. Verify zero tagged resources remain via Resource Groups Tagging API
 #
@@ -89,6 +89,8 @@ else
   cancel_spot_requests_for_project --terminate-orphans
 fi
 
+delete_managed_acm_certs
+
 log "=== Step 2/3: Deleting SSM parameters under '${SSM_PREFIX}/' ==="
 PARAM_NAMES="$(aws_cli ssm get-parameters-by-path \
   --path "$SSM_PREFIX" \
@@ -111,45 +113,52 @@ else
 fi
 
 log "=== Step 3/3: Checking for leftover tagged resources (Project=${PROJECT_NAME}) ==="
-RAW_LEFTOVERS="$(aws_cli resourcegroupstaggingapi get-resources \
-  --tag-filters "Key=Project,Values=${PROJECT_NAME}" \
-  --query 'ResourceTagMappingList[].ResourceARN' \
-  --output text 2>/dev/null || true)"
+CHECK_REGIONS=("$AWS_REGION")
+if [ "$AWS_REGION" != "us-east-1" ]; then
+  CHECK_REGIONS+=("us-east-1")
+fi
 
 ACTIVE_LEFTOVERS=()
-if [ -n "$RAW_LEFTOVERS" ] && [ "$RAW_LEFTOVERS" != "None" ]; then
-  while IFS= read -r arn; do
-    arn="${arn%$'\r'}"
-    [ -z "$arn" ] && continue
-    # AWS retains terminated EC2 instances in the Tagging API for ~1 hour; ignore them.
-    if [[ "$arn" =~ :ec2:[^:]+:[^:]+:instance/(i-[a-z0-9]+)$ ]]; then
-      inst_id="${BASH_REMATCH[1]}"
-      state="$(aws_cli ec2 describe-instances \
-        --instance-ids "$inst_id" \
-        --query 'Reservations[0].Instances[0].State.Name' \
-        --output text 2>/dev/null || echo "terminated")"
-      state="${state%$'\r'}"
-      if [ "$state" = "terminated" ]; then
-        log "Ignoring terminated EC2 instance: ${inst_id}"
-        continue
+for check_region in "${CHECK_REGIONS[@]}"; do
+  RAW_LEFTOVERS="$(aws_cli_in_region "$check_region" resourcegroupstaggingapi get-resources \
+    --tag-filters "Key=Project,Values=${PROJECT_NAME}" \
+    --query 'ResourceTagMappingList[].ResourceARN' \
+    --output text 2>/dev/null || true)"
+
+  if [ -n "$RAW_LEFTOVERS" ] && [ "$RAW_LEFTOVERS" != "None" ]; then
+    while IFS= read -r arn; do
+      arn="${arn%$'\r'}"
+      [ -z "$arn" ] && continue
+      # AWS retains terminated EC2 instances in the Tagging API for ~1 hour; ignore them.
+      if [[ "$arn" =~ :ec2:[^:]+:[^:]+:instance/(i-[a-z0-9]+)$ ]]; then
+        inst_id="${BASH_REMATCH[1]}"
+        state="$(aws_cli_in_region "$check_region" ec2 describe-instances \
+          --instance-ids "$inst_id" \
+          --query 'Reservations[0].Instances[0].State.Name' \
+          --output text 2>/dev/null || echo "terminated")"
+        state="${state%$'\r'}"
+        if [ "$state" = "terminated" ]; then
+          log "Ignoring terminated EC2 instance: ${inst_id}"
+          continue
+        fi
       fi
-    fi
-    # AWS retains cancelled/closed Spot Instance Requests in the Tagging API; ignore inactive ones.
-    if [[ "$arn" =~ :ec2:[^:]+:[^:]+:spot-instances-request/(sir-[a-z0-9]+)$ ]]; then
-      sir_id="${BASH_REMATCH[1]}"
-      sir_state="$(aws_cli ec2 describe-spot-instance-requests \
-        --spot-instance-request-ids "$sir_id" \
-        --query 'SpotInstanceRequests[0].State' \
-        --output text 2>/dev/null || echo "cancelled")"
-      sir_state="${sir_state%$'\r'}"
-      if [ "$sir_state" = "cancelled" ] || [ "$sir_state" = "closed" ] || [ "$sir_state" = "failed" ]; then
-        log "Ignoring ${sir_state} Spot Instance Request: ${sir_id}"
-        continue
+      # AWS retains cancelled/closed Spot Instance Requests in the Tagging API; ignore inactive ones.
+      if [[ "$arn" =~ :ec2:[^:]+:[^:]+:spot-instances-request/(sir-[a-z0-9]+)$ ]]; then
+        sir_id="${BASH_REMATCH[1]}"
+        sir_state="$(aws_cli_in_region "$check_region" ec2 describe-spot-instance-requests \
+          --spot-instance-request-ids "$sir_id" \
+          --query 'SpotInstanceRequests[0].State' \
+          --output text 2>/dev/null || echo "cancelled")"
+        sir_state="${sir_state%$'\r'}"
+        if [ "$sir_state" = "cancelled" ] || [ "$sir_state" = "closed" ] || [ "$sir_state" = "failed" ]; then
+          log "Ignoring ${sir_state} Spot Instance Request: ${sir_id}"
+          continue
+        fi
       fi
-    fi
-    ACTIVE_LEFTOVERS+=("$arn")
-  done < <(printf '%s\n' "$RAW_LEFTOVERS" | tr '\t' '\n')
-fi
+      ACTIVE_LEFTOVERS+=("$arn")
+    done < <(printf '%s\n' "$RAW_LEFTOVERS" | tr '\t' '\n')
+  fi
+done
 
 if [ "${#ACTIVE_LEFTOVERS[@]}" -gt 0 ]; then
   log "WARNING: Found remaining active resources tagged Project=${PROJECT_NAME}:"
