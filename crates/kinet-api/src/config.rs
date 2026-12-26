@@ -730,7 +730,8 @@ impl Config {
     /// Return the tenant name of a tenant's own address, `<tenant>.<APP_BASE_URL host>`.
     ///
     /// `host` is a `Host` header value; its port is ignored. The name is returned whether or not
-    /// such a tenant exists. `None` means the main address, or any other host.
+    /// such a tenant exists. `None` means the main address, a reserved name such as `www`, or any
+    /// other host.
     pub fn tenant_from_host(&self, host: &str) -> Option<String> {
         let base = self.app_base_url.as_deref()?.parse::<Uri>().ok()?;
         let base_host = base.host()?.to_ascii_lowercase();
@@ -1268,6 +1269,8 @@ mod tests {
             ("kinet.example.com", None),
             ("evilkinet.example.com", None),
             ("a.b.kinet.example.com", None),
+            ("www.kinet.example.com", None),
+            ("WWW.kinet.example.com:8443", None),
             ("-acme.kinet.example.com", None),
             ("acme.kinet.example.com.evil.test", None),
             ("", None),

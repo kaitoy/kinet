@@ -58,6 +58,8 @@ Every tenant can be opened at `<tenant name>.<host of APP_BASE_URL>`. There is n
 3. Use a TLS certificate that covers both `kinet.example.com` and `*.kinet.example.com`.
 4. If your own reverse proxy or load balancer sits in front, make it pass the original `Host` header to `kinet-web`.
 
+The names `admin`, `api`, `app`, `staging`, and `www` are reserved: no tenant can be created with them, and the sign-in page at such an address, for example `https://www.kinet.example.com`, asks for the tenant name like the main address does. Any other single name in front of the main host is treated as a tenant name, so do not use one as an alias for the main address.
+
 To try it locally, set `APP_BASE_URL=http://localhost:3000` and open `http://default.localhost:3000`. Subdomains do not work when `APP_BASE_URL` is unset or holds an IP address. The AWS demo runs on a `cloudfront.net` address, which has no subdomains, so its users type the tenant name.
 
 ## AWS deployment reference (`infra/aws/`)

@@ -21,15 +21,22 @@ use crate::AppState;
 
 /// Longest DNS label, since the slug doubles as a subdomain.
 const MAX_SLUG_CHARS: usize = 63;
+/// Subdomains that commonly serve something other than a tenant.
+/// ponytail: a fixed list; make it configurable if a deployment uses other aliases.
+const RESERVED_SLUGS: [&str; 5] = ["admin", "api", "app", "staging", "www"];
 const TENANT_COLUMNS: &str =
     "t.id, t.slug, t.display_name, t.is_active, t.created_at, t.updated_at,
      (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) AS user_count";
 /// ponytail: the newest rows only; add paging when someone needs older history or longer lists.
 const MAX_ROWS: i64 = 200;
 
-/// Validate a tenant slug, which is also the tenant's subdomain.
+/// Validate a tenant slug, which is also the tenant's subdomain. Reserved names are rejected.
 pub(crate) fn validate_tenant_slug(raw: &str) -> Result<String, ApiError> {
-    validate_slug(raw, MAX_SLUG_CHARS)
+    let slug = validate_slug(raw, MAX_SLUG_CHARS)?;
+    if RESERVED_SLUGS.contains(&slug.as_str()) {
+        return Err(ApiError::Validation(format!("slug '{slug}' is reserved")));
+    }
+    Ok(slug)
 }
 
 /// Build the router containing the super admin endpoints.

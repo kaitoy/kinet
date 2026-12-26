@@ -544,6 +544,8 @@ async fn a_subdomain_signs_in_to_its_own_tenant_only(pool: PgPool) {
     for (host, slug, user) in [
         ("kinet.example.com", Value::Null, Some(a.admin)),
         ("acme.kinet.example.com", json!("acme"), Some(b.admin)),
+        // A reserved name is another main address, so the typed tenant counts.
+        ("www.kinet.example.com", Value::Null, Some(a.admin)),
         // An unknown subdomain looks like any other and falls back to no tenant.
         ("nope.kinet.example.com", json!("nope"), None),
     ] {

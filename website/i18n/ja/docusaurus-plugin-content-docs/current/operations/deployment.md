@@ -58,6 +58,8 @@ openssl pkey -in jwt-private.pem -pubout -out jwt-public.pem
 3. `kinet.example.com` と `*.kinet.example.com` の両方に対応する TLS 証明書を使います。
 4. 前段に独自のリバースプロキシやロードバランサーがある場合は、元の `Host` ヘッダーを `kinet-web` に渡すよう設定します。
 
+`admin`、`api`、`app`、`staging`、`www` は予約名です。この名前のテナントは作成できません。`https://www.kinet.example.com` のような予約名のアドレスでは、メインのアドレスと同じく、サインイン画面でテナント名を入力します。メインのホストの前に付けたそれ以外の名前は、すべてテナント名として扱われます。メインのアドレスの別名には使わないでください。
+
 ローカルで試すときは、`APP_BASE_URL=http://localhost:3000` を設定して `http://default.localhost:3000` を開きます。`APP_BASE_URL` が未設定の場合や IP アドレスの場合、サブドメインは使えません。AWS のデモ環境は `cloudfront.net` のアドレスで動いていてサブドメインを持てないため、テナント名を入力してサインインします。
 
 ## AWS デプロイリファレンス (`infra/aws/`) {#aws-deployment-reference-infraaws}
