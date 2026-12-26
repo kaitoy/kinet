@@ -389,7 +389,8 @@ where
     };
     let operator = match spec.op {
         FilterOp::Eq => " = ",
-        FilterOp::Ne => " <> ",
+        // Rows without a value differ from any value too.
+        FilterOp::Ne => " IS DISTINCT FROM ",
         FilterOp::Lt if ordered => " < ",
         FilterOp::Lte if ordered => " <= ",
         FilterOp::Gt if ordered => " > ",
@@ -573,6 +574,12 @@ fn percent_decode_form(input: &str) -> Result<String, ApiError> {
             }
         }
     }
+    if out.contains(&0) {
+        // PostgreSQL text cannot hold it.
+        return Err(ApiError::Validation(
+            "query string must not contain NUL characters".to_string(),
+        ));
+    }
     String::from_utf8(out)
         .map_err(|_| ApiError::Validation("invalid UTF-8 in query string".to_string()))
 }
@@ -661,6 +668,7 @@ mod tests {
             "q=action:regex:created",
             "unknown_param=1",
             "q=action:eq:%ZZ",
+            "q=action:eq:a%00b",
         ] {
             assert!(
                 matches!(parse_list_query(Some(bad)), Err(ApiError::Validation(_))),
@@ -721,7 +729,7 @@ mod tests {
             ("q=name:eq:a:b", " AND g.name = $1"),
             (
                 "q=name:ne:x&q=role:in:admin,operator",
-                " AND g.name <> $1 AND g.role = ANY($2)",
+                " AND g.name IS DISTINCT FROM $1 AND g.role = ANY($2)",
             ),
             ("q=is_active:eq:true", " AND g.is_active = $1"),
             (

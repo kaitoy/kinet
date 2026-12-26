@@ -196,6 +196,12 @@ async fn lists_are_paged_filtered_and_sorted(pool: sqlx::PgPool) {
         (vec!["Bravo".into()], &json!(1))
     );
 
+    // "Not this group" includes the queues without a group.
+    let (_, others) = list("q=group_id:ne:01950000-0000-7000-8000-0000000000ff").await;
+    assert_eq!(others["total"], 3);
+    let (status, _) = list("q=name:like:%00").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     // Every queue has the same display order, so only the tie-breaker keeps pages apart.
     let mut seen = std::collections::HashSet::new();
     for offset in 0..3 {
