@@ -24,6 +24,14 @@ TAG="${1:-${IMAGE_TAG:-latest}}"
 API_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-api:${TAG}"
 WEB_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-web:${TAG}"
 
+# Validate local domain/certificate configuration before making any AWS or Docker calls.
+if [ -n "${CUSTOM_DOMAIN:-}" ]; then
+  validate_custom_domain "$CUSTOM_DOMAIN"
+  if [ -n "${ACM_CERTIFICATE_ARN:-}" ]; then
+    validate_acm_certificate_arn "$ACM_CERTIFICATE_ARN"
+  fi
+fi
+
 log "=== Phase 1/6: Preflight checks ==="
 ACCOUNT_ID="$(aws_cli sts get-caller-identity --query 'Account' --output text)"
 ACCOUNT_ID="${ACCOUNT_ID%$'\r'}"
@@ -85,7 +93,6 @@ CF_PREFIX_LIST_ID="$(resolve_cf_prefix_list_id)"
 
 ACM_CERT_ARN=""
 if [ -n "${CUSTOM_DOMAIN:-}" ]; then
-  validate_custom_domain "$CUSTOM_DOMAIN"
   ACM_CERT_ARN="$(ensure_us_east_1_acm_cert "$CUSTOM_DOMAIN" "${ACM_CERTIFICATE_ARN:-}")"
   log "Custom Domain: ${CUSTOM_DOMAIN} (+ *.${CUSTOM_DOMAIN}) | ACM Cert (us-east-1): ${ACM_CERT_ARN}"
 elif [ -n "${ACM_CERTIFICATE_ARN:-}" ]; then

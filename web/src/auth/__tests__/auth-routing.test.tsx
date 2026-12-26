@@ -610,4 +610,46 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     });
     expect(screen.queryByRole('complementary', { name: /demo accounts/i })).toBeNull();
   });
+
+  it('does not flash the demo accounts panel on a tenant subdomain before login-options resolves', async () => {
+    let resolveLoginOptions!: (res: Response) => void;
+    const loginOptionsPromise = new Promise<Response>((resolve) => {
+      resolveLoginOptions = resolve;
+    });
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/login-options') {
+        return loginOptionsPromise;
+      }
+      if (url === '/demo.json') {
+        return Response.json({
+          notice: 'Public demo — data resets daily at 03:00 JST.',
+          accounts: [
+            {
+              label: 'Operator',
+              email: 'operator@demo.kinet.invalid',
+              password: 'demo-op-password',
+            },
+          ],
+        });
+      }
+      return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
+    }) as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole('heading', { name: /sign in/i });
+    // Flush microtasks so the fast /demo.json response finishes while /api/v1/auth/login-options is still pending.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByRole('complementary', { name: /demo accounts/i })).toBeNull();
+
+    resolveLoginOptions(jsonResponse({ tenant: 'acme' }));
+    expect((await screen.findByText('acme')).tagName).toBe('STRONG');
+    expect(screen.queryByRole('complementary', { name: /demo accounts/i })).toBeNull();
+  });
 });

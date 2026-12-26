@@ -109,6 +109,14 @@ validate_custom_domain() {
   fi
 }
 
+# Validate an explicit us-east-1 ACM certificate ARN format for CloudFront.
+validate_acm_certificate_arn() {
+  local arn="$1"
+  if ! LC_ALL=C bash -c '[[ "$1" =~ ^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/[a-zA-Z0-9-]+$ ]]' _ "$arn"; then
+    die "ACM_CERTIFICATE_ARN for CloudFront must be a valid us-east-1 ACM certificate ARN (got: '${arn}')"
+  fi
+}
+
 # Ensure an ISSUED us-east-1 ACM certificate covering <domain> and *.<domain>,
 # printing its ARN to stdout (all logs and CNAME instructions go to stderr).
 ensure_us_east_1_acm_cert() {
@@ -117,9 +125,7 @@ ensure_us_east_1_acm_cert() {
   local wildcard="*.${domain}"
 
   if [ -n "$explicit_arn" ]; then
-    if ! LC_ALL=C bash -c '[[ "$1" =~ ^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/[a-zA-Z0-9-]+$ ]]' _ "$explicit_arn"; then
-      die "ACM_CERTIFICATE_ARN for CloudFront must be a valid us-east-1 ACM certificate ARN (got: '${explicit_arn}')"
-    fi
+    validate_acm_certificate_arn "$explicit_arn"
     local desc_json
     desc_json="$(aws_cli_in_region us-east-1 acm describe-certificate \
       --certificate-arn "$explicit_arn" \
@@ -292,11 +298,13 @@ ensure_us_east_1_acm_cert() {
 # Delete us-east-1 ACM certificates created by deploy.sh for this project (never deletes externally managed certs).
 delete_managed_acm_certs() {
   local raw_arns
-  raw_arns="$(aws_cli_in_region us-east-1 resourcegroupstaggingapi get-resources \
+  if ! raw_arns="$(aws_cli_in_region us-east-1 resourcegroupstaggingapi get-resources \
     --tag-filters "Key=Project,Values=${PROJECT_NAME}" "Key=ManagedBy,Values=kinet-aws-deploy" \
     --resource-type-filters acm:certificate \
     --query 'ResourceTagMappingList[].ResourceARN' \
-    --output text 2>/dev/null || true)"
+    --output text)"; then
+    die "Failed to query us-east-1 deploy-managed ACM certificates for Project=${PROJECT_NAME}"
+  fi
 
   if [ -z "$raw_arns" ] || [ "$raw_arns" = "None" ]; then
     log "No deploy-managed us-east-1 ACM certificates found for Project=${PROJECT_NAME}."
