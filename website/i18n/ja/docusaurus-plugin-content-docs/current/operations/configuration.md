@@ -45,7 +45,7 @@ description: kinet-api、シークレット暗号化、送信メール通知、�
 
 ## 通知メール (SMTP) {#notification-email-smtp}
 
-チケット通知のメール送信は**デフォルトで無効**です。管理者は **Administration → Notifications & Integrations**（[管理機能](../guides/administration.md#notifications-and-integrations) を参照）から設定できるほか、環境変数でも上書きできます。
+チケット通知のメール送信は**デフォルトで無効**です。スーパー管理者は **Email Delivery**（[プラットフォーム管理](../guides/platform-administration.md#email-delivery) を参照）から設定できるほか、環境変数でも上書きできます。
 
 | 変数名 | デフォルト | 有効値・制約 | 説明 |
 |---|---|---|---|

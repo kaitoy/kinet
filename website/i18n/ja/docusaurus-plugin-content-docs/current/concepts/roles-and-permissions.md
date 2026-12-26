@@ -23,6 +23,8 @@ kinet は Web ルーター、API サーバー、PowerSync 同期ルールの 3 �
 | **ユーザー管理 (`Users`)** | 可 | 不可 | 不可 |
 | **チケット項目カスタマイズ (`Ticket Fields`)** | 可 | 不可 | 不可 |
 
+このほかに、テナントの上位に立つ **Super Admin**（`super_admin`）ロールがあります。専用のワークスペースでテナントを管理し、任意のテナントを閲覧したり、そのユーザーになりすまして操作したりできます。[プラットフォーム管理](../guides/platform-administration.md) を参照してください。
+
 ## ワークスペース分離 {#workspace-isolation}
 
 - **Admin と Operator** はサインイン後に `/ops` へ遷移します。ブラウザは Operator Workbench バンドルを読み込み、PowerSync に接続してアクティブチケットのローカル OPFS SQLite コピーを保持します。

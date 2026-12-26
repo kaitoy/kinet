@@ -4,6 +4,7 @@ import { useAuth } from '@/auth/AuthContext';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { KineticLogoMark, RoleBadge } from '@/shared/DesignPrimitives';
 import { ProfileView } from '@/shared/ProfileView';
+import { SessionBanner } from '@/shared/SessionBanner';
 import { UserProfileMenu } from '@/shared/UserProfileMenu';
 import { apiFetch } from '@/shared/api';
 import { NotificationBell } from '@/shared/notifications/NotificationBell';
@@ -159,6 +160,8 @@ export default function PortalApp() {
           >
             Skip to main content
           </a>
+
+          <SessionBanner />
 
           <header className="sticky top-0 z-30 border-b border-border bg-card">
             <div className="mx-auto flex w-full max-w-[60rem] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 py-3">

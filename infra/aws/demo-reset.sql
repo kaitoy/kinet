@@ -33,6 +33,7 @@ DELETE FROM ticket_counters;
 
 -- 3. Revoke all active refresh sessions
 DELETE FROM refresh_tokens;
+DELETE FROM impersonation_events;
 
 -- 4. Remove visitor-created users while keeping admin and the two demo accounts
 DELETE FROM user_identities

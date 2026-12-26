@@ -2,6 +2,8 @@ pub mod jwt;
 pub mod middleware;
 pub mod password;
 pub mod routes;
+/// Refresh-token rotation, tenant selection, and impersonation of the current session.
+pub mod session;
 
 use std::fmt;
 use std::str::FromStr;
@@ -17,12 +19,16 @@ use crate::error::ApiError;
 pub const DEFAULT_TENANT_ID: Uuid = Uuid::from_u128(0x01950000_0000_7000_8000_000000000001);
 
 pub use jwt::JwtService;
-pub use middleware::{AdminUser, AuthUser, OperatorUser, RequesterUser};
+pub use middleware::{
+    AdminUser, AuthUser, OperatorUser, RequesterUser, SuperAdminUser, TenantUser,
+};
 
 /// Authorization role assigned to kinet users and embedded in JWT claims.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    /// Platform administrator without a tenant: manages tenants, browses them, and impersonates.
+    SuperAdmin,
     /// Full administrative privileges including user management and all workbench operations.
     Admin,
     /// Workbench operator handling tickets and internal comments.
@@ -35,6 +41,7 @@ impl Role {
     /// Return the wire/database string representation of this role.
     pub const fn as_str(&self) -> &'static str {
         match self {
+            Self::SuperAdmin => "super_admin",
             Self::Admin => "admin",
             Self::Operator => "operator",
             Self::Requester => "requester",
@@ -46,18 +53,28 @@ impl Role {
         matches!(self, Self::Admin | Self::Operator)
     }
 
-    /// Return the numeric privilege rank for role comparisons (`requester=0`, `operator=1`, `admin=2`).
+    /// Return the numeric privilege rank for role comparisons (`requester=0`, `operator=1`, `admin=2`, `super_admin=3`).
     pub const fn privilege_rank(&self) -> u8 {
         match self {
             Self::Requester => 0,
             Self::Operator => 1,
             Self::Admin => 2,
+            Self::SuperAdmin => 3,
         }
     }
 
-    /// Parse a role identifier (`"admin"`, `"operator"`, or `"requester"`).
+    /// Parse a role a tenant's own user can hold, rejecting `"super_admin"`.
+    pub fn parse_tenant_role(s: &str) -> Result<Self, ApiError> {
+        match Self::parse(s)? {
+            Self::SuperAdmin => Err(ApiError::Validation(format!("invalid role: {s}"))),
+            role => Ok(role),
+        }
+    }
+
+    /// Parse a role identifier (`"super_admin"`, `"admin"`, `"operator"`, or `"requester"`).
     pub fn parse(s: &str) -> Result<Self, ApiError> {
         match s {
+            "super_admin" => Ok(Self::SuperAdmin),
             "admin" => Ok(Self::Admin),
             "operator" => Ok(Self::Operator),
             "requester" => Ok(Self::Requester),
@@ -172,6 +189,16 @@ pub async fn seed_operator(
     seed_user_with_role(pool, email, display_name, password_plain, Role::Operator).await
 }
 
+/// Create or update an active platform super admin, who belongs to no tenant.
+pub async fn seed_super_admin(
+    pool: &PgPool,
+    email: &str,
+    display_name: &str,
+    password_plain: &str,
+) -> anyhow::Result<Uuid> {
+    seed_user_with_role(pool, email, display_name, password_plain, Role::SuperAdmin).await
+}
+
 async fn seed_user_with_role(
     pool: &PgPool,
     email: &str,
@@ -179,6 +206,7 @@ async fn seed_user_with_role(
     password_plain: &str,
     role: Role,
 ) -> anyhow::Result<Uuid> {
+    let tenant_id = (role != Role::SuperAdmin).then_some(DEFAULT_TENANT_ID);
     let normalized_email = normalize_email(email);
     let trimmed_name = display_name.trim();
     if normalized_email.is_empty() || !normalized_email.contains('@') {
@@ -193,10 +221,11 @@ async fn seed_user_with_role(
     let mut tx = pool.begin().await?;
 
     let existing_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM users WHERE tenant_id = $2 AND lower(trim(email)) = $1 FOR UPDATE",
+        "SELECT id FROM users WHERE tenant_id IS NOT DISTINCT FROM $2 AND lower(trim(email)) = $1
+             FOR UPDATE",
     )
     .bind(&normalized_email)
-    .bind(DEFAULT_TENANT_ID)
+    .bind(tenant_id)
     .fetch_optional(&mut *tx)
     .await?;
 
@@ -240,7 +269,7 @@ async fn seed_user_with_role(
         .bind(trimmed_name)
         .bind(&normalized_email)
         .bind(role.as_str())
-        .bind(DEFAULT_TENANT_ID)
+        .bind(tenant_id)
         .execute(&mut *tx)
         .await?;
 

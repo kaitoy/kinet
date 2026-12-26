@@ -39,6 +39,7 @@ const sidebars: SidebarsConfig = {
         'guides/notifications',
         'guides/keyboard-shortcuts',
         'guides/administration',
+        'guides/platform-administration',
       ],
     },
     {

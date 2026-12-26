@@ -36,7 +36,7 @@ pub struct OperatorDocAuth(pub AuthUser);
 #[derive(Debug, sqlx::FromRow)]
 struct RefreshSessionUserRow {
     id: Uuid,
-    tenant_id: Uuid,
+    tenant_id: Option<Uuid>,
     role: String,
     is_active: bool,
 }

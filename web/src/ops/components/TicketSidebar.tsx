@@ -30,8 +30,6 @@ export interface TicketSidebarProps {
   groupsOpen?: boolean;
   /** Whether the Queues management view is currently active. */
   queuesOpen?: boolean;
-  /** Whether the Notifications & Integrations admin view is currently active. */
-  notificationsAdminOpen?: boolean;
   /** Whether the Administration navigation section should be shown (admin-only). */
   showUsersNav?: boolean;
   /** Total active ticket count across all types from local SQLite. */
@@ -54,8 +52,6 @@ export interface TicketSidebarProps {
   onOpenGroups?: () => void;
   /** Called when an admin selects Queues in the sidebar. */
   onOpenQueues?: () => void;
-  /** Called when an admin selects Notifications & Integrations in the sidebar. */
-  onOpenNotificationsAdmin?: () => void;
 }
 
 const TICKET_TYPE_PREFIX_CLASSES: Record<TicketType, string> = {
@@ -145,7 +141,6 @@ export function TicketSidebar({
   fieldsOpen = false,
   groupsOpen = false,
   queuesOpen = false,
-  notificationsAdminOpen = false,
   showUsersNav = false,
   totalCount,
   countsByType,
@@ -157,7 +152,6 @@ export function TicketSidebar({
   onOpenFields,
   onOpenGroups,
   onOpenQueues,
-  onOpenNotificationsAdmin,
 }: TicketSidebarProps) {
   const showQueueSelection =
     !archiveOpen &&
@@ -165,11 +159,10 @@ export function TicketSidebar({
     !usersOpen &&
     !fieldsOpen &&
     !groupsOpen &&
-    !queuesOpen &&
-    !notificationsAdminOpen;
+    !queuesOpen;
   const showAdminSection = Boolean(
     showUsersNav &&
-      (onOpenUsers || onOpenFields || onOpenGroups || onOpenQueues || onOpenNotificationsAdmin),
+      (onOpenUsers || onOpenFields || onOpenGroups || onOpenQueues),
   );
 
   return (
@@ -310,16 +303,6 @@ export function TicketSidebar({
                       prefix="FLD"
                       label="Ticket Fields"
                       onClick={onOpenFields}
-                    />
-                  </li>
-                )}
-                {onOpenNotificationsAdmin && (
-                  <li>
-                    <SidebarNavButton
-                      active={notificationsAdminOpen}
-                      prefix="INT"
-                      label="Notifications & Integrations"
-                      onClick={onOpenNotificationsAdmin}
                     />
                   </li>
                 )}

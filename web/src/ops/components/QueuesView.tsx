@@ -28,7 +28,8 @@ import {
   type UserGroupRecord,
   type UserRecord,
 } from '@/shared/types';
-import { useAdminRequest } from '../useAdminRequest';
+import { useAdminRequest } from '@/shared/useAdminRequest';
+import { EditOnly } from '../readOnly';
 
 /** Props for {@link QueuesView}. */
 export interface QueuesViewProps {
@@ -242,19 +243,21 @@ export function QueuesView({ queues, groups, operators, schema, onBackToActive }
           count={`${queues.length} ${queues.length === 1 ? 'queue' : 'queues'}`}
           onBack={onBackToActive}
         />
-        <form
-          aria-label="New queue"
-          className="grid grid-cols-1 items-end gap-2 sm:grid-cols-4"
-          onSubmit={(event) => void handleCreate(event)}
-        >
-          {renderFields(`${idPrefix}-new`, createDraft, setCreateDraft)}
-          <div className="sm:col-span-4">
-            <Button type="submit" size="compact" disabled={pending}>
-              <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-              <span>New Queue</span>
-            </Button>
-          </div>
-        </form>
+        <EditOnly>
+          <form
+            aria-label="New queue"
+            className="grid grid-cols-1 items-end gap-2 sm:grid-cols-4"
+            onSubmit={(event) => void handleCreate(event)}
+          >
+            {renderFields(`${idPrefix}-new`, createDraft, setCreateDraft)}
+            <div className="sm:col-span-4">
+              <Button type="submit" size="compact" disabled={pending}>
+                <Plus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>New Queue</span>
+              </Button>
+            </div>
+          </form>
+        </EditOnly>
       </Card>
 
       {error && (
@@ -318,45 +321,47 @@ export function QueuesView({ queues, groups, operators, schema, onBackToActive }
                       ))}
                     </div>
                   </div>
-                  <div className="inline-flex gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="compact"
-                      onClick={() => {
-                        setEditingId(queue.id);
-                        setEditDraft(draftFromQueue(queue));
-                      }}
-                    >
-                      <Pencil className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                      <span>Edit</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="compact"
-                      disabled={pending}
-                      onClick={() =>
-                        void run(`/api/v1/ticket-queues/${queue.id}`, 'PATCH', {
-                          is_active: !queue.is_active,
-                        })
-                      }
-                    >
-                      <Power className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                      <span>{queue.is_active ? 'Deactivate' : 'Activate'}</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="compact"
-                      disabled={pending}
-                      aria-label={`Delete ${queue.name}`}
-                      onClick={() => void run(`/api/v1/ticket-queues/${queue.id}`, 'DELETE')}
-                    >
-                      <Trash2 className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                      <span>Delete</span>
-                    </Button>
-                  </div>
+                  <EditOnly>
+                    <div className="inline-flex gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="compact"
+                        onClick={() => {
+                          setEditingId(queue.id);
+                          setEditDraft(draftFromQueue(queue));
+                        }}
+                      >
+                        <Pencil className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                        <span>Edit</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="compact"
+                        disabled={pending}
+                        onClick={() =>
+                          void run(`/api/v1/ticket-queues/${queue.id}`, 'PATCH', {
+                            is_active: !queue.is_active,
+                          })
+                        }
+                      >
+                        <Power className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                        <span>{queue.is_active ? 'Deactivate' : 'Activate'}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="compact"
+                        disabled={pending}
+                        aria-label={`Delete ${queue.name}`}
+                        onClick={() => void run(`/api/v1/ticket-queues/${queue.id}`, 'DELETE')}
+                      >
+                        <Trash2 className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                        <span>Delete</span>
+                      </Button>
+                    </div>
+                  </EditOnly>
                 </div>
               )}
             </Card>

@@ -11,7 +11,7 @@ export interface AdminRequest {
   error: string | null;
 }
 
-/** Pending/error state and a request helper shared by Operator Workbench admin views. */
+/** Pending/error state and a request helper shared by the Operator Workbench and platform admin views. */
 export function useAdminRequest(): AdminRequest {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);

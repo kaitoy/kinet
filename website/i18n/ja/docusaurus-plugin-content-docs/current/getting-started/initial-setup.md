@@ -36,7 +36,20 @@ docker compose exec kinet-api kinet-api seed-operator \
   --password "change-me-operator-pw"
 ```
 
-`seed-admin` および `seed-operator` はどちらも `--flag value` 形式と `--flag=value` 形式の両方を受け付けます。
+## スーパー管理者の作成 {#seeding-a-super-admin}
+
+テナントを追加したり、送信メールを画面から設定したりするには、プラットフォーム全体を管理するアカウントを作成します。
+
+```bash
+docker compose exec kinet-api kinet-api seed-super-admin \
+  --email root@kinet.local \
+  --name "Platform Admin" \
+  --password "change-me-root-pw"
+```
+
+このアカウントはどのテナントにも所属しません。サインイン時は **Tenant** を空欄のままにします。詳しくは[プラットフォーム管理](../guides/platform-administration.md)を参照してください。
+
+3 つのコマンドはいずれも `--flag value` と `--flag=value` の両方の書式に対応しています。
 
 ## アカウントのバリデーション要件 {#account-validation-rules}
 

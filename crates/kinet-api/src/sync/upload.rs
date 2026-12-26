@@ -11,7 +11,7 @@ use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{normalize_email, AuthUser, OperatorUser};
+use crate::auth::{normalize_email, OperatorUser, TenantUser};
 use crate::config::Config;
 use crate::domain::comment::validate_visibility_unchanged;
 use crate::domain::conflict::parse_details_value;
@@ -131,7 +131,7 @@ async fn process_op(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     config: &Config,
-    operator: AuthUser,
+    operator: TenantUser,
     request_id: Option<&str>,
     op: &CrudOp,
     ticket_keys: &mut BTreeMap<String, String>,
@@ -178,7 +178,7 @@ async fn put_ticket(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     config: &Config,
-    operator: AuthUser,
+    operator: TenantUser,
     request_id: Option<&str>,
     op: &CrudOp,
     ticket_keys: &mut BTreeMap<String, String>,
@@ -381,7 +381,7 @@ async fn patch_ticket(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     config: &Config,
-    operator: AuthUser,
+    operator: TenantUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -734,7 +734,7 @@ async fn put_comment(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     config: &Config,
-    operator: AuthUser,
+    operator: TenantUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -839,7 +839,7 @@ struct CommentLockRow {
 
 async fn patch_comment(
     tx: &mut Transaction<'_, Postgres>,
-    operator: AuthUser,
+    operator: TenantUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -916,7 +916,7 @@ async fn patch_comment(
 
 async fn put_link(
     tx: &mut Transaction<'_, Postgres>,
-    operator: AuthUser,
+    operator: TenantUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -1001,7 +1001,7 @@ async fn put_link(
 
 async fn put_watcher(
     tx: &mut Transaction<'_, Postgres>,
-    operator: AuthUser,
+    operator: TenantUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -1036,7 +1036,7 @@ async fn put_watcher(
 /// Remove the operator's own watch; any other `ticket_watchers` row is forbidden.
 async fn delete_watcher(
     tx: &mut Transaction<'_, Postgres>,
-    operator: AuthUser,
+    operator: TenantUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -1065,7 +1065,7 @@ struct LinkLockRow {
 
 async fn delete_link(
     tx: &mut Transaction<'_, Postgres>,
-    operator: AuthUser,
+    operator: TenantUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {

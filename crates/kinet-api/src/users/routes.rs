@@ -376,7 +376,7 @@ pub async fn update_user(
     let next_role = req
         .role
         .as_deref()
-        .map(|raw| Role::parse(raw.trim()))
+        .map(|raw| Role::parse_tenant_role(raw.trim()))
         .transpose()?;
     let next_is_active = req.is_active;
     let next_avatar_style = req
@@ -587,7 +587,7 @@ async fn create_managed_user_tx(
 ) -> Result<ManagedUserResponse, ApiError> {
     let email = validate_and_normalize_email(email)?;
     let display_name = validate_and_trim_display_name(display_name)?;
-    let role = Role::parse(role.trim())?;
+    let role = Role::parse_tenant_role(role.trim())?;
     let avatar_style = avatar_style
         .map(AvatarStyle::parse)
         .transpose()?
@@ -596,12 +596,38 @@ async fn create_managed_user_tx(
     let password_hash = password::hash_password_async(password_plain).await?;
 
     let mut tx = pool.begin().await?;
+    let user = insert_managed_user_tx(
+        &mut tx,
+        tenant_id,
+        &display_name,
+        &email,
+        role,
+        &password_hash,
+        avatar_style,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(user)
+}
+
+/// Create a user of a tenant with credentials and shadow-ticket linking, inside a transaction.
+pub(crate) async fn insert_managed_user_tx(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    display_name: &str,
+    email: &str,
+    role: Role,
+    password_hash: &str,
+    avatar_style: AvatarStyle,
+) -> Result<ManagedUserResponse, ApiError> {
+    let email = validate_and_normalize_email(email)?;
+    let display_name = validate_and_trim_display_name(display_name)?;
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $2 AND lower(trim(email)) = $1)",
     )
     .bind(&email)
     .bind(tenant_id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     if exists {
         return Err(duplicate_email_conflict(&email));
@@ -620,7 +646,7 @@ async fn create_managed_user_tx(
         .bind(role.as_str())
         .bind(avatar_style.as_str())
         .bind(tenant_id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await;
 
     let user_row = match user_res {
@@ -636,13 +662,11 @@ async fn create_managed_user_tx(
          VALUES ($1, $2)",
     )
     .bind(user_row.id)
-    .bind(&password_hash)
-    .execute(&mut *tx)
+    .bind(password_hash)
+    .execute(&mut **tx)
     .await?;
 
-    link_shadow_tickets_tx(&mut tx, user_row.id, &email).await?;
-    tx.commit().await?;
-
+    link_shadow_tickets_tx(tx, user_row.id, &email).await?;
     user_row.into_response()
 }
 

@@ -12,8 +12,8 @@ use crate::AppState;
 pub struct AuthUser {
     pub user_id: Uuid,
     pub role: Role,
-    /// Tenant the token is scoped to; every query on business data must filter by it.
-    pub tenant_id: Uuid,
+    /// The user's tenant, or the one a super admin has selected (`None` when there is none).
+    pub tenant_id: Option<Uuid>,
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -42,9 +42,47 @@ impl FromRequestParts<AppState> for AuthUser {
     }
 }
 
-/// Extractor enforcing that the authenticated caller has the `admin` role.
+/// Caller scoped to exactly one tenant; every query on business data filters by `tenant_id`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AdminUser(pub AuthUser);
+pub struct TenantUser {
+    pub user_id: Uuid,
+    pub role: Role,
+    pub tenant_id: Uuid,
+}
+
+impl TenantUser {
+    /// Extract a caller whose role satisfies `allows`.
+    ///
+    /// With `browsable`, a super admin who selected a tenant also passes, but only to read.
+    async fn extract(
+        parts: &mut Parts,
+        state: &AppState,
+        allows: fn(Role) -> bool,
+        browsable: bool,
+    ) -> Result<Self, ApiError> {
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        let browsing = browsable && user.role == Role::SuperAdmin && is_read(parts);
+        if !allows(user.role) && !browsing {
+            return Err(ApiError::Forbidden);
+        }
+        Ok(Self {
+            user_id: user.user_id,
+            role: user.role,
+            tenant_id: user.tenant_id.ok_or(ApiError::Forbidden)?,
+        })
+    }
+}
+
+/// Whether the request changes nothing: a safe method, or one of the lookups that use `POST`
+/// only to carry a body. A new `POST` route is therefore closed to browsing super admins.
+fn is_read(parts: &Parts) -> bool {
+    let path = parts.uri.path();
+    parts.method.is_safe() || path.ends_with("/resolve-names") || path.ends_with("/download-link")
+}
+
+/// Extractor enforcing the `admin` role (or read-only browsing by a super admin).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdminUser(pub TenantUser);
 
 impl FromRequestParts<AppState> for AdminUser {
     type Rejection = ApiError;
@@ -53,17 +91,16 @@ impl FromRequestParts<AppState> for AdminUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let user = AuthUser::from_request_parts(parts, state).await?;
-        if user.role != Role::Admin {
-            return Err(ApiError::Forbidden);
-        }
-        Ok(Self(user))
+        TenantUser::extract(parts, state, |role| role == Role::Admin, true)
+            .await
+            .map(Self)
     }
 }
 
-/// Extractor enforcing that the authenticated caller has a workbench role (`operator` or `admin`).
+/// Extractor enforcing a workbench role, `operator` or `admin` (or read-only browsing by a
+/// super admin).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OperatorUser(pub AuthUser);
+pub struct OperatorUser(pub TenantUser);
 
 impl FromRequestParts<AppState> for OperatorUser {
     type Rejection = ApiError;
@@ -72,17 +109,15 @@ impl FromRequestParts<AppState> for OperatorUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let user = AuthUser::from_request_parts(parts, state).await?;
-        if !user.role.is_workbench_role() {
-            return Err(ApiError::Forbidden);
-        }
-        Ok(Self(user))
+        TenantUser::extract(parts, state, |role| role.is_workbench_role(), true)
+            .await
+            .map(Self)
     }
 }
 
 /// Extractor enforcing that the authenticated caller has the `requester` role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RequesterUser(pub AuthUser);
+pub struct RequesterUser(pub TenantUser);
 
 impl FromRequestParts<AppState> for RequesterUser {
     type Rejection = ApiError;
@@ -91,8 +126,25 @@ impl FromRequestParts<AppState> for RequesterUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        TenantUser::extract(parts, state, |role| role == Role::Requester, false)
+            .await
+            .map(Self)
+    }
+}
+
+/// Extractor enforcing the platform-level `super_admin` role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SuperAdminUser(pub AuthUser);
+
+impl FromRequestParts<AppState> for SuperAdminUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         let user = AuthUser::from_request_parts(parts, state).await?;
-        if user.role != Role::Requester {
+        if user.role != Role::SuperAdmin {
             return Err(ApiError::Forbidden);
         }
         Ok(Self(user))

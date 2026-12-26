@@ -1,9 +1,12 @@
-# Every bucket is limited to the tenant in the access token's `kinet_tenant` claim.
+# Every bucket is limited to the tenant in the access token's `kinet_tenant` claim. A super admin's
+# token has that claim only while they browse a tenant, and then syncs what its admins do.
 bucket_definitions:
   operator_active:
     parameters: |
       SELECT request.jwt() ->> 'kinet_tenant' AS tenant_id
-      WHERE request.jwt() ->> 'kinet_role' = 'operator' OR request.jwt() ->> 'kinet_role' = 'admin'
+      WHERE request.jwt() ->> 'kinet_tenant' IS NOT NULL
+        AND (request.jwt() ->> 'kinet_role' = 'operator' OR request.jwt() ->> 'kinet_role' = 'admin'
+             OR request.jwt() ->> 'kinet_role' = 'super_admin')
     data:
       - SELECT id, ticket_key, ticket_type, title, description, status, priority,
                requester_id, requester_email, requester_name, assignee_id,
@@ -63,7 +66,8 @@ bucket_definitions:
   admin_queues:
     parameters: |
       SELECT request.jwt() ->> 'kinet_tenant' AS tenant_id
-      WHERE request.jwt() ->> 'kinet_role' = 'admin'
+      WHERE request.jwt() ->> 'kinet_tenant' IS NOT NULL
+        AND (request.jwt() ->> 'kinet_role' = 'admin' OR request.jwt() ->> 'kinet_role' = 'super_admin')
     data:
       - SELECT id, name, description, group_id, filter_definition,
                display_order, is_active, created_at, updated_at

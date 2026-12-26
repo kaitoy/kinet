@@ -91,7 +91,7 @@ function assertBundleIsolation(distDir: string): void {
   expect(fs.existsSync(distDir)).toBe(true);
 
   const jsFiles = fs.readdirSync(distDir).filter((file) => file.endsWith('.js'));
-  const portalFiles = jsFiles.filter((file) => file.includes('PortalApp'));
+  const portalFiles = jsFiles.filter((file) => /PortalApp|PlatformApp/.test(file));
   const indexFiles = jsFiles.filter((file) => file.startsWith('index-'));
 
   expect(portalFiles.length).toBeGreaterThan(0);
@@ -99,7 +99,7 @@ function assertBundleIsolation(distDir: string): void {
 
   const indexSet = new Set(indexFiles);
 
-  // 1. Traverse all static ES imports reachable from PortalApp*.js.
+  // 1. Traverse all static ES imports reachable from PortalApp*.js and PlatformApp*.js.
   const portalReachable = collectStaticReachableChunks(
     portalFiles.map((file) => path.join(distDir, file)),
   );
@@ -137,6 +137,7 @@ describe('portal build chunk isolation', () => {
   it('portal build chunk and its transitive static imports do not reference powersync or wa-sqlite, and entry has no static ops/powersync imports', () => {
     const distDir = path.resolve(__dirname, '../../../dist/assets');
     assertBundleIsolation(distDir);
+    expect(fs.readdirSync(distDir).some((file) => file.startsWith('PlatformApp-'))).toBe(true);
   });
 
   it('emits the SVG logo favicon at /favicon.svg and links it from index.html', () => {

@@ -88,7 +88,7 @@ import {
   sendAdminSmtpTestEmail,
   getAdminSmtpSettings,
   updateAdminSmtpSettings,
-} from '../notificationsAdminApi';
+} from './notificationsAdminApi';
 
 /** Props for {@link NotificationsAdminView}. */
 export interface NotificationsAdminViewProps {
@@ -247,7 +247,7 @@ function OutboxStatusBadge({ status }: { status: OutboxStatus }) {
 }
 
 /**
- * Admin-only Operator Workbench view for configuring outbound SMTP email delivery,
+ * Super admin platform view for configuring outbound SMTP email delivery,
  * sending self-addressed test emails, and inspecting, retrying, or deleting entries
  * in the notification delivery outbox queue.
  */

@@ -1,0 +1,368 @@
+//! Super admins: tenant management, read-only browsing of one tenant, and impersonation.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use axum::Router;
+use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
+use kinet_api::AppState;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const PASSWORD: &str = "PlatformPass123!";
+
+/// A browser: its refresh cookie and the current access token.
+struct Session {
+    cookie: String,
+    bearer: String,
+    body: Value,
+}
+
+impl Session {
+    async fn login(app: &Router, tenant: &str, email: &str) -> Session {
+        let body = json!({ "tenant": tenant, "email": email, "password": PASSWORD });
+        let resp = common::send_request(
+            app,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(body),
+            None,
+            None,
+        )
+        .await;
+        Self::read(resp).await.expect("login should succeed")
+    }
+
+    async fn read(resp: axum::response::Response) -> Result<Session, StatusCode> {
+        let (status, headers, body) = common::read_response_json(resp).await;
+        if status != StatusCode::OK {
+            return Err(status);
+        }
+        Ok(Session {
+            cookie: common::extract_cookie_value(&headers, "kinet_refresh").unwrap(),
+            bearer: format!("Bearer {}", body["access_token"].as_str().unwrap()),
+            body,
+        })
+    }
+
+    /// Posts to a session endpoint with the cookie, moving to the rotated session on success.
+    async fn change(&mut self, app: &Router, path: &str, body: Option<Value>) -> StatusCode {
+        let cookie = format!("kinet_refresh={}", self.cookie);
+        let uri = format!("/api/v1/auth/{path}");
+        let resp = common::send_request(app, Method::POST, &uri, body, None, Some(&cookie)).await;
+        match Self::read(resp).await {
+            Ok(next) => {
+                *self = next;
+                StatusCode::OK
+            }
+            Err(status) => status,
+        }
+    }
+
+    async fn call(
+        &self,
+        app: &Router,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let resp = common::send_request(app, method, uri, body, Some(&self.bearer), None).await;
+        let (status, _, json) = common::read_response_json(resp).await;
+        (status, json)
+    }
+}
+
+async fn setup(pool: &PgPool) -> (Router, AppState, Session) {
+    let (app, state) = common::test_app(pool.clone());
+    for (email, role) in [
+        ("root@example.com", Role::SuperAdmin),
+        ("admin@example.com", Role::Admin),
+        ("requester@example.com", Role::Requester),
+    ] {
+        common::create_local_user(pool, email, email, PASSWORD, role, true).await;
+    }
+    let root = Session::login(&app, "", "root@example.com").await;
+    (app, state, root)
+}
+
+async fn user_id(pool: &PgPool, tenant: Uuid, email: &str) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM users WHERE tenant_id = $1 AND email = $2")
+        .bind(tenant)
+        .bind(email)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn create_acme(app: &Router, root: &Session) -> Uuid {
+    let (status, tenant) = root
+        .call(
+            app,
+            Method::POST,
+            "/api/v1/platform/tenants",
+            Some(json!({
+                "slug": "acme", "display_name": "Acme Inc.",
+                "admin_email": "admin@example.com", "admin_display_name": "Acme Admin",
+                "admin_password": PASSWORD
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{tenant}");
+    assert_eq!(tenant["user_count"], 1);
+    Uuid::parse_str(tenant["id"].as_str().unwrap()).unwrap()
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn super_admins_manage_tenants_and_nobody_else_does(pool: PgPool) {
+    let (app, _, root) = setup(&pool).await;
+    assert_eq!(root.body["user"]["role"], "super_admin");
+    assert_eq!(root.body["tenant"], Value::Null);
+    let acme = create_acme(&app, &root).await;
+
+    // The new tenant is usable right away: its admin signs in and has the built-in fields.
+    let admin = Session::login(&app, "acme", "admin@example.com").await;
+    assert_eq!(admin.body["tenant"]["display_name"], "Acme Inc.");
+    let (_, schema) = admin.call(&app, Method::GET, "/api/v1/schema", None).await;
+    assert_eq!(schema["fields"].as_array().unwrap().len(), 31);
+
+    for (slug, expected) in [
+        ("acme", StatusCode::CONFLICT),
+        ("Not A Slug", StatusCode::BAD_REQUEST),
+        (&"a".repeat(64), StatusCode::BAD_REQUEST),
+    ] {
+        let body = json!({
+            "slug": slug, "display_name": "X", "admin_email": "x@example.com",
+            "admin_display_name": "X", "admin_password": PASSWORD
+        });
+        let uri = "/api/v1/platform/tenants";
+        let (status, json) = root.call(&app, Method::POST, uri, Some(body)).await;
+        assert_eq!(status, expected, "{slug}: {json}");
+    }
+    let tenants: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenants")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tenants, 2, "a rejected creation leaves nothing behind");
+
+    // Tenant admins have no platform access, cannot change sessions, and cannot mint super admins.
+    let mut admin = admin;
+    for uri in [
+        "/api/v1/platform/tenants",
+        "/api/v1/platform/impersonations",
+        "/api/v1/admin/notifications/smtp",
+        "/api/v1/admin/notifications/outbox",
+    ] {
+        let (status, _) = admin.call(&app, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        let (status, _) = root.call(&app, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+    }
+    let target = user_id(&pool, DEFAULT_TENANT_ID, "admin@example.com").await;
+    let own = user_id(&pool, acme, "admin@example.com").await;
+    for (path, body) in [
+        ("impersonate", json!({ "user_id": target })),
+        ("tenant", json!({ "tenant_id": DEFAULT_TENANT_ID })),
+    ] {
+        let status = admin.change(&app, path, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let promote = Some(json!({ "role": "super_admin" }));
+    let uri = format!("/api/v1/users/{own}");
+    let (status, _) = admin.call(&app, Method::PATCH, &uri, promote).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let create = Some(json!({
+        "display_name": "S", "email": "s@example.com", "role": "super_admin", "password": PASSWORD
+    }));
+    let (status, _) = admin
+        .call(&app, Method::POST, "/api/v1/users", create)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_selected_tenant_is_readable_but_not_writable(pool: PgPool) {
+    let (app, state, mut root) = setup(&pool).await;
+    let acme = create_acme(&app, &root).await;
+
+    // Without a selection there is no tenant data at all.
+    for uri in ["/api/v1/tickets/search", "/api/v1/users", "/api/v1/schema"] {
+        let (status, _) = root.call(&app, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+
+    let missing = Some(json!({ "tenant_id": Uuid::now_v7() }));
+    assert_eq!(
+        root.change(&app, "tenant", missing).await,
+        StatusCode::NOT_FOUND
+    );
+    let select = Some(json!({ "tenant_id": acme }));
+    assert_eq!(root.change(&app, "tenant", select).await, StatusCode::OK);
+    // The selection survives a refresh, and PowerSync sees it in the token.
+    assert_eq!(root.change(&app, "refresh", None).await, StatusCode::OK);
+    assert_eq!(root.body["tenant"]["slug"], "acme");
+    let token = root.bearer.trim_start_matches("Bearer ");
+    let claims = state.jwt.verify_access_token(token).unwrap();
+    assert_eq!(
+        (claims.role, claims.tenant_id),
+        (Role::SuperAdmin, Some(acme))
+    );
+
+    let (status, users) = root.call(&app, Method::GET, "/api/v1/users", None).await;
+    assert_eq!(
+        (status, &users["total"]),
+        (StatusCode::OK, &json!(1)),
+        "{users}"
+    );
+    let acme_admin = user_id(&pool, acme, "admin@example.com").await;
+    let ids = Some(json!({ "ids": [acme_admin] }));
+    let uri = "/api/v1/users/resolve-names";
+    let (status, names) = root.call(&app, Method::POST, uri, ids).await;
+    assert_eq!(
+        (status, names.as_array().unwrap().len()),
+        (StatusCode::OK, 1)
+    );
+
+    let id = Uuid::now_v7();
+    let ticket = json!({ "ops": [{ "op": "PUT", "table": "tickets", "id": id, "data": {
+        "ticket_type": "incident", "title": "x", "requester_email": "x@example.com" } }] });
+    for (method, uri, body) in [
+        (
+            Method::POST,
+            "/api/v1/sync/upload".to_string(),
+            Some(ticket),
+        ),
+        (Method::POST, format!("/api/v1/tickets/{id}/reopen"), None),
+        (Method::DELETE, format!("/api/v1/attachments/{id}"), None),
+        (
+            Method::PATCH,
+            format!("/api/v1/users/{acme_admin}"),
+            Some(json!({ "is_active": false })),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/users/{acme_admin}/reset-password"),
+            Some(json!({ "password": PASSWORD })),
+        ),
+        (
+            Method::POST,
+            "/api/v1/user-groups".into(),
+            Some(json!({ "name": "G", "slug": "g" })),
+        ),
+        (Method::DELETE, format!("/api/v1/ticket-queues/{id}"), None),
+        (Method::DELETE, format!("/api/v1/schema/fields/{id}"), None),
+        (Method::GET, "/api/v1/portal/tickets".into(), None),
+    ] {
+        let (status, _) = root.call(&app, method.clone(), &uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+
+    let clear = Some(json!({ "tenant_id": null }));
+    assert_eq!(root.change(&app, "tenant", clear).await, StatusCode::OK);
+    assert_eq!(root.body["tenant"], Value::Null);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn impersonation_acts_as_the_user_and_is_recorded(pool: PgPool) {
+    let (app, _, mut root) = setup(&pool).await;
+    let acme = create_acme(&app, &root).await;
+    let acme_admin = user_id(&pool, acme, "admin@example.com").await;
+    let requester = user_id(&pool, DEFAULT_TENANT_ID, "requester@example.com").await;
+    let root_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE role = 'super_admin'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let start = |id: Uuid| Some(json!({ "user_id": id }));
+
+    for id in [root_id, Uuid::now_v7()] {
+        assert_eq!(
+            root.change(&app, "impersonate", start(id)).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    // As a requester: that user's portal, writable, and no platform access.
+    assert_eq!(
+        root.change(&app, "impersonate", start(requester)).await,
+        StatusCode::OK
+    );
+    assert_eq!(root.body["user"]["id"], json!(requester));
+    assert_eq!(root.body["impersonated_by"]["id"], json!(root_id));
+    let request = Some(json!({ "ticket_type": "request", "title": "Laptop", "description": "" }));
+    let uri = "/api/v1/portal/tickets";
+    let (status, ticket) = root.call(&app, Method::POST, uri, request).await;
+    assert_eq!(status, StatusCode::CREATED, "{ticket}");
+    assert_eq!(ticket["requester_id"], json!(requester));
+    let uri = "/api/v1/platform/tenants";
+    let (status, _) = root.call(&app, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Switching directly to another user closes the first event.
+    assert_eq!(
+        root.change(&app, "impersonate", start(acme_admin)).await,
+        StatusCode::OK
+    );
+    assert_eq!(root.change(&app, "refresh", None).await, StatusCode::OK);
+    assert_eq!(root.body["user"]["id"], json!(acme_admin));
+    let group = Some(json!({ "name": "Net", "slug": "net" }));
+    let (status, _) = root
+        .call(&app, Method::POST, "/api/v1/user-groups", group)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    assert_eq!(
+        root.change(&app, "impersonate/stop", None).await,
+        StatusCode::OK
+    );
+    assert_eq!(root.body["user"]["role"], "super_admin");
+    assert_eq!(root.body["impersonated_by"], Value::Null);
+    let uri = "/api/v1/platform/impersonations";
+    let (_, events) = root.call(&app, Method::GET, uri, None).await;
+    let events = events.as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["tenant_name"], "Acme Inc.");
+    assert_eq!(events[1]["target_user_id"], json!(requester));
+    for event in events {
+        assert!(event["ended_at"].is_string(), "{event}");
+        assert_eq!(event["in_progress"], false);
+    }
+
+    // Disabling the tenant ends the impersonation at the next refresh and keeps the super admin.
+    assert_eq!(
+        root.change(&app, "impersonate", start(acme_admin)).await,
+        StatusCode::OK
+    );
+    sqlx::query("UPDATE tenants SET is_active = FALSE WHERE id = $1")
+        .bind(acme)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(root.change(&app, "refresh", None).await, StatusCode::OK);
+    assert_eq!(root.body["user"]["id"], json!(root_id));
+    assert_eq!(
+        root.change(&app, "impersonate", start(acme_admin)).await,
+        StatusCode::NOT_FOUND
+    );
+    let open: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM impersonation_events WHERE ended_at IS NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(open, 0);
+
+    // Signing out ends it too.
+    assert_eq!(
+        root.change(&app, "impersonate", start(requester)).await,
+        StatusCode::OK
+    );
+    let cookie = format!("kinet_refresh={}", root.cookie);
+    let uri = "/api/v1/auth/logout";
+    common::send_request(&app, Method::POST, uri, None, None, Some(&cookie)).await;
+    let ended: bool = sqlx::query_scalar(
+        "SELECT ended_at IS NOT NULL FROM impersonation_events ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(ended);
+}

@@ -109,7 +109,7 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Super admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -167,7 +167,7 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Super admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -226,7 +226,7 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Super admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -304,7 +304,7 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Super admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -370,7 +370,7 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Super admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -434,7 +434,7 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Super admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -490,7 +490,7 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Super admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -1173,6 +1173,109 @@
         ]
       }
     },
+    "/api/v1/auth/impersonate": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start acting as a tenant user, with that user's own permissions.",
+        "description": "Authenticated by the refresh cookie, like `/auth/refresh`, because it changes that session.",
+        "operationId": "auth_impersonate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImpersonateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Rotated session acting as the user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AuthTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or revoked refresh cookie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active user of an active tenant has this ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/impersonate/stop": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Return from an impersonation to the super admin's own session.",
+        "operationId": "auth_stop_impersonating",
+        "responses": {
+          "200": {
+            "description": "Rotated session of the super admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AuthTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or revoked refresh cookie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "tags": [
@@ -1488,6 +1591,68 @@
           },
           "401": {
             "description": "Missing, expired, or revoked refresh cookie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/tenant": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Select the tenant a super admin browses read-only, or clear the selection.",
+        "description": "Authenticated by the refresh cookie, like `/auth/refresh`, because it changes that session.",
+        "operationId": "auth_select_tenant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectTenantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Rotated session scoped to the selected tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AuthTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, or revoked refresh cookie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1825,6 +1990,337 @@
           },
           "404": {
             "description": "Notification not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/impersonations": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "List the most recent impersonations.",
+        "operationId": "platform_list_impersonations",
+        "responses": {
+          "200": {
+            "description": "The 200 most recent impersonations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Vec_ImpersonationItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/tenants": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "List every tenant ordered by display name.",
+        "operationId": "platform_list_tenants",
+        "responses": {
+          "200": {
+            "description": "All tenants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Vec_TenantResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Create a tenant with the built-in ticket fields and its first admin.",
+        "operationId": "platform_create_tenant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTenantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TenantResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The slug is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/tenants/{id}": {
+      "patch": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Rename, disable, or re-enable a tenant.",
+        "operationId": "platform_update_tenant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Tenant UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TenantResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/tenants/{id}/users": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "List a tenant's users, to choose whom to impersonate.",
+        "operationId": "platform_list_tenant_users",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Tenant UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive substring of the display name or email.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 200 matching users",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Vec_TenantUserItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenant not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -6342,11 +6838,34 @@
                 "format": "int64",
                 "minimum": 0
               },
+              "impersonated_by": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImpersonatorSummary",
+                    "description": "The super admin acting as `user`, if any."
+                  }
+                ]
+              },
+              "tenant": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/TenantSummary",
+                    "description": "The user's tenant, or the one a super admin is browsing read-only."
+                  }
+                ]
+              },
               "token_type": {
                 "type": "string"
               },
               "user": {
-                "$ref": "#/components/schemas/AuthUserSummary"
+                "$ref": "#/components/schemas/AuthUserSummary",
+                "description": "The effective user: the impersonated one while an impersonation is active."
               }
             }
           },
@@ -7548,6 +8067,72 @@
           }
         }
       },
+      "ApiResponse_TenantResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Tenant as managed by super admins.",
+            "required": [
+              "id",
+              "slug",
+              "display_name",
+              "is_active",
+              "user_count",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "is_active": {
+                "type": "boolean",
+                "description": "Users of an inactive tenant cannot sign in or refresh their session."
+              },
+              "slug": {
+                "type": "string",
+                "description": "Name typed at sign-in; fixed after creation."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "user_count": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_TicketAttachmentRecord": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -8387,6 +8972,85 @@
           }
         }
       },
+      "ApiResponse_Vec_ImpersonationItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One impersonation session, newest first in the history.",
+              "required": [
+                "id",
+                "impersonator_name",
+                "target_user_id",
+                "target_name",
+                "target_email",
+                "tenant_name",
+                "started_at",
+                "in_progress"
+              ],
+              "properties": {
+                "ended_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "`None` while in progress, and when the session expired without being stopped."
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "impersonator_name": {
+                  "type": "string"
+                },
+                "in_progress": {
+                  "type": "boolean",
+                  "description": "Whether a live session still acts through this impersonation."
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "target_email": {
+                  "type": "string"
+                },
+                "target_name": {
+                  "type": "string"
+                },
+                "target_user_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "tenant_name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_Vec_ResolvedTicketName": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -8476,6 +9140,131 @@
                   "type": "string",
                   "format": "uuid",
                   "description": "User UUID."
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Vec_TenantResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Tenant as managed by super admins.",
+              "required": [
+                "id",
+                "slug",
+                "display_name",
+                "is_active",
+                "user_count",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "display_name": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "is_active": {
+                  "type": "boolean",
+                  "description": "Users of an inactive tenant cannot sign in or refresh their session."
+                },
+                "slug": {
+                  "type": "string",
+                  "description": "Name typed at sign-in; fixed after creation."
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "user_count": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Vec_TenantUserItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "User of a tenant, listed to pick whom to impersonate.",
+              "required": [
+                "id",
+                "display_name",
+                "email",
+                "role",
+                "is_active"
+              ],
+              "properties": {
+                "display_name": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "is_active": {
+                  "type": "boolean"
+                },
+                "role": {
+                  "type": "string"
                 }
               }
             }
@@ -8824,11 +9613,34 @@
             "format": "int64",
             "minimum": 0
           },
+          "impersonated_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ImpersonatorSummary",
+                "description": "The super admin acting as `user`, if any."
+              }
+            ]
+          },
+          "tenant": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TenantSummary",
+                "description": "The user's tenant, or the one a super admin is browsing read-only."
+              }
+            ]
+          },
           "token_type": {
             "type": "string"
           },
           "user": {
-            "$ref": "#/components/schemas/AuthUserSummary"
+            "$ref": "#/components/schemas/AuthUserSummary",
+            "description": "The effective user: the impersonated one while an impersonation is active."
           }
         }
       },
@@ -9073,6 +9885,35 @@
             "type": "string"
           },
           "title": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateTenantRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/platform/tenants`.",
+        "required": [
+          "slug",
+          "display_name",
+          "admin_email",
+          "admin_display_name",
+          "admin_password"
+        ],
+        "properties": {
+          "admin_display_name": {
+            "type": "string"
+          },
+          "admin_email": {
+            "type": "string",
+            "description": "First admin of the tenant, who creates the other accounts."
+          },
+          "admin_password": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "slug": {
             "type": "string"
           }
         }
@@ -9503,6 +10344,89 @@
           }
         }
       },
+      "ImpersonateRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/auth/impersonate`.",
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Active user of an active tenant to act as."
+          }
+        }
+      },
+      "ImpersonationItem": {
+        "type": "object",
+        "description": "One impersonation session, newest first in the history.",
+        "required": [
+          "id",
+          "impersonator_name",
+          "target_user_id",
+          "target_name",
+          "target_email",
+          "tenant_name",
+          "started_at",
+          "in_progress"
+        ],
+        "properties": {
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`None` while in progress, and when the session expired without being stopped."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "impersonator_name": {
+            "type": "string"
+          },
+          "in_progress": {
+            "type": "boolean",
+            "description": "Whether a live session still acts through this impersonation."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "target_email": {
+            "type": "string"
+          },
+          "target_name": {
+            "type": "string"
+          },
+          "target_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenant_name": {
+            "type": "string"
+          }
+        }
+      },
+      "ImpersonatorSummary": {
+        "type": "object",
+        "description": "The real super admin behind an impersonated session.",
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "JwkKey": {
         "type": "object",
         "description": "Public RSA JSON Web Key entry (RFC 7517) published by `GET /.well-known/jwks.json`.",
@@ -9659,7 +10583,7 @@
               "string",
               "null"
             ],
-            "description": "Name (slug) of the tenant the account belongs to."
+            "description": "Name (slug) of the tenant the account belongs to; empty for a super admin."
           }
         }
       },
@@ -10340,6 +11264,7 @@
         "type": "string",
         "description": "Authorization role assigned to kinet users and embedded in JWT claims.",
         "enum": [
+          "super_admin",
           "admin",
           "operator",
           "requester"
@@ -10422,6 +11347,20 @@
           "total": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "SelectTenantRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/auth/tenant`.",
+        "properties": {
+          "tenant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Tenant to browse read-only, or `null` to leave the current one."
           }
         }
       },
@@ -10571,6 +11510,99 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "TenantResponse": {
+        "type": "object",
+        "description": "Tenant as managed by super admins.",
+        "required": [
+          "id",
+          "slug",
+          "display_name",
+          "is_active",
+          "user_count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "Users of an inactive tenant cannot sign in or refresh their session."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Name typed at sign-in; fixed after creation."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user_count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TenantSummary": {
+        "type": "object",
+        "description": "Tenant shown to the signed-in client.",
+        "required": [
+          "id",
+          "slug",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Name typed at sign-in."
+          }
+        }
+      },
+      "TenantUserItem": {
+        "type": "object",
+        "description": "User of a tenant, listed to pick whom to impersonate.",
+        "required": [
+          "id",
+          "display_name",
+          "email",
+          "role",
+          "is_active"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string"
           }
         }
       },
@@ -11353,6 +12385,24 @@
           }
         }
       },
+      "UpdateTenantRequest": {
+        "type": "object",
+        "description": "Request payload for `PATCH /api/v1/platform/tenants/{id}`.",
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_active": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
       "UpdateTicketQueueRequest": {
         "type": "object",
         "description": "Request payload for `PATCH /api/v1/ticket-queues/{id}`.",
@@ -11683,6 +12733,10 @@
     {
       "name": "users",
       "description": "Admin user account and user group management"
+    },
+    {
+      "name": "platform",
+      "description": "Super admin tenant management and impersonation history"
     },
     {
       "name": "queues",

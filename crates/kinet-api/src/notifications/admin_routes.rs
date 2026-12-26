@@ -12,7 +12,7 @@ use sqlx::{Postgres, QueryBuilder};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::AdminUser;
+use crate::auth::SuperAdminUser;
 use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::routes::{parse_rfc3339_utc, sql_comparison_op, unsupported_op_error};
 use crate::notifications::smtp::{
@@ -332,12 +332,12 @@ impl OutboxSortColumn {
     responses(
         (status = 200, description = "Current singleton SMTP configuration", body = ApiResponse<SmtpSettingsResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
     )
 )]
 pub async fn admin_get_smtp_settings(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    _admin: SuperAdminUser,
 ) -> Result<ApiOk<SmtpSettingsResponse>, ApiError> {
     let settings = get_smtp_settings(&state.pool, state.config.app_base_url.is_some()).await?;
     Ok(ApiOk(settings))
@@ -355,12 +355,12 @@ pub async fn admin_get_smtp_settings(
         (status = 200, description = "Updated singleton SMTP configuration", body = ApiResponse<SmtpSettingsResponse>),
         (status = 400, description = "Validation error in merged SMTP configuration", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
     )
 )]
 pub async fn admin_update_smtp_settings(
     State(state): State<AppState>,
-    admin: AdminUser,
+    admin: SuperAdminUser,
     Json(req): Json<UpdateSmtpSettingsRequest>,
 ) -> Result<ApiOk<SmtpSettingsResponse>, ApiError> {
     let updated = update_smtp_settings(
@@ -385,13 +385,13 @@ pub async fn admin_update_smtp_settings(
         (status = 200, description = "Test email handed to the configured SMTP relay", body = ApiResponse<SendTestEmailResponse>),
         (status = 400, description = "SMTP is disabled, incomplete, undecryptable, or admin has no email", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
         (status = 502, description = "SMTP relay failed to accept the test email", body = ErrorResponse),
     )
 )]
 pub async fn admin_send_smtp_test_email(
     State(state): State<AppState>,
-    admin: AdminUser,
+    admin: SuperAdminUser,
 ) -> Result<ApiOk<SendTestEmailResponse>, ApiError> {
     let smtp_config = match resolve_smtp_config(&state.pool, &state.cipher).await? {
         SmtpResolveState::Disabled => {
@@ -462,12 +462,12 @@ pub async fn admin_send_smtp_test_email(
         (status = 200, description = "Paginated notification outbox entries with status counts", body = ApiResponse<NotificationOutboxListResponse>),
         (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
     )
 )]
 pub async fn admin_list_notification_outbox(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    _admin: SuperAdminUser,
     RawQuery(raw_query): RawQuery,
 ) -> Result<ApiOk<NotificationOutboxListResponse>, ApiError> {
     let list_query = parse_list_query(raw_query.as_deref())?;
@@ -555,13 +555,13 @@ pub async fn admin_list_notification_outbox(
     responses(
         (status = 200, description = "Notification outbox entry details", body = ApiResponse<NotificationOutboxRecord>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
         (status = 404, description = "Outbox entry not found", body = ErrorResponse),
     )
 )]
 pub async fn admin_get_notification_outbox_item(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    _admin: SuperAdminUser,
     Path(id): Path<Uuid>,
 ) -> Result<ApiOk<NotificationOutboxRecord>, ApiError> {
     let sql = format!("SELECT {OUTBOX_COLUMNS} FROM notification_outbox WHERE id = $1");
@@ -587,14 +587,14 @@ pub async fn admin_get_notification_outbox_item(
     responses(
         (status = 200, description = "Outbox entry reset to pending for immediate retry", body = ApiResponse<NotificationOutboxRecord>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
         (status = 404, description = "Outbox entry not found", body = ErrorResponse),
         (status = 409, description = "Entry is not failed or recipient is no longer eligible", body = ErrorResponse),
     )
 )]
 pub async fn admin_retry_notification_outbox_item(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    _admin: SuperAdminUser,
     Path(id): Path<Uuid>,
 ) -> Result<ApiOk<NotificationOutboxRecord>, ApiError> {
     let mut tx = state.pool.begin().await?;
@@ -659,14 +659,14 @@ pub async fn admin_retry_notification_outbox_item(
     responses(
         (status = 204, description = "Outbox entry deleted"),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Admin role required", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
         (status = 404, description = "Outbox entry not found", body = ErrorResponse),
         (status = 409, description = "Cannot delete a pending or sending outbox entry", body = ErrorResponse),
     )
 )]
 pub async fn admin_delete_notification_outbox_item(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    _admin: SuperAdminUser,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut tx = state.pool.begin().await?;

@@ -36,7 +36,20 @@ docker compose exec kinet-api kinet-api seed-operator \
   --password "change-me-operator-pw"
 ```
 
-Both `seed-admin` and `seed-operator` accept `--flag value` or `--flag=value` syntax.
+## Seeding a super admin {#seeding-a-super-admin}
+
+To add tenants or configure outbound email in the UI, create a platform-level account:
+
+```bash
+docker compose exec kinet-api kinet-api seed-super-admin \
+  --email root@kinet.local \
+  --name "Platform Admin" \
+  --password "change-me-root-pw"
+```
+
+It belongs to no tenant: sign in with the **Tenant** field left empty. See [Platform administration](../guides/platform-administration.md).
+
+All three commands accept `--flag value` or `--flag=value` syntax.
 
 ## Account validation rules
 

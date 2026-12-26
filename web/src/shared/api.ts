@@ -5,6 +5,8 @@ import type {
   AuthSessionResponse,
   CurrentUser,
   FieldConflict,
+  ImpersonatorSummary,
+  TenantSummary,
 } from './types';
 
 /** Returns a user-facing message for an unknown thrown value, or `fallback` when it has none. */
@@ -36,6 +38,8 @@ type SessionListener = (session: AuthSessionResponse | null) => void;
 // Strictly in-memory token storage (never localStorage or sessionStorage).
 let inMemoryAccessToken: string | null = null;
 let inMemoryCurrentUser: CurrentUser | null = null;
+let inMemoryTenant: TenantSummary | null = null;
+let inMemoryImpersonator: ImpersonatorSummary | null = null;
 let inMemoryAttachmentSettings: AttachmentSettings | null = null;
 let sessionEpoch = 0;
 let refreshInFlight: Promise<AuthSessionResponse | null> | null = null;
@@ -55,6 +59,11 @@ export function getCurrentUser(): CurrentUser | null {
   return inMemoryCurrentUser;
 }
 
+/** The user's tenant, or the one a super admin is browsing read-only. */
+export function getCurrentTenant(): TenantSummary | null {
+  return inMemoryTenant;
+}
+
 /** Attachment settings from the current session, or `null` when signed out. */
 export function getAttachmentSettings(): AttachmentSettings | null {
   return inMemoryAttachmentSettings;
@@ -67,6 +76,8 @@ export function getSessionEpoch(): number {
 function commitSessionState(session: AuthSessionResponse): void {
   inMemoryAccessToken = session.access_token;
   inMemoryCurrentUser = session.user;
+  inMemoryTenant = session.tenant ?? null;
+  inMemoryImpersonator = session.impersonated_by ?? null;
   inMemoryAttachmentSettings = session.attachments ?? null;
   refreshInFlight = null;
   for (const listener of sessionListeners) {
@@ -103,6 +114,8 @@ export function updateCurrentUser(patch: Partial<CurrentUser>, expectedEpoch?: n
     token_type: 'Bearer',
     expires_in: 0,
     user: inMemoryCurrentUser,
+    tenant: inMemoryTenant,
+    impersonated_by: inMemoryImpersonator,
     attachments: inMemoryAttachmentSettings ?? {
       enabled: false,
       max_bytes: 0,
@@ -119,6 +132,8 @@ export function clearAuthSession(): void {
   sessionEpoch += 1;
   inMemoryAccessToken = null;
   inMemoryCurrentUser = null;
+  inMemoryTenant = null;
+  inMemoryImpersonator = null;
   inMemoryAttachmentSettings = null;
   refreshInFlight = null;
   for (const listener of sessionListeners) {
@@ -246,6 +261,52 @@ export async function refreshSession(): Promise<AuthSessionResponse | null> {
     return await currentRefresh;
   } finally {
     if (refreshInFlight === currentRefresh) {
+      refreshInFlight = null;
+    }
+  }
+}
+
+/**
+ * Posts to an endpoint that rotates the refresh cookie into a different session (tenant
+ * selection or impersonation) and switches to the returned session.
+ *
+ * It takes the refresh slot, so no refresh can present the cookie it is replacing: the server
+ * treats a reused refresh token as stolen and ends every session of the user.
+ */
+export async function changeSession(
+  path: '/api/v1/auth/tenant' | '/api/v1/auth/impersonate' | '/api/v1/auth/impersonate/stop',
+  body?: unknown,
+): Promise<void> {
+  while (refreshInFlight) {
+    await refreshInFlight.catch(() => undefined);
+  }
+  const startEpoch = sessionEpoch;
+  const change = (async () => {
+    const response = await fetch(path, {
+      method: 'POST',
+      credentials: 'include',
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const err = await parseErrorEnvelope(response);
+      if (sessionEpoch === startEpoch && err.status === 401) {
+        clearAuthSession();
+      }
+      throw err;
+    }
+    const session = await parseSuccessBody<AuthSessionResponse>(response);
+    if (sessionEpoch !== startEpoch) {
+      return null;
+    }
+    applyAuthSession(session);
+    return session;
+  })();
+  refreshInFlight = change;
+  try {
+    await change;
+  } finally {
+    if (refreshInFlight === change) {
       refreshInFlight = null;
     }
   }

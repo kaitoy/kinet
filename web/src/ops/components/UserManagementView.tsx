@@ -48,6 +48,7 @@ import {
   ResetPasswordDialog,
   ToggleUserActiveDialog,
 } from './UserManagementDialogs';
+import { EditOnly } from '../readOnly';
 
 const PAGE_SIZE = 25;
 
@@ -371,42 +372,44 @@ export function UserManagementView({
         visibility: 'always',
         noTruncate: true,
         cell: (entry) => (
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              aria-label={`Edit ${entry.display_name}`}
-              onClick={() => setEditingUser(entry)}
-            >
-              <Pencil className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-              <span>Edit</span>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              aria-label={`Reset Password for ${entry.display_name}`}
-              onClick={() => setResettingUser(entry)}
-            >
-              <KeyRound className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-              <span>Reset Password</span>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              className={cn(
-                entry.is_active &&
-                  'border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]',
-              )}
-              aria-label={`${entry.is_active ? 'Deactivate' : 'Activate'} ${entry.display_name}`}
-              onClick={() => setTogglingUser(entry)}
-            >
-              <Power className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-              <span>{entry.is_active ? 'Deactivate' : 'Activate'}</span>
-            </Button>
-          </div>
+          <EditOnly>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                aria-label={`Edit ${entry.display_name}`}
+                onClick={() => setEditingUser(entry)}
+              >
+                <Pencil className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>Edit</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                aria-label={`Reset Password for ${entry.display_name}`}
+                onClick={() => setResettingUser(entry)}
+              >
+                <KeyRound className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>Reset Password</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                className={cn(
+                  entry.is_active &&
+                    'border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)]',
+                )}
+                aria-label={`${entry.is_active ? 'Deactivate' : 'Activate'} ${entry.display_name}`}
+                onClick={() => setTogglingUser(entry)}
+              >
+                <Power className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>{entry.is_active ? 'Deactivate' : 'Activate'}</span>
+              </Button>
+            </div>
+          </EditOnly>
         ),
       },
     ],
@@ -440,10 +443,12 @@ export function UserManagementView({
           count={`${total} ${total === 1 ? 'user' : 'users'}`}
           onBack={onBackToActive}
           actions={
-            <Button type="button" size="compact" onClick={() => setCreateOpen(true)}>
-              <UserPlus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-              <span>New User</span>
-            </Button>
+            <EditOnly>
+              <Button type="button" size="compact" onClick={() => setCreateOpen(true)}>
+                <UserPlus className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                <span>New User</span>
+              </Button>
+            </EditOnly>
           }
         />
 

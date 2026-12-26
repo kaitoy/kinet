@@ -24,6 +24,8 @@ pub mod response;
 /// Runtime-customizable ticket field and selectable option metadata, validation, and admin routes.
 pub mod schema;
 pub mod sync;
+/// Platform administration of tenants and their impersonation history (super admins only).
+pub mod tenants;
 pub mod tickets;
 /// Admin user account management module.
 pub mod users;
@@ -92,6 +94,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(queues::router())
         .merge(schema::router())
         .merge(sync::router())
+        .merge(tenants::router())
         .merge(tickets::router())
         .merge(users::router())
         .with_state(state)

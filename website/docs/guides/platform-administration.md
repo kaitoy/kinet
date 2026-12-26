@@ -1,0 +1,62 @@
+---
+title: Platform administration
+description: Create and disable tenants, browse a tenant read-only, impersonate its users, and configure outbound email as a super admin.
+---
+
+# Platform administration
+
+A **super admin** (`super_admin` role) runs the deployment as a whole. The account belongs to no [tenant](../concepts/tenants.md) and works in its own workspace, `/platform`. Create one from the command line (see [Initial setup](../getting-started/initial-setup.md#seeding-a-super-admin)), then sign in with the **Tenant** field left empty.
+
+## Tenants {#tenants}
+
+**Tenants** lists every tenant with its user count and status.
+
+- **New Tenant** creates a tenant with the built-in ticket fields and its first admin, who then adds the other accounts. The tenant name is typed at sign-in and cannot be changed later. The display name can.
+- Open a tenant to rename it, to disable or enable it, and to find its users.
+- **Disable Tenant** blocks sign-in for all of the tenant's users. Those already signed in lose access within 15 minutes. No data is deleted.
+
+## Browsing a tenant {#browsing-a-tenant}
+
+Choose a tenant in the **Browse tenant** menu in the header to open its Operator Workbench. You see what the tenant's admins see, but read-only: controls that change data are hidden, and the server rejects changes. A strip at the top of the page names the tenant. Pick another tenant to switch, or **No tenant** to return.
+
+## Impersonating a user {#impersonating-a-user}
+
+To make changes, or to see exactly what one person sees, open the tenant and select **Impersonate** next to an active user. You get that user's workspace and permissions, and a strip at the top shows whom you are acting as. **Stop impersonating** brings you back.
+
+- Changes are saved under the impersonated user's name, in ticket history too.
+- **Impersonation History** records who acted as whom, and from when to when. Compare it with the time of a change to find who made it.
+- Signing out also ends the impersonation. So does disabling the user or their tenant, within 15 minutes.
+- Super admins cannot be impersonated.
+
+Leaving a tenant or an impersonation removes the tenant's data from your browser.
+
+## Email delivery {#email-delivery}
+
+Open **Email Delivery** to configure outbound SMTP email notifications, send test messages, and manage the outbound delivery queue. One configuration and one queue serve every tenant. The view has two tabs: **SMTP Settings** and **Delivery Queue**.
+
+### SMTP Settings
+
+Use the **SMTP Settings** tab (**Outbound SMTP Relay**) to connect kinet to an SMTP server:
+
+- **Enable email notifications**: Master switch controlling whether new outbound email deliveries are queued and sent. Disabling it keeps in-app notifications active while pausing email queuing and delivery.
+- **SMTP Host** and **SMTP Port**: Relay hostname or IP address and TCP port (`1`–`65535`, default `587`).
+- **Security**: Choose `STARTTLS` (default), `SSL/TLS`, or `None`.
+- **SMTP Username** and **SMTP Password**: Optional relay authentication credentials. Saved passwords are encrypted at rest and never sent back to the browser; when a password is stored, the input shows a `Saved` placeholder. Leaving it blank preserves the existing password. Check **Clear saved password** to remove the saved password (for example, when switching to an unauthenticated relay).
+- **From Address** and **From Name**: Sender email address (required when enabled) and optional display name.
+- **`APP_BASE_URL` notice**: If the server does not have `APP_BASE_URL` configured, an informational alert notes that notification emails will omit direct ticket deep links until it is set.
+- **Save Settings**: Validates and saves your changes immediately. When enabled, **SMTP Host**, **From Address**, and a password (if **SMTP Username** is set) are required.
+- **Send Test Email**: Sends a fixed test email using the **saved** SMTP settings (unsaved form edits are ignored) exclusively to your own email address.
+
+If environment variables (`SMTP_*`) are also configured on the server, they are re-applied on every server startup; see [Configuration reference](../operations/configuration.md#notification-email-smtp) for precedence details.
+
+### Delivery Queue
+
+Use the **Delivery Queue** tab to monitor outbound email delivery and resolve dead letters:
+
+- **Status summary filters**: Click **All**, **Failed**, **Pending**, **Sending**, or **Sent** filter buttons (each showing its live count) to focus the table.
+- **Columns and filtering**: View **Status**, **Event Type**, **Recipient**, **Subject**, **Attempts** (`attempts / max_attempts`), **Created / Sent**, and **Actions**. Sort column headers or filter by **Event Type** and **Recipient**.
+- **Inspect**: Opens a **Delivery Record Details** dialog showing metadata, delivery error details (if any), **Headers & Links** (`Message-ID`, `In-Reply-To`, `References`, and **Deep Link**), and the rendered plain-text **Message Body**.
+- **Retry**: Shown on **Failed** records (dead letters). Resets the delivery back to **Pending** with a fresh retry budget. If the recipient account has been deleted, deactivated, or is no longer eligible for that event or ticket, the retry is rejected so internal data can never be leaked.
+- **Delete**: Shown on **Sent** and **Failed** records. Opens a confirmation dialog before permanently deleting the delivery record. Active **Pending** and **Sending** records cannot be deleted.
+
+For details on event types, threading, retries, and user preferences, see [Notifications](./notifications.md#outbound-email-notifications).

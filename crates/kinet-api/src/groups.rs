@@ -351,7 +351,7 @@ pub(crate) fn validate_name(raw: &str) -> Result<String, ApiError> {
     Ok(name.to_string())
 }
 
-fn validate_slug(raw: &str) -> Result<String, ApiError> {
+pub(crate) fn validate_slug(raw: &str) -> Result<String, ApiError> {
     let slug = raw.trim();
     let valid = !slug.is_empty()
         && slug.len() <= MAX_SLUG_CHARS

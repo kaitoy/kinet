@@ -1,10 +1,10 @@
 /**
  * Authorization role assigned to a kinet user account.
  */
-export type UserRole = 'admin' | 'operator' | 'requester';
+export type UserRole = 'super_admin' | 'admin' | 'operator' | 'requester';
 
 /**
- * Supported user authorization roles aligned with the backend `Role` enum.
+ * Roles a tenant's own users can hold (`super_admin` belongs to no tenant).
  */
 export const USER_ROLES = ['admin', 'operator', 'requester'] as const;
 
@@ -12,6 +12,7 @@ export const USER_ROLES = ['admin', 'operator', 'requester'] as const;
  * Human-readable display labels for each user authorization role.
  */
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
+  super_admin: 'Super Admin',
   admin: 'Admin',
   operator: 'Operator',
   requester: 'Requester',
@@ -476,11 +477,61 @@ export interface CurrentUser {
   avatar_updated_at?: string | null;
 }
 
+/** Tenant of the current session. */
+export interface TenantSummary {
+  id: string;
+  /** Name typed at sign-in. */
+  slug: string;
+  display_name: string;
+}
+
+/** Tenant as managed by super admins. */
+export interface PlatformTenant extends TenantSummary {
+  is_active: boolean;
+  user_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** User of a tenant, listed to pick whom to impersonate. */
+export interface PlatformTenantUser {
+  id: string;
+  display_name: string;
+  email: string;
+  role: UserRole;
+  is_active: boolean;
+}
+
+/** One entry of the impersonation history. */
+export interface ImpersonationRecord {
+  id: string;
+  impersonator_name: string;
+  target_user_id: string;
+  target_name: string;
+  target_email: string;
+  tenant_name: string;
+  started_at: string;
+  /** `null` while in progress, and when the session expired without being stopped. */
+  ended_at: string | null;
+  in_progress: boolean;
+}
+
+/** The real super admin behind an impersonated session. */
+export interface ImpersonatorSummary {
+  id: string;
+  display_name: string;
+}
+
 export interface AuthSessionResponse {
   access_token: string;
   token_type: 'Bearer';
   expires_in: number;
+  /** The effective user: the impersonated one while an impersonation is active. */
   user: CurrentUser;
+  /** The user's tenant, or the one a super admin is browsing read-only. */
+  tenant?: TenantSummary | null;
+  /** The super admin acting as `user`, if any. */
+  impersonated_by?: ImpersonatorSummary | null;
   /** Attachment availability and size limit configured on the server. */
   attachments: AttachmentSettings;
 }

@@ -392,6 +392,13 @@ The Workbench is a viewport-locked application frame (`max-inline-size: 104rem`,
 - **Fixed Sidebar (`15rem` / `240px`) + Fluid Main Canvas (`minmax(0, 1fr)`)**: Above `900px`, `OpsApp` lays out the `15rem` `TicketSidebar` beside a `minmax(0, 1fr)` main canvas (`min-[901px]:grid-cols-[15rem_minmax(0,1fr)]`). Selecting `Archive Search`, `Users`, or `Ticket Fields` swaps only the right-hand canvas while keeping the header and `240px` sidebar anchored.
 - **Archive Master-Detail Split**: When `Archive Search` previews a selected historical ticket alongside search results, the layout switches to a two-column split (`lg:grid-cols-[minmax(21rem,27rem)_minmax(0,1fr)]`).
 
+### Platform Administration (`/platform/*`, `data-workspace="ops"`)
+
+The super admins' workspace reuses the `ops` sub-theme with a single `72rem` column, a header navigation, and plain tables. Two shared pieces follow a super admin into the other workspaces:
+
+- **Session strip** (`web/src/shared/SessionBanner.tsx`): a full-width strip above the app header, always visible. Impersonation uses the `high` tokens and holds the **Stop impersonating** button; read-only browsing uses the `info` tokens.
+- **Tenant switcher** (`web/src/shared/TenantSwitcher.tsx`): a compact `Select` in the header of `/platform` and `/ops`, rendered for super admins only.
+
 ### Requester Portal & Auth Flow (`data-workspace="portal"`)
 
 The Portal avoids dense multi-pane application chrome in favor of a calm, document-scrolled single column:

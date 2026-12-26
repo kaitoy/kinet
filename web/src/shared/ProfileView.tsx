@@ -455,7 +455,8 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
         </CardContent>
       </Card>
 
-      <NotificationPreferencesCard />
+      {/* Super admins receive no ticket notifications. */}
+      {user.role !== 'super_admin' && <NotificationPreferencesCard />}
     </section>
   );
 }
