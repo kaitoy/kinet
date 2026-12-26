@@ -8,7 +8,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { SELECT_EMPTY_VALUE } from '@/lib/utils';
-import type { PlatformTenant } from './types';
+import type { Page, PlatformTenant } from './types';
 import { useAsyncAction } from './useAsyncAction';
 import { usePlatformResource } from './usePlatformResource';
 
@@ -24,12 +24,13 @@ export function TenantSwitcher() {
 function TenantSelect() {
   const { tenant, selectTenant } = useAuth();
   const navigate = useNavigate();
-  const { data, error: listError, reload } = usePlatformResource<PlatformTenant[]>(
-    '/api/v1/platform/tenants',
+  // ponytail: first 1000 tenants; add a search box beyond that.
+  const { data, error: listError, reload } = usePlatformResource<Page<PlatformTenant>>(
+    '/api/v1/platform/tenants?limit=1000&offset=0',
   );
   const { run, pending, error: selectError } = useAsyncAction();
   const error = selectError ?? listError;
-  const tenants = data ?? [];
+  const tenants = data?.items ?? [];
 
   async function handleChange(value: string) {
     const tenantId = value === SELECT_EMPTY_VALUE ? null : value;

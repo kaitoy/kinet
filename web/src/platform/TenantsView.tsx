@@ -10,8 +10,8 @@ import { UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives'
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import type { PlatformTenant } from '@/shared/types';
 import { useAdminRequest } from '@/shared/useAdminRequest';
-import { usePlatformResource } from '@/shared/usePlatformResource';
 import { ACTIVE_FILTER, type PlatformColumn, PlatformTable } from './PlatformTable';
+import { usePlatformList } from './usePlatformList';
 
 const EMPTY_DRAFT = {
   display_name: '',
@@ -42,7 +42,8 @@ const COLUMNS: readonly PlatformColumn<PlatformTenant>[] = [
   {
     id: 'display_name',
     header: 'Display name',
-    value: (tenant) => tenant.display_name,
+    sortField: 'display_name',
+    filterField: 'display_name',
     filter: { kind: 'text', placeholder: 'Filter display name...' },
     cell: (tenant) => (
       <Link
@@ -56,7 +57,8 @@ const COLUMNS: readonly PlatformColumn<PlatformTenant>[] = [
   {
     id: 'slug',
     header: 'Tenant name',
-    value: (tenant) => tenant.slug,
+    sortField: 'slug',
+    filterField: 'slug',
     filter: { kind: 'text', placeholder: 'Filter tenant name...' },
     className: 'font-mono text-xs',
     cell: (tenant) => tenant.slug,
@@ -64,14 +66,15 @@ const COLUMNS: readonly PlatformColumn<PlatformTenant>[] = [
   {
     id: 'user_count',
     header: 'Users',
-    value: (tenant) => tenant.user_count,
+    sortField: 'user_count',
     className: 'tabular-nums',
     cell: (tenant) => tenant.user_count,
   },
   {
     id: 'is_active',
     header: 'Status',
-    value: (tenant) => String(tenant.is_active),
+    sortField: 'is_active',
+    filterField: 'is_active',
     filter: ACTIVE_FILTER,
     noTruncate: true,
     cell: (tenant) => <UserStatusBadge isActive={tenant.is_active} />,
@@ -79,7 +82,7 @@ const COLUMNS: readonly PlatformColumn<PlatformTenant>[] = [
   {
     id: 'created_at',
     header: 'Created',
-    value: (tenant) => Date.parse(tenant.created_at),
+    sortField: 'created_at',
     noTruncate: true,
     className: 'font-mono text-xs text-[var(--color-ink-secondary)] tabular-nums',
     cell: (tenant) => formatTimestamp(tenant.created_at),
@@ -88,8 +91,8 @@ const COLUMNS: readonly PlatformColumn<PlatformTenant>[] = [
 
 /** Lists every tenant and creates new ones together with their first admin. */
 export function TenantsView() {
-  const list = usePlatformResource<PlatformTenant[]>('/api/v1/platform/tenants');
-  const tenants = list.data;
+  const list = usePlatformList<PlatformTenant>('/api/v1/platform/tenants');
+  const total = list.data?.total;
   const { run, pending, error } = useAdminRequest();
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
@@ -110,7 +113,7 @@ export function TenantsView() {
       <Card className="gap-3 p-4">
         <WorkspaceViewHeader
           title="Tenants"
-          count={tenants ? `${tenants.length} ${tenants.length === 1 ? 'tenant' : 'tenants'}` : undefined}
+          count={total === undefined ? undefined : `${total} ${total === 1 ? 'tenant' : 'tenants'}`}
           actions={
             <Button type="button" size="compact" onClick={() => setCreateOpen((prev) => !prev)}>
               {!createOpen && (

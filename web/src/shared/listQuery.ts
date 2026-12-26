@@ -1,3 +1,15 @@
+import type { Page } from './types';
+
+/** Rows per page of the paged lists. */
+export const LIST_PAGE_SIZE = 25;
+
+/** Offset of the last page when `page` lies past the end of a list that shrank, else `null`. */
+export function lastPageOffset({ items, total, limit, offset }: Page<unknown>): number | null {
+  return items.length === 0 && total > 0 && offset > 0
+    ? Math.floor((total - 1) / limit) * limit
+    : null;
+}
+
 /** Operator of a list filter; the API decides which ones a field supports. */
 export type FilterOp = 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'like' | 'in';
 

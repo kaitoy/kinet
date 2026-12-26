@@ -15,7 +15,7 @@ import {
   refreshSession,
 } from '@/shared/api';
 import type { UserGroupRecord, UserRecord } from '@/shared/types';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
 
 const ACME = {
   id: 'tenant-acme',
@@ -62,7 +62,7 @@ const originalFetch = globalThis.fetch;
 let requests: { url: string; method: string; body: unknown }[];
 
 /** Serves `routes` by URL prefix (longest first) and records every request. */
-function mockFetch(routes: Record<string, () => Response>) {
+function mockFetch(routes: Record<string, (url: string) => Response>) {
   const prefixes = Object.keys(routes).sort((a, b) => b.length - a.length);
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -72,7 +72,7 @@ function mockFetch(routes: Record<string, () => Response>) {
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
     });
     const prefix = prefixes.find((candidate) => url.startsWith(candidate));
-    return prefix ? routes[prefix]() : jsonResponse({ code: 'not_found', message: 'nope' }, 404);
+    return prefix ? routes[prefix](url) : jsonResponse({ code: 'not_found', message: 'nope' }, 404);
   }) as typeof fetch;
 }
 
@@ -105,7 +105,7 @@ describe('Platform Administration', () => {
   it('is the home of super admins, who cannot open the workbench without a tenant', async () => {
     mockFetch({
       '/api/v1/auth/refresh': () => jsonResponse(session()),
-      '/api/v1/platform/tenants': () => jsonResponse([ACME]),
+      '/api/v1/platform/tenants': () => jsonResponse(pageOf([ACME])),
     });
     renderApp('/ops');
     expect(await screen.findByRole('heading', { name: 'Platform Administration' })).toBeTruthy();
@@ -113,46 +113,93 @@ describe('Platform Administration', () => {
     expect(screen.getByRole('combobox', { name: 'Browse tenant' }).textContent).toBe('No tenant');
   });
 
-  it('sorts and filters the tenant list', async () => {
+  /** Serves `total` tenants page by page and returns the queries of the tenant table so far. */
+  function serveTenants(total: () => number) {
     mockFetch({
       '/api/v1/auth/refresh': () => jsonResponse(session()),
-      '/api/v1/platform/tenants': () =>
-        jsonResponse([
-          { ...ACME, user_count: 9 },
-          { ...ACME, id: 'g', slug: 'globex', display_name: 'Globex', user_count: 10 },
-          { ...ACME, id: 'i', slug: 'initech', display_name: 'Initech', is_active: false },
-        ]),
+      '/api/v1/platform/tenants': (url) => {
+        const query = new URL(url, 'http://localhost').searchParams;
+        const [limit, offset] = [Number(query.get('limit')), Number(query.get('offset'))];
+        const count = Math.max(0, Math.min(limit, total() - offset));
+        const items = Array.from({ length: count }, (_, index) => ({
+          ...ACME,
+          id: `t${offset + index + 1}`,
+          display_name: `Tenant ${offset + index + 1}`,
+        }));
+        return jsonResponse(pageOf(items, total(), offset, limit));
+      },
     });
     renderApp('/platform/tenants');
-    await screen.findByRole('link', { name: 'Acme Inc.' });
-    const names = () => screen.queryAllByRole('link', { name: /Acme|Globex|Initech/ }).map((el) => el.textContent);
+    return () =>
+      requests
+        .filter(({ url }) => url.startsWith('/api/v1/platform/tenants?') && !url.includes('limit=1000'))
+        .map(({ url }) => decodeURIComponent(url.split('?')[1]));
+  }
 
-    fireEvent.click(screen.getByTestId('data-table-header-user_count'));
+  it('pages through tenants', async () => {
+    const queries = serveTenants(() => 30);
+    expect(await screen.findByText('Showing 1–25 of 30')).toBeTruthy();
+    expect(screen.getByText('30 tenants')).toBeTruthy();
+    const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+    expect(button('Previous').disabled).toBe(true);
+
+    fireEvent.click(button('Next'));
+    expect(await screen.findByText('Showing 26–30 of 30')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Tenant 30' })).toBeTruthy();
+    expect(button('Next').disabled).toBe(true);
+
+    fireEvent.click(button('Previous'));
+    expect(await screen.findByText('Showing 1–25 of 30')).toBeTruthy();
+    expect(queries()).toEqual(['limit=25&offset=0', 'limit=25&offset=25', 'limit=25&offset=0']);
+  });
+
+  it('returns to the first page when a filter or sort changes', async () => {
+    const queries = serveTenants(() => 60);
+    fireEvent.click(await screen.findByRole('button', { name: 'Next' }));
+    await screen.findByText('Showing 26–50 of 60');
+
+    fireEvent.click(screen.getByTestId('data-table-header-display_name'));
     fireEvent.click(screen.getByRole('button', { name: 'Sort descending' }));
-    expect(names()).toEqual(['Globex', 'Acme Inc.', 'Initech']);
+    await waitFor(() => expect(queries().at(-1)).toBe('s=-display_name&limit=25&offset=0'));
+    await screen.findByText('Showing 1–25 of 60');
 
-    fireEvent.click(screen.getByTestId('data-table-header-is_active'));
-    fireEvent.click(screen.getByRole('combobox', { name: 'Filter Status' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Active' }));
-    expect(names()).toEqual(['Globex', 'Acme Inc.']);
-    fireEvent.keyDown(window, { key: 'Escape' });
-
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('Showing 26–50 of 60');
     fireEvent.click(screen.getByTestId('data-table-header-slug'));
     fireEvent.change(screen.getByTestId('data-table-header-slug-filter'), {
-      target: { value: 'ACM' },
+      target: { value: 'a&b:50%' },
     });
-    await waitFor(() => expect(names()).toEqual(['Acme Inc.']));
-    fireEvent.change(screen.getByTestId('data-table-header-slug-filter'), {
-      target: { value: 'nothing' },
-    });
-    expect(await screen.findByText('No records match the current filters.')).toBeTruthy();
+    await waitFor(() =>
+      expect(new URLSearchParams(requests.at(-1)!.url.split('?')[1]).get('q')).toBe(
+        'slug:like:a&b:50%',
+      ),
+    );
+    expect(requests.at(-1)!.url).toContain('offset=0');
+  });
+
+  it('steps back when the page no longer exists', async () => {
+    let total = 26;
+    const queries = serveTenants(() => total);
+    const next = await screen.findByRole('button', { name: 'Next' });
+    total = 25;
+    fireEvent.click(next);
+    expect(await screen.findByText('Showing 1–25 of 25')).toBeTruthy();
+    expect(queries().slice(-2)).toEqual(['limit=25&offset=25', 'limit=25&offset=0']);
+  });
+
+  it('lets the tenant switcher offer every tenant', async () => {
+    serveTenants(() => 30);
+    await screen.findByText('Showing 1–25 of 30');
+    expect(requests.map(({ url }) => url)).toContain(
+      '/api/v1/platform/tenants?limit=1000&offset=0',
+    );
   });
 
   it('redirects tenant users away', async () => {
     mockFetch({
       '/api/v1/auth/refresh': () =>
         jsonResponse({ ...REQUESTER_SESSION, impersonated_by: null }),
-      '/api/v1/portal/tickets': () => jsonResponse({ items: [] }),
+      '/api/v1/portal/tickets': () => jsonResponse(pageOf([])),
     });
     renderApp('/platform/tenants');
     expect(await screen.findByRole('heading', { name: 'Requester Portal' })).toBeTruthy();
@@ -162,7 +209,7 @@ describe('Platform Administration', () => {
   it('creates a tenant with its first admin', async () => {
     mockFetch({
       '/api/v1/auth/refresh': () => jsonResponse(session()),
-      '/api/v1/platform/tenants': () => jsonResponse([ACME]),
+      '/api/v1/platform/tenants': () => jsonResponse(pageOf([ACME])),
     });
     renderApp('/platform/tenants');
     fireEvent.click(await screen.findByRole('button', { name: 'New Tenant' }));
@@ -197,10 +244,11 @@ describe('Platform Administration', () => {
   it('impersonates a user, shows whom, and returns to the platform', async () => {
     mockFetch({
       '/api/v1/auth/refresh': () => jsonResponse(session()),
-      '/api/v1/platform/tenants': () => jsonResponse([ACME]),
+      '/api/v1/platform/tenants': () => jsonResponse(pageOf([ACME])),
       '/api/v1/platform/tenants/tenant-acme': () => jsonResponse(ACME),
       '/api/v1/platform/tenants/tenant-acme/users': () =>
-        jsonResponse([
+        jsonResponse(
+          pageOf([
           {
             id: 'bob',
             display_name: 'Bob',
@@ -209,9 +257,10 @@ describe('Platform Administration', () => {
             is_active: true,
           },
         ]),
+        ),
       '/api/v1/auth/impersonate': () => jsonResponse(REQUESTER_SESSION),
       '/api/v1/auth/impersonate/stop': () => jsonResponse(session()),
-      '/api/v1/portal/tickets': () => jsonResponse({ items: [] }),
+      '/api/v1/portal/tickets': () => jsonResponse(pageOf([])),
     });
     renderApp('/platform/tenants/tenant-acme');
     const button = await screen.findByRole('button', { name: 'Impersonate Bob' });
@@ -240,7 +289,7 @@ describe('Platform Administration', () => {
     mockFetch({
       '/api/v1/auth/refresh': () => jsonResponse(operator),
       '/api/v1/auth/impersonate/stop': () => jsonResponse(session()),
-      '/api/v1/platform/tenants': () => jsonResponse([ACME]),
+      '/api/v1/platform/tenants': () => jsonResponse(pageOf([ACME])),
     });
     const stopped = () => requests.some((r) => r.url.endsWith('/impersonate/stop'));
     renderApp('/ops');
@@ -289,7 +338,7 @@ describe('Platform Administration', () => {
     const clear = vi.spyOn(getOpsDatabase(), 'disconnectAndClear').mockResolvedValue(undefined);
     mockFetch({
       '/api/v1/auth/refresh': () => jsonResponse(session({ tenant: ACME })),
-      '/api/v1/platform/tenants': () => jsonResponse([ACME]),
+      '/api/v1/platform/tenants': () => jsonResponse(pageOf([ACME])),
     });
     renderApp('/platform/tenants');
     fireEvent.click(await screen.findByRole('link', { name: 'Open workbench' }));

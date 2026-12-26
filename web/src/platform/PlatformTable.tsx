@@ -1,21 +1,19 @@
-import { useState } from 'react';
 import {
   DataTable,
   type DataTableColumnDef,
   type DataTableColumnFilter,
-  type DataTableFilterValues,
-  type DataTableSort,
 } from '@/components/ui/data-table';
+import { ListPager } from '@/components/ui/list-pager';
 import { useDelayedPending } from '@/shared/DesignPrimitives';
-import type { PlatformResource } from '@/shared/usePlatformResource';
+import type { PlatformList } from './usePlatformList';
 
 /** Column of a {@link PlatformTable}. */
 export interface PlatformColumn<T>
   extends Omit<DataTableColumnDef<T>, 'sortKey' | 'filterKey'> {
-  /** Value to sort by, and to filter by without `filterValue`. Omit for a column with neither. */
-  value?: (row: T) => string | number;
-  /** Value to filter by when it differs from `value`. */
-  filterValue?: (row: T) => string;
+  /** API field to sort by. Omit for a column that cannot be sorted. */
+  sortField?: string;
+  /** API field that `filter` applies to. */
+  filterField?: string;
 }
 
 /** Column filter for `is_active`. */
@@ -30,74 +28,53 @@ export const ACTIVE_FILTER: DataTableColumnFilter = {
 
 /** Props for {@link PlatformTable}. */
 export interface PlatformTableProps<T> {
-  list: PlatformResource<T[]>;
+  list: PlatformList<T>;
   columns: readonly PlatformColumn<T>[];
   /** Accessible table name. */
   caption: string;
-  /** Shown once the list has loaded without rows. */
+  /** Shown when the list has no rows at all. */
   emptyMessage: string;
 }
 
-function matches<T>(row: T, column: PlatformColumn<T>, wanted: string): boolean {
-  const actual = String((column.filterValue ?? column.value)?.(row) ?? '');
-  return column.filter?.kind === 'text'
-    ? actual.toLowerCase().includes(wanted.trim().toLowerCase())
-    : actual === wanted;
-}
-
-function compare(a: string | number, b: string | number): number {
-  if (typeof a === 'string' && typeof b === 'string') {
-    return a.localeCompare(b);
-  }
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/**
- * {@link DataTable} over a platform list, with its loading and empty states. Sorts and filters
- * the loaded rows in the browser.
- */
-// ponytail: capped lists only sort and filter the rows they loaded; move both to the API with paging.
+/** {@link DataTable} over a page of a platform list, with its loading and empty states and pager. */
 export function PlatformTable<T extends { id: string }>({
   list,
   columns,
   caption,
   emptyMessage,
 }: PlatformTableProps<T>) {
-  const loading = useDelayedPending(list.data === null && list.error === null);
-  const [sort, setSort] = useState<DataTableSort | null>(null);
-  const [filters, setFilters] = useState<DataTableFilterValues>({});
-
-  const rows = (list.data ?? []).filter((row) =>
-    columns.every((column) => {
-      const wanted = filters[column.id];
-      return typeof wanted !== 'string' || matches(row, column, wanted);
-    }),
-  );
-  const sortValue = columns.find((column) => column.id === sort?.field)?.value;
-  if (sort && sortValue) {
-    const sign = sort.direction === 'asc' ? 1 : -1;
-    rows.sort((a, b) => sign * compare(sortValue(a), sortValue(b)));
-  }
+  const page = list.data;
+  const loading = useDelayedPending(page === null && list.error === null);
+  const operator = (field: string) =>
+    columns.find((column) => column.filterField === field)?.filter?.kind === 'text' ? 'like' : 'eq';
 
   return (
-    <DataTable
-      columns={columns.map((column) => ({
-        ...column,
-        sortKey: column.value ? column.id : undefined,
-      }))}
-      rows={rows}
-      caption={caption}
-      getRowKey={(row) => row.id}
-      loading={loading}
-      loadingLabel={`Loading ${caption.toLowerCase()}`}
-      emptyMessage={
-        list.data?.length ? 'No records match the current filters.' : list.data ? emptyMessage : ''
-      }
-      sort={sort}
-      onSortChange={setSort}
-      filters={filters}
-      onFilterChange={(key, value) => setFilters((prev) => ({ ...prev, [key]: value }))}
-      containerClassName="max-h-[min(65dvh,42rem)]"
-    />
+    <>
+      <DataTable
+        columns={columns.map((column) => ({
+          ...column,
+          sortKey: column.sortField,
+          filterKey: column.filterField,
+        }))}
+        rows={page?.items ?? []}
+        caption={caption}
+        getRowKey={(row) => row.id}
+        loading={loading}
+        loadingLabel={`Loading ${caption.toLowerCase()}`}
+        emptyMessage={
+          !page ? '' : list.filtered ? 'No records match the current filters.' : emptyMessage
+        }
+        sort={list.sort}
+        onSortChange={list.setSort}
+        filters={list.filters}
+        onFilterChange={(field, value) =>
+          list.setFilter(field, operator(field), typeof value === 'string' ? value : '')
+        }
+        containerClassName="max-h-[min(65dvh,42rem)]"
+      />
+      {page && (
+        <ListPager page={page} disabled={list.loading} onOffsetChange={list.setOffset} />
+      )}
+    </>
   );
 }
