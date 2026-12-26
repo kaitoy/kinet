@@ -1675,7 +1675,7 @@ async fn dynamic_portal_privacy_workflow_and_search(pool: PgPool) {
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/tickets/search?priority=vip",
+            "/api/v1/tickets/search?q=priority:eq:vip",
             None,
             Some(&op_auth),
             None,
@@ -1694,7 +1694,7 @@ async fn dynamic_portal_privacy_workflow_and_search(pool: PgPool) {
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/tickets/search?priority=no_such_priority",
+            "/api/v1/tickets/search?q=priority:eq:no_such_priority",
             None,
             Some(&op_auth),
             None,
@@ -2045,7 +2045,7 @@ async fn schema_audit_logs_supports_filtering_sorting_and_validation(pool: PgPoo
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/schema/audit-logs?entity_type=field_option",
+            "/api/v1/schema/audit-logs?q=entity_type:eq:field_option",
             None,
             Some(&auth_a),
             None,
@@ -2062,7 +2062,7 @@ async fn schema_audit_logs_supports_filtering_sorting_and_validation(pool: PgPoo
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/schema/audit-logs?actor=Alice",
+            "/api/v1/schema/audit-logs?q=actor:like:Alice",
             None,
             Some(&auth_a),
             None,
@@ -2079,7 +2079,7 @@ async fn schema_audit_logs_supports_filtering_sorting_and_validation(pool: PgPoo
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/schema/audit-logs?sort_by=actor&sort_dir=asc",
+            "/api/v1/schema/audit-logs?s=actor",
             None,
             Some(&auth_a),
             None,
@@ -2096,11 +2096,11 @@ async fn schema_audit_logs_supports_filtering_sorting_and_validation(pool: PgPoo
         .collect();
     assert_eq!(actors, vec!["Alice Schema", "Zara Schema"]);
 
-    // Reject invalid entity_type, sort_by, and sort_dir -> 400
+    // Reject invalid values and fields, and the former parameters -> 400
     for bad_url in [
-        "/api/v1/schema/audit-logs?entity_type=ticket",
-        "/api/v1/schema/audit-logs?sort_by=diffs",
-        "/api/v1/schema/audit-logs?sort_dir=random",
+        "/api/v1/schema/audit-logs?q=entity_type:eq:ticket",
+        "/api/v1/schema/audit-logs?s=diffs",
+        "/api/v1/schema/audit-logs?actor=x",
     ] {
         let resp =
             common::send_request(&app, Method::GET, bad_url, None, Some(&auth_a), None).await;

@@ -1,4 +1,4 @@
-import type { ApiEnvelope, ApiEnvelopeError } from '@/shared/types';
+import type { ApiEnvelope, ApiEnvelopeError, Page } from '@/shared/types';
 
 /**
  * Builds a `kinet-api` `{ meta, data, error }` envelope: on 2xx `body` becomes `data`;
@@ -26,4 +26,9 @@ export function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   });
+}
+
+/** `data` of a list endpoint: `items` as the page at `offset` of `total` matching rows. */
+export function pageOf<T>(items: T[], total = items.length, offset = 0, limit = 25): Page<T> {
+  return { items, total, limit, offset };
 }

@@ -36,7 +36,7 @@ import { TicketSidebar } from '../components/TicketSidebar';
 import { LIST_TAB_ID, WorkspaceTabs } from '../components/WorkspaceTabs';
 import { useUsersDirectory } from '../sync/queries';
 import { hasOpenModalOverlay, isEditableKeyboardTarget } from '../ticketFieldMeta';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
 import { selectRadixOption } from '@/test-utils/radix';
 
 
@@ -267,7 +267,7 @@ describe('Operator Workspace UI components', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.startsWith(`/api/v1/tickets/${ticket.id}/audit-logs`)) {
-        return jsonResponse(auditLogs);
+        return jsonResponse(pageOf(auditLogs));
       }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
@@ -541,7 +541,7 @@ describe('Operator Workspace UI components', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.startsWith('/api/v1/tickets/search')) {
-        expect(url).toContain('include_archived=true');
+        expect(url).not.toContain('is_archived');
         return jsonResponse({
           items: [archivedTicket],
           total: 1,
@@ -557,7 +557,7 @@ describe('Operator Workspace UI components', () => {
         });
       }
       if (url.startsWith(`/api/v1/tickets/${archivedTicket.id}/audit-logs`)) {
-        return jsonResponse([]);
+        return jsonResponse(pageOf([]));
       }
       if (url === `/api/v1/tickets/${archivedTicket.id}/reopen`) {
         expect(init?.method).toBe('POST');
@@ -975,13 +975,13 @@ describe('Operator Workspace UI components', () => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.startsWith('/api/v1/tickets/search')) {
         seenSearchUrls.push(url);
-        if (url.includes('q=first')) {
+        if (url.includes('q=text%3Alike%3Afirst')) {
           slowSearchSignal = init?.signal;
           return new Promise<Response>((resolve) => {
             resolveSlowSearch = resolve;
           });
         }
-        if (url.includes('q=second')) {
+        if (url.includes('q=text%3Alike%3Asecond')) {
           return Promise.resolve(
             jsonResponse({ items: [ticket2], total: 1, limit: 25, offset: 0 }),
           );
@@ -1093,7 +1093,7 @@ describe('Operator Workspace UI components', () => {
         return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
       }
       if (url.startsWith(`/api/v1/tickets/${encodedId}/audit-logs`)) {
-        return jsonResponse([]);
+        return jsonResponse(pageOf([]));
       }
       if (url === `/api/v1/tickets/${encodedId}/reopen` && init?.method === 'POST') {
         return jsonResponse(reopenedTicket);
@@ -1161,7 +1161,7 @@ describe('Operator Workspace UI components', () => {
       await act(async () => {
         await Promise.resolve();
       });
-      expect(requestedUrls[0]).toBe('/api/v1/tickets/search?include_archived=true&limit=25&offset=0');
+      expect(requestedUrls[0]).toBe('/api/v1/tickets/search?limit=25&offset=0');
 
       // Select keyword, column header filters, sort, and uncheck Include archived
       fireEvent.change(screen.getByLabelText(/keyword/i), { target: { value: 'gateway' } });
@@ -1191,7 +1191,7 @@ describe('Operator Workspace UI components', () => {
       });
 
       expect(requestedUrls.at(-1)).toBe(
-        `/api/v1/tickets/search?q=gateway&ticket_type=incident&status=in_progress&priority=urgent&assignee_id=${encodeURIComponent(currentUser.id)}&include_archived=false&limit=25&offset=0`,
+        `/api/v1/tickets/search?q=text%3Alike%3Agateway&q=ticket_type%3Aeq%3Aincident&q=status%3Aeq%3Ain_progress&q=priority%3Aeq%3Aurgent&q=assignee_id%3Aeq%3A${encodeURIComponent(currentUser.id)}&q=is_archived%3Aeq%3Afalse&limit=25&offset=0`,
       );
 
       // Reset each column header Select back to empty sentinel -> zero __empty__ leaked
@@ -1216,7 +1216,7 @@ describe('Operator Workspace UI components', () => {
       });
 
       expect(requestedUrls.at(-1)).toBe(
-        '/api/v1/tickets/search?q=gateway&include_archived=false&limit=25&offset=0',
+        '/api/v1/tickets/search?q=text%3Alike%3Agateway&q=is_archived%3Aeq%3Afalse&limit=25&offset=0',
       );
 
       // Reset button restores INITIAL_FILTERS and fetches default query
@@ -1224,7 +1224,7 @@ describe('Operator Workspace UI components', () => {
       await act(async () => {
         await Promise.resolve();
       });
-      expect(requestedUrls.at(-1)).toBe('/api/v1/tickets/search?include_archived=true&limit=25&offset=0');
+      expect(requestedUrls.at(-1)).toBe('/api/v1/tickets/search?limit=25&offset=0');
       expect(archivedCheckbox.getAttribute('aria-checked')).toBe('true');
 
       for (const url of requestedUrls) {
@@ -1801,7 +1801,7 @@ describe('Operator Workspace UI components', () => {
 
       await act(async () => {
         resolveAudit(
-          jsonResponse([
+          jsonResponse(pageOf([
             {
               id: '01950000-0000-7000-8000-000000000555',
               ticket_id: ticket.id,
@@ -1812,7 +1812,7 @@ describe('Operator Workspace UI components', () => {
               request_id: 'req-audit-1',
               created_at: '2026-12-05T08:15:00Z',
             },
-          ]),
+          ])),
         );
         await Promise.resolve();
       });
@@ -2228,7 +2228,8 @@ describe('Operator Workspace UI components', () => {
             : offset === 0
               ? page1Entries
               : page2Entries;
-        return jsonResponse(items);
+        // Page 1 is full; only `total` tells that a second page exists.
+        return jsonResponse(pageOf(items, items === page1Entries ? 21 : items.length, offset));
       }
       if (url === '/api/v1/users/resolve-names' && init?.method === 'POST') {
         return jsonResponse([{ id: resolvedUserId, display_name: 'Former Ops' }]);
@@ -2333,7 +2334,7 @@ describe('Operator Workspace UI components', () => {
         return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
       }
       if (url.startsWith(`/api/v1/tickets/${archivedTicket.id}/audit-logs`)) {
-        return jsonResponse([
+        return jsonResponse(pageOf([
           {
             id: '01950000-0000-7000-8000-000000009999',
             ticket_id: archivedTicket.id,
@@ -2346,7 +2347,7 @@ describe('Operator Workspace UI components', () => {
             request_id: 'req-arch-hist',
             created_at: '2026-08-01T12:00:00Z',
           },
-        ]);
+        ]));
       }
       if (url === '/api/v1/tickets/resolve-names' && init?.method === 'POST') {
         return jsonResponse([{ id: archivedPeerId, ticket_key: 'CHG-12', title: 'Firewall upgrade' }]);
@@ -2431,7 +2432,7 @@ describe('Operator Workspace UI components', () => {
         }
         if (q.includes('action:eq:reopened')) {
           return Promise.resolve(
-            jsonResponse([
+            jsonResponse(pageOf([
               {
                 id: '01950000-0000-7000-8000-000000099999',
                 ticket_id: ticketA.id,
@@ -2442,17 +2443,17 @@ describe('Operator Workspace UI components', () => {
                 request_id: null,
                 created_at: '2026-12-05T10:00:00Z',
               },
-            ]),
+            ])),
           );
         }
         const data = offset === 0 ? page1 : offset === 20 ? page2 : [];
         return Promise.resolve(
-          jsonResponse(data),
+          jsonResponse(pageOf(data, 41, offset)),
         );
       }
       if (url.includes(`/api/v1/tickets/${ticketB.id}/audit-logs`)) {
         return Promise.resolve(
-          jsonResponse([]),
+          jsonResponse(pageOf([])),
         );
       }
       return Promise.resolve(jsonResponse({ enabled: false, priority: null, detail_fields: [], linked_tickets: [] }));

@@ -9,7 +9,7 @@ import { CreateTicketModal } from '../components/CreateTicketModal';
 import { TicketDetail } from '../components/TicketDetail';
 import { TicketList } from '../components/TicketList';
 import { resetDecisionSuggestionsCacheForTests } from '../hooks/useTicketSuggestions';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
 import { selectRadixOption } from '@/test-utils/radix';
 
 
@@ -573,5 +573,44 @@ describe('Operator Workbench dynamic schema rendering', () => {
     expect(within(archiveStatusListbox).getByRole('option', { name: 'Old Open (Inactive)' })).toBeTruthy();
     fireEvent.keyDown(archiveStatusListbox, { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'Escape' });
+  });
+
+  it('ArchiveSearchView filters and sorts custom fields as details.<key>', async () => {
+    const urls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return jsonResponse(pageOf([]));
+    }) as typeof fetch;
+    window.localStorage.clear();
+    render(
+      <TicketSchemaProvider schema={makeDynamicOpsSchema()}>
+        <ArchiveSearchView
+          operators={[OP_USER]}
+          usersById={new Map([[OP_USER.id, OP_USER]])}
+          onTicketReopened={vi.fn()}
+        />
+      </TicketSchemaProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    const picker = screen.getByRole('dialog', { name: 'Column visibility' });
+    fireEvent.click(within(picker).getByLabelText('Escalated'));
+    fireEvent.click(within(picker).getByLabelText('SLA Hours'));
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(screen.getByTestId('data-table-header-detail:escalated'));
+    selectRadixOption('Filter Escalated', 'Yes');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(screen.getByTestId('data-table-header-detail:sla_hours'));
+    fireEvent.change(screen.getByLabelText('Filter SLA Hours'), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sort descending' }));
+
+    await waitFor(() => {
+      const query = new URL(urls.at(-1)!, 'http://localhost').searchParams;
+      expect(query.getAll('q')).toEqual([
+        'details.escalated:eq:true',
+        'details.sla_hours:like:4',
+      ]);
+      expect(query.get('s')).toBe('-details.sla_hours');
+    });
   });
 });

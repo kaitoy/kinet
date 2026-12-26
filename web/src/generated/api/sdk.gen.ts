@@ -391,7 +391,8 @@ export const platformUpdateTenant = <ThrowOnError extends boolean = false>(optio
 /**
  * List a tenant's users, to choose whom to impersonate.
  *
- * Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`.
+ * Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`, `created_at`,
+ * `updated_at`.
  */
 export const platformListTenantUsers = <ThrowOnError extends boolean = false>(options: Options<PlatformListTenantUsersData, ThrowOnError>): RequestResult<PlatformListTenantUsersResponses, PlatformListTenantUsersErrors, ThrowOnError> => (options.client ?? client).get<PlatformListTenantUsersResponses, PlatformListTenantUsersErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -595,7 +596,9 @@ export const schemaGet = <ThrowOnError extends boolean = false>(options?: Option
 });
 
 /**
- * List paginated schema customization audit logs with optional column filters and sorting (admin-only).
+ * List schema customization audit logs, newest first by default (admin-only).
+ *
+ * Fields: `id`, `action`, `entity_type`, `actor` (display name), `created_at`.
  */
 export const schemaListAuditLogs = <ThrowOnError extends boolean = false>(options?: Options<SchemaListAuditLogsData, ThrowOnError>): RequestResult<SchemaListAuditLogsResponses, SchemaListAuditLogsErrors, ThrowOnError> => (options?.client ?? client).get<SchemaListAuditLogsResponses, SchemaListAuditLogsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -773,7 +776,16 @@ export const ticketsResolveNames = <ThrowOnError extends boolean = false>(option
 });
 
 /**
- * Search across all active and archived tickets using `pg_trgm` `ILIKE` matching, column filters, and sorting.
+ * Search active and archived tickets, most recently updated first by default.
+ *
+ * Fields: `id`, `ticket_key`, `title`, `ticket_type`, `status`, `priority`, `is_archived`,
+ * `created_at`, `updated_at`, and:
+ * - `text` (`like`, filter only): key, title or description
+ * - `requester` (`like`): name or email
+ * - `assignee_id`, `assignee_group_id` (`eq`, filter only): a UUID or `unassigned`
+ * - `assignee` (sort only): assignee name
+ * - `details.<field_key>`: `like` for text, number and date fields, `eq` for the others; on a
+ * multi-select field `eq` means that it contains the option, and it cannot be sorted by
  */
 export const ticketsSearch = <ThrowOnError extends boolean = false>(options?: Options<TicketsSearchData, ThrowOnError>): RequestResult<TicketsSearchResponses, TicketsSearchErrors, ThrowOnError> => (options?.client ?? client).get<TicketsSearchResponses, TicketsSearchErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -902,7 +914,10 @@ export const userGroupsAddMember = <ThrowOnError extends boolean = false>(option
 });
 
 /**
- * List local user accounts with optional search, role/status filters, and pagination.
+ * List local user accounts, newest first by default.
+ *
+ * Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`, `created_at`,
+ * `updated_at`.
  */
 export const usersList = <ThrowOnError extends boolean = false>(options?: Options<UsersListData, ThrowOnError>): RequestResult<UsersListResponses, UsersListErrors, ThrowOnError> => (options?.client ?? client).get<UsersListResponses, UsersListErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

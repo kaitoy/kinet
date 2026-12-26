@@ -11,12 +11,12 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::routes::is_unique_violation;
-use crate::auth::{Role, SuperAdminUser, TENANT_ROLES};
+use crate::auth::{Role, SuperAdminUser};
 use crate::error::{ApiError, ErrorResponse};
 use crate::groups::{validate_name, validate_slug};
 use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
 use crate::response::{ApiOk, ApiResponse};
-use crate::users::routes::insert_managed_user_tx;
+use crate::users::routes::{insert_managed_user_tx, USER_LIST};
 use crate::AppState;
 
 /// Longest DNS label, since the slug doubles as a subdomain.
@@ -50,20 +50,6 @@ const TENANT_LIST: &[ListColumn] = &[
         ColumnKind::Int,
     ),
     ListColumn::new("created_at", "t.created_at", ColumnKind::Timestamp),
-];
-
-const TENANT_USER_LIST: &[ListColumn] = &[
-    ListColumn::new("id", "id", ColumnKind::Uuid),
-    ListColumn::new("display_name", "display_name", ColumnKind::Text)
-        .sorted_by("lower(display_name)"),
-    ListColumn::new("email", "email", ColumnKind::Text).sorted_by("lower(email)"),
-    ListColumn::new(
-        "name_or_email",
-        "(display_name || ' ' || email)",
-        ColumnKind::Text,
-    ),
-    ListColumn::new("role", "role", ColumnKind::Enum(TENANT_ROLES)),
-    ListColumn::new("is_active", "is_active", ColumnKind::Bool),
 ];
 
 const IMPERSONATION_LIST: &[ListColumn] = &[
@@ -333,7 +319,8 @@ pub async fn update_tenant(
 
 /// List a tenant's users, to choose whom to impersonate.
 ///
-/// Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`.
+/// Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`, `created_at`,
+/// `updated_at`.
 #[utoipa::path(
     get,
     path = "/api/v1/platform/tenants/{id}/users",
@@ -358,7 +345,7 @@ pub async fn list_tenant_users(
     let page: Page<TenantUserItem> = fetch_page(
         &state.pool,
         raw_query.as_deref(),
-        TENANT_USER_LIST,
+        USER_LIST,
         "display_name",
         "id, display_name, email, role, is_active",
         |qb| {

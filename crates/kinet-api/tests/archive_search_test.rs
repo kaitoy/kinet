@@ -318,7 +318,9 @@ async fn archive_sweep_keeps_link_active_while_one_endpoint_open_and_reopen_rest
             .and_then(|v| v.to_str().ok()),
         audit_body["meta"]["request_id"].as_str()
     );
-    let items = audit_body["data"].as_array().expect("audit data array");
+    let items = audit_body["data"]["items"]
+        .as_array()
+        .expect("audit data array");
     assert!(!items.is_empty());
     let reopened_entry = items
         .iter()
@@ -472,11 +474,11 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
     )
     .await;
 
-    // Search with include_archived=true matches both archived & active containing "database"
+    // Search matches both archived & active containing "database"
     let resp_inc = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?q=database&include_archived=true",
+        "/api/v1/tickets/search?q=text:like:database",
         None,
         Some(&ops_auth),
         None,
@@ -485,7 +487,7 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
     let (status_inc, _, body_inc) = common::read_response_json(resp_inc).await;
     assert_eq!(status_inc, StatusCode::OK, "search body: {body_inc}");
     assert_eq!(body_inc["total"], 2);
-    assert_eq!(body_inc["limit"], 50);
+    assert_eq!(body_inc["limit"], 20);
     assert_eq!(body_inc["offset"], 0);
     let ids_inc: Vec<&str> = body_inc["items"]
         .as_array()
@@ -496,11 +498,11 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
     assert!(ids_inc.contains(&archived_incident.to_string().as_str()));
     assert!(ids_inc.contains(&active_problem.to_string().as_str()));
 
-    // Search with include_archived=false excludes archived match
+    // Search with is_archived:eq:false excludes archived match
     let resp_active = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?q=database&include_archived=false",
+        "/api/v1/tickets/search?q=text:like:database&q=is_archived:eq:false",
         None,
         Some(&ops_auth),
         None,
@@ -516,7 +518,7 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
         &app,
         Method::GET,
         &format!(
-            "/api/v1/tickets/search?q=&ticket_type=incident&status=closed&priority=urgent&assignee_id={ops_id}&include_archived=true"
+            "/api/v1/tickets/search?q=ticket_type:eq:incident&q=status:eq:closed&q=priority:eq:urgent&q=assignee_id:eq:{ops_id}"
         ),
         None,
         Some(&ops_auth),
@@ -535,7 +537,7 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
     let resp_empty = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?q=&ticket_type=&status=&priority=&assignee_id=&include_archived=&limit=&offset=",
+        "/api/v1/tickets/search?q=&s=&limit=&offset=",
         None,
         Some(&ops_auth),
         None,
@@ -544,15 +546,21 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
     let (status_empty, _, body_empty) = common::read_response_json(resp_empty).await;
     assert_eq!(status_empty, StatusCode::OK, "empty params: {body_empty}");
     assert_eq!(body_empty["total"], 3);
-    assert_eq!(body_empty["limit"], 50);
+    assert_eq!(body_empty["limit"], 20);
     assert_eq!(body_empty["offset"], 0);
 
     // Invalid query parameters return 400 Bad Request
     for bad_query in [
-        "/api/v1/tickets/search?ticket_type=bogus",
-        "/api/v1/tickets/search?priority=critical",
-        "/api/v1/tickets/search?assignee_id=not-a-uuid",
-        "/api/v1/tickets/search?include_archived=maybe",
+        "/api/v1/tickets/search?q=ticket_type:eq:bogus",
+        "/api/v1/tickets/search?q=text:eq:x",
+        "/api/v1/tickets/search?q=assignee_id:in:unassigned",
+        "/api/v1/tickets/search?field=status",
+        "/api/v1/tickets/search?limit=0",
+        "/api/v1/tickets/search?limit=1001",
+        "/api/v1/tickets/search?q=priority:eq:critical",
+        "/api/v1/tickets/search?q=assignee_id:eq:not-a-uuid",
+        "/api/v1/tickets/search?q=is_archived:eq:maybe",
+        "/api/v1/tickets/search?include_archived=true",
         "/api/v1/tickets/search?limit=abc",
         "/api/v1/tickets/search?offset=xyz",
     ] {
@@ -561,7 +569,7 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
         assert_eq!(r.status(), StatusCode::BAD_REQUEST, "bad query {bad_query}");
     }
 
-    // Limit clamping (0 -> 1, 500 -> 100) and offset past total preserves total
+    // An offset past the end keeps the total
     let resp_clamped = common::send_request(
         &app,
         Method::GET,
@@ -573,23 +581,10 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
     .await;
     let (status_clamped, _, body_clamped) = common::read_response_json(resp_clamped).await;
     assert_eq!(status_clamped, StatusCode::OK);
-    assert_eq!(body_clamped["limit"], 100);
+    assert_eq!(body_clamped["limit"], 500);
     assert_eq!(body_clamped["offset"], 10);
     assert_eq!(body_clamped["total"], 3);
     assert_eq!(body_clamped["items"].as_array().unwrap().len(), 0);
-
-    let resp_min_limit = common::send_request(
-        &app,
-        Method::GET,
-        "/api/v1/tickets/search?limit=0",
-        None,
-        Some(&ops_auth),
-        None,
-    )
-    .await;
-    let (_, _, body_min_limit) = common::read_response_json(resp_min_limit).await;
-    assert_eq!(body_min_limit["limit"], 1);
-    assert_eq!(body_min_limit["items"].as_array().unwrap().len(), 1);
 
     // Detail endpoint returns archived ticket + ordered comments (public & internal) + outgoing & incoming links
     let detail_resp = common::send_request(
@@ -732,7 +727,7 @@ async fn search_escapes_ilike_wildcards_and_matches_key_title_and_description(po
     let r_pct = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?q=100%25",
+        "/api/v1/tickets/search?q=text:like:100%25",
         None,
         Some(&ops_auth),
         None,
@@ -746,7 +741,7 @@ async fn search_escapes_ilike_wildcards_and_matches_key_title_and_description(po
     let r_under = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?q=CPU_spike",
+        "/api/v1/tickets/search?q=text:like:CPU_spike",
         None,
         Some(&ops_auth),
         None,
@@ -760,7 +755,7 @@ async fn search_escapes_ilike_wildcards_and_matches_key_title_and_description(po
     let r_slash = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?q=%5Cvar%5Clog",
+        "/api/v1/tickets/search?q=text:like:%5Cvar%5Clog",
         None,
         Some(&ops_auth),
         None,
@@ -774,7 +769,7 @@ async fn search_escapes_ilike_wildcards_and_matches_key_title_and_description(po
     let r_desc = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?q=POOL_EXHAUSTED",
+        "/api/v1/tickets/search?q=text:like:POOL_EXHAUSTED",
         None,
         Some(&ops_auth),
         None,
@@ -788,7 +783,7 @@ async fn search_escapes_ilike_wildcards_and_matches_key_title_and_description(po
     let r_key = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?q=inc-102",
+        "/api/v1/tickets/search?q=text:like:inc-102",
         None,
         Some(&ops_auth),
         None,
@@ -801,7 +796,7 @@ async fn search_escapes_ilike_wildcards_and_matches_key_title_and_description(po
     let r_key_sub = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?q=202",
+        "/api/v1/tickets/search?q=text:like:202",
         None,
         Some(&ops_auth),
         None,
@@ -1059,7 +1054,7 @@ async fn archive_sweep_respects_advisory_lock_retention_and_reopen_targets_all_t
     .await;
     let (audit_status, _, audit_body) = common::read_response_json(audit_resp).await;
     assert_eq!(audit_status, StatusCode::OK);
-    let logs = audit_body.as_array().unwrap();
+    let logs = audit_body["items"].as_array().unwrap();
     assert_eq!(logs.len(), 2);
     assert_eq!(logs[0]["action"], "reopened");
     assert_eq!(logs[1]["action"], "created");
@@ -1236,7 +1231,7 @@ async fn search_supports_column_filters_sorting_unassigned_and_custom_detail_fie
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/tickets/search?sort_by=ticket_key&sort_dir=asc",
+            "/api/v1/tickets/search?s=ticket_key",
             None,
             Some(&ops_auth),
             None,
@@ -1258,7 +1253,7 @@ async fn search_supports_column_filters_sorting_unassigned_and_custom_detail_fie
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/tickets/search?sort_by=priority&sort_dir=asc",
+            "/api/v1/tickets/search?s=priority,-created_at&q=status:in:new,in_progress",
             None,
             Some(&ops_auth),
             None,
@@ -1275,7 +1270,7 @@ async fn search_supports_column_filters_sorting_unassigned_and_custom_detail_fie
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/tickets/search?assignee_id=unassigned",
+            "/api/v1/tickets/search?q=assignee_id:eq:unassigned",
             None,
             Some(&ops_auth),
             None,
@@ -1291,7 +1286,7 @@ async fn search_supports_column_filters_sorting_unassigned_and_custom_detail_fie
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/tickets/search?requester=Bob",
+            "/api/v1/tickets/search?q=requester:like:Bob",
             None,
             Some(&ops_auth),
             None,
@@ -1304,25 +1299,11 @@ async fn search_supports_column_filters_sorting_unassigned_and_custom_detail_fie
     assert_eq!(body["items"][0]["ticket_key"], "INC-2");
 
     // 4. Custom detail filters (select + boolean + multi_select AND) and numeric detail sort
-    let detail_filters = serde_json::json!({
-        "severity": "sev1",
-        "customer_impact": "true",
-        "regions": ["ap_east", "us_west"]
-    })
-    .to_string();
-    let encoded = detail_filters
-        .replace('{', "%7B")
-        .replace('}', "%7D")
-        .replace('[', "%5B")
-        .replace(']', "%5D")
-        .replace('"', "%22")
-        .replace(':', "%3A")
-        .replace(',', "%2C");
     let (st, _, body) = common::read_response_json(
         common::send_request(
             &app,
             Method::GET,
-            &format!("/api/v1/tickets/search?detail_filters={encoded}"),
+            "/api/v1/tickets/search?q=details.severity:eq:sev1&q=details.customer_impact:eq:true&q=details.regions:eq:ap_east&q=details.regions:eq:us_west&q=details.affected_service:like:PAY",
             None,
             Some(&ops_auth),
             None,
@@ -1338,7 +1319,7 @@ async fn search_supports_column_filters_sorting_unassigned_and_custom_detail_fie
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/tickets/search?sort_by=detail:affected_users&sort_dir=desc",
+            "/api/v1/tickets/search?s=-details.affected_users",
             None,
             Some(&ops_auth),
             None,
@@ -1350,12 +1331,14 @@ async fn search_supports_column_filters_sorting_unassigned_and_custom_detail_fie
     assert_eq!(body["items"][0]["ticket_key"], "INC-10");
     assert_eq!(body["items"][1]["ticket_key"], "INC-2");
 
-    // 5. Reject invalid sort_by, multi_select sort_by, and unknown detail filter with 400
+    // 5. Reject invalid sorts, detail filters and the former parameters with 400
     for bad_url in [
-        "/api/v1/tickets/search?sort_by=nonexistent",
-        "/api/v1/tickets/search?sort_by=detail:regions",
-        "/api/v1/tickets/search?sort_dir=sideways",
-        "/api/v1/tickets/search?detail_filters=%7B%22unknown_key%22%3A%22x%22%7D",
+        "/api/v1/tickets/search?s=nonexistent",
+        "/api/v1/tickets/search?s=details.regions",
+        "/api/v1/tickets/search?sort_by=title",
+        "/api/v1/tickets/search?q=details.unknown_key:eq:x",
+        "/api/v1/tickets/search?q=details.severity:like:sev",
+        "/api/v1/tickets/search?q=details.customer_impact:eq:maybe",
     ] {
         let resp =
             common::send_request(&app, Method::GET, bad_url, None, Some(&ops_auth), None).await;
@@ -1483,10 +1466,11 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
         headers.get("x-request-id").and_then(|v| v.to_str().ok()),
         page1["meta"]["request_id"].as_str()
     );
-    let p1 = page1["data"].as_array().expect("page1 data");
+    let p1 = page1["data"]["items"].as_array().expect("page1 data");
     assert_eq!(p1.len(), 2);
     assert_eq!(p1[0]["action"], "reopened");
     assert_eq!(p1[1]["action"], "status_changed");
+    assert_eq!(page1["data"]["total"], 4);
 
     let (st, _, page2) = common::read_response_json(
         common::send_request(
@@ -1501,7 +1485,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::OK, "page2: {page2}");
-    let p2 = page2.as_array().expect("page2 data");
+    let p2 = page2["items"].as_array().expect("page2 data");
     assert_eq!(p2.len(), 2);
     assert_eq!(p2[0]["action"], "updated");
     assert_eq!(p2[1]["action"], "created");
@@ -1538,7 +1522,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::OK, "asc: {asc_body}");
-    let asc_items = asc_body.as_array().unwrap();
+    let asc_items = asc_body["items"].as_array().unwrap();
     assert_eq!(asc_items[0]["action"], "created");
     assert_eq!(asc_items[3]["action"], "reopened");
     assert_eq!(asc_items[4]["id"], tie_first.to_string());
@@ -1560,8 +1544,9 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::OK, "filtered: {filtered}");
-    let f_items = filtered.as_array().unwrap();
+    let f_items = filtered["items"].as_array().unwrap();
     assert_eq!(f_items.len(), 1);
+    assert_eq!(filtered["total"], 1);
     assert_eq!(f_items[0]["action"], "status_changed");
 
     // 4. Filter with repeatable field (JSONB diffs key presence, conjunctive)
@@ -1578,8 +1563,9 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::OK, "field filter: {field_body}");
-    let field_items = field_body.as_array().unwrap();
+    let field_items = field_body["items"].as_array().unwrap();
     assert_eq!(field_items.len(), 1);
+    assert_eq!(field_body["total"], 1);
     assert_eq!(field_items[0]["action"], "reopened");
 
     let (st, _, nested_field_body) = common::read_response_json(
@@ -1595,7 +1581,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    let nested_items = nested_field_body.as_array().unwrap();
+    let nested_items = nested_field_body["items"].as_array().unwrap();
     assert_eq!(nested_items.len(), 1);
     assert_eq!(nested_items[0]["action"], "updated");
 
@@ -1936,5 +1922,5 @@ async fn ticket_detail_and_audit_logs_include_author_and_actor_avatar_styles(poo
     )
     .await;
     assert_eq!(aud_st, StatusCode::OK, "audit: {aud_body}");
-    assert_eq!(aud_body[0]["actor_avatar_style"], "critter");
+    assert_eq!(aud_body["items"][0]["actor_avatar_style"], "critter");
 }

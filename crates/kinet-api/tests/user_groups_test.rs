@@ -248,7 +248,7 @@ async fn sync_upload_assigns_groups_with_audit_conflicts_and_search(pool: sqlx::
     let (status, body) = call(
         &app,
         Method::GET,
-        &format!("/api/v1/tickets/search?assignee_group_id={network}"),
+        &format!("/api/v1/tickets/search?q=assignee_group_id:eq:{network}"),
         None,
         &ops,
     )
@@ -258,7 +258,7 @@ async fn sync_upload_assigns_groups_with_audit_conflicts_and_search(pool: sqlx::
     let (_, body) = call(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?assignee_group_id=unassigned",
+        "/api/v1/tickets/search?q=assignee_group_id:eq:unassigned",
         None,
         &ops,
     )
@@ -267,7 +267,7 @@ async fn sync_upload_assigns_groups_with_audit_conflicts_and_search(pool: sqlx::
     let (status, _) = call(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?assignee_group_id=nope",
+        "/api/v1/tickets/search?q=assignee_group_id:eq:nope",
         None,
         &ops,
     )

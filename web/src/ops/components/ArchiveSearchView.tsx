@@ -30,13 +30,16 @@ import { Label } from '@/components/ui/label';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
 import { useDelayedPending } from '@/shared/DesignPrimitives';
 import { apiFetch } from '@/shared/api';
+import { buildListQuery, type ListFilter } from '@/shared/listQuery';
 import { getDetailFields, getStatusOptions } from '@/shared/ticketSchema';
 import type {
+  Page,
   Priority,
   TicketAttachmentRecord,
   TicketCommentRecord,
   TicketLinkRecord,
   TicketRecord,
+  TicketSchemaBundle,
   TicketType,
   TicketWatcherRecord,
   UserRecord,
@@ -45,14 +48,6 @@ import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { TicketDetail } from './TicketDetail';
 import { buildTicketColumns } from './ticketColumns';
 import { useReadOnly } from '../readOnly';
-
-/** Paginated response returned by `GET /api/v1/tickets/search`. */
-export interface TicketSearchResponse {
-  items: TicketRecord[];
-  total: number;
-  limit: number;
-  offset: number;
-}
 
 /** Ticket snapshot returned by `GET /api/v1/tickets/{id}` for read-only archive previews. */
 export interface TicketDetailResponse {
@@ -117,6 +112,24 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
+const TEXT_FILTER_KINDS = new Set(['text', 'textarea', 'number', 'datetime']);
+
+/** Filters on custom fields, by the kind the API resolves for the wanted ticket type. */
+function detailFilters(filters: ArchiveSearchFilters, schema: TicketSchemaBundle): ListFilter[] {
+  return Object.entries(filters.customFilters).flatMap(([key, value]) => {
+    const definitions = schema.fields.filter(
+      (field) => field.storage_kind === 'detail' && field.field_key === key,
+    );
+    const definition =
+      definitions.find((field) => field.scope === filters.ticketType) ??
+      definitions.find((field) => field.scope === 'global') ??
+      definitions[0];
+    const op = definition && TEXT_FILTER_KINDS.has(definition.field_kind) ? 'like' : 'eq';
+    const values = Array.isArray(value) ? value : [value];
+    return values.map((entry): ListFilter => [`details.${key}`, op, entry]);
+  });
+}
+
 function hasCustomFilters(filters: ArchiveSearchFilters): boolean {
   const hasDetailFilters = Object.values(filters.customFilters).some((v) =>
     Array.isArray(v) ? v.length > 0 : Boolean(v.trim()),
@@ -153,6 +166,9 @@ export function ArchiveSearchView({
   const workspaceReadOnly = useReadOnly();
   const idPrefix = useId();
   const schema = useOpsTicketSchema();
+  // Read by `runSearch`, which must not change (and search again) when the schema does.
+  const schemaRef = useRef(schema);
+  schemaRef.current = schema;
   const [draftQ, setDraftQ] = useState('');
   const [draftIncludeArchived, setDraftIncludeArchived] = useState(true);
   const [submittedFilters, setSubmittedFilters] =
@@ -185,52 +201,28 @@ export function ArchiveSearchView({
       setSearchLoading(true);
       setSearchError(null);
       try {
-        const params = new URLSearchParams();
-        const trimmedQ = filters.q.trim();
-        const trimmedKey = filters.ticketKey.trim();
-        const trimmedTitle = filters.title.trim();
-        const trimmedRequester = filters.requester.trim();
-
-        if (trimmedQ) {
-          params.set('q', trimmedQ);
-        }
-        if (trimmedKey) {
-          params.set('ticket_key', trimmedKey);
-        }
-        if (trimmedTitle) {
-          params.set('title', trimmedTitle);
-        }
-        if (trimmedRequester) {
-          params.set('requester', trimmedRequester);
-        }
-        if (filters.ticketType) {
-          params.set('ticket_type', filters.ticketType);
-        }
-        if (filters.status) {
-          params.set('status', filters.status);
-        }
-        if (filters.priority) {
-          params.set('priority', filters.priority);
-        }
-        if (filters.assigneeId) {
-          params.set('assignee_id', filters.assigneeId);
-        }
-        const activeCustomEntries = Object.entries(filters.customFilters).filter(([, val]) =>
-          Array.isArray(val) ? val.length > 0 : Boolean(val.trim()),
-        );
-        if (activeCustomEntries.length > 0) {
-          params.set('detail_filters', JSON.stringify(Object.fromEntries(activeCustomEntries)));
-        }
-        params.set('include_archived', filters.includeArchived ? 'true' : 'false');
-        if (filters.sort) {
-          params.set('sort_by', filters.sort.field);
-          params.set('sort_dir', filters.sort.direction);
-        }
-        params.set('limit', String(PAGE_SIZE));
-        params.set('offset', String(targetOffset));
-
-        const data = await apiFetch<TicketSearchResponse>(
-          `/api/v1/tickets/search?${params.toString()}`,
+        const query = buildListQuery({
+          filters: [
+            ['text', 'like', filters.q],
+            ['ticket_key', 'like', filters.ticketKey],
+            ['title', 'like', filters.title],
+            ['requester', 'like', filters.requester],
+            ['ticket_type', 'eq', filters.ticketType],
+            ['status', 'eq', filters.status],
+            ['priority', 'eq', filters.priority],
+            ['assignee_id', 'eq', filters.assigneeId],
+            ...detailFilters(filters, schemaRef.current),
+            ['is_archived', 'eq', filters.includeArchived ? '' : 'false'],
+          ],
+          sort: filters.sort && {
+            ...filters.sort,
+            field: filters.sort.field.replace(/^detail:/, 'details.'),
+          },
+          limit: PAGE_SIZE,
+          offset: targetOffset,
+        });
+        const data = await apiFetch<Page<TicketRecord>>(
+          `/api/v1/tickets/search?${query}`,
           { signal: controller.signal },
         );
         if (controller.signal.aborted || requestSeq !== searchSeqRef.current) {

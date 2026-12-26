@@ -163,41 +163,6 @@ export type ApiResponseFieldWithOptions = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
-export type ApiResponseListUsersResponse = {
-    /**
-     * Paginated user list response returned by `GET /api/v1/users`.
-     */
-    data?: {
-        /**
-         * Page of matching user accounts ordered newest-first.
-         */
-        items: Array<ManagedUserResponse>;
-        /**
-         * Effective page size limit.
-         */
-        limit: number;
-        /**
-         * Effective zero-based record offset.
-         */
-        offset: number;
-        /**
-         * Total number of users matching the filter criteria.
-         */
-        total: number;
-    };
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
 export type ApiResponseLoginOptionsResponse = {
     /**
      * What the sign-in page needs to know about the address it was opened at.
@@ -566,6 +531,51 @@ export type ApiResponseNotificationRecord = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponsePageAuditLogItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            action: string;
+            /**
+             * Persisted seed-avatar variant of the actor (`"emblem"` or `"critter"`).
+             */
+            actor_avatar_style: string;
+            /**
+             * Timestamp when the actor's custom avatar image was last updated (`None` when unset).
+             */
+            actor_avatar_updated_at?: string | null;
+            actor_display_name: string;
+            actor_id: string;
+            created_at: string;
+            diffs: {
+                [key: string]: unknown;
+            };
+            id: string;
+            request_id?: string | null;
+            ticket_id: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponsePageImpersonationItem = {
     /**
      * One page of a list, returned by every list endpoint.
@@ -608,6 +618,69 @@ export type ApiResponsePageImpersonationItem = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponsePageManagedUserResponse = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * Persisted seed-avatar variant (`"emblem"` or `"critter"`).
+             */
+            avatar_style: string;
+            /**
+             * Timestamp when the user's custom avatar image was last updated (`None` when unset).
+             */
+            avatar_updated_at?: string | null;
+            /**
+             * Timestamp when the user account was created.
+             */
+            created_at: string;
+            /**
+             * User display name.
+             */
+            display_name: string;
+            /**
+             * Normalized email address.
+             */
+            email: string;
+            /**
+             * Unique user identifier (UUIDv7).
+             */
+            id: string;
+            /**
+             * Whether the account is enabled for authentication and active operations.
+             */
+            is_active: boolean;
+            /**
+             * Assigned authorization role (`"admin"`, `"operator"`, or `"requester"`).
+             */
+            role: string;
+            /**
+             * Timestamp when the user account was last updated.
+             */
+            updated_at: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponsePagePortalParticipant = {
     /**
      * One page of a list, returned by every list endpoint.
@@ -623,6 +696,44 @@ export type ApiResponsePagePortalParticipant = {
              * Participant ID, used to stop sharing.
              */
             id: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageSchemaAuditLogItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            action: string;
+            actor_display_name: string;
+            actor_id: string;
+            created_at: string;
+            diffs: {
+                [key: string]: unknown;
+            };
+            entity_id: string;
+            entity_type: string;
+            id: string;
+            request_id?: string | null;
         }>;
         limit: number;
         offset: number;
@@ -963,29 +1074,6 @@ export type ApiResponsePortalTicketDetailResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
-export type ApiResponseSchemaAuditLogsResponse = {
-    /**
-     * Paginated response returned by `GET /api/v1/schema/audit-logs`.
-     */
-    data?: {
-        items: Array<SchemaAuditLogItem>;
-        limit: number;
-        offset: number;
-        total: number;
-    };
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
 export type ApiResponseSendTestEmailResponse = {
     /**
      * Response body returned after sending a self-addressed SMTP test email.
@@ -1309,29 +1397,6 @@ export type ApiResponseTicketSchemaResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
-export type ApiResponseTicketSearchResponse = {
-    /**
-     * Paginated search response returned by `GET /api/v1/tickets/search`.
-     */
-    data?: {
-        items: Array<TicketRecord>;
-        limit: number;
-        offset: number;
-        total: number;
-    };
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
 export type ApiResponseTicketSuggestionsResponse = {
     /**
      * Response returned by `POST /api/v1/tickets/{id}/suggestions`.
@@ -1493,40 +1558,6 @@ export type ApiResponseUserProfileResponse = {
         is_active: boolean;
         role: string;
     };
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
-export type ApiResponseVecAuditLogItem = {
-    data?: Array<{
-        action: string;
-        /**
-         * Persisted seed-avatar variant of the actor (`"emblem"` or `"critter"`).
-         */
-        actor_avatar_style: string;
-        /**
-         * Timestamp when the actor's custom avatar image was last updated (`None` when unset).
-         */
-        actor_avatar_updated_at?: string | null;
-        actor_display_name: string;
-        actor_id: string;
-        created_at: string;
-        diffs: {
-            [key: string]: unknown;
-        };
-        id: string;
-        request_id?: string | null;
-        ticket_id: string;
-    }>;
     error?: null | ApiEnvelopeError;
     /**
      * Per-request timing and correlation metadata.
@@ -2181,28 +2212,6 @@ export type LinkedTicketSuggestion = {
 };
 
 /**
- * Paginated user list response returned by `GET /api/v1/users`.
- */
-export type ListUsersResponse = {
-    /**
-     * Page of matching user accounts ordered newest-first.
-     */
-    items: Array<ManagedUserResponse>;
-    /**
-     * Effective page size limit.
-     */
-    limit: number;
-    /**
-     * Effective zero-based record offset.
-     */
-    offset: number;
-    /**
-     * Total number of users matching the filter criteria.
-     */
-    total: number;
-};
-
-/**
  * What the sign-in page needs to know about the address it was opened at.
  */
 export type LoginOptionsResponse = {
@@ -2703,16 +2712,6 @@ export type SchemaAuditLogItem = {
 };
 
 /**
- * Paginated response returned by `GET /api/v1/schema/audit-logs`.
- */
-export type SchemaAuditLogsResponse = {
-    items: Array<SchemaAuditLogItem>;
-    limit: number;
-    offset: number;
-    total: number;
-};
-
-/**
  * Request payload for `POST /api/v1/auth/tenant`.
  */
 export type SelectTenantRequest = {
@@ -3028,16 +3027,6 @@ export type TicketRecord = {
  */
 export type TicketSchemaResponse = {
     fields: Array<FieldWithOptions>;
-};
-
-/**
- * Paginated search response returned by `GET /api/v1/tickets/search`.
- */
-export type TicketSearchResponse = {
-    items: Array<TicketRecord>;
-    limit: number;
-    offset: number;
-    total: number;
 };
 
 /**
@@ -5635,33 +5624,22 @@ export type SchemaListAuditLogsData = {
     path?: never;
     query?: {
         /**
-         * Optional case-insensitive substring filter for `action`.
-         */
-        action?: string;
-        /**
-         * Optional exact entity type filter (`"field_definition"` or `"field_option"`).
-         */
-        entity_type?: string;
-        /**
-         * Optional case-insensitive substring filter for actor display name.
-         */
-        actor?: string;
-        /**
-         * Optional sort column (`"action"`, `"entity_type"`, `"actor"`, or `"created_at"`).
-         */
-        sort_by?: string;
-        /**
-         * Optional sort direction (`"asc"` or `"desc"`).
-         */
-        sort_dir?: string;
-        /**
-         * Maximum number of records to return (`1..=100`, defaults to `50`).
+         * Page size (`1..=1000`, defaults to `20`).
          */
         limit?: number;
         /**
          * Number of matching records to skip (`>= 0`, defaults to `0`).
          */
         offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
     };
     url: '/api/v1/schema/audit-logs';
 };
@@ -5687,7 +5665,7 @@ export type SchemaListAuditLogsResponses = {
     /**
      * Paginated schema audit logs
      */
-    200: ApiResponseSchemaAuditLogsResponse;
+    200: ApiResponsePageSchemaAuditLogItem;
 };
 
 export type SchemaListAuditLogsResponse = SchemaListAuditLogsResponses[keyof SchemaListAuditLogsResponses];
@@ -6277,72 +6255,29 @@ export type TicketsSearchData = {
     path?: never;
     query?: {
         /**
-         * Global case-insensitive substring matched against `ticket_key`, `title`, and `description`.
+         * Page size (`1..=1000`, defaults to `20`).
          */
-        q?: string;
-        /**
-         * Case-insensitive substring filter for `ticket_key`.
-         */
-        ticket_key?: string;
-        /**
-         * Case-insensitive substring filter for `title`.
-         */
-        title?: string;
-        /**
-         * Case-insensitive substring filter matched against requester display name or email.
-         */
-        requester?: string;
-        /**
-         * Optional ticket type filter.
-         */
-        ticket_type?: string;
-        /**
-         * Optional status option key filter.
-         */
-        status?: string;
-        /**
-         * Optional priority option key filter.
-         */
-        priority?: string;
-        /**
-         * Optional assignee UUID filter, or `"unassigned"` to match tickets with no assignee.
-         */
-        assignee_id?: string;
-        /**
-         * Optional assignee group UUID filter, or `"unassigned"` to match tickets with no assignee group.
-         */
-        assignee_group_id?: string;
-        /**
-         * Optional JSON-encoded object mapping custom `details` field keys to filter values.
-         */
-        detail_filters?: string;
-        /**
-         * Whether to include archived tickets (`true`/`false`, defaults to `true`).
-         */
-        include_archived?: string;
-        /**
-         * Optional sort column (`ticket_key`, `ticket_type`, `title`, `status`, `priority`, `assignee`, `requester`, `is_archived`, `created_at`, `updated_at`, or `detail:<field_key>`).
-         */
-        sort_by?: string;
-        /**
-         * Optional sort direction (`"asc"` or `"desc"`).
-         */
-        sort_dir?: string;
-        /**
-         * Maximum number of records to return (`1..=100`, defaults to `50`).
-         */
-        limit?: string;
+        limit?: number;
         /**
          * Number of matching records to skip (`>= 0`, defaults to `0`).
          */
-        offset?: string;
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
     };
     url: '/api/v1/tickets/search';
 };
 
 export type TicketsSearchErrors = {
     /**
-     * Invalid filter or sort parameter
+     * Invalid query parameter
      */
     400: ErrorResponse;
     /**
@@ -6359,9 +6294,9 @@ export type TicketsSearchError = TicketsSearchErrors[keyof TicketsSearchErrors];
 
 export type TicketsSearchResponses = {
     /**
-     * Paginated matching tickets
+     * One page of matching tickets
      */
-    200: ApiResponseTicketSearchResponse;
+    200: ApiResponsePageTicketRecord;
 };
 
 export type TicketsSearchResponse = TicketsSearchResponses[keyof TicketsSearchResponses];
@@ -6562,7 +6497,7 @@ export type TicketsGetAuditLogsResponses = {
     /**
      * Enveloped ticket audit history page
      */
-    200: ApiResponseVecAuditLogItem;
+    200: ApiResponsePageAuditLogItem;
 };
 
 export type TicketsGetAuditLogsResponse = TicketsGetAuditLogsResponses[keyof TicketsGetAuditLogsResponses];
@@ -6882,41 +6817,22 @@ export type UsersListData = {
     path?: never;
     query?: {
         /**
-         * Optional case-insensitive search substring matched against `display_name` and `email`.
-         */
-        q?: string;
-        /**
-         * Optional case-insensitive substring filter for `display_name`.
-         */
-        display_name?: string;
-        /**
-         * Optional case-insensitive substring filter for `email`.
-         */
-        email?: string;
-        /**
-         * Optional role filter (`"admin"`, `"operator"`, or `"requester"`).
-         */
-        role?: string;
-        /**
-         * Optional active status filter (`true` or `false`).
-         */
-        is_active?: boolean;
-        /**
-         * Optional sort column (`"display_name"`, `"email"`, `"role"`, `"is_active"`, `"created_at"`, `"updated_at"`).
-         */
-        sort_by?: string;
-        /**
-         * Optional sort direction (`"asc"` or `"desc"`).
-         */
-        sort_dir?: string;
-        /**
-         * Maximum number of records to return (`1..=100`, defaults to `25`).
+         * Page size (`1..=1000`, defaults to `20`).
          */
         limit?: number;
         /**
          * Number of matching records to skip (`>= 0`, defaults to `0`).
          */
         offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
     };
     url: '/api/v1/users';
 };
@@ -6942,7 +6858,7 @@ export type UsersListResponses = {
     /**
      * Paginated list of user accounts
      */
-    200: ApiResponseListUsersResponse;
+    200: ApiResponsePageManagedUserResponse;
 };
 
 export type UsersListResponse = UsersListResponses[keyof UsersListResponses];

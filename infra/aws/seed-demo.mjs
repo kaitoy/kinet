@@ -121,7 +121,7 @@ async function login(email, password) {
 async function ensureUser(adminToken, { email, displayName, role, password }) {
   const normalized = email.trim().toLowerCase();
   const listRes = await requestJson(
-    `${WEB_URL}/api/v1/users?q=${encodeURIComponent(normalized)}&limit=50`,
+    `${WEB_URL}/api/v1/users?q=email:eq:${encodeURIComponent(normalized)}&limit=50`,
     { token: adminToken },
   );
   if (listRes.status !== 200) {
@@ -215,7 +215,7 @@ async function run() {
 
   // 2. Check idempotency marker before creating demo tickets
   const searchRes = await requestJson(
-    `${WEB_URL}/api/v1/tickets/search?q=${encodeURIComponent(MARKER_TITLE)}&limit=5`,
+    `${WEB_URL}/api/v1/tickets/search?q=title:like:${encodeURIComponent(MARKER_TITLE)}&limit=5`,
     { token: adminToken },
   );
   if (searchRes.status !== 200) {

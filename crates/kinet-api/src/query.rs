@@ -222,6 +222,22 @@ pub struct Page<T> {
     pub offset: i64,
 }
 
+impl<T> Page<T> {
+    /// Convert the items, keeping the page position.
+    pub fn try_map<U, E>(self, convert: impl FnMut(T) -> Result<U, E>) -> Result<Page<U>, E> {
+        Ok(Page {
+            items: self
+                .items
+                .into_iter()
+                .map(convert)
+                .collect::<Result<_, E>>()?,
+            total: self.total,
+            limit: self.limit,
+            offset: self.offset,
+        })
+    }
+}
+
 /// Query parameters of a list endpoint, for the OpenAPI document only: handlers pass the raw query
 /// to [`fetch_page`].
 #[derive(Debug, Deserialize, IntoParams)]
