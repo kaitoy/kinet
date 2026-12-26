@@ -171,7 +171,6 @@ impl Modify for SecurityAddon {
             crate::sync::upload::CrudOp,
             crate::sync::upload::SyncUploadResponse,
             crate::tickets::TicketRecord,
-            crate::tickets::search::TicketSearchResponse,
             crate::tickets::search::TicketCommentItem,
             crate::tickets::search::TicketLinkItem,
             crate::tickets::search::TicketDetailResponse,
@@ -185,7 +184,6 @@ impl Modify for SecurityAddon {
             crate::tickets::suggestions::TicketSuggestionsResponse,
             crate::portal::routes::CreatePortalTicketRequest,
             crate::portal::routes::CreatePortalCommentRequest,
-            crate::portal::routes::PortalTicketListResponse,
             crate::portal::routes::PortalTicketDetailResponse,
             crate::attachments::TicketAttachmentRecord,
             crate::attachments::AttachmentSettings,
@@ -197,7 +195,6 @@ impl Modify for SecurityAddon {
             crate::portal::routes::PortalCommentResponse,
         crate::portal::routes::AddPortalParticipantRequest,
         crate::portal::routes::PortalParticipant,
-        crate::portal::routes::PortalParticipantListResponse,
             crate::schema::FieldScope,
             crate::schema::FieldKind,
             crate::schema::StorageKind,
@@ -213,9 +210,7 @@ impl Modify for SecurityAddon {
             crate::schema::routes::UpdateOptionRequest,
             crate::schema::routes::ReorderOptionsRequest,
             crate::schema::routes::SchemaAuditLogItem,
-            crate::schema::routes::SchemaAuditLogsResponse,
             crate::users::routes::ManagedUserResponse,
-            crate::users::routes::ListUsersResponse,
             crate::users::routes::ResolvedUserName,
             crate::users::routes::CreateManagedUserRequest,
             crate::users::routes::UpdateUserRequest,
@@ -378,5 +373,73 @@ mod tests {
         let first = openapi_json_pretty().expect("first render");
         let second = openapi_json_pretty().expect("second render");
         assert_eq!(first, second);
+    }
+
+    /// Lists that need no paging, with the reason.
+    const UNPAGED_LISTS: &[(&str, &str)] = &[(
+        "/api/v1/notifications/preferences",
+        "one entry per notification type",
+    )];
+
+    /// Follow `$ref`s and merge the properties of an `allOf`.
+    fn resolve(doc: &serde_json::Value, schema: &serde_json::Value) -> serde_json::Value {
+        if let Some(target) = schema["$ref"].as_str() {
+            let target = doc.pointer(target.trim_start_matches('#'));
+            return resolve(doc, target.expect("$ref target"));
+        }
+        let Some(parts) = schema["allOf"].as_array() else {
+            return schema.clone();
+        };
+        let mut properties = serde_json::Map::new();
+        for part in parts {
+            if let Some(more) = resolve(doc, part)["properties"].as_object() {
+                properties.extend(more.clone());
+            }
+        }
+        serde_json::json!({ "properties": properties })
+    }
+
+    #[test]
+    fn list_endpoints_share_paging_filter_and_sort_parameters() {
+        let doc = serde_json::to_value(ApiDoc::openapi()).expect("serialize OpenAPI");
+        let mut lists = Vec::new();
+        let mut problems = Vec::new();
+        for (path, item) in doc["paths"].as_object().expect("paths object") {
+            let get = &item["get"];
+            let body = &get["responses"]["200"]["content"]["application/json"]["schema"];
+            let data = resolve(&doc, &resolve(&doc, body)["properties"]["data"]);
+            let is_array = |schema: &serde_json::Value| schema["type"] == "array";
+            if !is_array(&data) && !is_array(&resolve(&doc, &data["properties"]["items"])) {
+                continue;
+            }
+            lists.push(path.as_str());
+            if UNPAGED_LISTS.iter().any(|(unpaged, _)| unpaged == path) {
+                continue;
+            }
+            let has_parameter = |name: &str| {
+                get["parameters"].as_array().is_some_and(|parameters| {
+                    parameters
+                        .iter()
+                        .any(|parameter| parameter["in"] == "query" && parameter["name"] == name)
+                })
+            };
+            for name in ["limit", "offset", "s", "q"] {
+                if !has_parameter(name) {
+                    problems.push(format!("GET {path} lacks the query parameter '{name}'"));
+                }
+            }
+            for name in ["items", "total", "limit", "offset"] {
+                if data["properties"][name].is_null() {
+                    problems.push(format!("GET {path} lacks '{name}' in its response"));
+                }
+            }
+        }
+        assert!(
+            problems.is_empty(),
+            "list endpoints must use `query::fetch_page` (see AGENTS.md):\n{}",
+            problems.join("\n")
+        );
+        // Guards the detection above; a new list raises the count.
+        assert!(lists.len() >= 14, "found only {lists:?}");
     }
 }

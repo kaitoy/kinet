@@ -955,3 +955,65 @@ async fn portal_validates_inputs_handles_open_closed_states_and_forbids_deletes(
     assert_eq!(ac_st, StatusCode::CREATED, "critter comment: {ac_body}");
     assert_eq!(ac_body["comment"]["author_avatar_style"], "critter");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn ticket_and_participant_lists_are_paged(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let mut auth = Vec::new();
+    for email in ["alice@example.com", "bob@example.com"] {
+        let id =
+            common::create_local_user(&pool, email, email, "Pass123!word", Role::Requester, true)
+                .await;
+        auth.push(common::bearer_for(&state, id, Role::Requester));
+    }
+    let (alice, bob) = (&auth[0], &auth[1]);
+    let uri = "/api/v1/portal/tickets";
+    let mut ids = Vec::new();
+    for (title, owner) in [
+        ("One", alice),
+        ("Two", alice),
+        ("Three", alice),
+        ("Bob", bob),
+    ] {
+        let body = json!({ "ticket_type": "inquiry", "title": title });
+        let (status, ticket) = common::call(&app, Method::POST, uri, Some(body), owner).await;
+        assert_eq!(status, StatusCode::CREATED, "{ticket}");
+        ids.push(ticket["id"].as_str().unwrap().to_string());
+    }
+    let get =
+        async |uri: String, bearer: &str| common::call(&app, Method::GET, &uri, None, bearer).await;
+    let column = |page: &Value, field: &str| -> Vec<String> {
+        let items = page["items"].as_array().unwrap();
+        items
+            .iter()
+            .map(|item| item[field].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let (_, first) = get(format!("{uri}?limit=2"), alice).await;
+    assert_eq!(column(&first, "title"), ["Three", "Two"]);
+    assert_eq!(
+        (&first["total"], &first["limit"], &first["offset"]),
+        (&json!(3), &json!(2), &json!(0))
+    );
+    let (_, second) = get(format!("{uri}?limit=2&offset=2"), alice).await;
+    assert_eq!(column(&second, "title"), ["One"]);
+    let (_, found) = get(format!("{uri}?q=title:like:t&s=title"), alice).await;
+    assert_eq!(column(&found, "title"), ["Three", "Two"]);
+    for bad in ["q=details:eq:x", "q=ticket_type:eq:incident", "limit=0"] {
+        let (status, _) = get(format!("{uri}?{bad}"), alice).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    let participants = format!("{uri}/{}/participants", ids[0]);
+    for email in ["x@example.com", "y@example.com"] {
+        let body = Some(json!({ "email": email }));
+        let (status, _) = common::call(&app, Method::POST, &participants, body, alice).await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    let (_, page) = get(format!("{participants}?limit=1&offset=1"), alice).await;
+    assert_eq!(column(&page, "email"), ["y@example.com"]);
+    assert_eq!(page["total"], 2);
+    let (status, _) = get(participants, bob).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

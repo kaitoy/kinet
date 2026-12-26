@@ -34,11 +34,12 @@ import {
 } from '@/shared/DesignPrimitives';
 import { UserAvatar } from '@/shared/UserAvatar';
 import { apiFetch } from '@/shared/api';
+import { buildListQuery } from '@/shared/listQuery';
 import {
   USER_ROLES,
   USER_ROLE_LABELS,
   type ManagedUserRecord,
-  type UserListResponse,
+  type Page,
   type UserRole,
 } from '@/shared/types';
 import { formatTimestamp } from '@/shared/formatTimestamp';
@@ -138,34 +139,19 @@ export function UserManagementView({
     setLoadError(null);
 
     try {
-      const params = new URLSearchParams();
-      const trimmedQuery = filters.q.trim();
-      const trimmedName = filters.displayName.trim();
-      const trimmedEmail = filters.email.trim();
-
-      if (trimmedQuery) {
-        params.set('q', trimmedQuery);
-      }
-      if (trimmedName) {
-        params.set('display_name', trimmedName);
-      }
-      if (trimmedEmail) {
-        params.set('email', trimmedEmail);
-      }
-      if (filters.role) {
-        params.set('role', filters.role);
-      }
-      if (filters.isActive !== '') {
-        params.set('is_active', filters.isActive);
-      }
-      if (filters.sort) {
-        params.set('sort_by', filters.sort.field);
-        params.set('sort_dir', filters.sort.direction);
-      }
-      params.set('limit', String(PAGE_SIZE));
-      params.set('offset', String(targetOffset));
-
-      const data = await apiFetch<UserListResponse>(`/api/v1/users?${params.toString()}`, {
+      const query = buildListQuery({
+        filters: [
+          ['name_or_email', 'like', filters.q],
+          ['display_name', 'like', filters.displayName],
+          ['email', 'like', filters.email],
+          ['role', 'eq', filters.role],
+          ['is_active', 'eq', filters.isActive],
+        ],
+        sort: filters.sort,
+        limit: PAGE_SIZE,
+        offset: targetOffset,
+      });
+      const data = await apiFetch<Page<ManagedUserRecord>>(`/api/v1/users?${query}`, {
         signal: controller.signal,
       });
 

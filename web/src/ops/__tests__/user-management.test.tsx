@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAuthSession, clearAuthSession, getCurrentUser, setAccessToken } from '../../shared/api';
-import type { ManagedUserRecord, UserListResponse } from '../../shared/types';
+import type { ManagedUserRecord, Page } from '../../shared/types';
 import {
   CreateUserDialog,
   EditUserDialog,
@@ -83,7 +83,7 @@ describe('UserManagementView and accessible dialogs', () => {
         shouldFail = false;
         return jsonResponse({ code: 'internal_error', message: 'Database unavailable' }, 500);
       }
-      const list: UserListResponse = {
+      const list: Page<ManagedUserRecord> = {
         items: [adminSelf, operatorBob, inactiveRequester],
         total: 3,
         limit: 25,
@@ -163,12 +163,12 @@ describe('UserManagementView and accessible dialogs', () => {
       const url = typeof input === 'string' ? input : input.toString();
       seenRequests.push({ url, signal: init?.signal });
 
-      if (url.includes('q=slow')) {
+      if (url.includes('q=name_or_email%3Alike%3Aslow')) {
         return new Promise<Response>((resolve) => {
           resolveSlow = resolve;
         });
       }
-      if (url.includes('q=fast')) {
+      if (url.includes('q=name_or_email%3Alike%3Afast')) {
         return Promise.resolve(
           jsonResponse({
             items: [operatorBob],
@@ -227,7 +227,7 @@ describe('UserManagementView and accessible dialogs', () => {
 
     await waitFor(() => {
       expect(seenRequests.at(-1)?.url).toBe(
-        '/api/v1/users?q=alice&role=operator&is_active=false&limit=25&offset=0',
+        '/api/v1/users?q=name_or_email%3Alike%3Aalice&q=role%3Aeq%3Aoperator&q=is_active%3Aeq%3Afalse&limit=25&offset=0',
       );
     });
 
@@ -240,7 +240,7 @@ describe('UserManagementView and accessible dialogs', () => {
     fireEvent.click(nextBtn);
     await waitFor(() => {
       expect(seenRequests.at(-1)?.url).toBe(
-        '/api/v1/users?q=alice&role=operator&is_active=false&limit=25&offset=25',
+        '/api/v1/users?q=name_or_email%3Alike%3Aalice&q=role%3Aeq%3Aoperator&q=is_active%3Aeq%3Afalse&limit=25&offset=25',
       );
     });
     expect(screen.getByText(/showing 26–26 of 30/i)).toBeTruthy();
@@ -248,7 +248,7 @@ describe('UserManagementView and accessible dialogs', () => {
     fireEvent.click(screen.getByRole('button', { name: /^previous$/i }));
     await waitFor(() => {
       expect(seenRequests.at(-1)?.url).toBe(
-        '/api/v1/users?q=alice&role=operator&is_active=false&limit=25&offset=0',
+        '/api/v1/users?q=name_or_email%3Alike%3Aalice&q=role%3Aeq%3Aoperator&q=is_active%3Aeq%3Afalse&limit=25&offset=0',
       );
     });
 
@@ -257,7 +257,7 @@ describe('UserManagementView and accessible dialogs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sort ascending' }));
     await waitFor(() => {
       expect(seenRequests.at(-1)?.url).toBe(
-        '/api/v1/users?q=alice&role=operator&is_active=false&sort_by=email&sort_dir=asc&limit=25&offset=0',
+        '/api/v1/users?q=name_or_email%3Alike%3Aalice&q=role%3Aeq%3Aoperator&q=is_active%3Aeq%3Afalse&s=email&limit=25&offset=0',
       );
     });
 
@@ -272,7 +272,7 @@ describe('UserManagementView and accessible dialogs', () => {
 
     await waitFor(() => {
       expect(seenRequests.at(-1)?.url).toBe(
-        '/api/v1/users?q=alice&sort_by=email&sort_dir=asc&limit=25&offset=0',
+        '/api/v1/users?q=name_or_email%3Alike%3Aalice&s=email&limit=25&offset=0',
       );
     });
 
@@ -745,7 +745,7 @@ describe('UserManagementView and accessible dialogs', () => {
       }
       requestedUrls.push(url);
 
-      if (url.includes('q=bob')) {
+      if (url.includes('q=name_or_email%3Alike%3Abob')) {
         if (failSearchOnce) {
           failSearchOnce = false;
           return jsonResponse({ code: 'internal_error', message: 'Search timed out' }, 500);
@@ -832,8 +832,8 @@ describe('UserManagementView and accessible dialogs', () => {
 
     await screen.findByText('Bob Operator');
     expect(requestedUrls.slice(-2)).toEqual([
-      '/api/v1/users?q=bob&limit=25&offset=0',
-      '/api/v1/users?q=bob&limit=25&offset=0',
+      '/api/v1/users?q=name_or_email%3Alike%3Abob&limit=25&offset=0',
+      '/api/v1/users?q=name_or_email%3Alike%3Abob&limit=25&offset=0',
     ]);
   });
 

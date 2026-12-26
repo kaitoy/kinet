@@ -21,6 +21,8 @@ The **My Tickets** screen lists all **Inquiry** (`INQ-`) and **Request** (`REQ-`
 - Ticket title and last updated date
 - A **Shared with me** badge on tickets another requester shared with you
 
+The list shows 25 tickets per page. Use **Previous** and **Next** below it to move between pages. The number beside the heading counts all of your tickets.
+
 If you previously contacted IT before your account existed and an operator logged a ticket with your email address, those Inquiries and Requests appear here automatically as soon as your account is created or signed in (see [Shadow-requester linking](../concepts/roles-and-permissions.md#shadow-requester-linking)).
 
 ## Submitting a new Request or Inquiry

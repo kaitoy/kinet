@@ -40,6 +40,7 @@ import { useColumnVisibility } from '@/lib/useColumnVisibility';
 import { cn } from '@/lib/utils';
 import { WorkspaceViewHeader, useDelayedPending } from '@/shared/DesignPrimitives';
 import { ApiClientError, apiFetch } from '@/shared/api';
+import { buildListQuery } from '@/shared/listQuery';
 import {
   FIELD_KINDS,
   FIELD_KIND_LABELS,
@@ -48,7 +49,7 @@ import {
   type FieldKind,
   type FieldScope,
   type SchemaAuditLogRecord,
-  type SchemaAuditLogsResponse,
+  type Page,
   type TicketFieldDefinition,
   type TicketFieldOption,
   type TicketSchemaBundle,
@@ -248,25 +249,18 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
       setAuditLoading(true);
       setAuditError(null);
       try {
-        const params = new URLSearchParams();
-        if (effectiveAction) {
-          params.set('action', effectiveAction);
-        }
-        if (effectiveEntityType) {
-          params.set('entity_type', effectiveEntityType);
-        }
-        if (effectiveActor) {
-          params.set('actor', effectiveActor);
-        }
-        if (effectiveSort) {
-          params.set('sort_by', effectiveSort.field);
-          params.set('sort_dir', effectiveSort.direction);
-        }
-        params.set('limit', String(AUDIT_PAGE_SIZE));
-        params.set('offset', String(targetOffset));
-
-        const data = await apiFetch<SchemaAuditLogsResponse>(
-          `/api/v1/schema/audit-logs?${params.toString()}`,
+        const query = buildListQuery({
+          filters: [
+            ['action', 'like', effectiveAction],
+            ['entity_type', 'eq', effectiveEntityType],
+            ['actor', 'like', effectiveActor],
+          ],
+          sort: effectiveSort,
+          limit: AUDIT_PAGE_SIZE,
+          offset: targetOffset,
+        });
+        const data = await apiFetch<Page<SchemaAuditLogRecord>>(
+          `/api/v1/schema/audit-logs?${query}`,
           { signal: controller.signal },
         );
         if (!controller.signal.aborted) {

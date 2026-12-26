@@ -463,11 +463,10 @@ export interface ManagedUserRecord {
   updated_at: string;
 }
 
-/**
- * Paginated response returned by `GET /api/v1/users`.
- */
-export interface UserListResponse {
-  items: ManagedUserRecord[];
+/** One page of a list endpoint. */
+export interface Page<T> {
+  items: T[];
+  /** Number of rows matching the filters, over all pages. */
   total: number;
   limit: number;
   offset: number;
@@ -720,14 +719,6 @@ export interface SchemaAuditLogRecord {
   diffs: Record<string, unknown>;
   request_id: string | null;
   created_at: string;
-}
-
-/** Paginated response returned by `GET /api/v1/schema/audit-logs`. */
-export interface SchemaAuditLogsResponse {
-  items: SchemaAuditLogRecord[];
-  total: number;
-  limit: number;
-  offset: number;
 }
 
 /** Supported unified in-app and outbound email notification event types in canonical order. */

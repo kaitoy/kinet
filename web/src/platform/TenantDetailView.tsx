@@ -29,10 +29,7 @@ import { useAdminRequest } from '@/shared/useAdminRequest';
 import { useAsyncAction } from '@/shared/useAsyncAction';
 import { usePlatformResource } from '@/shared/usePlatformResource';
 import { ACTIVE_FILTER, type PlatformColumn, PlatformTable } from './PlatformTable';
-
-const SEARCH_DEBOUNCE_MS = 250;
-/** Most users the API returns for one search. */
-const MAX_USERS = 200;
+import { usePlatformList } from './usePlatformList';
 
 /** One tenant: rename or disable it, and find the user to impersonate. */
 export function TenantDetailView() {
@@ -43,16 +40,9 @@ export function TenantDetailView() {
   const tenantPath = `/api/v1/platform/tenants/${encodeURIComponent(tenantId)}`;
 
   const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
-  useEffect(() => {
-    const timer = window.setTimeout(() => setQuery(search.trim()), SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [search]);
 
   const tenantResource = usePlatformResource<PlatformTenant>(tenantPath);
-  const users = usePlatformResource<PlatformTenantUser[]>(
-    `${tenantPath}/users?q=${encodeURIComponent(query)}`,
-  );
+  const users = usePlatformList<PlatformTenantUser>(`${tenantPath}/users`, search);
   const { run, pending, error } = useAdminRequest();
   const [confirmDisable, setConfirmDisable] = useState(false);
   const impersonation = useAsyncAction();
@@ -82,7 +72,8 @@ export function TenantDetailView() {
     {
       id: 'display_name',
       header: 'Name',
-      value: (entry) => entry.display_name,
+      sortField: 'display_name',
+      filterField: 'display_name',
       filter: { kind: 'text', placeholder: 'Filter name...' },
       className: 'font-medium',
       cell: (entry) => entry.display_name,
@@ -90,7 +81,8 @@ export function TenantDetailView() {
     {
       id: 'email',
       header: 'Email',
-      value: (entry) => entry.email,
+      sortField: 'email',
+      filterField: 'email',
       filter: { kind: 'text', placeholder: 'Filter email...' },
       className: 'font-mono text-xs',
       cell: (entry) => entry.email,
@@ -98,7 +90,8 @@ export function TenantDetailView() {
     {
       id: 'role',
       header: 'Role',
-      value: (entry) => entry.role,
+      sortField: 'role',
+      filterField: 'role',
       filter: {
         kind: 'select',
         allLabel: 'All roles',
@@ -110,7 +103,8 @@ export function TenantDetailView() {
     {
       id: 'is_active',
       header: 'Status',
-      value: (entry) => String(entry.is_active),
+      sortField: 'is_active',
+      filterField: 'is_active',
       filter: ACTIVE_FILTER,
       noTruncate: true,
       cell: (entry) => <UserStatusBadge isActive={entry.is_active} />,
@@ -209,12 +203,6 @@ export function TenantDetailView() {
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        {users.data && users.data.length >= MAX_USERS && (
-          <p className="px-4 pb-4 text-xs text-muted-foreground">
-            Only the first {MAX_USERS} matching users are listed, sorted, and filtered. Search to
-            find others.
-          </p>
-        )}
         <PlatformTable
           list={users}
           columns={columns}

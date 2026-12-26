@@ -1,31 +1,48 @@
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Postgres, QueryBuilder};
-use utoipa::{IntoParams, ToSchema};
+use sqlx::{PgPool, Postgres};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::routes::{
     duplicate_email_conflict, is_unique_violation, revoke_all_active_tokens,
 };
 use crate::auth::{
-    link_shadow_tickets_tx, normalize_email, password, AdminUser, AvatarStyle, OperatorReader, Role,
+    link_shadow_tickets_tx, normalize_email, password, AdminUser, AvatarStyle, OperatorReader,
+    Role, TENANT_ROLES,
 };
 use crate::error::{ApiError, ErrorResponse};
-use crate::query::{validate_resolve_ids, ResolveIdsRequest};
+use crate::query::{
+    fetch_page, validate_resolve_ids, ColumnKind, ListColumn, Page, PageParams, ResolveIdsRequest,
+};
 use crate::response::{ApiOk, ApiResponse};
-use crate::tickets::search::escape_ilike_pattern;
 use crate::AppState;
 
-const DEFAULT_LIST_LIMIT: i64 = 25;
-const MAX_LIST_LIMIT: i64 = 100;
 const MAX_DISPLAY_NAME_CHARS: usize = 200;
 const USER_COLUMNS: &str =
     "id, display_name, email, role, is_active, avatar_style, avatar_updated_at, created_at, updated_at";
+
+/// User fields that the tenant and platform user lists can filter and sort by.
+pub(crate) const USER_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "id", ColumnKind::Uuid),
+    ListColumn::new("display_name", "display_name", ColumnKind::Text)
+        .sorted_by("lower(display_name)"),
+    ListColumn::new("email", "email", ColumnKind::Text).sorted_by("lower(email)"),
+    ListColumn::new(
+        "name_or_email",
+        "(display_name || ' ' || email)",
+        ColumnKind::Text,
+    ),
+    ListColumn::new("role", "role", ColumnKind::Enum(TENANT_ROLES)),
+    ListColumn::new("is_active", "is_active", ColumnKind::Bool),
+    ListColumn::new("created_at", "created_at", ColumnKind::Timestamp),
+    ListColumn::new("updated_at", "updated_at", ColumnKind::Timestamp),
+];
 
 /// Build the router for user management and operator name-resolution endpoints (`/api/v1/users*`).
 pub fn router() -> Router<AppState> {
@@ -73,52 +90,6 @@ pub struct ManagedUserResponse {
     pub created_at: DateTime<Utc>,
     /// Timestamp when the user account was last updated.
     pub updated_at: DateTime<Utc>,
-}
-
-/// Query parameters for `GET /api/v1/users`.
-#[derive(Debug, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct ListUsersQuery {
-    /// Optional case-insensitive search substring matched against `display_name` and `email`.
-    #[serde(default)]
-    pub q: Option<String>,
-    /// Optional case-insensitive substring filter for `display_name`.
-    #[serde(default)]
-    pub display_name: Option<String>,
-    /// Optional case-insensitive substring filter for `email`.
-    #[serde(default)]
-    pub email: Option<String>,
-    /// Optional role filter (`"admin"`, `"operator"`, or `"requester"`).
-    #[serde(default)]
-    pub role: Option<String>,
-    /// Optional active status filter (`true` or `false`).
-    #[serde(default)]
-    pub is_active: Option<bool>,
-    /// Optional sort column (`"display_name"`, `"email"`, `"role"`, `"is_active"`, `"created_at"`, `"updated_at"`).
-    #[serde(default)]
-    pub sort_by: Option<String>,
-    /// Optional sort direction (`"asc"` or `"desc"`).
-    #[serde(default)]
-    pub sort_dir: Option<String>,
-    /// Maximum number of records to return (`1..=100`, defaults to `25`).
-    #[serde(default)]
-    pub limit: Option<i64>,
-    /// Number of matching records to skip (`>= 0`, defaults to `0`).
-    #[serde(default)]
-    pub offset: Option<i64>,
-}
-
-/// Paginated user list response returned by `GET /api/v1/users`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct ListUsersResponse {
-    /// Page of matching user accounts ordered newest-first.
-    pub items: Vec<ManagedUserResponse>,
-    /// Total number of users matching the filter criteria.
-    pub total: i64,
-    /// Effective page size limit.
-    pub limit: i64,
-    /// Effective zero-based record offset.
-    pub offset: i64,
 }
 
 /// Request payload for `POST /api/v1/users`.
@@ -195,64 +166,19 @@ impl UserRow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UserSortBy {
-    DisplayName,
-    Email,
-    Role,
-    IsActive,
-    CreatedAt,
-    UpdatedAt,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UserSortDir {
-    Asc,
-    Desc,
-}
-
-impl UserSortDir {
-    fn parse(raw: &str) -> Result<Self, ApiError> {
-        match raw.to_ascii_lowercase().as_str() {
-            "asc" => Ok(Self::Asc),
-            "desc" => Ok(Self::Desc),
-            _ => Err(ApiError::Validation(format!(
-                "invalid sort_dir '{raw}'; expected 'asc' or 'desc'"
-            ))),
-        }
-    }
-
-    const fn as_sql(&self) -> &'static str {
-        match self {
-            Self::Asc => "ASC",
-            Self::Desc => "DESC",
-        }
-    }
-}
-
-struct ParsedListFilters {
-    tenant_id: Uuid,
-    q_pattern: Option<String>,
-    display_name_pattern: Option<String>,
-    email_pattern: Option<String>,
-    role: Option<Role>,
-    is_active: Option<bool>,
-    sort_by: UserSortBy,
-    sort_dir: UserSortDir,
-    limit: i64,
-    offset: i64,
-}
-
-/// List local user accounts with optional search, role/status filters, and pagination.
+/// List local user accounts, newest first by default.
+///
+/// Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`, `created_at`,
+/// `updated_at`.
 #[utoipa::path(
     get,
     path = "/api/v1/users",
     operation_id = "users_list",
     tag = "users",
     security(("bearer_auth" = [])),
-    params(ListUsersQuery),
+    params(PageParams),
     responses(
-        (status = 200, description = "Paginated list of user accounts", body = ApiResponse<ListUsersResponse>),
+        (status = 200, description = "Paginated list of user accounts", body = ApiResponse<Page<ManagedUserResponse>>),
         (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -261,34 +187,21 @@ struct ParsedListFilters {
 pub async fn list_users(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
-    Query(params): Query<ListUsersQuery>,
-) -> Result<impl IntoResponse, ApiError> {
-    let filters = parse_list_filters(admin.tenant_id, &params)?;
-
-    let mut count_qb = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM users");
-    apply_list_filters(&mut count_qb, &filters);
-    let total: i64 = count_qb.build_query_scalar().fetch_one(&state.pool).await?;
-
-    let mut select_qb = QueryBuilder::<Postgres>::new(format!("SELECT {USER_COLUMNS} FROM users"));
-    apply_list_filters(&mut select_qb, &filters);
-    apply_list_order(&mut select_qb, &filters);
-    select_qb.push(" LIMIT ");
-    select_qb.push_bind(filters.limit);
-    select_qb.push(" OFFSET ");
-    select_qb.push_bind(filters.offset);
-
-    let rows: Vec<UserRow> = select_qb.build_query_as().fetch_all(&state.pool).await?;
-    let items = rows
-        .into_iter()
-        .map(UserRow::into_response)
-        .collect::<Result<Vec<_>, _>>()?;
-
-    Ok(ApiOk(ListUsersResponse {
-        items,
-        total,
-        limit: filters.limit,
-        offset: filters.offset,
-    }))
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<ManagedUserResponse>>, ApiError> {
+    let page: Page<UserRow> = fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        USER_LIST,
+        "-created_at",
+        USER_COLUMNS,
+        |qb| {
+            qb.push(" FROM users WHERE tenant_id = ")
+                .push_bind(admin.tenant_id);
+        },
+    )
+    .await?;
+    page.try_map(UserRow::into_response).map(ApiOk)
 }
 
 /// Create a new local user account, set its initial password, and link any matching shadow tickets.
@@ -703,156 +616,6 @@ fn validate_and_trim_display_name(raw: &str) -> Result<String, ApiError> {
         )));
     }
     Ok(trimmed.to_string())
-}
-
-fn parse_list_filters(
-    tenant_id: Uuid,
-    params: &ListUsersQuery,
-) -> Result<ParsedListFilters, ApiError> {
-    let q_pattern = params
-        .q
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(escape_ilike_pattern);
-    let display_name_pattern = params
-        .display_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(escape_ilike_pattern);
-    let email_pattern = params
-        .email
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(escape_ilike_pattern);
-    let role = params
-        .role
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(Role::parse)
-        .transpose()?;
-    let parsed_sort_by = params
-        .sort_by
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|raw| match raw {
-            "display_name" => Ok(UserSortBy::DisplayName),
-            "email" => Ok(UserSortBy::Email),
-            "role" => Ok(UserSortBy::Role),
-            "is_active" => Ok(UserSortBy::IsActive),
-            "created_at" => Ok(UserSortBy::CreatedAt),
-            "updated_at" => Ok(UserSortBy::UpdatedAt),
-            other => Err(ApiError::Validation(format!(
-                "invalid sort_by column '{other}'"
-            ))),
-        })
-        .transpose()?;
-    let parsed_sort_dir = params
-        .sort_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(UserSortDir::parse)
-        .transpose()?;
-    let (sort_by, sort_dir) = match parsed_sort_by {
-        Some(col) => (col, parsed_sort_dir.unwrap_or(UserSortDir::Asc)),
-        None => (
-            UserSortBy::CreatedAt,
-            parsed_sort_dir.unwrap_or(UserSortDir::Desc),
-        ),
-    };
-    let limit = params.limit.unwrap_or(DEFAULT_LIST_LIMIT);
-    if !(1..=MAX_LIST_LIMIT).contains(&limit) {
-        return Err(ApiError::Validation(format!(
-            "limit must be between 1 and {MAX_LIST_LIMIT}"
-        )));
-    }
-    let offset = params.offset.unwrap_or(0);
-    if offset < 0 {
-        return Err(ApiError::Validation(
-            "offset must be non-negative".to_string(),
-        ));
-    }
-
-    Ok(ParsedListFilters {
-        tenant_id,
-        q_pattern,
-        display_name_pattern,
-        email_pattern,
-        role,
-        is_active: params.is_active,
-        sort_by,
-        sort_dir,
-        limit,
-        offset,
-    })
-}
-
-fn apply_list_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filters: &'a ParsedListFilters) {
-    qb.push(" WHERE tenant_id = ");
-    qb.push_bind(filters.tenant_id);
-    if let Some(role) = filters.role {
-        qb.push(" AND role = ");
-        qb.push_bind(role.as_str());
-    }
-    if let Some(is_active) = filters.is_active {
-        qb.push(" AND is_active = ");
-        qb.push_bind(is_active);
-    }
-    if let Some(ref pattern) = filters.display_name_pattern {
-        qb.push(" AND display_name ILIKE ");
-        qb.push_bind(pattern.as_str());
-        qb.push(r" ESCAPE '\'");
-    }
-    if let Some(ref pattern) = filters.email_pattern {
-        qb.push(" AND email ILIKE ");
-        qb.push_bind(pattern.as_str());
-        qb.push(r" ESCAPE '\'");
-    }
-    if let Some(ref pattern) = filters.q_pattern {
-        qb.push(" AND (display_name ILIKE ");
-        qb.push_bind(pattern.as_str());
-        qb.push(r" ESCAPE '\' OR email ILIKE ");
-        qb.push_bind(pattern.as_str());
-        qb.push(r" ESCAPE '\')");
-    }
-}
-
-fn apply_list_order(qb: &mut QueryBuilder<'_, Postgres>, filters: &ParsedListFilters) {
-    let dir = filters.sort_dir.as_sql();
-    qb.push(" ORDER BY ");
-    match filters.sort_by {
-        UserSortBy::DisplayName => {
-            qb.push("LOWER(display_name) ");
-            qb.push(dir);
-        }
-        UserSortBy::Email => {
-            qb.push("LOWER(email) ");
-            qb.push(dir);
-        }
-        UserSortBy::Role => {
-            qb.push("role ");
-            qb.push(dir);
-        }
-        UserSortBy::IsActive => {
-            qb.push("is_active ");
-            qb.push(dir);
-        }
-        UserSortBy::CreatedAt => {
-            qb.push("created_at ");
-            qb.push(dir);
-        }
-        UserSortBy::UpdatedAt => {
-            qb.push("updated_at ");
-            qb.push(dir);
-        }
-    }
-    qb.push(", id ");
-    qb.push(dir);
 }
 
 /// Resolve a batch of user UUIDs to their display names (operator/admin only).

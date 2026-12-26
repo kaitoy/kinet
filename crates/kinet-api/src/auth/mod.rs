@@ -23,6 +23,9 @@ pub use middleware::{
     AdminUser, AuthUser, OperatorReader, OperatorUser, RequesterUser, SuperAdminUser, TenantUser,
 };
 
+/// Names of the roles a user of a tenant can have.
+pub(crate) const TENANT_ROLES: &[&str] = &["admin", "operator", "requester"];
+
 /// Authorization role assigned to kinet users and embedded in JWT claims.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]

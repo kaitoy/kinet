@@ -432,7 +432,7 @@ async function run() {
 
   // Admin can list, update, and reset password (revoking active refresh tokens)
   const listUsersRes = await requestJson(
-    `${WEB_URL}/api/v1/users?q=${encodeURIComponent(e2eOpEmail)}`,
+    `${WEB_URL}/api/v1/users?q=email:eq:${encodeURIComponent(e2eOpEmail)}`,
     { token: adminToken },
   );
   assert.equal(listUsersRes.status, 200, `GET /api/v1/users failed: ${listUsersRes.text}`);
@@ -1075,16 +1075,16 @@ async function run() {
   );
 
   // ---------------------------------------------------------------------------
-  // 7. Search (include_archived=true), Close & Reopen + Audit Log
+  // 7. Search, Close & Reopen + Audit Log
   // ---------------------------------------------------------------------------
   const searchRes = await requestJson(
-    `${WEB_URL}/api/v1/tickets/search?q=${encodeURIComponent(incKey)}&include_archived=true`,
+    `${WEB_URL}/api/v1/tickets/search?q=ticket_key:eq:${encodeURIComponent(incKey)}`,
     { token: operatorToken },
   );
   assert.equal(searchRes.status, 200, `Ticket search failed: ${searchRes.text}`);
   assert.ok(
     searchRes.json?.items?.some((item) => item.id === incidentId && item.ticket_key === incKey),
-    'Search with include_archived=true must find the incident by ticket_key',
+    'Search must find the incident by ticket_key',
   );
 
   const closeRes = await requestJson(`${WEB_URL}/api/v1/sync/upload`, {
@@ -1127,7 +1127,7 @@ async function run() {
   });
   assert.equal(auditRes.status, 200, `Audit logs fetch failed: ${auditRes.text}`);
   assert.ok(
-    auditRes.json?.some((entry) => entry.action === 'reopened'),
+    auditRes.json?.items?.some((entry) => entry.action === 'reopened'),
     'Audit logs must contain an entry with action "reopened"',
   );
 
@@ -1157,7 +1157,7 @@ async function run() {
     replicatedIncident,
     `PowerSync operator_active stream must replicate reopened ticket ${incKey} (${incidentId})`,
   );
-  console.log('[PASS 7/10] Search (include_archived=true), close, reopen, audit log & live replication verified');
+  console.log('[PASS 7/10] Search, close, reopen, audit log & live replication verified');
 
   // ---------------------------------------------------------------------------
   // 8. Ticket queue sync isolation (global, own-group, and admin buckets)

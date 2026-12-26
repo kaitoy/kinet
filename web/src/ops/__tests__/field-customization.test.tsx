@@ -240,7 +240,7 @@ describe('Admin FieldCustomizationView', () => {
     fireEvent.click(screen.getByTestId('data-table-header-action'));
     fireEvent.click(screen.getByRole('button', { name: 'Sort ascending' }));
     await waitFor(() =>
-      expect(calls.some((c) => c.url.includes('sort_by=action&sort_dir=asc'))).toBe(true),
+      expect(calls.some((c) => c.url.includes('s=action&'))).toBe(true),
     );
   });
 

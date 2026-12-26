@@ -24,6 +24,7 @@ import { useDelayedPending } from '@/shared/DesignPrimitives';
 import { UserAvatar } from '@/shared/UserAvatar';
 import { apiFetch } from '@/shared/api';
 import type {
+  Page,
   TicketAuditLogRecord,
   TicketRecord,
   UserGroupRecord,
@@ -135,7 +136,7 @@ export function TicketAuditHistory({
           action: opts.action || undefined,
           field: opts.field || undefined,
         });
-        const page = await apiFetch<TicketAuditLogRecord[]>(path, {
+        const page = await apiFetch<Page<TicketAuditLogRecord>>(path, {
           signal: controller.signal,
         });
         if (controller.signal.aborted || reqSeq !== requestSeqRef.current) {
@@ -143,11 +144,11 @@ export function TicketAuditHistory({
         }
         setEntries((prev) => {
           if (mode === 'replace') {
-            return page;
+            return page.items;
           }
           const seen = new Set(prev.map((item) => item.id));
           const merged = [...prev];
-          for (const item of page) {
+          for (const item of page.items) {
             if (!seen.has(item.id)) {
               seen.add(item.id);
               merged.push(item);
@@ -155,8 +156,9 @@ export function TicketAuditHistory({
           }
           return merged;
         });
-        setNextOffset(mode === 'replace' ? page.length : targetOffset + page.length);
-        setHasMore(page.length === AUDIT_PAGE_SIZE);
+        const loadedUpTo = targetOffset + page.items.length;
+        setNextOffset(loadedUpTo);
+        setHasMore(page.items.length > 0 && loadedUpTo < page.total);
         loadedKeyRef.current = opts.key;
       } catch (err) {
         if (controller.signal.aborted || reqSeq !== requestSeqRef.current || isAbortError(err)) {

@@ -60,8 +60,8 @@ tok() { curl -s -X POST $B/api/v1/auth/login -H 'content-type: application/json'
 OT=$(tok operator@kinet.local kinet-operator-pw); RT=$(tok requester@kinet.local kinet-requester-pw)
 call() { curl -s -w ' HTTP %{http_code}\n' "$@"; }
 
-call "$B/api/v1/tickets/search?q=INC-1" -H "authorization: Bearer $OT"      # 200, gives id/version/status
-call "$B/api/v1/tickets/search?q=INC-1" -H "authorization: Bearer $RT"      # 403 forbidden (role boundary)
+call "$B/api/v1/tickets/search?q=ticket_key:like:INC-1" -H "authorization: Bearer $OT"      # 200, gives id/version/status
+call "$B/api/v1/tickets/search?q=ticket_key:like:INC-1" -H "authorization: Bearer $RT"      # 403 forbidden (role boundary)
 call "$B/api/v1/portal/tickets"                                             # 401 (no token)
 ```
 

@@ -4,7 +4,7 @@ import { clearAuthSession, setAccessToken } from '../../shared/api';
 import type { TicketRecord } from '../../shared/types';
 import { PortalTicketDetail } from '../PortalTicketDetail';
 import { PortalTicketList } from '../PortalTicketList';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
 
 const OWNER_ID = '01950000-0000-7000-8000-000000000020';
 const BOB_USER_ID = '01950000-0000-7000-8000-000000000021';
@@ -47,7 +47,7 @@ describe('Portal participants', () => {
       const url = String(input);
       const method = init?.method ?? 'GET';
       if (url === BASE) return jsonResponse({ ticket: TICKET, comments: [], attachments: [] });
-      if (url === `${BASE}/participants` && method === 'GET') return jsonResponse({ items: [] });
+      if (url === `${BASE}/participants?limit=1000&offset=0` && method === 'GET') return jsonResponse({ items: [] });
       if (url === `${BASE}/participants` && method === 'POST') {
         const { email } = JSON.parse(String(init?.body));
         return email === BOB.email
@@ -69,7 +69,8 @@ describe('Portal participants', () => {
   it('marks shared tickets in the list', () => {
     render(
       <PortalTicketList
-        tickets={[TICKET, { ...TICKET, id: 'other', requester_id: 'someone-else' }]}
+        page={pageOf([TICKET, { ...TICKET, id: 'other', requester_id: 'someone-else' }])}
+        onOffsetChange={vi.fn()}
         loading={false}
         error={null}
         onSelectTicket={vi.fn()}

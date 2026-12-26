@@ -154,8 +154,8 @@ describe('PublicLoginRoute post-login deep-link redirect', () => {
           },
         });
       }
-      if (url === '/api/v1/portal/tickets') {
-        return jsonResponse({ items: [] });
+      if (url.startsWith('/api/v1/portal/tickets?')) {
+        return jsonResponse({ items: [], total: 0, limit: 25, offset: 0 });
       }
       if (url === '/api/v1/portal/schema') {
         return jsonResponse({ fields: [] });

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, patch, post};
@@ -10,26 +10,35 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use sqlx::{Postgres, QueryBuilder, Transaction};
-use utoipa::{IntoParams, ToSchema};
+use sqlx::{Postgres, Transaction};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::routes::is_unique_violation;
 use crate::auth::{AdminUser, OperatorUser, RequesterUser, TenantUser};
 use crate::error::{ApiError, ErrorResponse};
+use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{
     validate_default_value, validate_field_key, validate_option_key, FieldDefinitionRecord,
     FieldKind, FieldOptionRecord, FieldScope, FieldWithOptions, TicketSchemaSnapshot,
 };
-use crate::tickets::search::escape_ilike_pattern;
 use crate::AppState;
 
 const MAX_LABEL_CHARS: usize = 100;
 const MAX_PLACEHOLDER_CHARS: usize = 200;
 const MAX_DESCRIPTION_CHARS: usize = 500;
-const DEFAULT_AUDIT_LIMIT: i64 = 50;
-const MAX_AUDIT_LIMIT: i64 = 100;
+const AUDIT_LOG_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "a.id", ColumnKind::Uuid),
+    ListColumn::new("action", "a.action", ColumnKind::Text).sorted_by("lower(a.action)"),
+    ListColumn::new(
+        "entity_type",
+        "a.entity_type",
+        ColumnKind::Enum(&["field_definition", "field_option"]),
+    ),
+    ListColumn::new("actor", "u.display_name", ColumnKind::Text).sorted_by("lower(u.display_name)"),
+    ListColumn::new("created_at", "a.created_at", ColumnKind::Timestamp),
+];
 
 /// Build the router for ticket schema inspection and admin customization endpoints.
 pub fn router() -> Router<AppState> {
@@ -154,33 +163,6 @@ pub struct ReorderOptionsRequest {
     pub option_ids: Vec<Uuid>,
 }
 
-/// Query parameters for `GET /api/v1/schema/audit-logs`.
-#[derive(Debug, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct SchemaAuditLogsQuery {
-    /// Optional case-insensitive substring filter for `action`.
-    #[serde(default)]
-    pub action: Option<String>,
-    /// Optional exact entity type filter (`"field_definition"` or `"field_option"`).
-    #[serde(default)]
-    pub entity_type: Option<String>,
-    /// Optional case-insensitive substring filter for actor display name.
-    #[serde(default)]
-    pub actor: Option<String>,
-    /// Optional sort column (`"action"`, `"entity_type"`, `"actor"`, or `"created_at"`).
-    #[serde(default)]
-    pub sort_by: Option<String>,
-    /// Optional sort direction (`"asc"` or `"desc"`).
-    #[serde(default)]
-    pub sort_dir: Option<String>,
-    /// Maximum number of records to return (`1..=100`, defaults to `50`).
-    #[serde(default)]
-    pub limit: Option<i64>,
-    /// Number of matching records to skip (`>= 0`, defaults to `0`).
-    #[serde(default)]
-    pub offset: Option<i64>,
-}
-
 /// Schema audit log entry enriched with actor display name.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct SchemaAuditLogItem {
@@ -194,15 +176,6 @@ pub struct SchemaAuditLogItem {
     pub diffs: Value,
     pub request_id: Option<String>,
     pub created_at: DateTime<Utc>,
-}
-
-/// Paginated response returned by `GET /api/v1/schema/audit-logs`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct SchemaAuditLogsResponse {
-    pub items: Vec<SchemaAuditLogItem>,
-    pub total: i64,
-    pub limit: i64,
-    pub offset: i64,
 }
 
 /// Return all ticket field definitions and selectable options (active and inactive) for operators/admins.
@@ -1433,155 +1406,18 @@ pub async fn delete_option(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SchemaAuditSortBy {
-    Action,
-    EntityType,
-    Actor,
-    CreatedAt,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SchemaAuditSortDir {
-    Asc,
-    Desc,
-}
-
-impl SchemaAuditSortDir {
-    fn parse(raw: &str) -> Result<Self, ApiError> {
-        match raw.to_ascii_lowercase().as_str() {
-            "asc" => Ok(Self::Asc),
-            "desc" => Ok(Self::Desc),
-            _ => Err(ApiError::Validation(format!(
-                "invalid sort_dir '{raw}'; expected 'asc' or 'desc'"
-            ))),
-        }
-    }
-
-    const fn as_sql(&self) -> &'static str {
-        match self {
-            Self::Asc => "ASC",
-            Self::Desc => "DESC",
-        }
-    }
-}
-
-struct ParsedSchemaAuditFilters {
-    action_pattern: Option<String>,
-    entity_type: Option<String>,
-    actor_pattern: Option<String>,
-    sort_by: SchemaAuditSortBy,
-    sort_dir: SchemaAuditSortDir,
-    limit: i64,
-    offset: i64,
-}
-
-fn parse_schema_audit_filters(
-    query: &SchemaAuditLogsQuery,
-) -> Result<ParsedSchemaAuditFilters, ApiError> {
-    let action_pattern = query
-        .action
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(escape_ilike_pattern);
-    let entity_type = query
-        .entity_type
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|raw| match raw {
-            "field_definition" | "field_option" => Ok(raw.to_string()),
-            other => Err(ApiError::Validation(format!(
-                "invalid entity_type '{other}'; expected 'field_definition' or 'field_option'"
-            ))),
-        })
-        .transpose()?;
-    let actor_pattern = query
-        .actor
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(escape_ilike_pattern);
-    let parsed_sort_by = query
-        .sort_by
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|raw| match raw {
-            "action" => Ok(SchemaAuditSortBy::Action),
-            "entity_type" => Ok(SchemaAuditSortBy::EntityType),
-            "actor" => Ok(SchemaAuditSortBy::Actor),
-            "created_at" => Ok(SchemaAuditSortBy::CreatedAt),
-            other => Err(ApiError::Validation(format!(
-                "invalid sort_by column '{other}'"
-            ))),
-        })
-        .transpose()?;
-    let parsed_sort_dir = query
-        .sort_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(SchemaAuditSortDir::parse)
-        .transpose()?;
-    let (sort_by, sort_dir) = match parsed_sort_by {
-        Some(col) => (col, parsed_sort_dir.unwrap_or(SchemaAuditSortDir::Asc)),
-        None => (
-            SchemaAuditSortBy::CreatedAt,
-            parsed_sort_dir.unwrap_or(SchemaAuditSortDir::Desc),
-        ),
-    };
-    let limit = query
-        .limit
-        .unwrap_or(DEFAULT_AUDIT_LIMIT)
-        .clamp(1, MAX_AUDIT_LIMIT);
-    let offset = query.offset.unwrap_or(0).max(0);
-
-    Ok(ParsedSchemaAuditFilters {
-        action_pattern,
-        entity_type,
-        actor_pattern,
-        sort_by,
-        sort_dir,
-        limit,
-        offset,
-    })
-}
-
-fn apply_schema_audit_filters<'a>(
-    qb: &mut QueryBuilder<'a, Postgres>,
-    tenant_id: Uuid,
-    filters: &'a ParsedSchemaAuditFilters,
-) {
-    qb.push(" WHERE a.tenant_id = ");
-    qb.push_bind(tenant_id);
-    if let Some(ref pattern) = filters.action_pattern {
-        qb.push(" AND a.action ILIKE ");
-        qb.push_bind(pattern.as_str());
-        qb.push(r" ESCAPE '\'");
-    }
-    if let Some(ref entity_type) = filters.entity_type {
-        qb.push(" AND a.entity_type = ");
-        qb.push_bind(entity_type.as_str());
-    }
-    if let Some(ref pattern) = filters.actor_pattern {
-        qb.push(" AND u.display_name ILIKE ");
-        qb.push_bind(pattern.as_str());
-        qb.push(r" ESCAPE '\'");
-    }
-}
-
-/// List paginated schema customization audit logs with optional column filters and sorting (admin-only).
+/// List schema customization audit logs, newest first by default (admin-only).
+///
+/// Fields: `id`, `action`, `entity_type`, `actor` (display name), `created_at`.
 #[utoipa::path(
     get,
     path = "/api/v1/schema/audit-logs",
     operation_id = "schema_list_audit_logs",
     tag = "schema",
     security(("bearer_auth" = [])),
-    params(SchemaAuditLogsQuery),
+    params(PageParams),
     responses(
-        (status = 200, description = "Paginated schema audit logs", body = ApiResponse<SchemaAuditLogsResponse>),
+        (status = 200, description = "Paginated schema audit logs", body = ApiResponse<Page<SchemaAuditLogItem>>),
         (status = 400, description = "Invalid filter or sort parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
@@ -1590,67 +1426,26 @@ fn apply_schema_audit_filters<'a>(
 pub async fn list_schema_audit_logs(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
-    Query(query): Query<SchemaAuditLogsQuery>,
-) -> Result<impl IntoResponse, ApiError> {
-    let filters = parse_schema_audit_filters(&query)?;
-
-    let mut count_qb = QueryBuilder::<Postgres>::new(
-        "SELECT COUNT(*) FROM schema_audit_logs a JOIN users u ON u.id = a.actor_id",
-    );
-    apply_schema_audit_filters(&mut count_qb, admin.tenant_id, &filters);
-    let total: i64 = count_qb.build_query_scalar().fetch_one(&state.pool).await?;
-
-    let mut select_qb = QueryBuilder::<Postgres>::new(
-        "SELECT
-             a.id,
-             a.actor_id,
-             u.display_name AS actor_display_name,
-             a.entity_type,
-             a.entity_id,
-             a.action,
-             a.diffs,
-             a.request_id,
-             a.created_at
-         FROM schema_audit_logs a
-         JOIN users u ON u.id = a.actor_id",
-    );
-    apply_schema_audit_filters(&mut select_qb, admin.tenant_id, &filters);
-
-    let dir = filters.sort_dir.as_sql();
-    select_qb.push(" ORDER BY ");
-    match filters.sort_by {
-        SchemaAuditSortBy::Action => {
-            select_qb.push("LOWER(a.action) ");
-            select_qb.push(dir);
-        }
-        SchemaAuditSortBy::EntityType => {
-            select_qb.push("a.entity_type ");
-            select_qb.push(dir);
-        }
-        SchemaAuditSortBy::Actor => {
-            select_qb.push("LOWER(u.display_name) ");
-            select_qb.push(dir);
-        }
-        SchemaAuditSortBy::CreatedAt => {
-            select_qb.push("a.created_at ");
-            select_qb.push(dir);
-        }
-    }
-    select_qb.push(", a.id ");
-    select_qb.push(dir);
-    select_qb.push(" LIMIT ");
-    select_qb.push_bind(filters.limit);
-    select_qb.push(" OFFSET ");
-    select_qb.push_bind(filters.offset);
-
-    let items: Vec<SchemaAuditLogItem> = select_qb.build_query_as().fetch_all(&state.pool).await?;
-
-    Ok(ApiOk(SchemaAuditLogsResponse {
-        items,
-        total,
-        limit: filters.limit,
-        offset: filters.offset,
-    }))
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<SchemaAuditLogItem>>, ApiError> {
+    fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        AUDIT_LOG_LIST,
+        "-created_at",
+        "a.id, a.actor_id, u.display_name AS actor_display_name, a.entity_type, a.entity_id,
+         a.action, a.diffs, a.request_id, a.created_at",
+        |qb| {
+            qb.push(
+                " FROM schema_audit_logs a
+                 JOIN users u ON u.id = a.actor_id
+                 WHERE a.tenant_id = ",
+            );
+            qb.push_bind(admin.tenant_id);
+        },
+    )
+    .await
+    .map(ApiOk)
 }
 
 async fn lock_field_definition(

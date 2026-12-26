@@ -120,6 +120,15 @@ Colors, typography, spacing, surfaces, and component styles are defined in [DESI
 - A super admin browsing a tenant is read-only: the extractors reject their non-`GET` requests, and the workbench hides controls with `EditOnly` (`web/src/ops/readOnly.tsx`).
 - Cover new endpoints in `crates/kinet-api/tests/tenancy_test.rs`.
 
+## List endpoints
+
+Every `GET` that returns a collection must be paged, filtered and sorted the same way:
+
+- Build it with `fetch_page` and a `ListColumn` table (`crates/kinet-api/src/query.rs`), document it with `PageParams`, and return `Page<T>` (`{ items, total, limit, offset }`).
+- Parameters: `limit` (1 to 1000, default 20), `offset`, `s=-created_at,name` to sort, and repeatable `q=field:op:value` to filter. Do not add `sort_by`, `sort_dir` or one-off filter parameters.
+- In `web/`, build the query with `buildListQuery` (`web/src/shared/listQuery.ts`). Screens showing a page must sort and filter through the API, not over the loaded rows.
+- `list_endpoints_share_paging_filter_and_sort_parameters` in `crates/kinet-api/src/openapi.rs` enforces this. Exempt an endpoint there only when its size is fixed, and give the reason.
+
 ## Keeping tests in sync
 
 Whenever modifying API routes, request/response schemas, sync rules, Tailwind tokens, shared UI primitives, DOM structure, or bundle boundaries, update every affected unit, component, and integration test **in the same change**.

@@ -288,7 +288,7 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
     let pct_resp = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/users?q=100%25",
+        "/api/v1/users?q=name_or_email:like:100%25",
         None,
         Some(&admin_auth),
         None,
@@ -305,7 +305,7 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
     let underscore_resp = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/users?q=ops_1",
+        "/api/v1/users?q=name_or_email:like:ops_1",
         None,
         Some(&admin_auth),
         None,
@@ -318,7 +318,7 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
     assert_eq!(us_items.len(), 1);
     assert_eq!(us_items[0]["email"], "ops_1@example.com");
 
-    // Default limit=25 and offset=0 when omitted
+    // Default limit=20 and offset=0 when omitted
     let default_resp = common::send_request(
         &app,
         Method::GET,
@@ -330,7 +330,7 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
     .await;
     let (def_status, _, def_body) = common::read_response_json(default_resp).await;
     assert_eq!(def_status, StatusCode::OK);
-    assert_eq!(def_body["limit"], 25);
+    assert_eq!(def_body["limit"], 20);
     assert_eq!(def_body["offset"], 0);
     assert_eq!(def_body["total"], 5);
 
@@ -338,7 +338,7 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
     let name_resp = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/users?q=UNDERSCORE",
+        "/api/v1/users?q=name_or_email:like:UNDERSCORE",
         None,
         Some(&admin_auth),
         None,
@@ -353,7 +353,7 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
     let ops_active_resp = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/users?role=operator&is_active=true",
+        "/api/v1/users?q=role:eq:operator&q=is_active:eq:true",
         None,
         Some(&admin_auth),
         None,
@@ -368,7 +368,7 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
     let inactive_resp = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/users?is_active=false",
+        "/api/v1/users?q=is_active:eq:false",
         None,
         Some(&admin_auth),
         None,
@@ -382,7 +382,7 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
     let req_resp = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/users?role=requester",
+        "/api/v1/users?q=role:eq:requester",
         None,
         Some(&admin_auth),
         None,
@@ -441,7 +441,7 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
     let backslash_resp = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/users?q=%5C",
+        "/api/v1/users?q=name_or_email:like:%5C",
         None,
         Some(&admin_auth),
         None,
@@ -456,9 +456,10 @@ async fn list_users_supports_search_filters_pagination_and_wildcard_escaping(poo
 
     // Validation errors -> 400
     for invalid_query in [
-        "/api/v1/users?role=superadmin",
+        "/api/v1/users?q=role:eq:superadmin",
+        "/api/v1/users?role=admin",
         "/api/v1/users?limit=0",
-        "/api/v1/users?limit=101",
+        "/api/v1/users?limit=1001",
         "/api/v1/users?offset=-1",
     ] {
         let resp = common::send_request(
@@ -1329,7 +1330,7 @@ async fn list_users_supports_column_filters_and_sorting_and_rejects_invalid_para
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/users?display_name=Alice",
+            "/api/v1/users?q=display_name:like:Alice",
             None,
             Some(&admin_auth),
             None,
@@ -1346,7 +1347,7 @@ async fn list_users_supports_column_filters_and_sorting_and_rejects_invalid_para
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/users?email=vendor.io",
+            "/api/v1/users?q=email:like:vendor.io",
             None,
             Some(&admin_auth),
             None,
@@ -1363,7 +1364,7 @@ async fn list_users_supports_column_filters_and_sorting_and_rejects_invalid_para
         common::send_request(
             &app,
             Method::GET,
-            "/api/v1/users?sort_by=display_name&sort_dir=asc",
+            "/api/v1/users?s=display_name",
             None,
             Some(&admin_auth),
             None,
@@ -1380,10 +1381,10 @@ async fn list_users_supports_column_filters_and_sorting_and_rejects_invalid_para
         .collect();
     assert_eq!(names, vec!["Alice Operator", "Bob Requester", "Zara Admin"]);
 
-    // Reject invalid sort_by and sort_dir -> 400
+    // Reject unknown sort fields and the former sort parameters -> 400
     for bad_url in [
-        "/api/v1/users?sort_by=password_hash",
-        "/api/v1/users?sort_dir=up",
+        "/api/v1/users?s=password_hash",
+        "/api/v1/users?sort_by=email",
     ] {
         let resp =
             common::send_request(&app, Method::GET, bad_url, None, Some(&admin_auth), None).await;

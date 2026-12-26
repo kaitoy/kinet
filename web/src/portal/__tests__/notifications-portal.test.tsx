@@ -88,15 +88,15 @@ describe('Requester Portal notifications integration', () => {
         return jsonResponse(DEFAULT_TICKET_SCHEMA);
       }
 
-      if (url === '/api/v1/portal/tickets' && method === 'GET') {
-        return jsonResponse({ items: [INQUIRY_TICKET] });
+      if (url.startsWith('/api/v1/portal/tickets?') && method === 'GET') {
+        return jsonResponse({ items: [INQUIRY_TICKET], total: 1, limit: 25, offset: 0 });
       }
 
       if (url === `/api/v1/portal/tickets/${INQUIRY_TICKET.id}` && method === 'GET') {
         return jsonResponse({ ticket: INQUIRY_TICKET, comments: [] });
       }
 
-      if (url === `/api/v1/portal/tickets/${INQUIRY_TICKET.id}/participants` && method === 'GET') {
+      if (url === `/api/v1/portal/tickets/${INQUIRY_TICKET.id}/participants?limit=1000&offset=0` && method === 'GET') {
         return jsonResponse({ items: [] });
       }
 

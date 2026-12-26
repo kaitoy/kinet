@@ -1,4 +1,4 @@
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
@@ -15,11 +15,35 @@ use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::emit::{
     emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
 };
+use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::search::TicketCommentItem;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
+
+/// Ticket fields requesters can filter and sort by.
+const TICKET_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "id", ColumnKind::Uuid),
+    ListColumn::new("ticket_key", "ticket_key", ColumnKind::Text),
+    ListColumn::new("title", "title", ColumnKind::Text).sorted_by("lower(title)"),
+    ListColumn::new(
+        "ticket_type",
+        "ticket_type",
+        ColumnKind::Enum(&["inquiry", "request"]),
+    ),
+    ListColumn::new("status", "status", ColumnKind::Text),
+    ListColumn::new("priority", "priority", ColumnKind::Text),
+    ListColumn::new("created_at", "created_at", ColumnKind::Timestamp),
+    ListColumn::new("updated_at", "updated_at", ColumnKind::Timestamp),
+];
+
+/// Participant fields the ticket's requester can filter and sort by.
+const PARTICIPANT_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "id", ColumnKind::Uuid),
+    ListColumn::new("email", "email", ColumnKind::Text),
+    ListColumn::new("created_at", "created_at", ColumnKind::Timestamp),
+];
 
 /// Build the router for requester-only portal endpoints (`/api/v1/portal/*`).
 pub fn router() -> Router<AppState> {
@@ -80,18 +104,6 @@ pub struct PortalParticipant {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// List response returned by `GET /api/v1/portal/tickets/{id}/participants`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct PortalParticipantListResponse {
-    pub items: Vec<PortalParticipant>,
-}
-
-/// List response returned by `GET /api/v1/portal/tickets`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct PortalTicketListResponse {
-    pub items: Vec<TicketRecord>,
-}
-
 /// Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PortalTicketDetailResponse {
@@ -145,15 +157,20 @@ pub(crate) struct PortalTicketLockRow {
     pub(crate) is_archived: bool,
 }
 
-/// List the `inquiry` and `request` tickets the requester owns or participates in, newest-first.
+/// List the `inquiry` and `request` tickets the requester owns or participates in.
+///
+/// Fields: `id`, `ticket_key`, `title`, `ticket_type`, `status`, `priority`, `created_at`,
+/// `updated_at`. Newest first by default.
 #[utoipa::path(
     get,
     path = "/api/v1/portal/tickets",
     operation_id = "portal_list_tickets",
     tag = "portal",
     security(("bearer_auth" = [])),
+    params(PageParams),
     responses(
-        (status = 200, description = "Inquiry and request tickets the requester owns or participates in", body = ApiResponse<PortalTicketListResponse>),
+        (status = 200, description = "Inquiry and request tickets the requester owns or participates in", body = ApiResponse<Page<TicketRecord>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
     )
@@ -161,33 +178,41 @@ pub(crate) struct PortalTicketLockRow {
 pub async fn list_tickets(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
-) -> Result<impl IntoResponse, ApiError> {
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<TicketRecord>>, ApiError> {
     let schema = TicketSchemaSnapshot::load(&state.pool, requester.tenant_id).await?;
-    let sql = format!(
-        "SELECT {TICKET_COLUMNS}
-         FROM tickets
-         WHERE id IN (
-                 SELECT id FROM tickets WHERE requester_id = $1
-                 UNION ALL
-                 SELECT w.ticket_id
-                 FROM ticket_watchers w
-                 JOIN users u ON u.tenant_id = w.tenant_id AND w.email = lower(trim(u.email))
-                 WHERE u.id = $1 AND w.role = 'participant'
-             )
-           AND {PORTAL_TICKET_TYPES}
-         ORDER BY created_at DESC, id DESC"
-    );
-    let mut items: Vec<TicketRecord> = sqlx::query_as(&sql)
-        .bind(requester.user_id)
-        .fetch_all(&state.pool)
-        .await?;
-    for item in &mut items {
+    let mut page: Page<TicketRecord> = fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        TICKET_LIST,
+        "-created_at",
+        TICKET_COLUMNS,
+        |qb| {
+            qb.push(
+                " FROM tickets
+                 WHERE id IN (
+                         SELECT id FROM tickets WHERE requester_id = ",
+            );
+            qb.push_bind(requester.user_id);
+            qb.push(
+                "        UNION ALL
+                         SELECT w.ticket_id
+                         FROM ticket_watchers w
+                         JOIN users u
+                           ON u.tenant_id = w.tenant_id AND w.email = lower(trim(u.email))
+                         WHERE w.role = 'participant' AND u.id = ",
+            );
+            qb.push_bind(requester.user_id);
+            qb.push(") AND ").push(PORTAL_TICKET_TYPES);
+        },
+    )
+    .await?;
+    for item in &mut page.items {
         if let Ok(tt) = TicketType::parse(&item.ticket_type) {
             item.details = schema.filter_portal_details(tt, &item.details);
         }
     }
-
-    Ok(ApiOk(PortalTicketListResponse { items }))
+    Ok(ApiOk(page))
 }
 
 /// Create a new `inquiry` or `request` ticket on behalf of the authenticated requester.
@@ -676,7 +701,9 @@ pub async fn cancel_ticket(
     Ok(ApiOk(updated_ticket))
 }
 
-/// List the participants of one of the requester's own portal tickets.
+/// List the participants of one of the requester's own portal tickets, oldest first by default.
+///
+/// Fields: `id`, `email`, `created_at`.
 #[utoipa::path(
     get,
     path = "/api/v1/portal/tickets/{id}/participants",
@@ -684,10 +711,12 @@ pub async fn cancel_ticket(
     tag = "portal",
     security(("bearer_auth" = [])),
     params(
-        ("id" = Uuid, Path, description = "Ticket UUID")
+        ("id" = Uuid, Path, description = "Ticket UUID"),
+        PageParams
     ),
     responses(
-        (status = 200, description = "Participants of the ticket", body = ApiResponse<PortalParticipantListResponse>),
+        (status = 200, description = "Participants of the ticket", body = ApiResponse<Page<PortalParticipant>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
         (status = 404, description = "Ticket not found or not owned by requester", body = ErrorResponse),
@@ -697,10 +726,22 @@ pub async fn list_participants(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
     Path(ticket_id): Path<Uuid>,
-) -> Result<impl IntoResponse, ApiError> {
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<PortalParticipant>>, ApiError> {
     lock_own_portal_ticket(&state.pool, ticket_id, requester.user_id).await?;
-    let items = fetch_participants(&state.pool, ticket_id).await?;
-    Ok(ApiOk(PortalParticipantListResponse { items }))
+    fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        PARTICIPANT_LIST,
+        "created_at",
+        "id, email, created_at",
+        |qb| {
+            qb.push(" FROM ticket_watchers WHERE role = 'participant' AND ticket_id = ");
+            qb.push_bind(ticket_id);
+        },
+    )
+    .await
+    .map(ApiOk)
 }
 
 /// Share one of the requester's own portal tickets with an email address.
@@ -822,22 +863,6 @@ pub async fn remove_participant(
     tx.commit().await?;
 
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// Participants of `ticket_id` oldest-first.
-async fn fetch_participants<'e>(
-    executor: impl PgExecutor<'e>,
-    ticket_id: Uuid,
-) -> Result<Vec<PortalParticipant>, ApiError> {
-    Ok(sqlx::query_as(
-        "SELECT id, email, created_at
-         FROM ticket_watchers
-         WHERE ticket_id = $1 AND role = 'participant'
-         ORDER BY created_at ASC, id ASC",
-    )
-    .bind(ticket_id)
-    .fetch_all(executor)
-    .await?)
 }
 
 fn parse_portal_ticket_type(raw: &str) -> Result<TicketType, ApiError> {

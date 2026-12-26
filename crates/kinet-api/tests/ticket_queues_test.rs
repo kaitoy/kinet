@@ -125,7 +125,7 @@ async fn admin_manages_ticket_queues(pool: sqlx::PgPool) {
 
     let (status, list) = call(&app, Method::GET, "/api/v1/ticket-queues", None, &admin).await;
     assert_eq!(status, StatusCode::OK);
-    let ids: Vec<&str> = list
+    let ids: Vec<&str> = list["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -142,4 +142,76 @@ async fn admin_manages_ticket_queues(pool: sqlx::PgPool) {
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
     let resp = common::send_request(&app, Method::DELETE, &uri, None, Some(&admin), None).await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn lists_are_paged_filtered_and_sorted(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin@example.com",
+        "Admin",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let admin = common::bearer_for(&state, admin_id, Role::Admin);
+    for (name, slug) in [("alpha", "a"), ("Bravo", "b"), ("charlie", "c")] {
+        let body = json!({ "name": name, "description": slug });
+        let (status, created) = call(
+            &app,
+            Method::POST,
+            "/api/v1/ticket-queues",
+            Some(body),
+            &admin,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+    }
+
+    let list = async |query: &str| {
+        let uri = format!("/api/v1/ticket-queues?{query}");
+        call(&app, Method::GET, &uri, None, &admin).await
+    };
+    let names = |page: &Value| -> Vec<String> {
+        let items = page["items"].as_array().unwrap();
+        items
+            .iter()
+            .map(|item| item["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let (_, first) = list("limit=2").await;
+    assert_eq!(names(&first), ["alpha", "Bravo"]);
+    assert_eq!(
+        (&first["total"], &first["limit"], &first["offset"]),
+        (&json!(3), &json!(2), &json!(0))
+    );
+    let (_, second) = list("limit=2&offset=2").await;
+    assert_eq!(names(&second), ["charlie"]);
+    let (_, found) = list("s=-name&q=name:like:RAV").await;
+    assert_eq!(
+        (names(&found), &found["total"]),
+        (vec!["Bravo".into()], &json!(1))
+    );
+
+    // "Not this group" includes the queues without a group.
+    let (_, others) = list("q=group_id:ne:01950000-0000-7000-8000-0000000000ff").await;
+    assert_eq!(others["total"], 3);
+    let (status, _) = list("q=name:like:%00").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Every queue has the same display order, so only the tie-breaker keeps pages apart.
+    let mut seen = std::collections::HashSet::new();
+    for offset in 0..3 {
+        let (_, page) = list(&format!("s=display_order&limit=1&offset={offset}")).await;
+        seen.insert(page["items"][0]["id"].to_string());
+    }
+    assert_eq!(seen.len(), 3);
+
+    for bad in ["limit=0", "bogus=1", "q=nope:eq:1"] {
+        let (status, _) = list(bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
 }

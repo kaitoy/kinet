@@ -7,20 +7,17 @@ import { ProfileView } from '@/shared/ProfileView';
 import { SessionBanner } from '@/shared/SessionBanner';
 import { UserProfileMenu } from '@/shared/UserProfileMenu';
 import { apiFetch } from '@/shared/api';
+import { buildListQuery, lastPageOffset, LIST_PAGE_SIZE } from '@/shared/listQuery';
 import { NotificationBell } from '@/shared/notifications/NotificationBell';
 import { NotificationHistoryView } from '@/shared/notifications/NotificationHistoryView';
 import { NotificationsProvider } from '@/shared/notifications/NotificationsContext';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
-import type { NotificationType, TicketRecord, TicketSchemaBundle } from '@/shared/types';
+import type { NotificationType, Page, TicketRecord, TicketSchemaBundle } from '@/shared/types';
 import { PortalCreateTicket } from './PortalCreateTicket';
 import { PortalTicketDetail } from './PortalTicketDetail';
 import { PortalTicketList } from './PortalTicketList';
 import { getPortalErrorMessage, isAbortError } from './portalFormat';
-
-interface PortalTicketListResponse {
-  items: TicketRecord[];
-}
 
 const PORTAL_NOTIFICATION_TYPES: readonly NotificationType[] = [
   'ticket_created',
@@ -67,7 +64,10 @@ export default function PortalApp() {
   const navigate = useNavigate();
   const listControllerRef = useRef<AbortController | null>(null);
 
-  const [tickets, setTickets] = useState<TicketRecord[]>([]);
+  /** Offset requested last, which a retry or a return to the list asks for again. */
+  const offsetRef = useRef(0);
+
+  const [page, setPage] = useState<Page<TicketRecord> | null>(null);
   const [schema, setSchema] = useState<TicketSchemaBundle>(DEFAULT_TICKET_SCHEMA);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -94,7 +94,8 @@ export default function PortalApp() {
     };
   }, []);
 
-  const loadTickets = useCallback(() => {
+  const loadTickets = useCallback((offset: number) => {
+    offsetRef.current = offset;
     listControllerRef.current?.abort();
     const controller = new AbortController();
     listControllerRef.current = controller;
@@ -102,12 +103,19 @@ export default function PortalApp() {
     setLoading(true);
     setListError(null);
 
-    void apiFetch<PortalTicketListResponse>('/api/v1/portal/tickets', {
+    const query = buildListQuery({ limit: LIST_PAGE_SIZE, offset });
+    void apiFetch<Page<TicketRecord>>(`/api/v1/portal/tickets?${query}`, {
       signal: controller.signal,
     })
       .then((data) => {
-        if (!controller.signal.aborted) {
-          setTickets(data.items);
+        if (controller.signal.aborted) {
+          return;
+        }
+        const lastOffset = lastPageOffset(data);
+        if (lastOffset === null) {
+          setPage(data);
+        } else {
+          loadTickets(lastOffset);
         }
       })
       .catch((err) => {
@@ -124,7 +132,7 @@ export default function PortalApp() {
   }, []);
 
   useEffect(() => {
-    loadTickets();
+    loadTickets(0);
     return () => {
       listControllerRef.current?.abort();
     };
@@ -132,19 +140,26 @@ export default function PortalApp() {
 
   const handleCreated = useCallback(
     (created: TicketRecord) => {
-      setTickets((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+      // The new ticket is the first one of the first page.
+      loadTickets(0);
       navigate(`/portal/tickets/${encodeURIComponent(created.id)}`);
     },
-    [navigate],
+    [loadTickets, navigate],
   );
 
   const handleTicketUpdated = useCallback((updated: TicketRecord) => {
-    setTickets((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    setPage(
+      (prev) =>
+        prev && {
+          ...prev,
+          items: prev.items.map((item) => (item.id === updated.id ? updated : item)),
+        },
+    );
   }, []);
 
   const handleBackToList = useCallback(() => {
     navigate('/portal');
-    loadTickets();
+    loadTickets(offsetRef.current);
   }, [navigate, loadTickets]);
 
   return (
@@ -211,7 +226,7 @@ export default function PortalApp() {
                 index
                 element={
                   <PortalTicketList
-                    tickets={tickets}
+                    page={page}
                     schema={schema}
                     loading={loading}
                     error={listError}
@@ -219,7 +234,8 @@ export default function PortalApp() {
                       navigate(`/portal/tickets/${encodeURIComponent(ticketId)}`)
                     }
                     onNewTicket={() => navigate('/portal/new')}
-                    onRetry={loadTickets}
+                    onRetry={() => loadTickets(offsetRef.current)}
+                    onOffsetChange={loadTickets}
                     currentUserId={currentUserId}
                   />
                 }
