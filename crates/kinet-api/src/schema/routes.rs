@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::routes::is_unique_violation;
-use crate::auth::{AdminUser, OperatorUser, RequesterUser};
+use crate::auth::{AdminUser, AuthUser, OperatorUser, RequesterUser};
 use crate::error::{ApiError, ErrorResponse};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{
@@ -440,7 +440,7 @@ pub async fn create_field(
     });
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_definition",
         field_id,
         "field_created",
@@ -627,7 +627,7 @@ pub async fn update_field(
 
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_definition",
         field_id,
         action,
@@ -701,7 +701,7 @@ pub async fn reorder_fields(
         });
         insert_schema_audit_log(
             &mut tx,
-            admin.user_id,
+            admin,
             "field_definition",
             first_id,
             "field_reordered",
@@ -786,7 +786,7 @@ pub async fn delete_field(
     });
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_definition",
         field_id,
         "field_deleted",
@@ -935,7 +935,7 @@ pub async fn create_option(
     });
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_option",
         opt_id,
         "option_created",
@@ -977,17 +977,8 @@ pub async fn update_option(
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
-    let parent_id: Uuid = sqlx::query_scalar(
-        "SELECT field_definition_id FROM ticket_field_options WHERE id = $1 AND tenant_id = $2",
-    )
-    .bind(option_id)
-    .bind(admin.tenant_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-
-    let parent = lock_field_definition(&mut tx, admin.tenant_id, parent_id).await?;
-    let siblings = lock_field_options(&mut tx, parent_id).await?;
+    let parent = lock_option_parent(&mut tx, admin.tenant_id, option_id).await?;
+    let siblings = lock_field_options(&mut tx, parent.id).await?;
     let current = siblings
         .iter()
         .find(|o| o.id == option_id)
@@ -1107,7 +1098,7 @@ pub async fn update_option(
                  SET is_initial = FALSE, updated_at = NOW()
                  WHERE field_definition_id = $1 AND is_initial = TRUE AND id <> $2",
             )
-            .bind(parent_id)
+            .bind(parent.id)
             .bind(option_id)
             .execute(&mut *tx)
             .await?;
@@ -1118,7 +1109,7 @@ pub async fn update_option(
                  SET is_reopen_target = FALSE, updated_at = NOW()
                  WHERE field_definition_id = $1 AND is_reopen_target = TRUE AND id <> $2",
             )
-            .bind(parent_id)
+            .bind(parent.id)
             .bind(option_id)
             .execute(&mut *tx)
             .await?;
@@ -1237,7 +1228,7 @@ pub async fn update_option(
 
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_option",
         option_id,
         action,
@@ -1302,7 +1293,7 @@ pub async fn reorder_options(
         });
         insert_schema_audit_log(
             &mut tx,
-            admin.user_id,
+            admin,
             "field_option",
             first_id,
             "option_reordered",
@@ -1347,17 +1338,8 @@ pub async fn delete_option(
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
-    let parent_id: Uuid = sqlx::query_scalar(
-        "SELECT field_definition_id FROM ticket_field_options WHERE id = $1 AND tenant_id = $2",
-    )
-    .bind(option_id)
-    .bind(admin.tenant_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-
-    let parent = lock_field_definition(&mut tx, admin.tenant_id, parent_id).await?;
-    let siblings = lock_field_options(&mut tx, parent_id).await?;
+    let parent = lock_option_parent(&mut tx, admin.tenant_id, option_id).await?;
+    let siblings = lock_field_options(&mut tx, parent.id).await?;
     let current = siblings
         .iter()
         .find(|o| o.id == option_id)
@@ -1406,7 +1388,7 @@ pub async fn delete_option(
     }
 
     let mut diffs = Map::new();
-    diffs.insert("field_id".to_string(), json!(parent_id));
+    diffs.insert("field_id".to_string(), json!(parent.id));
     diffs.insert("field_key".to_string(), json!(parent.field_key));
     diffs.insert(
         "option_key".to_string(),
@@ -1438,7 +1420,7 @@ pub async fn delete_option(
 
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_option",
         option_id,
         "option_deleted",
@@ -1691,6 +1673,23 @@ async fn lock_field_definition(
     .ok_or(ApiError::NotFound)
 }
 
+/// Lock the field definition that owns `option_id`.
+async fn lock_option_parent(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    option_id: Uuid,
+) -> Result<FieldDefinitionRecord, ApiError> {
+    let field_id: Uuid = sqlx::query_scalar(
+        "SELECT field_definition_id FROM ticket_field_options WHERE id = $1 AND tenant_id = $2",
+    )
+    .bind(option_id)
+    .bind(tenant_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    lock_field_definition(tx, tenant_id, field_id).await
+}
+
 async fn load_field_options(
     tx: &mut Transaction<'_, Postgres>,
     field_id: Uuid,
@@ -1921,7 +1920,7 @@ fn record_diff_if_changed(diffs: &mut Map<String, Value>, key: &str, before: Val
 
 async fn insert_schema_audit_log(
     tx: &mut Transaction<'_, Postgres>,
-    actor_id: Uuid,
+    actor: AuthUser,
     entity_type: &str,
     entity_id: Uuid,
     action: &str,
@@ -1932,15 +1931,16 @@ async fn insert_schema_audit_log(
         "INSERT INTO schema_audit_logs (
              id, actor_id, entity_type, entity_id, action, diffs, request_id, tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, (SELECT tenant_id FROM users WHERE id = $2))",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(Uuid::now_v7())
-    .bind(actor_id)
+    .bind(actor.user_id)
     .bind(entity_type)
     .bind(entity_id)
     .bind(action)
     .bind(diffs)
     .bind(request_id)
+    .bind(actor.tenant_id)
     .execute(&mut **tx)
     .await?;
     Ok(())

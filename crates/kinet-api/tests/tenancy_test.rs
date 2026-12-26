@@ -5,6 +5,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use axum::Router;
+use common::{call, upload};
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
 use kinet_api::AppState;
 use serde_json::{json, Value};
@@ -44,24 +45,16 @@ async fn tenant(pool: &PgPool, state: &AppState, slug: &str) -> Tenant {
     };
     let mut users = Vec::new();
     for role in [Role::Admin, Role::Operator, Role::Requester] {
-        let user = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO users (id, tenant_id, display_name, email, role) VALUES ($1, $2, $3, $4, $5)",
+        let user = common::create_tenant_user(
+            pool,
+            id,
+            &format!("{role}@example.com"),
+            &format!("{slug} {role}"),
+            PASSWORD,
+            role,
+            true,
         )
-        .bind(user)
-        .bind(id)
-        .bind(format!("{slug} {role}"))
-        .bind(format!("{role}@example.com"))
-        .bind(role.as_str())
-        .execute(pool)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO user_credentials (user_id, password_hash) VALUES ($1, $2)")
-            .bind(user)
-            .bind(kinet_api::auth::password::hash_password(PASSWORD).unwrap())
-            .execute(pool)
-            .await
-            .unwrap();
+        .await;
         let token = state.jwt.issue_access_token(user, role, id).unwrap();
         users.push((user, format!("Bearer {token}")));
     }
@@ -76,23 +69,6 @@ async fn tenant(pool: &PgPool, state: &AppState, slug: &str) -> Tenant {
         operator_auth,
         requester_auth,
     }
-}
-
-async fn call(
-    app: &Router,
-    method: Method,
-    uri: &str,
-    body: Option<Value>,
-    auth: &str,
-) -> (StatusCode, Value) {
-    let resp = common::send_request(app, method, uri, body, Some(auth), None).await;
-    let (status, _, json) = common::read_response_json(resp).await;
-    (status, json)
-}
-
-async fn upload(app: &Router, auth: &str, op: Value) -> (StatusCode, Value) {
-    let body = json!({ "ops": [op] });
-    call(app, Method::POST, "/api/v1/sync/upload", Some(body), auth).await
 }
 
 async fn create_incident(app: &Router, t: &Tenant, id: Uuid, title: &str) -> String {
@@ -448,7 +424,6 @@ async fn records_of_another_tenant_are_not_found(pool: PgPool) {
     let uri = format!("/api/v1/users/{}", b.admin);
     let (status, _) = call(&app, Method::PATCH, &uri, demote, &b.admin_auth).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_ne!(a.admin, b.admin);
 }
 
 #[sqlx::test(migrations = "./migrations")]

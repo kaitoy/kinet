@@ -303,6 +303,7 @@ pub async fn create_ticket(
         &schema,
         &TicketNotificationContext {
             ticket_id: ticket.id,
+            tenant_id: requester.tenant_id,
             ticket_key: &ticket.ticket_key,
             ticket_type,
             title: &ticket.title,
@@ -540,6 +541,7 @@ pub async fn add_comment(
         &schema,
         &TicketNotificationContext {
             ticket_id,
+            tenant_id: requester.tenant_id,
             ticket_key: &row.ticket_key,
             ticket_type,
             title: &row.title,
@@ -645,6 +647,7 @@ pub async fn cancel_ticket(
         &schema,
         &TicketNotificationContext {
             ticket_id,
+            tenant_id: requester.tenant_id,
             ticket_key: &row.ticket_key,
             ticket_type,
             title: &row.title,

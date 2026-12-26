@@ -21,6 +21,8 @@ use crate::schema::TicketSchemaSnapshot;
 pub(crate) struct TicketNotificationContext<'a> {
     /// Identifier of the mutated ticket.
     pub ticket_id: Uuid,
+    /// Tenant owning the ticket, its recipients, and the emitted notifications.
+    pub tenant_id: Uuid,
     /// Human-readable ticket key (for example `INC-42`).
     pub ticket_key: &'a str,
     /// Immutable ticket type used to enforce portal visibility boundaries.
@@ -173,10 +175,10 @@ pub(crate) async fn emit_ticket_notifications(
                  WHERE is_active = TRUE
                    AND role IN ('operator', 'admin')
                    AND id <> $1
-                   AND tenant_id = (SELECT tenant_id FROM tickets WHERE id = $2)",
+                   AND tenant_id = $2",
             )
             .bind(ctx.actor_id)
-            .bind(ctx.ticket_id)
+            .bind(ctx.tenant_id)
             .fetch_all(&mut **tx)
             .await?;
             for uid in operator_ids {
@@ -357,9 +359,7 @@ pub(crate) async fn emit_ticket_notifications(
                 .push_bind(title.as_str())
                 .push_bind(body.as_deref())
                 .push_bind(payload)
-                .push("(SELECT tenant_id FROM tickets WHERE id = ")
-                .push_bind_unseparated(ctx.ticket_id)
-                .push_unseparated(")");
+                .push_bind(ctx.tenant_id);
         },
     );
     notif_qb.build().execute(&mut **tx).await?;

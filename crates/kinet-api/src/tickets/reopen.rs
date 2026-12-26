@@ -122,6 +122,7 @@ pub async fn handle_reopen(
         &schema,
         &TicketNotificationContext {
             ticket_id,
+            tenant_id: operator.tenant_id,
             ticket_key: &updated_ticket.ticket_key,
             ticket_type,
             title: &updated_ticket.title,

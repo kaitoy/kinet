@@ -19,7 +19,7 @@ use kinet_api::notifications::smtp::{
     BoxFuture, EmailSendError, EmailSender, EmailSession, OutboundEmailMessage, ResolvedSmtpConfig,
 };
 use kinet_api::{build_router, AppState};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -195,19 +195,42 @@ pub async fn create_local_user(
     role: Role,
     is_active: bool,
 ) -> Uuid {
+    create_tenant_user(
+        pool,
+        DEFAULT_TENANT_ID,
+        email,
+        display_name,
+        password,
+        role,
+        is_active,
+    )
+    .await
+}
+
+/// Like [`create_local_user`], but in the given tenant instead of the default one.
+pub async fn create_tenant_user(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    email: &str,
+    display_name: &str,
+    password: &str,
+    role: Role,
+    is_active: bool,
+) -> Uuid {
     let user_id = Uuid::now_v7();
     let normalized_email = email.trim().to_lowercase();
     let password_hash = hash_password(password).expect("password hash should succeed");
 
     sqlx::query(
         "INSERT INTO users (id, display_name, email, role, is_active, tenant_id)
-         VALUES ($1, $2, $3, $4, $5, '01950000-0000-7000-8000-000000000001')",
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(user_id)
     .bind(display_name)
     .bind(normalized_email)
     .bind(role.as_str())
     .bind(is_active)
+    .bind(tenant_id)
     .execute(pool)
     .await
     .expect("insert test user");
@@ -258,6 +281,25 @@ pub async fn send_request(
     };
 
     app.clone().oneshot(req).await.unwrap()
+}
+
+/// Sends an authenticated request and returns its status and unwrapped envelope payload.
+pub async fn call(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    auth: &str,
+) -> (StatusCode, Value) {
+    let resp = send_request(app, method, uri, body, Some(auth), None).await;
+    let (status, _, body) = read_response_json(resp).await;
+    (status, body)
+}
+
+/// Uploads a single sync operation.
+pub async fn upload(app: &Router, auth: &str, op: Value) -> (StatusCode, Value) {
+    let body = json!({ "ops": [op] });
+    call(app, Method::POST, "/api/v1/sync/upload", Some(body), auth).await
 }
 
 /// Reads a `{ meta, data, error }` envelope, asserting its invariants, and returns `data` on

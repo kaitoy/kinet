@@ -364,7 +364,7 @@ pub async fn upload_ticket_attachment(
 
     validate_operator_target(
         &state.pool,
-        operator.user_id,
+        operator.tenant_id,
         ticket_id,
         form.comment_id,
         visibility,
@@ -457,7 +457,7 @@ pub async fn download_attachment(
     Path(attachment_id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
     let store = storage(&state)?;
-    let stored = find_attachment(&state.pool, Some(operator.tenant_id), attachment_id).await?;
+    let stored = find_attachment(&state.pool, operator.tenant_id, attachment_id).await?;
     file_response(store, stored, false).await
 }
 
@@ -483,7 +483,7 @@ pub async fn attachment_download_link(
     Path(attachment_id): Path<Uuid>,
 ) -> Result<ApiOk<AttachmentDownloadLink>, ApiError> {
     let store = storage(&state)?;
-    let stored = find_attachment(&state.pool, Some(operator.tenant_id), attachment_id).await?;
+    let stored = find_attachment(&state.pool, operator.tenant_id, attachment_id).await?;
     download_link(&state, store, stored).await
 }
 
@@ -511,7 +511,7 @@ pub async fn download_attachment_with_token(
     let store = storage(&state)?;
     // ponytail: authorization happens when the link is issued; a visibility change inside
     // the token lifetime is not re-checked here.
-    let stored = find_attachment(&state.pool, None, attachment_id).await?;
+    let stored = find_authorized_attachment(&state.pool, attachment_id).await?;
     file_response(store, stored, true).await
 }
 
@@ -593,19 +593,34 @@ async fn download_link(
     }))
 }
 
-/// Load an attachment of `tenant_id`; `None` is only for an already authorized download token.
+/// Load an attachment of `tenant_id`.
 async fn find_attachment(
     pool: &PgPool,
-    tenant_id: Option<Uuid>,
+    tenant_id: Uuid,
     attachment_id: Uuid,
 ) -> Result<StoredAttachment, ApiError> {
     let sql = format!(
         "SELECT {ATTACHMENT_COLUMNS}, storage_key FROM ticket_attachments
-         WHERE id = $1 AND ($2::uuid IS NULL OR tenant_id = $2)"
+         WHERE id = $1 AND tenant_id = $2"
     );
     sqlx::query_as(&sql)
         .bind(attachment_id)
         .bind(tenant_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or(ApiError::NotFound)
+}
+
+/// Load an attachment of any tenant. Only for an ID taken from a verified download token,
+/// which was issued after the access check.
+async fn find_authorized_attachment(
+    pool: &PgPool,
+    attachment_id: Uuid,
+) -> Result<StoredAttachment, ApiError> {
+    let sql =
+        format!("SELECT {ATTACHMENT_COLUMNS}, storage_key FROM ticket_attachments WHERE id = $1");
+    sqlx::query_as(&sql)
+        .bind(attachment_id)
         .fetch_optional(pool)
         .await?
         .ok_or(ApiError::NotFound)
@@ -713,11 +728,11 @@ pub async fn delete_attachment(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Validate that the operator target ticket exists and that any already-synced comment belongs
+/// Validate that the operator target ticket exists in `tenant_id` and that any already-synced comment belongs
 /// to the ticket without exposing an attachment on an internal comment as `public`.
 pub(super) async fn validate_operator_target(
     pool: &PgPool,
-    actor_id: Uuid,
+    tenant_id: Uuid,
     ticket_id: Uuid,
     comment_id: Option<Uuid>,
     visibility: CommentVisibility,
@@ -727,11 +742,11 @@ pub(super) async fn validate_operator_target(
          FROM tickets t
          LEFT JOIN ticket_comments c ON c.id = $2 AND c.tenant_id = t.tenant_id
          WHERE t.id = $1
-           AND t.tenant_id = (SELECT tenant_id FROM users WHERE id = $3)",
+           AND t.tenant_id = $3",
     )
     .bind(ticket_id)
     .bind(comment_id)
-    .bind(actor_id)
+    .bind(tenant_id)
     .fetch_optional(pool)
     .await?;
     let (comment_owner, comment_visibility) = ticket_comment.ok_or(ApiError::NotFound)?;
