@@ -190,7 +190,8 @@ pub async fn seed_operator(
 }
 
 /// Create or update an active account with `role`, in the default tenant unless it is a super
-/// admin, who belongs to no tenant.
+/// admin, who belongs to no tenant. Updating an account signs it out everywhere, because this is
+/// the only way to reset a super admin's password.
 pub async fn seed_user_with_role(
     pool: &PgPool,
     email: &str,
@@ -249,6 +250,8 @@ pub async fn seed_user_with_role(
         .bind(&password_hash)
         .execute(&mut *tx)
         .await?;
+
+        routes::revoke_all_active_tokens(&mut tx, id).await?;
 
         id
     } else {

@@ -7,17 +7,26 @@ import { useAsyncAction } from './useAsyncAction';
 const BANNER_CLASSES =
   'flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b px-4 py-1.5 text-xs font-medium';
 
+/** Props for {@link SessionBanner}. */
+export interface SessionBannerProps {
+  /**
+   * Runs `stop`, which ends an impersonation, once nothing would be lost by it or the user
+   * agrees. Without it, `stop` runs right away.
+   */
+  confirmStop?: (stop: () => Promise<void>) => Promise<void>;
+}
+
 /**
  * Strip above the app bar that keeps a super admin aware of whose data is on screen: whom they
  * are impersonating, with the way out, or which tenant they are browsing read-only.
  */
-export function SessionBanner() {
+export function SessionBanner({ confirmStop }: SessionBannerProps) {
   const { user, tenant, impersonatedBy, stopImpersonating } = useAuth();
   const navigate = useNavigate();
   const { run, pending, error } = useAsyncAction();
 
   if (user && impersonatedBy) {
-    const handleStop = async () => {
+    const stop = async () => {
       if (await run(stopImpersonating, 'The impersonation could not be stopped.')) {
         navigate('/platform');
       }
@@ -37,7 +46,7 @@ export function SessionBanner() {
           variant="outline"
           size="compact"
           disabled={pending}
-          onClick={() => void handleStop()}
+          onClick={() => void (confirmStop ? confirmStop(stop) : stop())}
         >
           Stop impersonating
         </Button>

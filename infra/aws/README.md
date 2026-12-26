@@ -125,7 +125,7 @@ This checks `/healthz`, `/readyz`, `/.well-known/jwks.json`, and `/demo.json` th
 ## Public Demo Accounts & Daily Reset
 
 - The login page (`/login`) fetches `/demo.json` and displays one-click **Use** buttons for the **Operator** (`operator@demo.kinet.invalid`) and **Requester** (`requester@demo.kinet.invalid`) accounts. Neither account has `admin` privileges (user management and schema customization remain restricted to the secret admin account).
-- A systemd timer (`kinet-demo-reset.timer`) on EC2 runs `/opt/kinet/demo-reset.sh` daily (default: `03:00 Asia/Tokyo`). It deletes visitor-created tickets, upload sessions, attachment metadata, and non-demo users using `DELETE` (so PowerSync replicates the removals cleanly), purges S3 attachment objects and incomplete multipart uploads in the bucket, resets ticket sequences, and re-runs `seed-demo.mjs`.
+- A systemd timer (`kinet-demo-reset.timer`) on EC2 runs `/opt/kinet/demo-reset.sh` daily (default: `03:00 Asia/Tokyo`). It deletes visitor-created tickets, upload sessions, attachment metadata, and non-demo users (except super admins) using `DELETE` (so PowerSync replicates the removals cleanly), purges S3 attachment objects and incomplete multipart uploads in the bucket, resets ticket sequences, and re-runs `seed-demo.mjs`.
 - To trigger a manual reset immediately via SSM:
 
 ```bash

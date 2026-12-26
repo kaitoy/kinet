@@ -28,6 +28,16 @@ import { useAuth } from '@/auth/AuthContext';
 import { SessionBanner } from '@/shared/SessionBanner';
 import { TenantSwitcher } from '@/shared/TenantSwitcher';
 import { getCurrentTenant, getCurrentUser } from '@/shared/api';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -341,6 +351,22 @@ function OpsWorkspaceShellContent({
 
   const { user } = useAuth();
   const db = usePowerSyncOrNull();
+  // Signing out and stopping an impersonation clear the local database, unsent changes included.
+  const [discarding, setDiscarding] = useState<{ leave: () => Promise<void> } | null>(null);
+  const leaveUnlessUnsent = async (leave: () => Promise<void>) => {
+    // Not knowing whether there are any is no reason to drop them silently.
+    const unsent =
+      db !== null &&
+      (await db.getUploadQueueStats().then(
+        (stats) => stats.count > 0,
+        () => true,
+      ));
+    if (unsent) {
+      setDiscarding({ leave });
+    } else {
+      await leave();
+    }
+  };
   const status = useStatus();
   const location = useLocation();
   const navigate = useNavigate();
@@ -846,7 +872,7 @@ function OpsWorkspaceShellContent({
             Skip to main content
           </a>
 
-          <SessionBanner />
+          <SessionBanner confirmStop={leaveUnlessUnsent} />
 
           <header className="@container/ops-header shrink-0 border-b border-border bg-card px-4 py-2">
             <div className="grid grid-cols-1 items-center gap-x-4 gap-y-2 @min-[34rem]/ops-header:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
@@ -914,7 +940,7 @@ function OpsWorkspaceShellContent({
                 <UserProfileMenu
                   compact
                   onOpenProfile={() => navigateToView('profile')}
-                  onSignOut={onSignOut}
+                  onSignOut={() => leaveUnlessUnsent(onSignOut)}
                 />
               </div>
             </div>
@@ -1110,9 +1136,34 @@ function OpsWorkspaceShellContent({
             onOpenFields={isAdmin ? () => navigateToView('fields') : undefined}
           />
 
+          <AlertDialog
+            open={discarding !== null}
+            onOpenChange={(open) => {
+              if (!open) {
+                setDiscarding(null);
+              }
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Discard unsent changes?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Some of your changes have not reached the server yet. If you leave now, they are
+                  lost. To keep them, cancel and try again once they have been sent.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={() => void discarding?.leave()}>
+                  Discard and leave
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
           <ConflictToast
             connector={connector ?? undefined}
-            suppressed={createModalOpen || paletteOpen}
+            suppressed={createModalOpen || paletteOpen || discarding !== null}
           />
         </div>
       </TooltipProvider>
@@ -1134,6 +1185,7 @@ export default function OpsApp() {
 
   const sessionKey =
     user && canOpenWorkbench(user.role, tenant) ? localSessionKey(user, tenant) : null;
+  const isSuperAdmin = user?.role === 'super_admin';
 
   useEffect(() => {
     document.title = 'Operator Workbench | kinet';
@@ -1159,15 +1211,16 @@ export default function OpsApp() {
       cancelled = true;
       // Leaving for another identity (impersonation ended, tenant left) must not leave the
       // tenant's data behind. An expired session keeps it, with any unsent edits, for the
-      // same user's next sign-in.
+      // same user's next sign-in. A browsing super admin has no edits to keep, and nothing
+      // clears the data once they are back in Platform Administration.
       const nextUser = getCurrentUser();
       const replaced =
         nextUser !== null && localSessionKey(nextUser, getCurrentTenant()) !== sessionKey;
       void enqueueLifecycle(() =>
-        (replaced ? db.disconnectAndClear() : db.disconnect()).catch(() => undefined),
+        (replaced || isSuperAdmin ? db.disconnectAndClear() : db.disconnect()).catch(() => undefined),
       );
     };
-  }, [sessionKey, db, connector]);
+  }, [sessionKey, isSuperAdmin, db, connector]);
 
   const handleSignOut = useCallback(async () => {
     await enqueueLifecycle(() => db.disconnectAndClear().catch(() => undefined));

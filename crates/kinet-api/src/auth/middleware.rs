@@ -14,6 +14,32 @@ pub struct AuthUser {
     pub role: Role,
     /// The user's tenant, or the one a super admin has selected (`None` when there is none).
     pub tenant_id: Option<Uuid>,
+    /// Impersonation through which a super admin acts as this user, if any.
+    pub impersonation_event_id: Option<Uuid>,
+}
+
+impl AuthUser {
+    /// Verify an access token, rejecting one whose impersonation has ended.
+    ///
+    /// Without the check, another tab could keep saving changes under the user's name after
+    /// the history says that the impersonation is over.
+    pub(crate) async fn from_access_token(state: &AppState, token: &str) -> Result<Self, ApiError> {
+        let user = state.jwt.verify_access_token(token)?;
+        if let Some(event_id) = user.impersonation_event_id {
+            let in_progress: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1 FROM impersonation_events WHERE id = $1 AND ended_at IS NULL
+                 )",
+            )
+            .bind(event_id)
+            .fetch_one(&state.pool)
+            .await?;
+            if !in_progress {
+                return Err(ApiError::Unauthorized);
+            }
+        }
+        Ok(user)
+    }
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -38,7 +64,7 @@ impl FromRequestParts<AppState> for AuthUser {
             return Err(ApiError::Unauthorized);
         }
 
-        state.jwt.verify_access_token(token)
+        Self::from_access_token(state, token).await
     }
 }
 

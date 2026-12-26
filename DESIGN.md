@@ -396,8 +396,8 @@ The Workbench is a viewport-locked application frame (`max-inline-size: 104rem`,
 
 The super admins' workspace reuses the `ops` sub-theme with a single `72rem` column, a header navigation, and plain tables. Two shared pieces follow a super admin into the other workspaces:
 
-- **Session strip** (`web/src/shared/SessionBanner.tsx`): a full-width strip above the app header, always visible. Impersonation uses the `high` tokens and holds the **Stop impersonating** button; read-only browsing uses the `info` tokens.
-- **Tenant switcher** (`web/src/shared/TenantSwitcher.tsx`): a compact `Select` in the header of `/platform` and `/ops`, rendered for super admins only.
+- **Session strip** (`web/src/shared/SessionBanner.tsx`): a full-width strip above the app header, always visible. Impersonation uses the `high` tokens and holds the **Stop impersonating** button (in the workbench, stopping or signing out with unsent changes asks for confirmation in an `AlertDialog`); read-only browsing uses the `info` tokens.
+- **Tenant switcher** (`web/src/shared/TenantSwitcher.tsx`): a compact `Select` in the header of `/platform` and `/ops`, rendered for super admins only. While a tenant is selected, `/platform` shows an **Open workbench** link next to it.
 
 ### Requester Portal & Auth Flow (`data-workspace="portal"`)
 

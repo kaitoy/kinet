@@ -3,12 +3,15 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
 import { ReadOnlyProvider } from '@/ops/readOnly';
+import { getOpsDatabase } from '@/ops/OpsApp';
 import { UserGroupsView } from '@/ops/components/UserGroupsView';
 import {
   changeSession,
   clearAuthSession,
   getAccessToken,
+  ensureFreshToken,
   getCurrentTenant,
+  getSessionEpoch,
   refreshSession,
 } from '@/shared/api';
 import type { UserGroupRecord, UserRecord } from '@/shared/types';
@@ -90,6 +93,7 @@ afterEach(() => {
   cleanup();
   clearAuthSession();
   globalThis.fetch = originalFetch;
+  vi.restoreAllMocks();
 });
 
 describe('Platform Administration', () => {
@@ -216,6 +220,101 @@ describe('Platform Administration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stop impersonating' }));
     expect(await screen.findByRole('heading', { name: 'Platform Administration' })).toBeTruthy();
     expect(getAccessToken()).toBe('root-token');
+  });
+
+  it('warns before discarding unsent changes when the impersonation is stopped', async () => {
+    const operator = session({
+      access_token: 'operator-token',
+      user: { ...REQUESTER_SESSION.user, role: 'operator' },
+      tenant: ACME,
+      impersonated_by: { id: 'root', display_name: 'Root' },
+    });
+    const stats = vi
+      .spyOn(getOpsDatabase(), 'getUploadQueueStats')
+      .mockResolvedValue({ count: 2 } as never);
+    mockFetch({
+      '/api/v1/auth/refresh': () => jsonResponse(operator),
+      '/api/v1/auth/impersonate/stop': () => jsonResponse(session()),
+      '/api/v1/platform/tenants': () => jsonResponse([ACME]),
+    });
+    const stopped = () => requests.some((r) => r.url.endsWith('/impersonate/stop'));
+    renderApp('/ops');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop impersonating' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(stopped()).toBe(false);
+
+    // Not knowing whether there are any is no reason to drop them silently.
+    stats.mockRejectedValue(new Error('database closed'));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop impersonating' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard and leave' }));
+    expect(await screen.findByRole('heading', { name: 'Platform Administration' })).toBeTruthy();
+    expect(stopped()).toBe(true);
+  });
+
+  it('warns before discarding unsent changes when the user signs out', async () => {
+    const stats = vi
+      .spyOn(getOpsDatabase(), 'getUploadQueueStats')
+      .mockResolvedValue({ count: 1 } as never);
+    mockFetch({
+      '/api/v1/auth/refresh': () =>
+        jsonResponse(
+          session({ user: { ...REQUESTER_SESSION.user, role: 'operator' }, tenant: ACME }),
+        ),
+      '/api/v1/auth/logout': () => new Response(null, { status: 204 }),
+    });
+    const signedOut = () => requests.some((r) => r.url.endsWith('/logout'));
+    const signOut = async () => {
+      fireEvent.keyDown(await screen.findByTestId('user-menu-button'), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: /sign out/i }));
+    };
+    renderApp('/ops');
+
+    await signOut();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(signedOut()).toBe(false);
+
+    await signOut();
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard and leave' }));
+    await waitFor(() => expect(signedOut()).toBe(true));
+    expect(stats).toHaveBeenCalledTimes(2);
+  });
+
+  it('reopens the selected tenant, and clears its local data on the way back', async () => {
+    const clear = vi.spyOn(getOpsDatabase(), 'disconnectAndClear').mockResolvedValue(undefined);
+    mockFetch({
+      '/api/v1/auth/refresh': () => jsonResponse(session({ tenant: ACME })),
+      '/api/v1/platform/tenants': () => jsonResponse([ACME]),
+    });
+    renderApp('/platform/tenants');
+    fireEvent.click(await screen.findByRole('link', { name: 'Open workbench' }));
+    expect(await screen.findByRole('heading', { name: 'Operator Workbench' })).toBeTruthy();
+
+    clear.mockClear();
+    cleanup();
+    await waitFor(() => expect(clear).toHaveBeenCalled());
+  });
+});
+
+describe('refreshSession', () => {
+  it('counts as a session change when another tab switched the user or tenant', async () => {
+    let next = session({ tenant: ACME });
+    mockFetch({ '/api/v1/auth/refresh': () => jsonResponse(next) });
+    await refreshSession();
+    const epoch = getSessionEpoch();
+    await refreshSession();
+    expect(getSessionEpoch()).toBe(epoch);
+
+    next = session({ tenant: { ...ACME, id: 'tenant-globex' } });
+    await refreshSession();
+    expect(getSessionEpoch()).toBe(epoch + 1);
+
+    // Work started as the previous user must not get the new user's token.
+    const expired = `x.${btoa(JSON.stringify({ exp: 1 }))}.x`;
+    next = session({ access_token: expired });
+    await refreshSession();
+    next = REQUESTER_SESSION;
+    await expect(ensureFreshToken()).rejects.toThrow('Session changed');
   });
 });
 

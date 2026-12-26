@@ -53,6 +53,7 @@ pub(crate) struct SessionIdentity {
     pub(crate) role: Role,
     pub(crate) tenant: Option<TenantSummary>,
     pub(crate) impersonated_by: Option<ImpersonatorSummary>,
+    pub(crate) impersonation_event_id: Option<Uuid>,
 }
 
 impl SessionIdentity {
@@ -61,6 +62,7 @@ impl SessionIdentity {
         user: UserRow,
         tenant: Option<TenantSummary>,
         impersonated_by: Option<ImpersonatorSummary>,
+        impersonation_event_id: Option<Uuid>,
     ) -> Result<Self, ApiError> {
         let role = Role::parse(&user.role)?;
         Ok(Self {
@@ -75,6 +77,7 @@ impl SessionIdentity {
             role,
             tenant,
             impersonated_by,
+            impersonation_event_id,
         })
     }
 }
@@ -335,7 +338,7 @@ async fn rotate_session(
         None => (owner, None),
     };
     let tenant = load_tenant(&mut *tx, user.tenant_id.or(selected_tenant_id)).await?;
-    let session = SessionIdentity::new(user, tenant, impersonated_by)?;
+    let session = SessionIdentity::new(user, tenant, impersonated_by, event_id)?;
     tx.commit().await?;
 
     issue_session_response(state, session, &raw_refresh)

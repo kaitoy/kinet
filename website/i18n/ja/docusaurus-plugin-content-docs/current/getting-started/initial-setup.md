@@ -49,6 +49,8 @@ docker compose exec kinet-api kinet-api seed-super-admin \
 
 このアカウントはどのテナントにも所属しません。サインイン時は **Tenant** を空欄のままにします。詳しくは[プラットフォーム管理](../guides/platform-administration.md)を参照してください。
 
+パスワードを再設定するには、同じメールアドレスと新しいパスワードでコマンドをもう一度実行します。このとき、そのアカウントの既存のセッションもすべて終了します。
+
 3 つのコマンドはいずれも `--flag value` と `--flag=value` の両方の書式に対応しています。
 
 ## アカウントのバリデーション要件 {#account-validation-rules}

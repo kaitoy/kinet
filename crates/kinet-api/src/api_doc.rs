@@ -58,7 +58,7 @@ impl FromRequestParts<AppState> for OperatorDocAuth {
             if token.is_empty() {
                 return Err(ApiError::Unauthorized);
             }
-            let user = state.jwt.verify_access_token(token)?;
+            let user = AuthUser::from_access_token(state, token).await?;
             if !user.role.is_workbench_role() {
                 return Err(ApiError::Forbidden);
             }
@@ -95,6 +95,7 @@ impl FromRequestParts<AppState> for OperatorDocAuth {
                 user_id: row.id,
                 role,
                 tenant_id: row.tenant_id,
+                impersonation_event_id: None,
             }));
         }
 

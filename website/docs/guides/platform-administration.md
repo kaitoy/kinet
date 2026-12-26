@@ -17,14 +17,15 @@ A **super admin** (`super_admin` role) runs the deployment as a whole. The accou
 
 ## Browsing a tenant {#browsing-a-tenant}
 
-Choose a tenant in the **Browse tenant** menu in the header to open its Operator Workbench. You see what the tenant's admins see, but read-only: controls that change data are hidden, and the server rejects changes. A strip at the top of the page names the tenant. Pick another tenant to switch, or **No tenant** to return.
+Choose a tenant in the **Browse tenant** menu in the header to open its Operator Workbench. You see what the tenant's admins see, but read-only: controls that change data are hidden, and the server rejects changes. A strip at the top of the page names the tenant. Pick another tenant to switch, or **No tenant** to return. If you go back to `/platform` with a tenant still selected, **Open workbench** next to the menu opens it again.
 
 ## Impersonating a user {#impersonating-a-user}
 
-To make changes, or to see exactly what one person sees, open the tenant and select **Impersonate** next to an active user. You get that user's workspace and permissions, and a strip at the top shows whom you are acting as. **Stop impersonating** brings you back.
+To make changes, or to see exactly what one person sees, open the tenant and select **Impersonate** next to an active user. You get that user's workspace and permissions, and a strip at the top shows whom you are acting as. **Stop impersonating** brings you back. If some of your changes have not reached the server yet, a warning appears first, because stopping discards them.
 
 - Changes are saved under the impersonated user's name, in ticket history too.
 - **Impersonation History** records who acted as whom, and from when to when. Compare it with the time of a change to find who made it. The 200 most recent entries are shown.
+- Once an impersonation ends, no more changes can be made through it, not even from another browser tab.
 - Signing out also ends the impersonation. So does disabling the user or their tenant, within 15 minutes.
 - Super admins cannot be impersonated.
 

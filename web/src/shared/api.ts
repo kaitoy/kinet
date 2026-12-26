@@ -252,12 +252,25 @@ async function rotateSession(
 }
 
 /**
+ * Commits a refreshed session. Tabs share the refresh cookie, so another tab may have switched
+ * it to a different user or tenant. That counts as a session change: work started for the
+ * previous identity, such as a queued edit, must not continue under the new one.
+ */
+function commitRefreshedSession(session: AuthSessionResponse): void {
+  const replaced =
+    inMemorySession !== null &&
+    (inMemorySession.user.id !== session.user.id ||
+      inMemorySession.tenant?.id !== session.tenant?.id);
+  (replaced ? applyAuthSession : commitSessionState)(session);
+}
+
+/**
  * Executes a single-flight POST /api/v1/auth/refresh using the HttpOnly refresh cookie.
  * Concurrent callers share the active promise so refresh token rotation never races.
  * Returns `null` if the session changed (e.g. logout or login) while the request was in flight.
  */
 export async function refreshSession(): Promise<AuthSessionResponse | null> {
-  return refreshInFlight ?? rotateSession('/api/v1/auth/refresh', [401, 403], commitSessionState);
+  return refreshInFlight ?? rotateSession('/api/v1/auth/refresh', [401, 403], commitRefreshedSession);
 }
 
 /**

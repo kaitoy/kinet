@@ -983,6 +983,8 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
     const db = getOpsDatabase();
     const connectSpy = vi.spyOn(db, 'connect');
     const clearSpy = vi.spyOn(db, 'disconnectAndClear');
+    // The no-op test database cannot count; without unsent edits, signing out needs no confirmation.
+    vi.spyOn(db, 'getUploadQueueStats').mockResolvedValue({ count: 0 } as never);
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();

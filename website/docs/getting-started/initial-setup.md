@@ -49,6 +49,8 @@ docker compose exec kinet-api kinet-api seed-super-admin \
 
 It belongs to no tenant: sign in with the **Tenant** field left empty. See [Platform administration](../guides/platform-administration.md).
 
+To reset its password, run the command again with the same email and a new password. This also ends the account's existing sessions.
+
 All three commands accept `--flag value` or `--flag=value` syntax.
 
 ## Account validation rules

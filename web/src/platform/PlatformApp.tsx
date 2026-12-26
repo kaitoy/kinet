@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
-import { NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
+import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { KineticLogoMark } from '@/shared/DesignPrimitives';
@@ -25,7 +26,7 @@ const SECTIONS = [
  */
 export default function PlatformApp() {
   useWorkspaceTheme('ops');
-  const { logout } = useAuth();
+  const { tenant, logout } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -73,6 +74,12 @@ export default function PlatformApp() {
             </nav>
             <div className="flex items-center gap-2">
               <TenantSwitcher />
+              {/* The menu cannot reopen the tenant it already shows. */}
+              {tenant && (
+                <Button asChild variant="outline" size="compact">
+                  <Link to="/ops">Open workbench</Link>
+                </Button>
+              )}
               <UserProfileMenu
                 compact
                 onOpenProfile={() => navigate('/platform/profile')}

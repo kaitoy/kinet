@@ -18,7 +18,7 @@ The **Operator Workbench** (`/ops`) is the primary workspace for `Admin` and `Op
 - **Account menu (avatar button)**: Click your circular avatar button at the top right to open the account menu:
   - **Your name, email & role badge**: Displays your role (`Admin` or `Operator`) and opens the **Profile** page, where you can view your account details, upload or remove a custom avatar image (`PNG`, `JPEG`, `WebP`, or `GIF` up to 2 MiB), and choose the generated fallback **Avatar style** (**Kinet Emblem** or **Kinetic Critter**).
   - **Display mode toggle (`LIGHT` / `DARK`)**: Click the centered sun/moon pill toggle to switch between light and dark appearance directly inside the menu.
-  - **Sign Out**: Clears local sync state and signs you out.
+  - **Sign Out**: Clears local sync state and signs you out. If some of your changes have not reached the server yet, a warning appears first, because signing out discards them.
 
 ### Sync status badge
 

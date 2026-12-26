@@ -227,7 +227,7 @@ pub async fn login(
         session::insert_refresh_token(&mut tx, user.id, state.config.refresh_ttl_days, None, None)
             .await?;
     let tenant = session::load_tenant(&mut *tx, user.tenant_id).await?;
-    let session = session::SessionIdentity::new(user, tenant, None)?;
+    let session = session::SessionIdentity::new(user, tenant, None, None)?;
     tx.commit().await?;
 
     issue_session_response(&state, session, &raw_refresh)
@@ -366,10 +366,11 @@ pub(crate) fn issue_session_response(
     session: session::SessionIdentity,
     raw_refresh_token: &str,
 ) -> Result<Response, ApiError> {
-    let access_token = state.jwt.issue_access_token(
+    let access_token = state.jwt.issue_session_token(
         session.user.id,
         session.role,
         session.tenant.as_ref().map(|tenant| tenant.id),
+        session.impersonation_event_id,
     )?;
     let max_age_secs = state.config.refresh_ttl_days.saturating_mul(86_400);
     let cookie =

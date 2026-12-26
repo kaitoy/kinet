@@ -330,10 +330,21 @@ async fn impersonation_acts_as_the_user_and_is_recorded(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::CREATED);
 
+    // Another tab still holding the target's token cannot use it once the impersonation ends.
+    let stale = root.bearer.clone();
     assert_eq!(
         root.change(&app, "impersonate/stop", None).await,
         StatusCode::OK
     );
+    let group = Some(json!({ "name": "Late", "slug": "late" }));
+    for (method, uri, body) in [
+        (Method::POST, "/api/v1/user-groups", group),
+        (Method::GET, "/api/v1/auth/me", None),
+        (Method::GET, "/openapi.json", None),
+    ] {
+        let (status, _) = common::call(&app, method, uri, body, &stale).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}");
+    }
     assert_eq!(root.body["user"]["role"], "super_admin");
     assert_eq!(root.body["impersonated_by"], Value::Null);
     let uri = "/api/v1/platform/impersonations";
@@ -385,6 +396,19 @@ async fn impersonation_acts_as_the_user_and_is_recorded(pool: PgPool) {
     .await
     .unwrap();
     assert!(ended);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn reseeding_a_super_admin_signs_out_existing_sessions(pool: PgPool) {
+    let (app, _, mut root) = setup(&pool).await;
+    let email = "root@example.com";
+    kinet_api::auth::seed_user_with_role(&pool, email, "Root", "NewPass123!", Role::SuperAdmin)
+        .await
+        .unwrap();
+    assert_eq!(
+        root.change(&app, "refresh", None).await,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
