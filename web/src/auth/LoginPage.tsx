@@ -394,7 +394,7 @@ export default function LoginPage() {
           </form>
         </CardContent>
 
-        {demoConfig && (
+        {demoConfig && (!hostTenant || hostTenant === 'default') && (
           <>
             <Separator />
             <CardFooter className="block px-7 pt-0">

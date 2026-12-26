@@ -532,4 +532,82 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
       cleanup();
     }
   });
+
+  it('shows the demo accounts panel on the default tenant subdomain and fills credentials without a tenant input', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/login-options') {
+        return jsonResponse({ tenant: 'default' });
+      }
+      if (url === '/demo.json') {
+        return Response.json({
+          notice: 'Public demo — data resets daily at 03:00 JST.',
+          accounts: [
+            {
+              label: 'Operator',
+              email: 'operator@demo.kinet.invalid',
+              password: 'demo-op-password',
+            },
+          ],
+        });
+      }
+      return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
+    }) as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect((await screen.findByText('default')).tagName).toBe('STRONG');
+    expect(screen.queryByLabelText(/tenant/i)).toBeNull();
+    const demoPanel = await screen.findByRole('complementary', { name: /demo accounts/i });
+    expect(demoPanel.textContent).toContain('operator@demo.kinet.invalid');
+
+    fireEvent.click(screen.getByRole('button', { name: /use operator/i }));
+    expect((screen.getByLabelText(/email/i) as HTMLInputElement).value).toBe(
+      'operator@demo.kinet.invalid',
+    );
+    expect((screen.getByLabelText(/^password$/i) as HTMLInputElement).value).toBe(
+      'demo-op-password',
+    );
+  });
+
+  it('hides the demo accounts panel on non-default tenant subdomains', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/login-options') {
+        return jsonResponse({ tenant: 'acme' });
+      }
+      if (url === '/demo.json') {
+        return Response.json({
+          notice: 'Public demo — data resets daily at 03:00 JST.',
+          accounts: [
+            {
+              label: 'Operator',
+              email: 'operator@demo.kinet.invalid',
+              password: 'demo-op-password',
+            },
+          ],
+        });
+      }
+      return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
+    }) as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect((await screen.findByText('acme')).tagName).toBe('STRONG');
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        '/demo.json',
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+    });
+    expect(screen.queryByRole('complementary', { name: /demo accounts/i })).toBeNull();
+  });
 });
