@@ -32,11 +32,11 @@ description: スーパー管理者によるテナントの作成と無効化、�
 
 ## メール配信 {#email-delivery}
 
-**Email Delivery** から、送信メール（SMTP）通知の設定、テストメール送信、および配信キューの管理を行えます。設定とキューは全テナント共通で 1 つです。画面には**SMTP Settings** と **Delivery Queue** の 2 つのタブがあります。
+**Email Delivery** から、送信メール（SMTP）通知の設定、テストメール送信を行えます。設定は全テナント共通で 1 つです。送信したメールの一覧は、各テナントの管理者が[配信キュー](./administration.md#delivery-queue)で確認します。
 
 ### SMTP 設定 {#smtp-settings}
 
-**SMTP Settings** タブ（**Outbound SMTP Relay**）で SMTP サーバー接続を構成します。
+**Outbound SMTP Relay** で SMTP サーバー接続を構成します。
 
 - **Enable email notifications**: メール通知のキュー登録と送信を切り替えるマスタースイッチです。無効にしてもアプリ内通知はそのまま動作し、メールのキュー登録と送信のみ停止します。
 - **SMTP Host**・**SMTP Port**: リレーサーバーのホスト名または IP アドレスと TCP ポート（`1`〜`65535`、既定値 `587`）。
@@ -48,15 +48,5 @@ description: スーパー管理者によるテナントの作成と無効化、�
 - **Send Test Email**: **保存済み**の SMTP 設定のみを使用し（未保存の編集内容は反映されません）、自分のメールアドレス宛てに固定のテストメールを送信します。
 
 サーバー側で環境変数（`SMTP_*`）が設定されている場合は起動のたびに再適用されます。優先順位やバリデーションの詳細は [設定リファレンス](../operations/configuration.md#notification-email-smtp) を参照してください。
-
-### 配信キュー {#delivery-queue}
-
-**Delivery Queue** タブでは送信メールの配信状況を確認し、デッドレター（失敗した配信）を操作できます。
-
-- **ステータス絞り込み**: 件数付きの **All**、**Failed**、**Pending**、**Sending**、**Sent** ボタンをクリックして一覧を絞り込めます。
-- **列とフィルタ**: **Status**、**Event Type**、**Recipient**、**Subject**、**Attempts**（`試行回数 / 最大回数`）、**Created / Sent**、**Actions** を表示します。列ヘッダーでソートし、**Event Type** や **Recipient** で絞り込めます。
-- **Inspect**: **Delivery Record Details** ダイアログを開き、メタデータ、エラー詳細（発生時）、**Headers & Links**（`Message-ID`、`In-Reply-To`、`References`、**Deep Link**）、およびプレーンテキストの **Message Body** を確認できます。
-- **Retry**: **Failed**（デッドレター）の行に表示されます。試行回数をリセットして **Pending** へ戻します。宛先アカウントが削除・無効化されている場合、またはそのイベント・チケットを受信する権限がなくなった場合、内部情報の漏えいを防ぐため再試行は拒否されます。
-- **Delete**: **Sent** および **Failed** の行に表示されます。確認ダイアログで確定すると配信レコードを完全に削除します。**Pending** および **Sending** の処理中レコードは削除できません。
 
 イベント種別・スレッド化・リトライ・ユーザー設定の詳細は [通知](./notifications.md#outbound-email-notifications) を参照してください。

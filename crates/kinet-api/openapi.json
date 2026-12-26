@@ -109,7 +109,7 @@
             }
           },
           "403": {
-            "description": "Super admin role required",
+            "description": "Admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -167,7 +167,7 @@
             }
           },
           "403": {
-            "description": "Super admin role required",
+            "description": "Admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -226,7 +226,7 @@
             }
           },
           "403": {
-            "description": "Super admin role required",
+            "description": "Admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -304,7 +304,7 @@
             }
           },
           "403": {
-            "description": "Super admin role required",
+            "description": "Admin role required",
             "content": {
               "application/json": {
                 "schema": {

@@ -1,11 +1,11 @@
 ---
 title: 管理機能
-description: ユーザー・ロール・パスワード・ユーザーグループ・チケットキュー、実行時のカスタムチケット項目、およびメール通知設定・配信キューの管理。
+description: ユーザー・ロール・パスワード・ユーザーグループ・チケットキュー、実行時のカスタムチケット項目、およびメール配信キューの管理。
 ---
 
 # 管理機能
 
-管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**User Groups**、**Queues**、**Ticket Fields** の 4 つの管理画面を利用できます。管理できるのは自分の[テナント](../concepts/tenants.md)だけです。テナントそのものと送信メールの管理は[プラットフォーム管理](./platform-administration.md)で行います。
+管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**User Groups**、**Queues**、**Ticket Fields**、**Delivery Queue** の 5 つの管理画面を利用できます。管理できるのは自分の[テナント](../concepts/tenants.md)だけです。テナントそのものとメールサーバーの管理は[プラットフォーム管理](./platform-administration.md)で行います。
 
 ## ユーザー管理 {#user-management}
 
@@ -96,3 +96,15 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 項目や選択肢を無効化すると新規作成フォームからは隠れますが、既存チケットに保存済みの値は `(Inactive)` 表示付きで保持されるため、過去チケットの閲覧や非破壊編集を維持できます。未使用のカスタム項目や選択肢は完全に削除できます。
 
 スキーマ変更は PowerSync を通じて接続中の全 Operator Workbench ブラウザへ自動同期され、Requester Portal にも次回のスキーマ取得時に反映されます。
+
+## 配信キュー {#delivery-queue}
+
+**Administration → Delivery Queue**（`EML`）では、自分のテナントの送信メールの配信状況を確認し、デッドレター（失敗した配信）を操作できます。メールサーバーの設定は[プラットフォーム管理](./platform-administration.md#email-delivery)で行います。
+
+- **ステータス絞り込み**: 件数付きの **All**、**Failed**、**Pending**、**Sending**、**Sent** ボタンをクリックして一覧を絞り込めます。
+- **列とフィルタ**: **Status**、**Event Type**、**Recipient**、**Subject**、**Attempts**（`試行回数 / 最大回数`）、**Created / Sent**、**Actions** を表示します。列ヘッダーでソートし、**Event Type** や **Recipient** で絞り込めます。
+- **Inspect**: **Delivery Record Details** ダイアログを開き、メタデータ、エラー詳細（発生時）、**Headers & Links**（`Message-ID`、`In-Reply-To`、`References`、**Deep Link**）、およびプレーンテキストの **Message Body** を確認できます。
+- **Retry**: **Failed**（デッドレター）の行に表示されます。試行回数をリセットして **Pending** へ戻します。宛先アカウントが削除・無効化されている場合、またはそのイベント・チケットを受信する権限がなくなった場合、内部情報の漏えいを防ぐため再試行は拒否されます。
+- **Delete**: **Sent** および **Failed** の行に表示されます。確認ダイアログで確定すると配信レコードを完全に削除します。**Pending** および **Sending** の処理中レコードは削除できません。
+
+イベント種別・スレッド化・リトライ・ユーザー設定の詳細は [通知](./notifications.md#outbound-email-notifications) を参照してください。

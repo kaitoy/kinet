@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use argon2::password_hash::SaltString;
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use rand::rngs::OsRng;
@@ -56,6 +58,15 @@ pub fn verify_password(password: &str, password_hash: &str) -> Result<bool, ApiE
     }
 }
 
+/// Hash to verify against when a login names no existing account, so that the response takes as
+/// long as for a wrong password. The result of that verification must be ignored.
+pub fn dummy_password_hash() -> &'static str {
+    static HASH: LazyLock<String> = LazyLock::new(|| {
+        hash_password("no account has this password").expect("hashing a constant succeeds")
+    });
+    &HASH
+}
+
 /// Offload Argon2id password hashing to Tokio's blocking thread pool.
 pub async fn hash_password_async(password: String) -> Result<String, ApiError> {
     validate_password_input(&password)?;
@@ -84,6 +95,18 @@ mod tests {
         assert!(hash.starts_with("$argon2id$"));
         assert!(verify_password("correct horse battery staple", &hash).unwrap());
         assert!(!verify_password("wrong password", &hash).unwrap());
+    }
+
+    #[test]
+    fn dummy_hash_costs_as_much_as_a_real_one() {
+        let real = hash_password("correct horse battery staple").unwrap();
+        let (real, dummy) = (
+            PasswordHash::new(&real).unwrap(),
+            PasswordHash::new(dummy_password_hash()).unwrap(),
+        );
+        assert_eq!(dummy.algorithm, real.algorithm);
+        assert_eq!(dummy.version, real.version);
+        assert_eq!(dummy.params, real.params);
     }
 
     #[test]

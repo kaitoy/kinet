@@ -1518,6 +1518,60 @@ describe('Operator Workspace UI components', () => {
     expect(within(nav).queryByRole('button', { name: /users/i })).toBeNull();
   });
 
+  it('renders TicketSidebar Delivery Queue navigation only for admins and marks it active', () => {
+    const onOpenDeliveryQueue = vi.fn();
+    const counts = {
+      incident: 2,
+      change_request: 0,
+      inquiry: 1,
+      problem: 2,
+      release: 0,
+      request: 0,
+    };
+
+    const { rerender } = render(
+      <TicketSidebar
+        selectedView="incident"
+        archiveOpen={false}
+        deliveryQueueOpen={true}
+        showUsersNav={true}
+        totalCount={5}
+        countsByType={counts}
+        onSelectView={vi.fn()}
+        onOpenArchive={vi.fn()}
+        onOpenDeliveryQueue={onOpenDeliveryQueue}
+      />,
+    );
+
+    const nav = screen.getByRole('navigation', { name: /ticket types/i });
+    const queueBtn = within(nav).getByRole('button', {
+      name: /EML.*Delivery Queue/i,
+    });
+    expect(queueBtn.getAttribute('aria-current')).toBe('page');
+    expect(
+      within(nav).getByRole('button', { name: /INC-.*Incident/i }).getAttribute('aria-current'),
+    ).toBeNull();
+
+    fireEvent.click(queueBtn);
+    expect(onOpenDeliveryQueue).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TicketSidebar
+        selectedView="incident"
+        archiveOpen={false}
+        deliveryQueueOpen={false}
+        showUsersNav={false}
+        totalCount={5}
+        countsByType={counts}
+        onSelectView={vi.fn()}
+        onOpenArchive={vi.fn()}
+        onOpenDeliveryQueue={onOpenDeliveryQueue}
+      />,
+    );
+
+    expect(within(nav).queryByRole('button', { name: /Delivery Queue/i })).toBeNull();
+  });
+
   it('exposes Open User Management in CommandPalette only when onOpenUsers is provided', () => {
     const onOpenChange = vi.fn();
     const onOpenUsers = vi.fn();

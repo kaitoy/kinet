@@ -2259,9 +2259,9 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
         sqlx::query(
             "INSERT INTO notification_outbox (
                  id, channel, ticket_id, recipient_user_id, notification_type,
-                 recipient, subject, payload, status, attempts, max_attempts
+                 recipient, subject, payload, status, attempts, max_attempts, tenant_id
              )
-             VALUES ($1, 'email', $2, $3, $4, 'u@example.com', 'subj', '{}'::jsonb, $5, 0, 9)",
+             VALUES ($1, 'email', $2, $3, $4, 'u@example.com', 'subj', '{}'::jsonb, $5, 0, 9, '01950000-0000-7000-8000-000000000001')",
         )
         .bind(id)
         .bind(ticket_id)

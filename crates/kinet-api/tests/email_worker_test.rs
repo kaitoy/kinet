@@ -81,8 +81,8 @@ async fn insert_outbox_row(
     sqlx::query(
         "INSERT INTO notification_outbox (
              id, channel, ticket_id, recipient_user_id, notification_type,
-             recipient, subject, payload, status, attempts, max_attempts
-         ) VALUES ($1, 'email', $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+             recipient, subject, payload, status, attempts, max_attempts, tenant_id
+         ) VALUES ($1, 'email', $2, $3, $4, $5, $6, $7, $8, $9, $10, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(id)
     .bind(ticket_id)

@@ -32,11 +32,11 @@ Leaving a tenant or an impersonation removes the tenant's data from your browser
 
 ## Email delivery {#email-delivery}
 
-Open **Email Delivery** to configure outbound SMTP email notifications, send test messages, and manage the outbound delivery queue. One configuration and one queue serve every tenant. The view has two tabs: **SMTP Settings** and **Delivery Queue**.
+Open **Email Delivery** to configure outbound SMTP email notifications and send test messages. One configuration serves every tenant. Each tenant's admins follow their own emails in the [Delivery Queue](./administration.md#delivery-queue).
 
 ### SMTP Settings
 
-Use the **SMTP Settings** tab (**Outbound SMTP Relay**) to connect kinet to an SMTP server:
+Use **Outbound SMTP Relay** to connect kinet to an SMTP server:
 
 - **Enable email notifications**: Master switch controlling whether new outbound email deliveries are queued and sent. Disabling it keeps in-app notifications active while pausing email queuing and delivery.
 - **SMTP Host** and **SMTP Port**: Relay hostname or IP address and TCP port (`1`–`65535`, default `587`).
@@ -48,15 +48,5 @@ Use the **SMTP Settings** tab (**Outbound SMTP Relay**) to connect kinet to an S
 - **Send Test Email**: Sends a fixed test email using the **saved** SMTP settings (unsaved form edits are ignored) exclusively to your own email address.
 
 If environment variables (`SMTP_*`) are also configured on the server, they are re-applied on every server startup; see [Configuration reference](../operations/configuration.md#notification-email-smtp) for precedence details.
-
-### Delivery Queue
-
-Use the **Delivery Queue** tab to monitor outbound email delivery and resolve dead letters:
-
-- **Status summary filters**: Click **All**, **Failed**, **Pending**, **Sending**, or **Sent** filter buttons (each showing its live count) to focus the table.
-- **Columns and filtering**: View **Status**, **Event Type**, **Recipient**, **Subject**, **Attempts** (`attempts / max_attempts`), **Created / Sent**, and **Actions**. Sort column headers or filter by **Event Type** and **Recipient**.
-- **Inspect**: Opens a **Delivery Record Details** dialog showing metadata, delivery error details (if any), **Headers & Links** (`Message-ID`, `In-Reply-To`, `References`, and **Deep Link**), and the rendered plain-text **Message Body**.
-- **Retry**: Shown on **Failed** records (dead letters). Resets the delivery back to **Pending** with a fresh retry budget. If the recipient account has been deleted, deactivated, or is no longer eligible for that event or ticket, the retry is rejected so internal data can never be leaked.
-- **Delete**: Shown on **Sent** and **Failed** records. Opens a confirmation dialog before permanently deleting the delivery record. Active **Pending** and **Sending** records cannot be deleted.
 
 For details on event types, threading, retries, and user preferences, see [Notifications](./notifications.md#outbound-email-notifications).

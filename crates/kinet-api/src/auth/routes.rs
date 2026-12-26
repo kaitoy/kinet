@@ -190,14 +190,15 @@ pub async fn login(
     .fetch_optional(&state.pool)
     .await?;
 
-    let Some(creds) = creds else {
+    // Verify even without an account, or the faster response would reveal that there is none.
+    let (user_id, password_hash) = match creds {
+        Some(creds) => (Some(creds.id), creds.password_hash),
+        None => (None, password::dummy_password_hash().to_string()),
+    };
+    let valid_password = password::verify_password_async(req.password, password_hash).await?;
+    let Some(user_id) = user_id.filter(|_| valid_password) else {
         return Err(ApiError::Unauthorized);
     };
-
-    let valid_password = password::verify_password_async(req.password, creds.password_hash).await?;
-    if !valid_password {
-        return Err(ApiError::Unauthorized);
-    }
 
     let mut tx = state.pool.begin().await?;
     let user: Option<UserRow> = sqlx::query_as(
@@ -208,7 +209,7 @@ pub async fn login(
          WHERE u.id = $1
          FOR UPDATE OF u",
     )
-    .bind(creds.id)
+    .bind(user_id)
     .fetch_optional(&mut *tx)
     .await?;
 

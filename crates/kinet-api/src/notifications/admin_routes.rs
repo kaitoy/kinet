@@ -12,7 +12,7 @@ use sqlx::{Postgres, QueryBuilder};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::SuperAdminUser;
+use crate::auth::{AdminUser, SuperAdminUser};
 use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::routes::{parse_rfc3339_utc, sql_comparison_op, unsupported_op_error};
 use crate::notifications::smtp::{
@@ -462,12 +462,12 @@ pub async fn admin_send_smtp_test_email(
         (status = 200, description = "Paginated notification outbox entries with status counts", body = ApiResponse<NotificationOutboxListResponse>),
         (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Super admin role required", body = ErrorResponse),
+        (status = 403, description = "Admin role required", body = ErrorResponse),
     )
 )]
 pub async fn admin_list_notification_outbox(
     State(state): State<AppState>,
-    _admin: SuperAdminUser,
+    AdminUser(admin): AdminUser,
     RawQuery(raw_query): RawQuery,
 ) -> Result<ApiOk<NotificationOutboxListResponse>, ApiError> {
     let list_query = parse_list_query(raw_query.as_deref())?;
@@ -494,15 +494,18 @@ pub async fn admin_list_notification_outbox(
         .map(|spec| Ok((OutboxSortColumn::parse(&spec.field)?, spec)))
         .collect::<Result<_, ApiError>>()?;
 
-    let mut count_qb =
-        QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM notification_outbox WHERE 1 = 1");
+    let mut count_qb = QueryBuilder::<Postgres>::new(
+        "SELECT COUNT(*) FROM notification_outbox WHERE tenant_id = ",
+    );
+    count_qb.push_bind(admin.tenant_id);
     for &(col, spec) in &parsed_filters {
         apply_outbox_filter(&mut count_qb, col, spec)?;
     }
 
     let mut select_qb = QueryBuilder::<Postgres>::new(format!(
-        "SELECT {OUTBOX_COLUMNS} FROM notification_outbox WHERE 1 = 1"
+        "SELECT {OUTBOX_COLUMNS} FROM notification_outbox WHERE tenant_id = "
     ));
+    select_qb.push_bind(admin.tenant_id);
     for &(col, spec) in &parsed_filters {
         apply_outbox_filter(&mut select_qb, col, spec)?;
     }
@@ -519,8 +522,10 @@ pub async fn admin_list_notification_outbox(
              COUNT(*) FILTER (WHERE status = 'sending') AS sending_count,
              COUNT(*) FILTER (WHERE status = 'sent') AS sent_count,
              COUNT(*) FILTER (WHERE status = 'failed') AS failed_count
-         FROM notification_outbox",
+         FROM notification_outbox
+         WHERE tenant_id = $1",
     )
+    .bind(admin.tenant_id)
     .fetch_one(&state.pool)
     .await?;
 
@@ -555,18 +560,21 @@ pub async fn admin_list_notification_outbox(
     responses(
         (status = 200, description = "Notification outbox entry details", body = ApiResponse<NotificationOutboxRecord>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Super admin role required", body = ErrorResponse),
+        (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "Outbox entry not found", body = ErrorResponse),
     )
 )]
 pub async fn admin_get_notification_outbox_item(
     State(state): State<AppState>,
-    _admin: SuperAdminUser,
+    AdminUser(admin): AdminUser,
     Path(id): Path<Uuid>,
 ) -> Result<ApiOk<NotificationOutboxRecord>, ApiError> {
-    let sql = format!("SELECT {OUTBOX_COLUMNS} FROM notification_outbox WHERE id = $1");
+    let sql = format!(
+        "SELECT {OUTBOX_COLUMNS} FROM notification_outbox WHERE id = $1 AND tenant_id = $2"
+    );
     let row: OutboxRow = sqlx::query_as(&sql)
         .bind(id)
+        .bind(admin.tenant_id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -587,21 +595,25 @@ pub async fn admin_get_notification_outbox_item(
     responses(
         (status = 200, description = "Outbox entry reset to pending for immediate retry", body = ApiResponse<NotificationOutboxRecord>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Super admin role required", body = ErrorResponse),
+        (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "Outbox entry not found", body = ErrorResponse),
         (status = 409, description = "Entry is not failed or recipient is no longer eligible", body = ErrorResponse),
     )
 )]
 pub async fn admin_retry_notification_outbox_item(
     State(state): State<AppState>,
-    _admin: SuperAdminUser,
+    AdminUser(admin): AdminUser,
     Path(id): Path<Uuid>,
 ) -> Result<ApiOk<NotificationOutboxRecord>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let lock_sql =
-        format!("SELECT {OUTBOX_COLUMNS} FROM notification_outbox WHERE id = $1 FOR UPDATE");
+    let lock_sql = format!(
+        "SELECT {OUTBOX_COLUMNS} FROM notification_outbox
+         WHERE id = $1 AND tenant_id = $2
+         FOR UPDATE"
+    );
     let row: OutboxRow = sqlx::query_as(&lock_sql)
         .bind(id)
+        .bind(admin.tenant_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -659,22 +671,24 @@ pub async fn admin_retry_notification_outbox_item(
     responses(
         (status = 204, description = "Outbox entry deleted"),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Super admin role required", body = ErrorResponse),
+        (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "Outbox entry not found", body = ErrorResponse),
         (status = 409, description = "Cannot delete a pending or sending outbox entry", body = ErrorResponse),
     )
 )]
 pub async fn admin_delete_notification_outbox_item(
     State(state): State<AppState>,
-    _admin: SuperAdminUser,
+    AdminUser(admin): AdminUser,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let status: Option<String> =
-        sqlx::query_scalar("SELECT status FROM notification_outbox WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM notification_outbox WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(admin.tenant_id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
     let Some(status) = status else {
         return Err(ApiError::NotFound);

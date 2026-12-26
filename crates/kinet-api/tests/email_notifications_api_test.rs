@@ -63,9 +63,10 @@ async fn insert_outbox_row(
              id, channel, notification_id, ticket_id, recipient_user_id,
              notification_type, recipient, subject, payload, status,
              attempts, max_attempts, next_attempt_at, lease_expires_at,
-             last_error, sent_at, created_at, updated_at
+             last_error, sent_at, created_at, updated_at, tenant_id
          )
-         VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16)",
+         VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16,
+                 '01950000-0000-7000-8000-000000000001')",
     )
     .bind(id)
     .bind(channel)
@@ -771,7 +772,7 @@ async fn admin_outbox_list_filter_sort_counts_and_get(pool: PgPool) {
         "admin-outbox@example.com",
         "Admin Outbox",
         "Password123!",
-        Role::SuperAdmin,
+        Role::Admin,
         true,
     )
     .await;
@@ -784,7 +785,7 @@ async fn admin_outbox_list_filter_sort_counts_and_get(pool: PgPool) {
         true,
     )
     .await;
-    let admin_auth = common::bearer_for(&state, admin_id, Role::SuperAdmin);
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
 
     let ticket_a = insert_test_ticket(&pool, "INC-10", "incident", Some(op_id), "Alpha").await;
     let ticket_b = insert_test_ticket(&pool, "INQ-20", "inquiry", Some(op_id), "Beta").await;
@@ -1034,7 +1035,7 @@ async fn admin_outbox_retry_and_delete_enforce_state_and_eligibility(pool: PgPoo
         "admin-rd@example.com",
         "Admin RD",
         "Password123!",
-        Role::SuperAdmin,
+        Role::Admin,
         true,
     )
     .await;
@@ -1065,7 +1066,7 @@ async fn admin_outbox_retry_and_delete_enforce_state_and_eligibility(pool: PgPoo
         true,
     )
     .await;
-    let admin_auth = common::bearer_for(&state, admin_id, Role::SuperAdmin);
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
 
     let inquiry_ticket =
         insert_test_ticket(&pool, "INQ-90", "inquiry", Some(demoted_id), "Portal Q").await;

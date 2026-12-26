@@ -62,6 +62,7 @@ import { ArchiveSearchView } from './components/ArchiveSearchView';
 import { CommandPalette } from './components/CommandPalette';
 import { ConflictToast } from './components/ConflictToast';
 import { CreateTicketModal } from './components/CreateTicketModal';
+import { DeliveryQueueView } from './components/DeliveryQueueView';
 import { FieldCustomizationView } from './components/FieldCustomizationView';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
@@ -376,6 +377,7 @@ function OpsWorkspaceShellContent({
     | 'groups'
     | 'queues'
     | 'fields'
+    | 'deliveryQueue'
   >('tickets');
   const [archiveTargetRequest, setArchiveTargetRequest] = useState<{
     ticketId: string;
@@ -399,7 +401,8 @@ function OpsWorkspaceShellContent({
         | 'users'
         | 'groups'
         | 'queues'
-        | 'fields',
+        | 'fields'
+        | 'deliveryQueue',
     ) => {
       notificationNavSeqRef.current += 1;
       setPendingDeepLinkTicketId(null);
@@ -930,6 +933,7 @@ function OpsWorkspaceShellContent({
                 fieldsOpen={activeView === 'fields'}
                 groupsOpen={activeView === 'groups'}
                 queuesOpen={activeView === 'queues'}
+                deliveryQueueOpen={activeView === 'deliveryQueue'}
                 showUsersNav={isAdmin}
                 totalCount={totalActiveTickets}
                 countsByType={countsByType}
@@ -944,6 +948,7 @@ function OpsWorkspaceShellContent({
                 onOpenFields={isAdmin ? () => navigateToView('fields') : undefined}
                 onOpenGroups={isAdmin ? () => navigateToView('groups') : undefined}
                 onOpenQueues={isAdmin ? () => navigateToView('queues') : undefined}
+                onOpenDeliveryQueue={isAdmin ? () => navigateToView('deliveryQueue') : undefined}
               />
 
               <div
@@ -1008,6 +1013,8 @@ function OpsWorkspaceShellContent({
                   />
                 ) : activeView === 'fields' && isAdmin ? (
                   <FieldCustomizationView onBackToActive={() => navigateToView('tickets')} />
+                ) : activeView === 'deliveryQueue' && isAdmin ? (
+                  <DeliveryQueueView onBack={() => navigateToView('tickets')} />
                 ) : (
                   <WorkspaceTabs
                     activeTabId={activeTabId}

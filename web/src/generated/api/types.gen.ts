@@ -3344,7 +3344,7 @@ export type AdminListNotificationOutboxErrors = {
      */
     401: ErrorResponse;
     /**
-     * Super admin role required
+     * Admin role required
      */
     403: ErrorResponse;
 };
@@ -3378,7 +3378,7 @@ export type AdminDeleteNotificationOutboxItemErrors = {
      */
     401: ErrorResponse;
     /**
-     * Super admin role required
+     * Admin role required
      */
     403: ErrorResponse;
     /**
@@ -3420,7 +3420,7 @@ export type AdminGetNotificationOutboxItemErrors = {
      */
     401: ErrorResponse;
     /**
-     * Super admin role required
+     * Admin role required
      */
     403: ErrorResponse;
     /**
@@ -3458,7 +3458,7 @@ export type AdminRetryNotificationOutboxItemErrors = {
      */
     401: ErrorResponse;
     /**
-     * Super admin role required
+     * Admin role required
      */
     403: ErrorResponse;
     /**

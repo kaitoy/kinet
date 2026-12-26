@@ -151,7 +151,6 @@ async fn super_admins_manage_tenants_and_nobody_else_does(pool: PgPool) {
         "/api/v1/platform/tenants",
         "/api/v1/platform/impersonations",
         "/api/v1/admin/notifications/smtp",
-        "/api/v1/admin/notifications/outbox",
     ] {
         let (status, _) = admin.call(&app, Method::GET, uri, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
@@ -186,7 +185,13 @@ async fn a_selected_tenant_is_readable_but_not_writable(pool: PgPool) {
     let acme = create_acme(&app, &root).await;
 
     // Without a selection there is no tenant data at all.
-    for uri in ["/api/v1/tickets/search", "/api/v1/users", "/api/v1/schema"] {
+    let outbox = "/api/v1/admin/notifications/outbox";
+    for uri in [
+        "/api/v1/tickets/search",
+        "/api/v1/users",
+        "/api/v1/schema",
+        outbox,
+    ] {
         let (status, _) = root.call(&app, Method::GET, uri, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
     }
@@ -214,6 +219,8 @@ async fn a_selected_tenant_is_readable_but_not_writable(pool: PgPool) {
         (StatusCode::OK, &json!(1)),
         "{users}"
     );
+    let (status, _) = root.call(&app, Method::GET, outbox, None).await;
+    assert_eq!(status, StatusCode::OK);
     let acme_admin = user_id(&pool, acme, "admin@example.com").await;
     let ids = Some(json!({ "ids": [acme_admin] }));
     let uri = "/api/v1/users/resolve-names";
@@ -250,6 +257,8 @@ async fn a_selected_tenant_is_readable_but_not_writable(pool: PgPool) {
             Some(json!({ "name": "G", "slug": "g" })),
         ),
         (Method::DELETE, format!("/api/v1/ticket-queues/{id}"), None),
+        (Method::POST, format!("{outbox}/{id}/retry"), None),
+        (Method::DELETE, format!("{outbox}/{id}"), None),
         (Method::DELETE, format!("/api/v1/schema/fields/{id}"), None),
         (Method::GET, "/api/v1/portal/tickets".into(), None),
     ] {

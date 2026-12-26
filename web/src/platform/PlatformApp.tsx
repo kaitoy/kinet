@@ -9,7 +9,7 @@ import { TenantSwitcher } from '@/shared/TenantSwitcher';
 import { UserProfileMenu } from '@/shared/UserProfileMenu';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { ImpersonationsView } from './ImpersonationsView';
-import { NotificationsAdminView } from './NotificationsAdminView';
+import { SmtpSettingsView } from './SmtpSettingsView';
 import { TenantDetailView } from './TenantDetailView';
 import { TenantsView } from './TenantsView';
 
@@ -91,7 +91,7 @@ export default function PlatformApp() {
             <Route path="tenants" element={<TenantsView />} />
             <Route path="tenants/:tenantId" element={<TenantDetailView />} />
             <Route path="impersonations" element={<ImpersonationsView />} />
-            <Route path="email" element={<NotificationsAdminView />} />
+            <Route path="email" element={<SmtpSettingsView />} />
             <Route
               path="profile"
               element={

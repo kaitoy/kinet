@@ -1,11 +1,11 @@
 ---
 title: Administration
-description: Manage users, roles, password resets, user groups, ticket queues, and custom ticket fields.
+description: Manage users, roles, password resets, user groups, ticket queues, custom ticket fields, and the outbound email delivery queue.
 ---
 
 # Administration
 
-Administrators (`admin` role) have access to four management views under **Administration** in the Operator Workbench sidebar: **Users**, **User Groups**, **Queues**, and **Ticket Fields**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and outbound email belong to [Platform administration](./platform-administration.md).
+Administrators (`admin` role) have access to five management views under **Administration** in the Operator Workbench sidebar: **Users**, **User Groups**, **Queues**, **Ticket Fields**, and **Delivery Queue**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and the mail server belong to [Platform administration](./platform-administration.md).
 
 ## User management
 
@@ -96,3 +96,15 @@ For any `Single Select` or `Multi Select` field—including the system **Priorit
 Deactivating a field or option hides it from new ticket forms while preserving any existing ticket values (shown with an `(Inactive)` indicator) so historical tickets remain readable and editable. Unused custom fields and options can be deleted permanently.
 
 All schema changes replicate automatically to connected Operator Workbench browsers via PowerSync and are picked up by the Requester Portal on its next schema fetch.
+
+## Delivery Queue {#delivery-queue}
+
+Open **Administration → Delivery Queue** (`EML`) to monitor your own tenant's outbound emails and resolve dead letters. The mail server itself is configured in [Platform administration](./platform-administration.md#email-delivery).
+
+- **Status summary filters**: Click **All**, **Failed**, **Pending**, **Sending**, or **Sent** filter buttons (each showing its live count) to focus the table.
+- **Columns and filtering**: View **Status**, **Event Type**, **Recipient**, **Subject**, **Attempts** (`attempts / max_attempts`), **Created / Sent**, and **Actions**. Sort column headers or filter by **Event Type** and **Recipient**.
+- **Inspect**: Opens a **Delivery Record Details** dialog showing metadata, delivery error details (if any), **Headers & Links** (`Message-ID`, `In-Reply-To`, `References`, and **Deep Link**), and the rendered plain-text **Message Body**.
+- **Retry**: Shown on **Failed** records (dead letters). Resets the delivery back to **Pending** with a fresh retry budget. If the recipient account has been deleted, deactivated, or is no longer eligible for that event or ticket, the retry is rejected so internal data can never be leaked.
+- **Delete**: Shown on **Sent** and **Failed** records. Opens a confirmation dialog before permanently deleting the delivery record. Active **Pending** and **Sending** records cannot be deleted.
+
+For details on event types, threading, retries, and user preferences, see [Notifications](./notifications.md#outbound-email-notifications).
