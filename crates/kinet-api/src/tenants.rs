@@ -3,7 +3,7 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::routing::{get, patch};
+use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::auth::routes::is_unique_violation;
 use crate::auth::{Role, SuperAdminUser};
 use crate::error::{ApiError, ErrorResponse};
-use crate::groups::validate_name;
+use crate::groups::{validate_name, validate_slug};
 use crate::response::{ApiOk, ApiResponse};
 use crate::tickets::search::escape_ilike_pattern;
 use crate::users::routes::insert_managed_user_tx;
@@ -34,7 +34,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/platform/tenants",
             get(list_tenants).post(create_tenant),
         )
-        .route("/api/v1/platform/tenants/{id}", patch(update_tenant))
+        .route(
+            "/api/v1/platform/tenants/{id}",
+            get(get_tenant).patch(update_tenant),
+        )
         .route(
             "/api/v1/platform/tenants/{id}/users",
             get(list_tenant_users),
@@ -135,6 +138,29 @@ pub async fn list_tenants(
     Ok(ApiOk(tenants))
 }
 
+/// Get one tenant.
+#[utoipa::path(
+    get,
+    path = "/api/v1/platform/tenants/{id}",
+    operation_id = "platform_get_tenant",
+    tag = "platform",
+    security(("bearer_auth" = [])),
+    params(("id" = Uuid, Path, description = "Tenant UUID")),
+    responses(
+        (status = 200, description = "The tenant", body = ApiResponse<TenantResponse>),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Super admin role required", body = ErrorResponse),
+        (status = 404, description = "Tenant not found", body = ErrorResponse),
+    )
+)]
+pub async fn get_tenant(
+    State(state): State<AppState>,
+    _admin: SuperAdminUser,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(ApiOk(fetch_tenant(&state, id).await?))
+}
+
 /// Create a tenant with the built-in ticket fields and its first admin.
 #[utoipa::path(
     post,
@@ -156,7 +182,7 @@ pub async fn create_tenant(
     _admin: SuperAdminUser,
     Json(req): Json<CreateTenantRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let slug = validate_tenant_slug(&req.slug)?;
+    let slug = validate_slug(&req.slug, MAX_SLUG_CHARS)?;
     let display_name = validate_name(&req.display_name)?;
     let password_hash = crate::auth::password::hash_password_async(req.admin_password).await?;
     let id = Uuid::now_v7();
@@ -218,19 +244,21 @@ pub async fn update_tenant(
     Json(req): Json<UpdateTenantRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let display_name = req.display_name.as_deref().map(validate_name).transpose()?;
-    sqlx::query(
-        "UPDATE tenants
+    let tenant: TenantResponse = sqlx::query_as(&format!(
+        "UPDATE tenants t
          SET display_name = COALESCE($2, display_name),
              is_active = COALESCE($3, is_active),
              updated_at = NOW()
-         WHERE id = $1",
-    )
+         WHERE t.id = $1
+         RETURNING {TENANT_COLUMNS}"
+    ))
     .bind(id)
     .bind(&display_name)
     .bind(req.is_active)
-    .execute(&state.pool)
-    .await?;
-    Ok(ApiOk(fetch_tenant(&state, id).await?))
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(ApiOk(tenant))
 }
 
 /// List a tenant's users, to choose whom to impersonate.
@@ -254,7 +282,6 @@ pub async fn list_tenant_users(
     Path(id): Path<Uuid>,
     Query(query): Query<ListTenantUsersQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    fetch_tenant(&state, id).await?;
     let users: Vec<TenantUserItem> = sqlx::query_as(
         r"SELECT id, display_name, email, role, is_active
          FROM users
@@ -270,6 +297,10 @@ pub async fn list_tenant_users(
     .bind(MAX_ROWS)
     .fetch_all(&state.pool)
     .await?;
+    if users.is_empty() {
+        // Tell an unknown tenant from a search without matches.
+        fetch_tenant(&state, id).await?;
+    }
     Ok(ApiOk(users))
 }
 
@@ -321,14 +352,4 @@ async fn fetch_tenant(state: &AppState, id: Uuid) -> Result<TenantResponse, ApiE
     .fetch_optional(&state.pool)
     .await?
     .ok_or(ApiError::NotFound)
-}
-
-fn validate_tenant_slug(raw: &str) -> Result<String, ApiError> {
-    let slug = crate::groups::validate_slug(raw)?;
-    if slug.len() > MAX_SLUG_CHARS {
-        return Err(ApiError::Validation(format!(
-            "slug must be at most {MAX_SLUG_CHARS} characters"
-        )));
-    }
-    Ok(slug)
 }

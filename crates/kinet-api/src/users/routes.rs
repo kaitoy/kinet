@@ -13,7 +13,7 @@ use crate::auth::routes::{
     duplicate_email_conflict, is_unique_violation, revoke_all_active_tokens,
 };
 use crate::auth::{
-    link_shadow_tickets_tx, normalize_email, password, AdminUser, AvatarStyle, OperatorUser, Role,
+    link_shadow_tickets_tx, normalize_email, password, AdminUser, AvatarStyle, OperatorReader, Role,
 };
 use crate::error::{ApiError, ErrorResponse};
 use crate::query::{validate_resolve_ids, ResolveIdsRequest};
@@ -875,7 +875,7 @@ fn apply_list_order(qb: &mut QueryBuilder<'_, Postgres>, filters: &ParsedListFil
 )]
 pub async fn resolve_user_names(
     State(state): State<AppState>,
-    OperatorUser(operator): OperatorUser,
+    OperatorReader(operator): OperatorReader,
     Json(req): Json<ResolveIdsRequest>,
 ) -> Result<ApiOk<Vec<ResolvedUserName>>, ApiError> {
     let unique_ids = validate_resolve_ids(&req.ids)?;

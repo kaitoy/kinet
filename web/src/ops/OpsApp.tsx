@@ -50,7 +50,7 @@ import {
   NOTIFICATION_TYPES,
   TICKET_TYPE_LABELS,
   TICKET_TYPES,
-  isWorkbenchRole,
+  canOpenWorkbench,
   type CurrentUser,
   type TenantSummary,
   type NotificationRecord,
@@ -306,10 +306,12 @@ function sameListFilters(a: TicketListFilters, b: TicketListFilters): boolean {
  */
 export function OpsWorkspaceShell(props: OpsWorkspaceShellProps) {
   const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'super_admin';
   return (
-    <NotificationsProvider userId={user?.id ?? null}>
+    // Super admins receive no notifications, so there is nothing to poll for.
+    <NotificationsProvider userId={isSuperAdmin ? null : (user?.id ?? null)}>
       {/* A super admin browsing a tenant sees what its admins see, but changes nothing. */}
-      <ReadOnlyProvider value={user?.role === 'super_admin'}>
+      <ReadOnlyProvider value={isSuperAdmin}>
         <OpsWorkspaceShellContent {...props} />
       </ReadOnlyProvider>
     </NotificationsProvider>
@@ -418,7 +420,7 @@ function OpsWorkspaceShellContent({
   const [createInitialType, setCreateInitialType] = useState<TicketType>('incident');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const readOnly = useReadOnly();
-  const isAdmin = user?.role === 'admin' || readOnly;
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
 
   const { schema: ticketSchema } = useTicketSchema();
   const { total: totalActiveTickets, countsByType } = useActiveTicketCountsByType();
@@ -1130,9 +1132,8 @@ export default function OpsApp() {
     [ensureFreshToken],
   );
 
-  const canUseWorkbench =
-    user !== null && (isWorkbenchRole(user.role) || (user.role === 'super_admin' && tenant !== null));
-  const sessionKey = canUseWorkbench ? localSessionKey(user, tenant) : null;
+  const sessionKey =
+    user && canOpenWorkbench(user.role, tenant) ? localSessionKey(user, tenant) : null;
 
   useEffect(() => {
     document.title = 'Operator Workbench | kinet';

@@ -53,7 +53,7 @@ import {
   type TicketFieldOption,
   type TicketSchemaBundle,
 } from '@/shared/types';
-import { formatTimestamp } from '../ticketFieldMeta';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import { EditOnly } from '../readOnly';
 
 /** Props for {@link FieldCustomizationView}. */

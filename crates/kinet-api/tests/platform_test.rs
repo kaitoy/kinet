@@ -67,9 +67,7 @@ impl Session {
         uri: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let resp = common::send_request(app, method, uri, body, Some(&self.bearer), None).await;
-        let (status, _, json) = common::read_response_json(resp).await;
-        (status, json)
+        common::call(app, method, uri, body, &self.bearer).await
     }
 }
 
@@ -144,6 +142,19 @@ async fn super_admins_manage_tenants_and_nobody_else_does(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(tenants, 2, "a rejected creation leaves nothing behind");
+
+    let uri = format!("/api/v1/platform/tenants/{acme}");
+    let (status, tenant) = root.call(&app, Method::GET, &uri, None).await;
+    assert_eq!(
+        (status, &tenant["slug"]),
+        (StatusCode::OK, &json!("acme")),
+        "{tenant}"
+    );
+    let (status, _) = admin.call(&app, Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let uri = format!("/api/v1/platform/tenants/{}", Uuid::now_v7());
+    let (status, _) = root.call(&app, Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Tenant admins have no platform access, cannot change sessions, and cannot mint super admins.
     let mut admin = admin;
@@ -373,5 +384,30 @@ async fn impersonation_acts_as_the_user_and_is_recorded(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
+    assert!(ended);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_forced_sign_out_ends_the_impersonation(pool: PgPool) {
+    let (app, _, mut root) = setup(&pool).await;
+    let requester = user_id(&pool, DEFAULT_TENANT_ID, "requester@example.com").await;
+    let start = Some(json!({ "user_id": requester }));
+    assert_eq!(
+        root.change(&app, "impersonate", start).await,
+        StatusCode::OK
+    );
+    let replaced = root.cookie.clone();
+    assert_eq!(root.change(&app, "refresh", None).await, StatusCode::OK);
+
+    // Reusing a rotated cookie counts as theft and revokes every session of the super admin.
+    root.cookie = replaced;
+    assert_eq!(
+        root.change(&app, "refresh", None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let ended: bool = sqlx::query_scalar("SELECT ended_at IS NOT NULL FROM impersonation_events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(ended);
 }

@@ -1,9 +1,8 @@
 import { Eye, UserCog } from 'lucide-react';
-import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
-import { getErrorMessage } from './api';
+import { useAsyncAction } from './useAsyncAction';
 
 const BANNER_CLASSES =
   'flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b px-4 py-1.5 text-xs font-medium';
@@ -15,19 +14,12 @@ const BANNER_CLASSES =
 export function SessionBanner() {
   const { user, tenant, impersonatedBy, stopImpersonating } = useAuth();
   const navigate = useNavigate();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { run, pending, error } = useAsyncAction();
 
   if (user && impersonatedBy) {
     const handleStop = async () => {
-      setPending(true);
-      setError(null);
-      try {
-        await stopImpersonating();
+      if (await run(stopImpersonating, 'The impersonation could not be stopped.')) {
         navigate('/platform');
-      } catch (err) {
-        setError(getErrorMessage(err, 'The impersonation could not be stopped.'));
-        setPending(false);
       }
     };
     return (

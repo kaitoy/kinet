@@ -45,7 +45,6 @@ import { WorkspaceViewHeader, useDelayedPending } from '@/shared/DesignPrimitive
 import { getErrorMessage } from '@/shared/api';
 import {
   NOTIFICATION_TYPE_LABELS,
-  formatNotificationFullTimestamp,
   formatNotificationRelativeTime,
   formatNotificationTypeLabel,
 } from '@/shared/notifications/format';
@@ -54,6 +53,7 @@ import {
   type NotificationOutboxRecord,
   type OutboxStatus,
 } from '@/shared/types';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import { deleteAdminOutboxItem, listAdminOutbox, retryAdminOutboxItem } from '../deliveryQueueApi';
 import { useReadOnly } from '../readOnly';
 
@@ -112,10 +112,6 @@ interface OutboxCounts {
   sending_count: number;
   sent_count: number;
   failed_count: number;
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError';
 }
 
 function formatSortParam(sort: DataTableSort | null): string | undefined {
@@ -258,12 +254,7 @@ export function DeliveryQueueView({ onBack }: DeliveryQueueViewProps) {
         });
       })
       .catch((err) => {
-        if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          seq !== outboxSeqRef.current ||
-          isAbortError(err)
-        ) {
+        if (controller.signal.aborted || !mountedRef.current || seq !== outboxSeqRef.current) {
           return;
         }
         setOutboxError(getErrorMessage(err, 'Failed to load delivery queue.'));
@@ -428,7 +419,7 @@ export function DeliveryQueueView({ onBack }: DeliveryQueueViewProps) {
           return (
             <time
               dateTime={ts}
-              title={formatNotificationFullTimestamp(ts)}
+              title={formatTimestamp(ts)}
               className="font-mono text-xs text-muted-foreground tabular-nums"
             >
               {prefix}
@@ -748,20 +739,20 @@ export function DeliveryQueueView({ onBack }: DeliveryQueueViewProps) {
                 <div>
                   <dt className="text-xs font-semibold text-muted-foreground">Created</dt>
                   <dd className="mt-0.5 font-mono text-xs text-foreground tabular-nums">
-                    {formatNotificationFullTimestamp(inspectTarget.created_at)}
+                    {formatTimestamp(inspectTarget.created_at)}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs font-semibold text-muted-foreground">Next Attempt</dt>
                   <dd className="mt-0.5 font-mono text-xs text-foreground tabular-nums">
-                    {formatNotificationFullTimestamp(inspectTarget.next_attempt_at)}
+                    {formatTimestamp(inspectTarget.next_attempt_at)}
                   </dd>
                 </div>
                 {inspectTarget.sent_at && (
                   <div className="sm:col-span-2">
                     <dt className="text-xs font-semibold text-muted-foreground">Sent</dt>
                     <dd className="mt-0.5 font-mono text-xs text-foreground tabular-nums">
-                      {formatNotificationFullTimestamp(inspectTarget.sent_at)}
+                      {formatTimestamp(inspectTarget.sent_at)}
                     </dd>
                   </div>
                 )}

@@ -96,8 +96,8 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         );
     }
     assert_eq!(
-        op_count, 90,
-        "expected all 90 REST operations in OpenAPI spec"
+        op_count, 91,
+        "expected all 91 REST operations in OpenAPI spec"
     );
 
     // Sanity check ApiDoc::openapi() directly too.

@@ -36,13 +36,13 @@ import {
   type UserGroupRecord,
   type UserRecord,
 } from '@/shared/types';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import type { UpdateTicketPatch } from '../sync/mutations';
 import {
   buildAssigneeOptions,
   buildDetailSelectOptions,
   buildGroupOptions,
   formatRelativeTime,
-  formatTimestamp,
   type FieldSelectOption,
 } from '../ticketFieldMeta';
 import { InlineEditCell } from './InlineEditCell';

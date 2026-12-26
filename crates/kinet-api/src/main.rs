@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use kinet_api::auth::jwt::JwtService;
-use kinet_api::auth::{seed_admin, seed_operator, seed_super_admin};
+use kinet_api::auth::{seed_user_with_role, Role};
 use kinet_api::config::Config;
 use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
@@ -20,17 +20,8 @@ use tracing_subscriber::EnvFilter;
 enum CliCommand {
     Serve,
     EmailWorker,
-    SeedAdmin {
-        email: String,
-        name: String,
-        password: String,
-    },
-    SeedOperator {
-        email: String,
-        name: String,
-        password: String,
-    },
-    SeedSuperAdmin {
+    Seed {
+        role: Role,
         email: String,
         name: String,
         password: String,
@@ -58,52 +49,22 @@ async fn main() -> anyhow::Result<()> {
         .context("failed to connect to PostgreSQL")?;
 
     match command {
-        CliCommand::SeedAdmin {
+        CliCommand::Seed {
+            role,
             email,
             name,
             password,
         } => {
+            let label = role.as_str().replace('_', " ");
             sqlx::migrate!("./migrations")
                 .run(&pool)
                 .await
                 .context("failed to run database migrations")?;
-            let user_id = seed_admin(&pool, &email, &name, &password)
+            let user_id = seed_user_with_role(&pool, &email, &name, &password, role)
                 .await
-                .context("failed to seed admin account")?;
-            tracing::info!(%user_id, email = %email.trim().to_lowercase(), "seeded admin account");
-            println!("Seeded admin {user_id}");
-            Ok(())
-        }
-        CliCommand::SeedOperator {
-            email,
-            name,
-            password,
-        } => {
-            sqlx::migrate!("./migrations")
-                .run(&pool)
-                .await
-                .context("failed to run database migrations")?;
-            let user_id = seed_operator(&pool, &email, &name, &password)
-                .await
-                .context("failed to seed operator account")?;
-            tracing::info!(%user_id, email = %email.trim().to_lowercase(), "seeded operator account");
-            println!("Seeded operator {user_id}");
-            Ok(())
-        }
-        CliCommand::SeedSuperAdmin {
-            email,
-            name,
-            password,
-        } => {
-            sqlx::migrate!("./migrations")
-                .run(&pool)
-                .await
-                .context("failed to run database migrations")?;
-            let user_id = seed_super_admin(&pool, &email, &name, &password)
-                .await
-                .context("failed to seed super admin account")?;
-            tracing::info!(%user_id, email = %email.trim().to_lowercase(), "seeded super admin account");
-            println!("Seeded super admin {user_id}");
+                .with_context(|| format!("failed to seed {label} account"))?;
+            tracing::info!(%user_id, email = %email.trim().to_lowercase(), "seeded {label} account");
+            println!("Seeded {label} {user_id}");
             Ok(())
         }
         CliCommand::EmailWorker => {
@@ -270,37 +231,16 @@ fn parse_cli_args(args: &[String]) -> anyhow::Result<CliCommand> {
             }
             Ok(CliCommand::EmailWorker)
         }
-        "seed-admin" => {
-            let (email, name, password) = parse_seed_args("seed-admin", &args[2..])?;
-            Ok(CliCommand::SeedAdmin {
-                email,
-                name,
-                password,
-            })
-        }
-        "seed-operator" => {
-            let (email, name, password) = parse_seed_args("seed-operator", &args[2..])?;
-            Ok(CliCommand::SeedOperator {
-                email,
-                name,
-                password,
-            })
-        }
-        "seed-super-admin" => {
-            let (email, name, password) = parse_seed_args("seed-super-admin", &args[2..])?;
-            Ok(CliCommand::SeedSuperAdmin {
-                email,
-                name,
-                password,
-            })
-        }
+        "seed-admin" => parse_seed_args(Role::Admin, "seed-admin", &args[2..]),
+        "seed-operator" => parse_seed_args(Role::Operator, "seed-operator", &args[2..]),
+        "seed-super-admin" => parse_seed_args(Role::SuperAdmin, "seed-super-admin", &args[2..]),
         other => anyhow::bail!(
             "unknown subcommand '{other}'. Usage: kinet-api [email-worker | seed-admin|seed-operator|seed-super-admin --email <E> --name <N> --password <P>]"
         ),
     }
 }
 
-fn parse_seed_args(subcommand: &str, args: &[String]) -> anyhow::Result<(String, String, String)> {
+fn parse_seed_args(role: Role, subcommand: &str, args: &[String]) -> anyhow::Result<CliCommand> {
     let mut email: Option<String> = None;
     let mut name: Option<String> = None;
     let mut password: Option<String> = None;
@@ -341,11 +281,12 @@ fn parse_seed_args(subcommand: &str, args: &[String]) -> anyhow::Result<(String,
         i += 1;
     }
 
-    Ok((
-        email.context("missing required --email argument")?,
-        name.context("missing required --name argument")?,
-        password.context("missing required --password argument")?,
-    ))
+    Ok(CliCommand::Seed {
+        role,
+        email: email.context("missing required --email argument")?,
+        name: name.context("missing required --name argument")?,
+        password: password.context("missing required --password argument")?,
+    })
 }
 
 async fn shutdown_signal() {
@@ -397,7 +338,8 @@ mod tests {
         .unwrap();
         assert_eq!(
             seeded,
-            CliCommand::SeedOperator {
+            CliCommand::Seed {
+                role: Role::Operator,
                 email: "ops@example.com".into(),
                 name: "Ops Lead".into(),
                 password: "secret".into(),
@@ -416,7 +358,8 @@ mod tests {
         .unwrap();
         assert_eq!(
             seeded_admin,
-            CliCommand::SeedAdmin {
+            CliCommand::Seed {
+                role: Role::Admin,
                 email: "admin@example.com".into(),
                 name: "Admin".into(),
                 password: "secret".into(),

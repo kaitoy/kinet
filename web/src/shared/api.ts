@@ -5,7 +5,6 @@ import type {
   AuthSessionResponse,
   CurrentUser,
   FieldConflict,
-  ImpersonatorSummary,
   TenantSummary,
 } from './types';
 
@@ -37,10 +36,7 @@ type SessionListener = (session: AuthSessionResponse | null) => void;
 
 // Strictly in-memory token storage (never localStorage or sessionStorage).
 let inMemoryAccessToken: string | null = null;
-let inMemoryCurrentUser: CurrentUser | null = null;
-let inMemoryTenant: TenantSummary | null = null;
-let inMemoryImpersonator: ImpersonatorSummary | null = null;
-let inMemoryAttachmentSettings: AttachmentSettings | null = null;
+let inMemorySession: AuthSessionResponse | null = null;
 let sessionEpoch = 0;
 let refreshInFlight: Promise<AuthSessionResponse | null> | null = null;
 const sessionListeners = new Set<SessionListener>();
@@ -55,18 +51,23 @@ export function getAccessToken(): string | null {
   return inMemoryAccessToken;
 }
 
+/** The current session, or `null` when signed out. */
+export function getAuthSession(): AuthSessionResponse | null {
+  return inMemorySession;
+}
+
 export function getCurrentUser(): CurrentUser | null {
-  return inMemoryCurrentUser;
+  return inMemorySession?.user ?? null;
 }
 
 /** The user's tenant, or the one a super admin is browsing read-only. */
 export function getCurrentTenant(): TenantSummary | null {
-  return inMemoryTenant;
+  return inMemorySession?.tenant ?? null;
 }
 
 /** Attachment settings from the current session, or `null` when signed out. */
 export function getAttachmentSettings(): AttachmentSettings | null {
-  return inMemoryAttachmentSettings;
+  return inMemorySession?.attachments ?? null;
 }
 
 export function getSessionEpoch(): number {
@@ -75,10 +76,7 @@ export function getSessionEpoch(): number {
 
 function commitSessionState(session: AuthSessionResponse): void {
   inMemoryAccessToken = session.access_token;
-  inMemoryCurrentUser = session.user;
-  inMemoryTenant = session.tenant ?? null;
-  inMemoryImpersonator = session.impersonated_by ?? null;
-  inMemoryAttachmentSettings = session.attachments ?? null;
+  inMemorySession = session;
   refreshInFlight = null;
   for (const listener of sessionListeners) {
     listener(session);
@@ -102,39 +100,26 @@ export function applyAuthSession(session: AuthSessionResponse): void {
  * out or when `expectedEpoch` no longer matches the current session epoch.
  */
 export function updateCurrentUser(patch: Partial<CurrentUser>, expectedEpoch?: number): void {
-  if (!inMemoryCurrentUser || !inMemoryAccessToken) {
+  if (!inMemorySession || !inMemoryAccessToken) {
     return;
   }
   if (expectedEpoch !== undefined && expectedEpoch !== sessionEpoch) {
     return;
   }
-  inMemoryCurrentUser = { ...inMemoryCurrentUser, ...patch };
-  const snapshot: AuthSessionResponse = {
+  inMemorySession = {
+    ...inMemorySession,
     access_token: inMemoryAccessToken,
-    token_type: 'Bearer',
-    expires_in: 0,
-    user: inMemoryCurrentUser,
-    tenant: inMemoryTenant,
-    impersonated_by: inMemoryImpersonator,
-    attachments: inMemoryAttachmentSettings ?? {
-      enabled: false,
-      max_bytes: 0,
-      part_bytes: 0,
-      single_upload_max_bytes: 0,
-    },
+    user: { ...inMemorySession.user, ...patch },
   };
   for (const listener of sessionListeners) {
-    listener(snapshot);
+    listener(inMemorySession);
   }
 }
 
 export function clearAuthSession(): void {
   sessionEpoch += 1;
   inMemoryAccessToken = null;
-  inMemoryCurrentUser = null;
-  inMemoryTenant = null;
-  inMemoryImpersonator = null;
-  inMemoryAttachmentSettings = null;
+  inMemorySession = null;
   refreshInFlight = null;
   for (const listener of sessionListeners) {
     listener(null);
@@ -219,51 +204,60 @@ async function parseSuccessBody<T>(response: Response): Promise<T> {
 }
 
 /**
+ * Posts to an endpoint that rotates the refresh cookie, holding the refresh slot meanwhile, and
+ * hands the returned session to `commit`. Signs out on a status in `clearOn`. Returns `null` if
+ * the session changed (e.g. logout or login) while the request was in flight.
+ */
+async function rotateSession(
+  path: string,
+  clearOn: readonly number[],
+  commit: (session: AuthSessionResponse) => void,
+  body?: unknown,
+): Promise<AuthSessionResponse | null> {
+  const startEpoch = sessionEpoch;
+  const rotation = (async () => {
+    const response = await fetch(
+      path,
+      buildRequestInit(
+        { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) },
+        null,
+      ),
+    );
+    if (sessionEpoch !== startEpoch) {
+      return null;
+    }
+    if (!response.ok) {
+      const err = await parseErrorEnvelope(response);
+      if (sessionEpoch === startEpoch && clearOn.includes(err.status)) {
+        clearAuthSession();
+      }
+      throw err;
+    }
+    const session = await parseSuccessBody<AuthSessionResponse>(response);
+    if (sessionEpoch !== startEpoch) {
+      return null;
+    }
+    commit(session);
+    return session;
+  })();
+
+  refreshInFlight = rotation;
+  try {
+    return await rotation;
+  } finally {
+    if (refreshInFlight === rotation) {
+      refreshInFlight = null;
+    }
+  }
+}
+
+/**
  * Executes a single-flight POST /api/v1/auth/refresh using the HttpOnly refresh cookie.
  * Concurrent callers share the active promise so refresh token rotation never races.
  * Returns `null` if the session changed (e.g. logout or login) while the request was in flight.
  */
 export async function refreshSession(): Promise<AuthSessionResponse | null> {
-  if (refreshInFlight) {
-    return refreshInFlight;
-  }
-
-  const startEpoch = sessionEpoch;
-  const currentRefresh = (async () => {
-    const response = await fetch('/api/v1/auth/refresh', {
-      method: 'POST',
-      credentials: 'include',
-    });
-
-    if (sessionEpoch !== startEpoch) {
-      return null;
-    }
-
-    if (!response.ok) {
-      const err = await parseErrorEnvelope(response);
-      if (sessionEpoch === startEpoch && (err.status === 401 || err.status === 403)) {
-        clearAuthSession();
-      }
-      throw err;
-    }
-
-    const session = await parseSuccessBody<AuthSessionResponse>(response);
-    if (sessionEpoch !== startEpoch) {
-      return null;
-    }
-
-    commitSessionState(session);
-    return session;
-  })();
-
-  refreshInFlight = currentRefresh;
-  try {
-    return await currentRefresh;
-  } finally {
-    if (refreshInFlight === currentRefresh) {
-      refreshInFlight = null;
-    }
-  }
+  return refreshInFlight ?? rotateSession('/api/v1/auth/refresh', [401, 403], commitSessionState);
 }
 
 /**
@@ -280,36 +274,8 @@ export async function changeSession(
   while (refreshInFlight) {
     await refreshInFlight.catch(() => undefined);
   }
-  const startEpoch = sessionEpoch;
-  const change = (async () => {
-    const response = await fetch(path, {
-      method: 'POST',
-      credentials: 'include',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    if (!response.ok) {
-      const err = await parseErrorEnvelope(response);
-      if (sessionEpoch === startEpoch && err.status === 401) {
-        clearAuthSession();
-      }
-      throw err;
-    }
-    const session = await parseSuccessBody<AuthSessionResponse>(response);
-    if (sessionEpoch !== startEpoch) {
-      return null;
-    }
-    applyAuthSession(session);
-    return session;
-  })();
-  refreshInFlight = change;
-  try {
-    await change;
-  } finally {
-    if (refreshInFlight === change) {
-      refreshInFlight = null;
-    }
-  }
+  // 403 only means that the user is not a super admin, so it does not end the session.
+  await rotateSession(path, [401], applyAuthSession, body);
 }
 
 export async function ensureFreshToken(): Promise<string> {

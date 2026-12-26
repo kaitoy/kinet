@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::auth::routes::{
     extract_cookie, generate_refresh_token, hash_refresh_token, issue_session_response,
-    revoke_all_active_tokens, AuthTokenResponse, AuthUserSummary, REFRESH_COOKIE_NAME,
+    revoke_all_active_tokens, AuthTokenResponse, AuthUserSummary, UserRow, REFRESH_COOKIE_NAME,
 };
 use crate::auth::{AvatarStyle, Role};
 use crate::error::{ApiError, ErrorResponse};
@@ -55,6 +55,30 @@ pub(crate) struct SessionIdentity {
     pub(crate) impersonated_by: Option<ImpersonatorSummary>,
 }
 
+impl SessionIdentity {
+    /// Describe a session acting as `user`.
+    pub(crate) fn new(
+        user: UserRow,
+        tenant: Option<TenantSummary>,
+        impersonated_by: Option<ImpersonatorSummary>,
+    ) -> Result<Self, ApiError> {
+        let role = Role::parse(&user.role)?;
+        Ok(Self {
+            user: AuthUserSummary {
+                id: user.id,
+                display_name: user.display_name,
+                email: user.email,
+                role: role.as_str(),
+                avatar_style: AvatarStyle::parse(&user.avatar_style)?.as_str(),
+                avatar_updated_at: user.avatar_updated_at,
+            },
+            role,
+            tenant,
+            impersonated_by,
+        })
+    }
+}
+
 /// What a rotation does to a super admin's session.
 enum SessionChange {
     /// Plain refresh: keep the selected tenant or the impersonation while it is still valid.
@@ -72,18 +96,6 @@ struct TokenRow {
     revoked_at: Option<DateTime<Utc>>,
     selected_tenant_id: Option<Uuid>,
     impersonation_event_id: Option<Uuid>,
-}
-
-#[derive(Debug, sqlx::FromRow)]
-struct SessionUserRow {
-    id: Uuid,
-    tenant_id: Option<Uuid>,
-    display_name: String,
-    email: String,
-    role: String,
-    is_active: bool,
-    avatar_style: String,
-    avatar_updated_at: Option<DateTime<Utc>>,
 }
 
 /// Rotate the HttpOnly refresh cookie and issue a fresh RS256 access token.
@@ -182,6 +194,32 @@ pub(crate) async fn load_tenant<'e>(
         .await
 }
 
+/// Store a new refresh token for `user_id` and return its raw value for the cookie.
+pub(crate) async fn insert_refresh_token(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    ttl_days: i64,
+    selected_tenant_id: Option<Uuid>,
+    impersonation_event_id: Option<Uuid>,
+) -> Result<String, sqlx::Error> {
+    let raw = generate_refresh_token();
+    sqlx::query(
+        "INSERT INTO refresh_tokens (
+             id, user_id, token_hash, expires_at, selected_tenant_id, impersonation_event_id
+         )
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(user_id)
+    .bind(hash_refresh_token(&raw))
+    .bind(Utc::now() + Duration::days(ttl_days))
+    .bind(selected_tenant_id)
+    .bind(impersonation_event_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(raw)
+}
+
 /// Replace the refresh token in the cookie, applying `change` to the session it stands for.
 async fn rotate_session(
     state: &AppState,
@@ -221,7 +259,7 @@ async fn rotate_session(
     }
 
     let mut selected_tenant_id = None;
-    let mut impersonation: Option<(Uuid, SessionUserRow)> = None;
+    let mut impersonation: Option<(Uuid, UserRow)> = None;
     match change {
         // A demoted super admin keeps neither.
         SessionChange::Keep if is_super_admin => {
@@ -277,20 +315,13 @@ async fn rotate_session(
         .bind(token.id)
         .execute(&mut *tx)
         .await?;
-    let raw_refresh = generate_refresh_token();
-    sqlx::query(
-        "INSERT INTO refresh_tokens (
-             id, user_id, token_hash, expires_at, selected_tenant_id, impersonation_event_id
-         )
-         VALUES ($1, $2, $3, $4, $5, $6)",
+    let raw_refresh = insert_refresh_token(
+        &mut tx,
+        owner.id,
+        state.config.refresh_ttl_days,
+        selected_tenant_id,
+        event_id,
     )
-    .bind(Uuid::now_v7())
-    .bind(owner.id)
-    .bind(hash_refresh_token(&raw_refresh))
-    .bind(Utc::now() + Duration::days(state.config.refresh_ttl_days))
-    .bind(selected_tenant_id)
-    .bind(event_id)
-    .execute(&mut *tx)
     .await?;
 
     let (user, impersonated_by) = match impersonation {
@@ -304,22 +335,9 @@ async fn rotate_session(
         None => (owner, None),
     };
     let tenant = load_tenant(&mut *tx, user.tenant_id.or(selected_tenant_id)).await?;
+    let session = SessionIdentity::new(user, tenant, impersonated_by)?;
     tx.commit().await?;
 
-    let role = Role::parse(&user.role)?;
-    let session = SessionIdentity {
-        user: AuthUserSummary {
-            id: user.id,
-            display_name: user.display_name,
-            email: user.email,
-            role: role.as_str(),
-            avatar_style: AvatarStyle::parse(&user.avatar_style)?.as_str(),
-            avatar_updated_at: user.avatar_updated_at,
-        },
-        role,
-        tenant,
-        impersonated_by,
-    };
     issue_session_response(state, session, &raw_refresh)
 }
 
@@ -327,8 +345,8 @@ async fn rotate_session(
 async fn load_active_user(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
-) -> Result<Option<SessionUserRow>, sqlx::Error> {
-    let user: Option<SessionUserRow> = sqlx::query_as(
+) -> Result<Option<UserRow>, sqlx::Error> {
+    let user: Option<UserRow> = sqlx::query_as(
         "SELECT u.id, u.tenant_id, u.display_name, u.email, u.role,
                 u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
                 u.avatar_style, u.avatar_updated_at
@@ -346,7 +364,7 @@ async fn load_active_user(
 async fn load_target(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
-) -> Result<Option<SessionUserRow>, sqlx::Error> {
+) -> Result<Option<UserRow>, sqlx::Error> {
     let user = load_active_user(tx, user_id).await?;
     Ok(user.filter(|u| u.tenant_id.is_some()))
 }

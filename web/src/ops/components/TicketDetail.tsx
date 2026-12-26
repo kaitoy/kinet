@@ -85,6 +85,7 @@ import {
   type UserGroupRecord,
   type UserRecord,
 } from '@/shared/types';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { useTicketSuggestions } from '../hooks/useTicketSuggestions';
 import {
@@ -101,7 +102,6 @@ import {
   buildAssigneeOptions,
   buildGroupOptions,
   formatSnakeLabel,
-  formatTimestamp,
 } from '../ticketFieldMeta';
 import { SuggestionChip, formatConfidencePercent } from './SuggestionChip';
 import { TicketAuditHistory } from './TicketAuditHistory';

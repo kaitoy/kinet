@@ -50,10 +50,6 @@ interface SmtpDraft {
   fromName: string;
 }
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError';
-}
-
 function draftFromSmtpSettings(settings: SmtpSettingsResponse): SmtpDraft {
   return {
     enabled: settings.enabled,
@@ -114,7 +110,7 @@ export function SmtpSettingsView() {
         setDraft(draftFromSmtpSettings(data));
       })
       .catch((err) => {
-        if (controller.signal.aborted || !mountedRef.current || isAbortError(err)) {
+        if (controller.signal.aborted || !mountedRef.current) {
           return;
         }
         setSmtpLoadError(getErrorMessage(err, 'Failed to load SMTP settings.'));

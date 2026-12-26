@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAuthSession, clearAuthSession } from '@/shared/api';
 import { jsonResponse } from '@/test-utils/apiResponse';
 import type { NotificationListResponse, NotificationRecord } from '@/shared/types';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import { buildNotificationsQuery } from '../api';
 import {
   computeNextPollDelayMs,
-  formatNotificationFullTimestamp,
   formatNotificationRelativeTime,
   formatNotificationTypeLabel,
   NOTIFICATION_POLL_BASE_MS,
@@ -142,8 +142,8 @@ describe('notification formatting & query helpers', () => {
     expect(formatNotificationRelativeTime('2026-12-19T15:05:00Z')).toBe('2d ago');
     expect(formatNotificationRelativeTime('2026-12-01T15:05:00Z')).toBe('2026-12-01');
 
-    expect(formatNotificationFullTimestamp('2026-12-21T15:00:00Z')).toBeTruthy();
-    expect(formatNotificationFullTimestamp('not-a-date')).toBe('not-a-date');
+    expect(formatTimestamp('2026-12-21T15:00:00Z')).toBeTruthy();
+    expect(formatTimestamp('not-a-date')).toBe('not-a-date');
   });
 
   it('builds encoded notification list query strings', () => {

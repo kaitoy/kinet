@@ -14,17 +14,6 @@ export function formatPortalLabel(value: string): string {
     .join(' ');
 }
 
-export function formatPortalDate(isoTimestamp: string | null | undefined): string {
-  if (!isoTimestamp) {
-    return '—';
-  }
-  const parsed = Date.parse(isoTimestamp);
-  if (Number.isNaN(parsed)) {
-    return isoTimestamp;
-  }
-  return new Date(parsed).toLocaleString();
-}
-
 export function isValidIso8601Input(raw: string): boolean {
   if (!ISO8601_DATE_OR_DATETIME_RE.test(raw)) {
     return false;

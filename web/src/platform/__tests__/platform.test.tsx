@@ -104,6 +104,41 @@ describe('Platform Administration', () => {
     expect(screen.getByRole('combobox', { name: 'Browse tenant' }).textContent).toBe('No tenant');
   });
 
+  it('sorts and filters the tenant list', async () => {
+    mockFetch({
+      '/api/v1/auth/refresh': () => jsonResponse(session()),
+      '/api/v1/platform/tenants': () =>
+        jsonResponse([
+          { ...ACME, user_count: 9 },
+          { ...ACME, id: 'g', slug: 'globex', display_name: 'Globex', user_count: 10 },
+          { ...ACME, id: 'i', slug: 'initech', display_name: 'Initech', is_active: false },
+        ]),
+    });
+    renderApp('/platform/tenants');
+    await screen.findByRole('link', { name: 'Acme Inc.' });
+    const names = () => screen.queryAllByRole('link', { name: /Acme|Globex|Initech/ }).map((el) => el.textContent);
+
+    fireEvent.click(screen.getByTestId('data-table-header-user_count'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sort descending' }));
+    expect(names()).toEqual(['Globex', 'Acme Inc.', 'Initech']);
+
+    fireEvent.click(screen.getByTestId('data-table-header-is_active'));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter Status' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Active' }));
+    expect(names()).toEqual(['Globex', 'Acme Inc.']);
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(screen.getByTestId('data-table-header-slug'));
+    fireEvent.change(screen.getByTestId('data-table-header-slug-filter'), {
+      target: { value: 'ACM' },
+    });
+    await waitFor(() => expect(names()).toEqual(['Acme Inc.']));
+    fireEvent.change(screen.getByTestId('data-table-header-slug-filter'), {
+      target: { value: 'nothing' },
+    });
+    expect(await screen.findByText('No records match the current filters.')).toBeTruthy();
+  });
+
   it('redirects tenant users away', async () => {
     mockFetch({
       '/api/v1/auth/refresh': () =>
@@ -154,6 +189,7 @@ describe('Platform Administration', () => {
     mockFetch({
       '/api/v1/auth/refresh': () => jsonResponse(session()),
       '/api/v1/platform/tenants': () => jsonResponse([ACME]),
+      '/api/v1/platform/tenants/tenant-acme': () => jsonResponse(ACME),
       '/api/v1/platform/tenants/tenant-acme/users': () =>
         jsonResponse([
           {

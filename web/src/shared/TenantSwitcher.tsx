@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
 import {
@@ -9,49 +8,33 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { SELECT_EMPTY_VALUE } from '@/lib/utils';
-import { apiFetch, getErrorMessage } from './api';
 import type { PlatformTenant } from './types';
+import { useAsyncAction } from './useAsyncAction';
+import { usePlatformResource } from './usePlatformResource';
 
 /**
  * App-bar control with which a super admin opens one tenant's Operator Workbench read-only,
  * switches to another, or returns to Platform Administration. Renders nothing for other users.
  */
 export function TenantSwitcher() {
-  const { user, tenant, selectTenant } = useAuth();
+  const { user } = useAuth();
+  return user?.role === 'super_admin' ? <TenantSelect /> : null;
+}
+
+function TenantSelect() {
+  const { tenant, selectTenant } = useAuth();
   const navigate = useNavigate();
-  const isSuperAdmin = user?.role === 'super_admin';
-  const [tenants, setTenants] = useState<PlatformTenant[]>([]);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(() => {
-    apiFetch<PlatformTenant[]>('/api/v1/platform/tenants').then(
-      setTenants,
-      (err: unknown) => setError(getErrorMessage(err, 'Tenants could not be loaded.')),
-    );
-  }, []);
-
-  useEffect(() => {
-    if (isSuperAdmin) {
-      load();
-    }
-  }, [isSuperAdmin, load]);
-
-  if (!isSuperAdmin) {
-    return null;
-  }
+  const { data, error: listError, reload } = usePlatformResource<PlatformTenant[]>(
+    '/api/v1/platform/tenants',
+  );
+  const { run, pending, error: selectError } = useAsyncAction();
+  const error = selectError ?? listError;
+  const tenants = data ?? [];
 
   async function handleChange(value: string) {
     const tenantId = value === SELECT_EMPTY_VALUE ? null : value;
-    setPending(true);
-    setError(null);
-    try {
-      await selectTenant(tenantId);
+    if (await run(() => selectTenant(tenantId), 'The tenant could not be opened.')) {
       navigate(tenantId ? '/ops' : '/platform');
-    } catch (err) {
-      setError(getErrorMessage(err, 'The tenant could not be opened.'));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -72,7 +55,7 @@ export function TenantSwitcher() {
         onValueChange={(value) => void handleChange(value)}
         onOpenChange={(open) => {
           if (open) {
-            load();
+            reload();
           }
         }}
       >

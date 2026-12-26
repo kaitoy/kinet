@@ -3,7 +3,12 @@ import { Suspense, lazy, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { KineticLogoMark } from '@/shared/DesignPrimitives';
 import { useWorkspaceTheme } from '@/shared/theme';
-import { isWorkbenchRole, type TenantSummary, type UserRole } from '@/shared/types';
+import {
+  canOpenWorkbench,
+  isWorkbenchRole,
+  type TenantSummary,
+  type UserRole,
+} from '@/shared/types';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import LoginPage from './auth/LoginPage';
 
@@ -192,11 +197,7 @@ export function AppRoutes() {
       <Route
         path="/ops/*"
         element={
-          <RequireRole
-            allows={(role, tenant) =>
-              isWorkbenchRole(role) || (role === 'super_admin' && tenant !== null)
-            }
-          >
+          <RequireRole allows={canOpenWorkbench}>
             <OpsApp />
           </RequireRole>
         }

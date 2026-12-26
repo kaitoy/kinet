@@ -61,6 +61,7 @@ impl Modify for SecurityAddon {
         crate::auth::session::impersonate,
         crate::auth::session::stop_impersonating,
         crate::tenants::list_tenants,
+        crate::tenants::get_tenant,
         crate::tenants::create_tenant,
         crate::tenants::update_tenant,
         crate::tenants::list_tenant_users,

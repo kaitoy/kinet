@@ -31,10 +31,18 @@ export const AVATAR_STYLE_LABELS: Record<AvatarStyle, string> = {
 };
 
 /**
- * Return whether the given role grants access to the Operator Workbench (`/ops/*`).
+ * Return whether the given role works in the Operator Workbench (`/ops/*`) of its own tenant.
  */
 export function isWorkbenchRole(role: UserRole): boolean {
   return role === 'admin' || role === 'operator';
+}
+
+/**
+ * Return whether a session may open the Operator Workbench: a workbench role, or a super admin
+ * browsing a tenant.
+ */
+export function canOpenWorkbench(role: UserRole, tenant: TenantSummary | null): boolean {
+  return isWorkbenchRole(role) || (role === 'super_admin' && tenant !== null);
 }
 
 export const TICKET_TYPES = [

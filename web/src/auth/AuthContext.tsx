@@ -13,9 +13,7 @@ import {
   changeSession,
   clearAuthSession,
   ensureFreshToken,
-  getAccessToken,
-  getCurrentTenant,
-  getCurrentUser,
+  getAuthSession,
   getSessionEpoch,
   refreshSession,
   subscribeAuthSession,
@@ -58,27 +56,18 @@ export interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<CurrentUser | null>(() => getCurrentUser());
-  const [tenant, setTenant] = useState<TenantSummary | null>(() => getCurrentTenant());
-  const [impersonatedBy, setImpersonatedBy] = useState<ImpersonatorSummary | null>(null);
-  const [accessToken, setAccessTokenState] = useState<string | null>(() => getAccessToken());
+  const [session, setSession] = useState<AuthSessionResponse | null>(() => getAuthSession());
+  const user = session?.user ?? null;
+  const tenant = session?.tenant ?? null;
+  const impersonatedBy = session?.impersonated_by ?? null;
+  const accessToken = session?.access_token ?? null;
   const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
     let active = true;
 
-    const unsubscribe = subscribeAuthSession((session) => {
-      if (!active) {
-        return;
-      }
-      setUser(session?.user ?? null);
-      setTenant(session?.tenant ?? null);
-      setImpersonatedBy(session?.impersonated_by ?? null);
-      setAccessTokenState(session?.access_token ?? null);
-    });
-
-    setUser(getCurrentUser());
-    setAccessTokenState(getAccessToken());
+    const unsubscribe = subscribeAuthSession(setSession);
+    setSession(getAuthSession());
 
     void refreshSession()
       .catch(() => undefined)

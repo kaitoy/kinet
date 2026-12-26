@@ -4521,6 +4521,44 @@ export type PlatformCreateTenantResponses = {
 
 export type PlatformCreateTenantResponse = PlatformCreateTenantResponses[keyof PlatformCreateTenantResponses];
 
+export type PlatformGetTenantData = {
+    body?: never;
+    path: {
+        /**
+         * Tenant UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/platform/tenants/{id}';
+};
+
+export type PlatformGetTenantErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Tenant not found
+     */
+    404: ErrorResponse;
+};
+
+export type PlatformGetTenantError = PlatformGetTenantErrors[keyof PlatformGetTenantErrors];
+
+export type PlatformGetTenantResponses = {
+    /**
+     * The tenant
+     */
+    200: ApiResponseTenantResponse;
+};
+
+export type PlatformGetTenantResponse = PlatformGetTenantResponses[keyof PlatformGetTenantResponses];
+
 export type PlatformUpdateTenantData = {
     body: UpdateTenantRequest;
     path: {

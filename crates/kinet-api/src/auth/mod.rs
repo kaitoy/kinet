@@ -20,7 +20,7 @@ pub const DEFAULT_TENANT_ID: Uuid = Uuid::from_u128(0x01950000_0000_7000_8000_00
 
 pub use jwt::JwtService;
 pub use middleware::{
-    AdminUser, AuthUser, OperatorUser, RequesterUser, SuperAdminUser, TenantUser,
+    AdminUser, AuthUser, OperatorReader, OperatorUser, RequesterUser, SuperAdminUser, TenantUser,
 };
 
 /// Authorization role assigned to kinet users and embedded in JWT claims.
@@ -189,17 +189,9 @@ pub async fn seed_operator(
     seed_user_with_role(pool, email, display_name, password_plain, Role::Operator).await
 }
 
-/// Create or update an active platform super admin, who belongs to no tenant.
-pub async fn seed_super_admin(
-    pool: &PgPool,
-    email: &str,
-    display_name: &str,
-    password_plain: &str,
-) -> anyhow::Result<Uuid> {
-    seed_user_with_role(pool, email, display_name, password_plain, Role::SuperAdmin).await
-}
-
-async fn seed_user_with_role(
+/// Create or update an active account with `role`, in the default tenant unless it is a super
+/// admin, who belongs to no tenant.
+pub async fn seed_user_with_role(
     pool: &PgPool,
     email: &str,
     display_name: &str,

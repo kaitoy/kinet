@@ -6,18 +6,12 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import type { PlatformTenant } from '@/shared/types';
 import { useAdminRequest } from '@/shared/useAdminRequest';
-import { usePlatformList } from './usePlatformList';
+import { usePlatformResource } from '@/shared/usePlatformResource';
+import { ACTIVE_FILTER, type PlatformColumn, PlatformTable } from './PlatformTable';
 
 const EMPTY_DRAFT = {
   display_name: '',
@@ -44,11 +38,58 @@ const FIELDS: readonly {
   { key: 'admin_password', label: 'Initial password', type: 'password', hint: 'At least 8 characters.' },
 ];
 
+const COLUMNS: readonly PlatformColumn<PlatformTenant>[] = [
+  {
+    id: 'display_name',
+    header: 'Display name',
+    value: (tenant) => tenant.display_name,
+    filter: { kind: 'text', placeholder: 'Filter display name...' },
+    cell: (tenant) => (
+      <Link
+        to={`/platform/tenants/${tenant.id}`}
+        className="font-semibold text-foreground underline-offset-2 hover:underline"
+      >
+        {tenant.display_name}
+      </Link>
+    ),
+  },
+  {
+    id: 'slug',
+    header: 'Tenant name',
+    value: (tenant) => tenant.slug,
+    filter: { kind: 'text', placeholder: 'Filter tenant name...' },
+    className: 'font-mono text-xs',
+    cell: (tenant) => tenant.slug,
+  },
+  {
+    id: 'user_count',
+    header: 'Users',
+    value: (tenant) => tenant.user_count,
+    className: 'tabular-nums',
+    cell: (tenant) => tenant.user_count,
+  },
+  {
+    id: 'is_active',
+    header: 'Status',
+    value: (tenant) => String(tenant.is_active),
+    filter: ACTIVE_FILTER,
+    noTruncate: true,
+    cell: (tenant) => <UserStatusBadge isActive={tenant.is_active} />,
+  },
+  {
+    id: 'created_at',
+    header: 'Created',
+    value: (tenant) => Date.parse(tenant.created_at),
+    noTruncate: true,
+    className: 'font-mono text-xs text-[var(--color-ink-secondary)] tabular-nums',
+    cell: (tenant) => formatTimestamp(tenant.created_at),
+  },
+];
+
 /** Lists every tenant and creates new ones together with their first admin. */
 export function TenantsView() {
-  const { items: tenants, error: listError, reload } = usePlatformList<PlatformTenant>(
-    '/api/v1/platform/tenants',
-  );
+  const list = usePlatformResource<PlatformTenant[]>('/api/v1/platform/tenants');
+  const tenants = list.data;
   const { run, pending, error } = useAdminRequest();
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
@@ -59,11 +100,11 @@ export function TenantsView() {
     if (await run('/api/v1/platform/tenants', 'POST', draft)) {
       setDraft(EMPTY_DRAFT);
       setCreateOpen(false);
-      reload();
+      list.reload();
     }
   }
 
-  const message = error ?? listError;
+  const message = error ?? list.error;
   return (
     <section aria-label="Tenants" className="flex flex-col gap-3.5">
       <Card className="gap-3 p-4">
@@ -127,38 +168,13 @@ export function TenantsView() {
         </Alert>
       )}
 
-      <Card className="gap-0 overflow-x-auto p-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Display name</TableHead>
-              <TableHead>Tenant name</TableHead>
-              <TableHead>Users</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Created</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {tenants?.map((tenant) => (
-              <TableRow key={tenant.id}>
-                <TableCell>
-                  <Link
-                    to={`/platform/tenants/${tenant.id}`}
-                    className="font-semibold text-foreground underline-offset-2 hover:underline"
-                  >
-                    {tenant.display_name}
-                  </Link>
-                </TableCell>
-                <TableCell className="font-mono text-xs">{tenant.slug}</TableCell>
-                <TableCell className="tabular-nums">{tenant.user_count}</TableCell>
-                <TableCell>
-                  <UserStatusBadge isActive={tenant.is_active} />
-                </TableCell>
-                <TableCell>{new Date(tenant.created_at).toLocaleDateString()}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+      <Card className="flex min-w-0 flex-col gap-0 overflow-hidden py-0">
+        <PlatformTable
+          list={list}
+          columns={COLUMNS}
+          caption="Tenants"
+          emptyMessage="There are no tenants yet."
+        />
       </Card>
     </section>
   );

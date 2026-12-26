@@ -9,10 +9,10 @@ A **super admin** (`super_admin` role) runs the deployment as a whole. The accou
 
 ## Tenants {#tenants}
 
-**Tenants** lists every tenant with its user count and status.
+**Tenants** lists every tenant with its user count and status. Select a column header to sort or filter the list. The user list of a tenant and **Impersonation History** work the same way.
 
 - **New Tenant** creates a tenant with the built-in ticket fields and its first admin, who then adds the other accounts. The tenant name is typed at sign-in and cannot be changed later. The display name can.
-- Open a tenant to rename it, to disable or enable it, and to find its users.
+- Open a tenant to rename it, to disable or enable it, and to find its users. At most 200 users are listed at a time, and column filters apply only to those. In a larger tenant, narrow the list with **Find a user**.
 - **Disable Tenant** blocks sign-in for all of the tenant's users. Those already signed in lose access within 15 minutes. No data is deleted.
 
 ## Browsing a tenant {#browsing-a-tenant}
@@ -24,7 +24,7 @@ Choose a tenant in the **Browse tenant** menu in the header to open its Operator
 To make changes, or to see exactly what one person sees, open the tenant and select **Impersonate** next to an active user. You get that user's workspace and permissions, and a strip at the top shows whom you are acting as. **Stop impersonating** brings you back.
 
 - Changes are saved under the impersonated user's name, in ticket history too.
-- **Impersonation History** records who acted as whom, and from when to when. Compare it with the time of a change to find who made it.
+- **Impersonation History** records who acted as whom, and from when to when. Compare it with the time of a change to find who made it. The 200 most recent entries are shown.
 - Signing out also ends the impersonation. So does disabling the user or their tenant, within 15 minutes.
 - Super admins cannot be impersonated.
 

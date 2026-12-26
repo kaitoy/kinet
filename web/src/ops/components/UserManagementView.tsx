@@ -41,7 +41,7 @@ import {
   type UserListResponse,
   type UserRole,
 } from '@/shared/types';
-import { formatTimestamp } from '../ticketFieldMeta';
+import { formatTimestamp } from '@/shared/formatTimestamp';
 import {
   CreateUserDialog,
   EditUserDialog,

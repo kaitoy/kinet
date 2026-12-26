@@ -53,7 +53,8 @@ pub struct TenantUser {
 impl TenantUser {
     /// Extract a caller whose role satisfies `allows`.
     ///
-    /// With `browsable`, a super admin who selected a tenant also passes, but only to read.
+    /// With `browsable`, a super admin who selected a tenant also passes. Set it only when the
+    /// request changes nothing.
     async fn extract(
         parts: &mut Parts,
         state: &AppState,
@@ -61,7 +62,7 @@ impl TenantUser {
         browsable: bool,
     ) -> Result<Self, ApiError> {
         let user = AuthUser::from_request_parts(parts, state).await?;
-        let browsing = browsable && user.role == Role::SuperAdmin && is_read(parts);
+        let browsing = browsable && user.role == Role::SuperAdmin;
         if !allows(user.role) && !browsing {
             return Err(ApiError::Forbidden);
         }
@@ -71,13 +72,6 @@ impl TenantUser {
             tenant_id: user.tenant_id.ok_or(ApiError::Forbidden)?,
         })
     }
-}
-
-/// Whether the request changes nothing: a safe method, or one of the lookups that use `POST`
-/// only to carry a body. A new `POST` route is therefore closed to browsing super admins.
-fn is_read(parts: &Parts) -> bool {
-    let path = parts.uri.path();
-    parts.method.is_safe() || path.ends_with("/resolve-names") || path.ends_with("/download-link")
 }
 
 /// Extractor enforcing the `admin` role (or read-only browsing by a super admin).
@@ -91,7 +85,8 @@ impl FromRequestParts<AppState> for AdminUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        TenantUser::extract(parts, state, |role| role == Role::Admin, true)
+        let browsable = parts.method.is_safe();
+        TenantUser::extract(parts, state, |role| role == Role::Admin, browsable)
             .await
             .map(Self)
     }
@@ -103,6 +98,25 @@ impl FromRequestParts<AppState> for AdminUser {
 pub struct OperatorUser(pub TenantUser);
 
 impl FromRequestParts<AppState> for OperatorUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let browsable = parts.method.is_safe();
+        TenantUser::extract(parts, state, |role| role.is_workbench_role(), browsable)
+            .await
+            .map(Self)
+    }
+}
+
+/// Like [`OperatorUser`], for lookups that change nothing but use `POST`: a browsing super admin
+/// passes whatever the method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OperatorReader(pub TenantUser);
+
+impl FromRequestParts<AppState> for OperatorReader {
     type Rejection = ApiError;
 
     async fn from_request_parts(

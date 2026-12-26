@@ -17,21 +17,22 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { RoleBadge, UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
-import { getErrorMessage } from '@/shared/api';
-import { isWorkbenchRole, type PlatformTenant, type PlatformTenantUser } from '@/shared/types';
+import {
+  USER_ROLES,
+  USER_ROLE_LABELS,
+  isWorkbenchRole,
+  type PlatformTenant,
+  type PlatformTenantUser,
+} from '@/shared/types';
 import { useAdminRequest } from '@/shared/useAdminRequest';
-import { usePlatformList } from './usePlatformList';
+import { useAsyncAction } from '@/shared/useAsyncAction';
+import { usePlatformResource } from '@/shared/usePlatformResource';
+import { ACTIVE_FILTER, type PlatformColumn, PlatformTable } from './PlatformTable';
 
 const SEARCH_DEBOUNCE_MS = 250;
+/** Most users the API returns for one search. */
+const MAX_USERS = 200;
 
 /** One tenant: rename or disable it, and find the user to impersonate. */
 export function TenantDetailView() {
@@ -48,38 +49,93 @@ export function TenantDetailView() {
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  const tenants = usePlatformList<PlatformTenant>('/api/v1/platform/tenants');
-  const users = usePlatformList<PlatformTenantUser>(
+  const tenantResource = usePlatformResource<PlatformTenant>(tenantPath);
+  const users = usePlatformResource<PlatformTenantUser[]>(
     `${tenantPath}/users?q=${encodeURIComponent(query)}`,
   );
   const { run, pending, error } = useAdminRequest();
   const [confirmDisable, setConfirmDisable] = useState(false);
-  const [startingUserId, setStartingUserId] = useState<string | null>(null);
-  const [startError, setStartError] = useState<string | null>(null);
+  const impersonation = useAsyncAction();
 
-  const tenant = tenants.items?.find((item) => item.id === tenantId);
+  const tenant = tenantResource.data;
   const [name, setName] = useState('');
   useEffect(() => setName(tenant?.display_name ?? ''), [tenant?.display_name]);
 
   async function save(changes: Partial<Pick<PlatformTenant, 'display_name' | 'is_active'>>) {
     if (await run(tenantPath, 'PATCH', changes)) {
-      tenants.reload();
+      tenantResource.reload();
     }
   }
 
   async function handleImpersonate(target: PlatformTenantUser) {
-    setStartingUserId(target.id);
-    setStartError(null);
-    try {
-      await impersonate(target.id);
+    if (
+      await impersonation.run(
+        () => impersonate(target.id),
+        'The impersonation could not be started.',
+      )
+    ) {
       navigate(isWorkbenchRole(target.role) ? '/ops' : '/portal');
-    } catch (err) {
-      setStartError(getErrorMessage(err, 'The impersonation could not be started.'));
-      setStartingUserId(null);
     }
   }
 
-  const message = startError ?? error ?? tenants.error ?? users.error;
+  const columns: PlatformColumn<PlatformTenantUser>[] = [
+    {
+      id: 'display_name',
+      header: 'Name',
+      value: (entry) => entry.display_name,
+      filter: { kind: 'text', placeholder: 'Filter name...' },
+      className: 'font-medium',
+      cell: (entry) => entry.display_name,
+    },
+    {
+      id: 'email',
+      header: 'Email',
+      value: (entry) => entry.email,
+      filter: { kind: 'text', placeholder: 'Filter email...' },
+      className: 'font-mono text-xs',
+      cell: (entry) => entry.email,
+    },
+    {
+      id: 'role',
+      header: 'Role',
+      value: (entry) => entry.role,
+      filter: {
+        kind: 'select',
+        allLabel: 'All roles',
+        options: USER_ROLES.map((role) => ({ value: role, label: USER_ROLE_LABELS[role] })),
+      },
+      noTruncate: true,
+      cell: (entry) => <RoleBadge role={entry.role} />,
+    },
+    {
+      id: 'is_active',
+      header: 'Status',
+      value: (entry) => String(entry.is_active),
+      filter: ACTIVE_FILTER,
+      noTruncate: true,
+      cell: (entry) => <UserStatusBadge isActive={entry.is_active} />,
+    },
+    {
+      id: 'action',
+      header: 'Action',
+      noTruncate: true,
+      cell: (entry) => (
+        <Button
+          type="button"
+          variant="outline"
+          size="compact"
+          aria-label={`Impersonate ${entry.display_name}`}
+          disabled={!entry.is_active || !tenant?.is_active || impersonation.pending}
+          onClick={() => void handleImpersonate(entry)}
+        >
+          <UserCog className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+          <span>Impersonate</span>
+        </Button>
+      ),
+    },
+  ];
+
+  const message = impersonation.error ?? error ?? tenantResource.error ?? users.error;
   return (
     <section aria-label="Tenant" className="flex flex-col gap-3.5">
       <Card className="gap-3 p-4">
@@ -142,8 +198,8 @@ export function TenantDetailView() {
         </Alert>
       )}
 
-      <Card className="gap-3 overflow-x-auto p-4">
-        <div className="flex max-w-80 flex-col gap-1">
+      <Card className="flex min-w-0 flex-col gap-0 overflow-hidden py-0">
+        <div className="flex max-w-80 flex-col gap-1 p-4">
           <Label htmlFor={`${idPrefix}-search`}>Find a user</Label>
           <Input
             id={`${idPrefix}-search`}
@@ -153,49 +209,18 @@ export function TenantDetailView() {
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Email</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Action</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {users.items?.map((entry) => (
-              <TableRow key={entry.id}>
-                <TableCell className="font-medium">{entry.display_name}</TableCell>
-                <TableCell className="font-mono text-xs">{entry.email}</TableCell>
-                <TableCell>
-                  <RoleBadge role={entry.role} />
-                </TableCell>
-                <TableCell>
-                  <UserStatusBadge isActive={entry.is_active} />
-                </TableCell>
-                <TableCell>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="compact"
-                    aria-label={`Impersonate ${entry.display_name}`}
-                    disabled={
-                      !entry.is_active || !tenant?.is_active || startingUserId !== null
-                    }
-                    onClick={() => void handleImpersonate(entry)}
-                  >
-                    <UserCog className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-                    <span>Impersonate</span>
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {users.items?.length === 0 && (
-          <p className="text-sm text-muted-foreground">No users match.</p>
+        {users.data && users.data.length >= MAX_USERS && (
+          <p className="px-4 pb-4 text-xs text-muted-foreground">
+            Only the first {MAX_USERS} matching users are listed, sorted, and filtered. Search to
+            find others.
+          </p>
         )}
+        <PlatformTable
+          list={users}
+          columns={columns}
+          caption="Users"
+          emptyMessage="No users match."
+        />
       </Card>
 
       <AlertDialog open={confirmDisable} onOpenChange={setConfirmDisable}>

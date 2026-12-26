@@ -272,17 +272,6 @@ export function formatRelativeTime(isoTimestamp: string): string {
   return new Date(timestampMs).toISOString().slice(0, 10);
 }
 
-export function formatTimestamp(isoTimestamp: string | null | undefined): string {
-  if (!isoTimestamp) {
-    return '—';
-  }
-  const parsed = Date.parse(isoTimestamp);
-  if (Number.isNaN(parsed)) {
-    return isoTimestamp;
-  }
-  return new Date(parsed).toLocaleString();
-}
-
 const ISO8601_DATE_OR_DATETIME_RE =
   /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
 

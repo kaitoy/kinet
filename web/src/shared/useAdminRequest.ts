@@ -1,5 +1,6 @@
-import { useCallback, useState } from 'react';
-import { apiFetch, getErrorMessage } from '@/shared/api';
+import { useCallback } from 'react';
+import { apiFetch } from '@/shared/api';
+import { useAsyncAction } from '@/shared/useAsyncAction';
 
 /** Result of {@link useAdminRequest}. */
 export interface AdminRequest {
@@ -13,23 +14,18 @@ export interface AdminRequest {
 
 /** Pending/error state and a request helper shared by the Operator Workbench and platform admin views. */
 export function useAdminRequest(): AdminRequest {
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const run = useCallback(async (path: string, method: string, body?: unknown) => {
-    setPending(true);
-    setError(null);
-    try {
-      await apiFetch(path, {
-        method,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      return true;
-    } catch (err) {
-      setError(getErrorMessage(err, 'The change could not be saved.'));
-      return false;
-    } finally {
-      setPending(false);
-    }
-  }, []);
+  const { run: runAction, pending, error } = useAsyncAction();
+  const run = useCallback(
+    (path: string, method: string, body?: unknown) =>
+      runAction(
+        () =>
+          apiFetch(path, {
+            method,
+            body: body === undefined ? undefined : JSON.stringify(body),
+          }),
+        'The change could not be saved.',
+      ),
+    [runAction],
+  );
   return { run, pending, error };
 }
