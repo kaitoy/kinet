@@ -20,7 +20,7 @@ use crate::users::routes::insert_managed_user_tx;
 use crate::AppState;
 
 /// Longest DNS label, since the slug doubles as a subdomain.
-const MAX_SLUG_CHARS: usize = 63;
+pub(crate) const MAX_SLUG_CHARS: usize = 63;
 const TENANT_COLUMNS: &str =
     "t.id, t.slug, t.display_name, t.is_active, t.created_at, t.updated_at,
      (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) AS user_count";

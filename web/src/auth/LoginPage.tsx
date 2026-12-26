@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { KineticLogoMark, ThemeToggle } from '@/shared/DesignPrimitives';
-import { ApiClientError } from '@/shared/api';
+import { ApiClientError, apiFetch } from '@/shared/api';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { useAuth } from './AuthContext';
 
@@ -93,6 +93,8 @@ export default function LoginPage() {
 
   const { login } = useAuth();
   const [tenant, setTenant] = useState(readLastTenant);
+  /** Tenant fixed by the subdomain this page was opened at. */
+  const [hostTenant, setHostTenant] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -107,6 +109,22 @@ export default function LoginPage() {
 
   useEffect(() => {
     document.title = 'Sign In | kinet';
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<{ tenant: string | null }>('/api/v1/auth/login-options')
+      .then((options) => {
+        if (active) {
+          setHostTenant(options?.tenant ?? null);
+        }
+      })
+      .catch(() => {
+        // Keep the tenant field; the server applies the subdomain on sign-in either way.
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -183,9 +201,11 @@ export default function LoginPage() {
 
     setIsSubmitting(true);
     try {
-      const tenantName = tenant.trim().toLowerCase();
+      const tenantName = hostTenant ?? tenant.trim().toLowerCase();
       await login(tenantName, email.trim(), password);
-      rememberTenant(tenantName);
+      if (!hostTenant) {
+        rememberTenant(tenantName);
+      }
     } catch (error) {
       if (error instanceof ApiClientError) {
         if (error.status === 401) {
@@ -226,7 +246,14 @@ export default function LoginPage() {
             </h1>
           </CardTitle>
           <CardDescription className="text-[0.9375rem] leading-relaxed">
-            Enter your tenant name, email, and password to continue.
+            {hostTenant ? (
+              <>
+                Enter your email and password to continue to{' '}
+                <strong className="font-semibold text-foreground">{hostTenant}</strong>.
+              </>
+            ) : (
+              'Enter your tenant name, email, and password to continue.'
+            )}
           </CardDescription>
         </CardHeader>
 
@@ -245,28 +272,30 @@ export default function LoginPage() {
             noValidate
             className="space-y-4"
           >
-            <div className="space-y-1.5">
-              <Label htmlFor="login-tenant">Tenant</Label>
-              <Input
-                id="login-tenant"
-                name="tenant"
-                autoComplete="organization"
-                spellCheck={false}
-                autoCorrect="off"
-                autoCapitalize="none"
-                enterKeyHint="next"
-                aria-describedby="login-tenant-hint"
-                className="text-base"
-                value={tenant}
-                onChange={(event) => {
-                  setTenant(event.target.value);
-                  setSubmitError(null);
-                }}
-              />
-              <p id="login-tenant-hint" className="text-xs text-muted-foreground">
-                Platform administrators leave this empty.
-              </p>
-            </div>
+            {!hostTenant && (
+              <div className="space-y-1.5">
+                <Label htmlFor="login-tenant">Tenant</Label>
+                <Input
+                  id="login-tenant"
+                  name="tenant"
+                  autoComplete="organization"
+                  spellCheck={false}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  enterKeyHint="next"
+                  aria-describedby="login-tenant-hint"
+                  className="text-base"
+                  value={tenant}
+                  onChange={(event) => {
+                    setTenant(event.target.value);
+                    setSubmitError(null);
+                  }}
+                />
+                <p id="login-tenant-hint" className="text-xs text-muted-foreground">
+                  Platform administrators leave this empty.
+                </p>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="login-email">Email</Label>

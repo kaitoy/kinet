@@ -37,7 +37,8 @@ pub struct Config {
     pub attachment_part_bytes: u64,
     /// Maximum number of concurrent attachment upload requests (`ATTACHMENT_UPLOAD_CONCURRENCY`, default 4).
     pub attachment_upload_concurrency: usize,
-    /// Optional application origin used to build deep links and `Message-ID` domains (`APP_BASE_URL`).
+    /// Optional application origin used to build deep links and `Message-ID` domains, and whose
+    /// subdomains are the tenants' own addresses (`APP_BASE_URL`).
     pub app_base_url: Option<String>,
     /// Optional primary AES-256-GCM key from `SECRET_ENCRYPTION_KEY` (redacted in `Debug` output).
     pub secret_encryption_key: Option<String>,
@@ -725,6 +726,24 @@ fn parse_decision_context_field(raw: &str) -> Result<DecisionContextField, Confi
     }
 }
 
+impl Config {
+    /// Return the tenant name of a tenant's own address, `<tenant>.<APP_BASE_URL host>`.
+    ///
+    /// `host` is a `Host` header value; its port is ignored. The name is returned whether or not
+    /// such a tenant exists. `None` means the main address, or any other host.
+    pub fn tenant_from_host(&self, host: &str) -> Option<String> {
+        let base = self.app_base_url.as_deref()?.parse::<Uri>().ok()?;
+        let base_host = base.host()?.to_ascii_lowercase();
+        if base_host.starts_with('[') || base_host.parse::<std::net::Ipv4Addr>().is_ok() {
+            return None;
+        }
+        let host = host.to_ascii_lowercase();
+        let host = host.split_once(':').map_or(host.as_str(), |(name, _)| name);
+        let slug = host.strip_suffix(&base_host)?.strip_suffix('.')?;
+        crate::groups::validate_slug(slug, crate::tenants::MAX_SLUG_CHARS).ok()
+    }
+}
+
 fn parse_app_base_url<F>(lookup: &F) -> Result<Option<String>, ConfigError>
 where
     F: Fn(&str) -> Option<String>,
@@ -1233,6 +1252,39 @@ mod tests {
             custom_path.endpoint_url,
             "https://gateway.example.com/custom/eval?api-version=2026-01-01"
         );
+    }
+
+    #[test]
+    fn tenant_from_host_accepts_only_one_label_below_the_base_host() {
+        let config = |base: &str| {
+            let mut config = Config::for_test("postgres://localhost/kinet");
+            config.app_base_url = Some(base.to_string());
+            config
+        };
+        let https = config("https://Kinet.example.com");
+        for (host, expected) in [
+            ("acme.kinet.example.com", Some("acme")),
+            ("ACME.kinet.example.com:8443", Some("acme")),
+            ("kinet.example.com", None),
+            ("evilkinet.example.com", None),
+            ("a.b.kinet.example.com", None),
+            ("-acme.kinet.example.com", None),
+            ("acme.kinet.example.com.evil.test", None),
+            ("", None),
+        ] {
+            assert_eq!(https.tenant_from_host(host).as_deref(), expected, "{host}");
+        }
+        let local = config("http://localhost:3000");
+        assert_eq!(
+            local.tenant_from_host("acme.localhost:3000").as_deref(),
+            Some("acme")
+        );
+        assert_eq!(
+            config("http://10.0.0.1").tenant_from_host("acme.10.0.0.1"),
+            None
+        );
+        let unset = Config::for_test("postgres://localhost/kinet");
+        assert_eq!(unset.tenant_from_host("acme.localhost"), None);
     }
 
     #[test]

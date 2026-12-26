@@ -533,6 +533,48 @@ async fn equal_emails_do_not_connect_tenants(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn a_subdomain_signs_in_to_its_own_tenant_only(pool: PgPool) {
+    let mut config = kinet_api::config::Config::for_test("postgres://unused");
+    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+
+    let request = |method: Method, uri: &str, host: &str, body: Value| {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", host)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let resp = tower::ServiceExt::oneshot(app, request).await.unwrap();
+            let (status, _, json) = common::read_response_json(resp).await;
+            (status, json)
+        }
+    };
+    let login = json!({ "tenant": "default", "email": "admin@example.com", "password": PASSWORD });
+    for (host, slug, user) in [
+        ("kinet.example.com", Value::Null, Some(a.admin)),
+        ("acme.kinet.example.com", json!("acme"), Some(b.admin)),
+        // An unknown subdomain looks like any other and falls back to no tenant.
+        ("nope.kinet.example.com", json!("nope"), None),
+    ] {
+        let uri = "/api/v1/auth/login-options";
+        let (_, options) = request(Method::GET, uri, host, Value::Null).await;
+        assert_eq!(options["tenant"], slug, "{host}");
+        let uri = "/api/v1/auth/login";
+        let (status, body) = request(Method::POST, uri, host, login.clone()).await;
+        match user {
+            Some(id) => assert_eq!(uuid_of(&body["user"]["id"]), id, "{host}"),
+            None => assert_eq!(status, StatusCode::UNAUTHORIZED, "{host}"),
+        }
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn outgoing_emails_stay_inside_the_tenant(pool: PgPool) {
     let (app, state) = common::test_app(pool.clone());
     let a = tenant(&pool, &state, "default").await;

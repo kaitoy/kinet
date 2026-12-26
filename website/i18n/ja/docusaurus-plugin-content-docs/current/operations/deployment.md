@@ -49,6 +49,17 @@ openssl pkey -in jwt-private.pem -pubout -out jwt-public.pem
 - **クラッシュ時の安全なリース回収**: 送信処理中にアクティブ送信ノードが異常終了した場合、処理中だった配信は 15 分後にリース期限切れとなり、試行回数を消費せずに自動的に再回収されます。
 - **API とワーカー間での暗号化鍵の共有**: すべての `kinet-api` API レプリカと `kinet-api email-worker` コンテナで、保存済み SMTP 認証情報を復号できるよう同一の `SECRET_ENCRYPTION_KEY`（または共有の `SECRET_KEY_FILE`）と、ローテーション中は同じ `SECRET_ENCRYPTION_KEY_FALLBACKS` を設定してください。詳細は [シークレット暗号化](./configuration.md#secret-encryption) および [送信メールキューワーカー](./configuration.md#outgoing-email-queue-worker) を参照してください。
 
+## テナントのサブドメイン {#tenant-subdomains}
+
+どのテナントも `<テナント名>.<APP_BASE_URL のホスト>` で開けます。有効化の設定はありませんが、そのアドレスで kinet に接続できる必要があります。
+
+1. `APP_BASE_URL` にメインのアドレスを設定します（例: `https://kinet.example.com`）。
+2. 同じサーバーを指すワイルドカード DNS レコード（`*.kinet.example.com`）を追加します。
+3. `kinet.example.com` と `*.kinet.example.com` の両方に対応する TLS 証明書を使います。
+4. 前段に独自のリバースプロキシやロードバランサーがある場合は、元の `Host` ヘッダーを `kinet-web` に渡すよう設定します。
+
+ローカルで試すときは、`APP_BASE_URL=http://localhost:3000` を設定して `http://default.localhost:3000` を開きます。`APP_BASE_URL` が未設定の場合や IP アドレスの場合、サブドメインは使えません。AWS のデモ環境は `cloudfront.net` のアドレスで動いていてサブドメインを持てないため、テナント名を入力してサインインします。
+
 ## AWS デプロイリファレンス (`infra/aws/`) {#aws-deployment-reference-infraaws}
 
 リポジトリの `infra/aws/` には、AWS Free Tier デモや単一ノードクラウド展開向けの完結した CloudFormation と Docker Compose デプロイ構成が含まれています。

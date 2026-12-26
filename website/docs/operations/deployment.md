@@ -49,6 +49,17 @@ Outbound email notifications run inside a single-active-sender background worker
 - **Crash-safe lease reclamation**: If an active sender crashes while sending a batch, its in-flight deliveries expire after 15 minutes and are reclaimed automatically without consuming retry attempts.
 - **Share encryption keys across API and worker**: Every `kinet-api` API replica and `kinet-api email-worker` container must share the same `SECRET_ENCRYPTION_KEY` (or shared `SECRET_KEY_FILE`), plus any active `SECRET_ENCRYPTION_KEY_FALLBACKS` during key rotation, so the worker can decrypt saved SMTP credentials. See [Secret encryption](./configuration.md#secret-encryption) and [Outgoing email queue worker](./configuration.md#outgoing-email-queue-worker).
 
+## Tenant subdomains {#tenant-subdomains}
+
+Every tenant can be opened at `<tenant name>.<host of APP_BASE_URL>`. There is no switch to turn on, but the address must reach kinet:
+
+1. Set `APP_BASE_URL` to the main address, for example `https://kinet.example.com`.
+2. Add a wildcard DNS record (`*.kinet.example.com`) pointing to the same server.
+3. Use a TLS certificate that covers both `kinet.example.com` and `*.kinet.example.com`.
+4. If your own reverse proxy or load balancer sits in front, make it pass the original `Host` header to `kinet-web`.
+
+To try it locally, set `APP_BASE_URL=http://localhost:3000` and open `http://default.localhost:3000`. Subdomains do not work when `APP_BASE_URL` is unset or holds an IP address. The AWS demo runs on a `cloudfront.net` address, which has no subdomains, so its users type the tenant name.
+
 ## AWS deployment reference (`infra/aws/`)
 
 The repository includes a self-contained CloudFormation and Docker Compose deployment under `infra/aws/` tailored for an AWS Free Tier demo or single-node cloud deployment:

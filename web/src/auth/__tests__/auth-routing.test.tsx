@@ -322,6 +322,22 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     expect((screen.getByLabelText(/tenant/i) as HTMLInputElement).value).toBe('acme');
   });
 
+  it('drops the tenant field on a tenant subdomain', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      String(input) === '/api/v1/auth/login-options'
+        ? jsonResponse({ tenant: 'acme' })
+        : jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401),
+    ) as typeof fetch;
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect((await screen.findByText('acme')).tagName).toBe('STRONG');
+    expect(screen.queryByLabelText(/tenant/i)).toBeNull();
+    expect(screen.getByLabelText(/email/i)).toBeTruthy();
+  });
+
   it('shows an error alert when login fails with 401', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
