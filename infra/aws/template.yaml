@@ -82,8 +82,28 @@ Parameters:
     MinValue: 1
     Description: Monthly cost budget threshold in USD (used when BudgetEmail is set).
 
+  CustomDomain:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+    Description: >
+      Optional custom domain (e.g. kinet-demo.kaitoy.xyz). When paired with
+      AcmCertificateArn, CloudFront serves both CustomDomain and *.CustomDomain
+      so tenants can sign in on per-tenant subdomains.
+
+  AcmCertificateArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/[a-zA-Z0-9-]+$'
+    Description: >
+      Optional us-east-1 ACM certificate ARN covering CustomDomain and
+      *.CustomDomain (managed automatically by deploy.sh when CustomDomain is set).
+
 Conditions:
   HasBudgetEmail: !Not [!Equals [!Ref BudgetEmail, '']]
+  HasCustomDomain: !And
+    - !Not [!Equals [!Ref CustomDomain, '']]
+    - !Not [!Equals [!Ref AcmCertificateArn, '']]
   UseSpotInstance: !Equals [!Ref UseSpot, 'true']
   HasSpotMaxPrice: !And
     - !Condition UseSpotInstance
@@ -635,7 +655,7 @@ Resources:
           PropagateAtLaunch: true
 
   # ---------------------------------------------------------------------------
-  # Amazon CloudFront (Always Free HTTPS termination without a custom domain)
+  # Amazon CloudFront (Always Free HTTPS termination; optional custom + wildcard domain)
   # ---------------------------------------------------------------------------
   CloudFrontDistribution:
     Type: AWS::CloudFront::Distribution
@@ -645,8 +665,17 @@ Resources:
         Comment: !Sub '${ProjectName} HTTPS front-end'
         HttpVersion: http2and3
         PriceClass: PriceClass_100
-        ViewerCertificate:
-          CloudFrontDefaultCertificate: true
+        Aliases: !If
+          - HasCustomDomain
+          - - !Ref CustomDomain
+            - !Sub '*.${CustomDomain}'
+          - !Ref 'AWS::NoValue'
+        ViewerCertificate: !If
+          - HasCustomDomain
+          - AcmCertificateArn: !Ref AcmCertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
         Origins:
           - Id: ec2-origin
             DomainName: !GetAtt OriginDns.DomainName
@@ -726,8 +755,15 @@ Resources:
 
 Outputs:
   AppUrl:
-    Description: Public HTTPS URL served by CloudFront
-    Value: !Sub 'https://${CloudFrontDistribution.DomainName}'
+    Description: Public HTTPS URL served by CloudFront (custom domain when configured)
+    Value: !If
+      - HasCustomDomain
+      - !Sub 'https://${CustomDomain}'
+      - !Sub 'https://${CloudFrontDistribution.DomainName}'
+
+  CloudFrontDomainName:
+    Description: CloudFront distribution domain name (CNAME target for custom domains)
+    Value: !GetAtt CloudFrontDistribution.DomainName
 
   AutoScalingGroupName:
     Description: Auto Scaling Group managing the single demo EC2 instance

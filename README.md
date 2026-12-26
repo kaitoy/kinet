@@ -7,11 +7,11 @@
 
 **kinet is a zero-latency, local-first ITSM ticket management platform built with Rust, PowerSync, PostgreSQL, and React.** It eliminates the network round-trip tax of traditional enterprise service desks: IT operators query, filter, sort, and update active tickets directly against an in-browser OPFS SQLite database with 0ms perceived latency, while end-user requesters interact through a lightweight, strictly isolated REST-only portal.
 
-🚀 **[Try the live demo](https://d12bqo3643725r.cloudfront.net)** · 📖 **[Read the manual](https://kaitoy.github.io/kinet/)** ([日本語](https://kaitoy.github.io/kinet/ja/))
+🚀 **[Try the live demo](https://kinet-demo.kaitoy.xyz)** · 📖 **[Read the manual](https://kaitoy.github.io/kinet/)** ([日本語](https://kaitoy.github.io/kinet/ja/))
 
 ## Live demo
 
-A public demo environment is running at **<https://d12bqo3643725r.cloudfront.net>**.
+A public demo environment is running at **<https://kinet-demo.kaitoy.xyz>** (or directly on the `default` tenant subdomain at **<https://default.kinet-demo.kaitoy.xyz/login>**).
 
 Open the sign-in page and click **Use** next to either pre-configured account in the demo accounts panel to fill its credentials automatically:
 
@@ -23,6 +23,7 @@ Open the sign-in page and click **Use** next to either pre-configured account in
 - **Pre-seeded dataset:** Starts with 12 sample tickets spanning all 6 ITSM ticket types, including comments and traceability links.
 - **Daily reset:** Data is shared across visitors and automatically resets every day at **03:00 JST** (`18:00 UTC`). Please do not enter sensitive or personal information.
 - **Permissions:** Neither demo account has `admin` privileges (user management and schema customization are restricted to the administrator account).
+- **Tenant subdomains:** Wildcard DNS and TLS are enabled so any tenant can also be accessed at `https://<tenant>.kinet-demo.kaitoy.xyz/login` without typing a tenant name.
 - **Deploy your own:** The demo runs on AWS Free Tier (single EC2 instance with Docker Compose + CloudFront) using the CloudFormation stack in [infra/aws/README.md](infra/aws/README.md).
 
 ## Features

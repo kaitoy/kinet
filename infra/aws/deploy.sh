@@ -24,6 +24,14 @@ TAG="${1:-${IMAGE_TAG:-latest}}"
 API_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-api:${TAG}"
 WEB_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-web:${TAG}"
 
+# Validate local domain/certificate configuration before making any AWS or Docker calls.
+if [ -n "${CUSTOM_DOMAIN:-}" ]; then
+  validate_custom_domain "$CUSTOM_DOMAIN"
+  if [ -n "${ACM_CERTIFICATE_ARN:-}" ]; then
+    validate_acm_certificate_arn "$ACM_CERTIFICATE_ARN"
+  fi
+fi
+
 log "=== Phase 1/6: Preflight checks ==="
 ACCOUNT_ID="$(aws_cli sts get-caller-identity --query 'Account' --output text)"
 ACCOUNT_ID="${ACCOUNT_ID%$'\r'}"
@@ -83,6 +91,14 @@ FALLBACK_TYPE_2="${CANDIDATE_TYPES[2]:-}"
 FALLBACK_TYPE_3="${CANDIDATE_TYPES[3]:-}"
 CF_PREFIX_LIST_ID="$(resolve_cf_prefix_list_id)"
 
+ACM_CERT_ARN=""
+if [ -n "${CUSTOM_DOMAIN:-}" ]; then
+  ACM_CERT_ARN="$(ensure_us_east_1_acm_cert "$CUSTOM_DOMAIN" "${ACM_CERTIFICATE_ARN:-}")"
+  log "Custom Domain: ${CUSTOM_DOMAIN} (+ *.${CUSTOM_DOMAIN}) | ACM Cert (us-east-1): ${ACM_CERT_ARN}"
+elif [ -n "${ACM_CERTIFICATE_ARN:-}" ]; then
+  log "Note: ACM_CERTIFICATE_ARN is set without CUSTOM_DOMAIN and will be ignored."
+fi
+
 log "EC2 Candidate Types: ${RESOLVED_CANDIDATES_CSV} | UseSpot: ${USE_SPOT}${SPOT_MAX_PRICE:+ (MaxPrice=${SPOT_MAX_PRICE})}"
 log "CloudFront PrefixListId: ${CF_PREFIX_LIST_ID}"
 
@@ -112,15 +128,26 @@ aws_cli cloudformation deploy \
     "CloudFrontPrefixListId=${CF_PREFIX_LIST_ID}" \
     "SsmPrefix=${SSM_PREFIX}" \
     "BudgetEmail=${BUDGET_EMAIL}" \
-    "BudgetLimitUsd=${BUDGET_LIMIT_USD}"
+    "BudgetLimitUsd=${BUDGET_LIMIT_USD}" \
+    "CustomDomain=${CUSTOM_DOMAIN}" \
+    "AcmCertificateArn=${ACM_CERT_ARN}"
 
 APP_URL="$(get_stack_output AppUrl)"
+CF_DOMAIN="$(get_stack_output CloudFrontDomainName)"
 ASG_NAME="$(get_stack_output AutoScalingGroupName)"
 ORIGIN_DOMAIN="$(get_stack_output OriginDomainName)"
 DEPLOY_BUNDLE_BUCKET="$(get_stack_output DeployBundleBucketName)"
 EFFECTIVE_STORAGE_BUCKET="${STORAGE_BUCKET:-$(get_stack_output AttachmentBucketName)}"
 EFFECTIVE_STORAGE_REGION="${STORAGE_REGION:-${AWS_REGION}}"
-log "Stack ready: AppUrl=${APP_URL} | ASG=${ASG_NAME} | Origin=${ORIGIN_DOMAIN} | DeployBucket=${DEPLOY_BUNDLE_BUCKET} | AttachmentBucket=${EFFECTIVE_STORAGE_BUCKET}"
+log "Stack ready: AppUrl=${APP_URL} | CloudFront=${CF_DOMAIN} | ASG=${ASG_NAME} | Origin=${ORIGIN_DOMAIN} | DeployBucket=${DEPLOY_BUNDLE_BUCKET} | AttachmentBucket=${EFFECTIVE_STORAGE_BUCKET}"
+
+if [ -n "${CUSTOM_DOMAIN:-}" ]; then
+  log ""
+  log "Ensure these two DNS CNAME records point to CloudFront (on Cloudflare: Proxy status = DNS only / gray cloud):"
+  log "  Type: CNAME | Name: ${CUSTOM_DOMAIN} | Target: ${CF_DOMAIN}"
+  log "  Type: CNAME | Name: *.${CUSTOM_DOMAIN} | Target: ${CF_DOMAIN}"
+  log ""
+fi
 
 # If migrating from an older non-ASG persistent Spot stack, cancel any leftover persistent Spot request.
 if [ -n "$PREV_LEGACY_INSTANCE_ID" ]; then
@@ -302,11 +329,19 @@ for _ in $(seq 1 40); do
 done
 
 if [ "$READY" -ne 1 ]; then
+  if [ -n "${CUSTOM_DOMAIN:-}" ]; then
+    log "If DNS is not yet configured, add both DNS-only CNAME records pointing to ${CF_DOMAIN}:"
+    log "  CNAME ${CUSTOM_DOMAIN} -> ${CF_DOMAIN}"
+    log "  CNAME *.${CUSTOM_DOMAIN} -> ${CF_DOMAIN}"
+  fi
   die "Timed out waiting for ${APP_URL}/readyz to return HTTP 200 (last status: ${HTTP_CODE})"
 fi
 
 log "Deployment complete!"
 log "  Public Demo URL: ${APP_URL}"
+if [ -n "${CUSTOM_DOMAIN:-}" ]; then
+  log "  Tenant Subdomain Example: https://default.${CUSTOM_DOMAIN}/login"
+fi
 log "  Active Instance: ${INSTANCE_ID} (origin: ${ORIGIN_DOMAIN})"
 log "  Next steps:"
 log "    1. (Optional) Re-seed manually: bash infra/aws/seed.sh --demo-data"

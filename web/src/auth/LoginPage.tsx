@@ -96,6 +96,7 @@ export default function LoginPage() {
   const [tenant, setTenant] = useState(readLastTenant);
   /** Tenant fixed by the subdomain this page was opened at. */
   const [hostTenant, setHostTenant] = useState<string | null>(null);
+  const [loginOptionsLoaded, setLoginOptionsLoaded] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -118,6 +119,11 @@ export default function LoginPage() {
       .then((options) => setHostTenant(options?.tenant ?? null))
       .catch(() => {
         // Keep the tenant field; the server applies the subdomain on sign-in either way.
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoginOptionsLoaded(true);
+        }
       });
     return () => controller.abort();
   }, []);
@@ -394,7 +400,7 @@ export default function LoginPage() {
           </form>
         </CardContent>
 
-        {demoConfig && (
+        {demoConfig && loginOptionsLoaded && (!hostTenant || hostTenant === 'default') && (
           <>
             <Separator />
             <CardFooter className="block px-7 pt-0">
