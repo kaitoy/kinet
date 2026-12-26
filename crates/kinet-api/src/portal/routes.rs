@@ -5,7 +5,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use sqlx::PgExecutor;
+use sqlx::{PgExecutor, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ use crate::notifications::emit::{
 use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
-use crate::tickets::search::TicketCommentItem;
+use crate::tickets::search::{fetch_ticket_comments, TicketCommentItem, COMMENT_COLUMNS};
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
 
@@ -53,7 +53,10 @@ pub fn router() -> Router<AppState> {
             get(list_tickets).post(create_ticket),
         )
         .route("/api/v1/portal/tickets/{id}", get(get_ticket_detail))
-        .route("/api/v1/portal/tickets/{id}/comments", post(add_comment))
+        .route(
+            "/api/v1/portal/tickets/{id}/comments",
+            get(list_comments).post(add_comment),
+        )
         .route("/api/v1/portal/tickets/{id}/cancel", post(cancel_ticket))
         .route(
             "/api/v1/portal/tickets/{id}/participants",
@@ -104,13 +107,10 @@ pub struct PortalParticipant {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
+/// Detail response returned by `GET /api/v1/portal/tickets/{id}`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PortalTicketDetailResponse {
     pub ticket: TicketRecord,
-    pub comments: Vec<TicketCommentItem>,
-    /// Public attachment metadata only; internal attachments are never exposed to requesters.
-    pub attachments: Vec<crate::attachments::TicketAttachmentRecord>,
 }
 
 /// Response returned by `POST /api/v1/portal/tickets/{id}/comments`.
@@ -357,7 +357,7 @@ pub async fn create_ticket(
     Ok((StatusCode::CREATED, ApiOk(ticket)))
 }
 
-/// Fetch an `inquiry`/`request` ticket the requester owns or participates in, with `public` comments only.
+/// Fetch an `inquiry`/`request` ticket the requester owns or participates in.
 #[utoipa::path(
     get,
     path = "/api/v1/portal/tickets/{id}",
@@ -368,7 +368,7 @@ pub async fn create_ticket(
         ("id" = Uuid, Path, description = "Ticket UUID")
     ),
     responses(
-        (status = 200, description = "Portal ticket detail with public comments only", body = ApiResponse<PortalTicketDetailResponse>),
+        (status = 200, description = "Portal ticket detail", body = ApiResponse<PortalTicketDetailResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
         (status = 404, description = "Ticket not found or not accessible to the requester", body = ErrorResponse),
@@ -402,37 +402,44 @@ pub async fn get_ticket_detail(
         ticket.details = schema.filter_portal_details(tt, &ticket.details);
     }
 
-    // Enforce visibility = 'public' in SQL so internal comments never enter the portal handler.
-    let (comments, attachments) = tokio::try_join!(
-        sqlx::query_as::<_, TicketCommentItem>(
-            "SELECT
-                 c.id,
-                 c.ticket_id,
-                 c.author_id,
-                 u.display_name AS author_display_name,
-                 u.avatar_style AS author_avatar_style,
-                 u.avatar_updated_at AS author_avatar_updated_at,
-                 c.visibility,
-                 c.body,
-                 c.is_archived,
-                 c.created_at,
-                 c.updated_at
-             FROM ticket_comments c
-             JOIN users u ON u.id = c.author_id
-             WHERE c.ticket_id = $1
-               AND c.visibility = 'public'
-             ORDER BY c.created_at ASC, c.id ASC",
-        )
-        .bind(ticket.id)
-        .fetch_all(&state.pool),
-        crate::attachments::list_ticket_attachments(&state.pool, ticket.id, true),
-    )?;
+    Ok(ApiOk(PortalTicketDetailResponse { ticket }))
+}
 
-    Ok(ApiOk(PortalTicketDetailResponse {
-        ticket,
-        comments,
-        attachments,
-    }))
+/// List the `public` comments of a portal ticket, oldest first by default.
+#[utoipa::path(
+    get,
+    path = "/api/v1/portal/tickets/{id}/comments",
+    operation_id = "portal_list_comments",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID"),
+        PageParams,
+    ),
+    responses(
+        (status = 200, description = "Public comments only", body = ApiResponse<Page<TicketCommentItem>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found or not accessible to the requester", body = ErrorResponse),
+    )
+)]
+pub async fn list_comments(
+    State(state): State<AppState>,
+    RequesterUser(requester): RequesterUser,
+    Path(ticket_id): Path<Uuid>,
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<TicketCommentItem>>, ApiError> {
+    ensure_portal_ticket(&state.pool, ticket_id, requester.user_id).await?;
+    fetch_ticket_comments(
+        &state.pool,
+        raw_query.as_deref(),
+        requester.tenant_id,
+        ticket_id,
+        true,
+    )
+    .await
+    .map(ApiOk)
 }
 
 /// Append a `public` comment to an open portal ticket, auto-resuming `waiting_on_requester` -> `in_progress`.
@@ -479,27 +486,14 @@ pub async fn add_comment(
     }
 
     let comment_id = Uuid::now_v7();
-    let comment: TicketCommentItem = sqlx::query_as(
+    let comment: TicketCommentItem = sqlx::query_as(&format!(
         "WITH inserted AS (
              INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived, tenant_id)
              VALUES ($1, $2, $3, 'public', $4, $5, $6)
              RETURNING id, ticket_id, author_id, visibility, body, is_archived, created_at, updated_at
          )
-         SELECT
-             i.id,
-             i.ticket_id,
-             i.author_id,
-             u.display_name AS author_display_name,
-             u.avatar_style AS author_avatar_style,
-             u.avatar_updated_at AS author_avatar_updated_at,
-             i.visibility,
-             i.body,
-             i.is_archived,
-             i.created_at,
-             i.updated_at
-         FROM inserted i
-         JOIN users u ON u.id = i.author_id",
-    )
+         SELECT {COMMENT_COLUMNS} FROM inserted c JOIN users u ON u.id = c.author_id",
+    ))
     .bind(comment_id)
     .bind(ticket_id)
     .bind(requester.user_id)
@@ -931,6 +925,26 @@ pub(crate) async fn lock_portal_ticket<'e>(
         .bind(requester_id)
         .fetch_optional(executor)
         .await?
+        .ok_or(ApiError::NotFound)
+}
+
+/// Answer `404` unless the requester can reach the portal ticket. Takes no lock, unlike
+/// [`lock_portal_ticket`], so that reads never wait for each other.
+pub(crate) async fn ensure_portal_ticket(
+    pool: &PgPool,
+    ticket_id: Uuid,
+    requester_id: Uuid,
+) -> Result<(), ApiError> {
+    let sql = format!(
+        "SELECT 1 FROM tickets WHERE id = $1 AND {}",
+        portal_access_predicate("tickets", 2)
+    );
+    sqlx::query(&sql)
+        .bind(ticket_id)
+        .bind(requester_id)
+        .fetch_optional(pool)
+        .await?
+        .map(|_| ())
         .ok_or(ApiError::NotFound)
 }
 

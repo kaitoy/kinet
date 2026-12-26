@@ -9,7 +9,7 @@ import type {
   NotificationRecord,
   TicketRecord,
 } from '@/shared/types';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { emptyTicketList, jsonResponse } from '@/test-utils/apiResponse';
 import PortalApp from '../PortalApp';
 
 const REQUESTER_ID = '01950000-0000-7000-8000-000000000020';
@@ -62,6 +62,8 @@ describe('Requester Portal notifications integration', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       const method = (init?.method ?? 'GET').toUpperCase();
 
       if (url === '/api/v1/auth/refresh') {
@@ -93,7 +95,7 @@ describe('Requester Portal notifications integration', () => {
       }
 
       if (url === `/api/v1/portal/tickets/${INQUIRY_TICKET.id}` && method === 'GET') {
-        return jsonResponse({ ticket: INQUIRY_TICKET, comments: [] });
+        return jsonResponse({ ticket: INQUIRY_TICKET });
       }
 
       if (url === `/api/v1/portal/tickets/${INQUIRY_TICKET.id}/participants?limit=1000&offset=0` && method === 'GET') {

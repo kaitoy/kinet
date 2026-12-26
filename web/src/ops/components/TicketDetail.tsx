@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { ListMore } from '@/components/ui/list-more';
 import {
   Select,
   SelectContent,
@@ -46,6 +47,7 @@ import {
   useAttachmentUploadQueue,
 } from '@/shared/Attachments';
 import { apiFetch } from '@/shared/api';
+import type { GrowingListStatus } from '@/shared/useGrowingList';
 import {
   PriorityBadge,
   StatusPill,
@@ -108,6 +110,15 @@ import { TicketAuditHistory } from './TicketAuditHistory';
 import { TicketDetailsFields } from './TicketDetailsFields';
 import { useReadOnly } from '../readOnly';
 
+/** Load states of the lists of a ticket that are read page by page from the API. */
+export interface TicketDetailPaging {
+  comments: GrowingListStatus;
+  /** Attachments of the ticket itself; those on comments come with their comment. */
+  attachments: GrowingListStatus;
+  links: GrowingListStatus;
+  watchers: GrowingListStatus;
+}
+
 /**
  * Props for {@link TicketDetail}.
  */
@@ -122,6 +133,8 @@ export interface TicketDetailProps {
   attachments?: TicketAttachmentRecord[];
   /** Watchers and request participants of the ticket (defaults to none). */
   watchers?: readonly TicketWatcherRecord[];
+  /** Set when the lists above hold only the pages loaded so far; omit it for complete lists. */
+  paging?: TicketDetailPaging;
   /** Authenticated operator user ID used for new comments and links. */
   currentUserId: string;
   /** Assignable operator directory records. */
@@ -155,6 +168,14 @@ function isSameDraftValue(a: DetailDraftValue | undefined, b: DetailDraftValue |
 const NO_GROUPS: readonly UserGroupRecord[] = [];
 const NO_WATCHERS: readonly TicketWatcherRecord[] = [];
 
+/** Text in place of a list without rows: `none` only once it is known to be empty. */
+function emptyListText(list: GrowingListStatus | undefined, none: string): string {
+  if (list?.loading) {
+    return 'Loading...';
+  }
+  return list?.error || list?.hasMore ? 'Not loaded yet.' : none;
+}
+
 const SUB_TAB_CLASS =
   "relative flex-none cursor-pointer border-0 bg-transparent px-3.5 py-2 text-sm font-semibold text-muted-foreground hover:text-foreground aria-selected:text-primary aria-selected:after:content-[''] aria-selected:after:absolute aria-selected:after:inset-x-0 aria-selected:after:bottom-0 aria-selected:after:border-b-[3px] aria-selected:after:border-b-primary focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-inset focus-visible:ring-ring";
 
@@ -171,6 +192,7 @@ export function TicketDetail({
   links,
   attachments = [],
   watchers = NO_WATCHERS,
+  paging,
   currentUserId,
   operators,
   usersById,
@@ -1351,7 +1373,10 @@ export function TicketDetail({
                   )}
                 </form>
               )}
-              {(canAttach || ticketAttachments.length > 0 || uploadQueue.tasks.length > 0) && (
+              {(canAttach ||
+                ticketAttachments.length > 0 ||
+                uploadQueue.tasks.length > 0 ||
+                paging?.attachments.error) && (
                 <div className="mt-3 flex flex-col gap-2">
                   <AttachmentList
                     attachments={ticketAttachments}
@@ -1360,6 +1385,7 @@ export function TicketDetail({
                     onRemove={readOnly ? undefined : handleRemoveAttachment}
                     onError={setActionError}
                   />
+                  {paging && <ListMore list={paging.attachments} label="Show more attachments" />}
                   {canAttach && (
                     <div className="flex flex-wrap items-center gap-2">
                       <Select
@@ -1498,10 +1524,11 @@ export function TicketDetail({
                     <span className="font-semibold text-muted-foreground">
                       {role === 'watcher' ? 'Watchers' : 'Participants'}:
                     </span>{' '}
-                    {names.length > 0 ? names.join(', ') : 'None'}
+                    {names.length > 0 ? names.join(', ') : emptyListText(paging?.watchers, 'None')}
                   </p>
                 );
               })}
+              {paging && <ListMore list={paging.watchers} label="Show more watchers" />}
             </CardContent>
           </Card>
 
@@ -1509,7 +1536,7 @@ export function TicketDetail({
             <CardHeader className="px-4 py-0">
               <CardTitle>
                 <h3 className="text-[0.9375rem] font-semibold text-foreground">
-                  Linked Tickets ({links.length})
+                  Linked Tickets ({paging?.links.total ?? links.length})
                 </h3>
               </CardTitle>
             </CardHeader>
@@ -1584,7 +1611,9 @@ export function TicketDetail({
               )}
 
               {links.length === 0 ? (
-                <p className="text-[0.8125rem] text-muted-foreground">No linked tickets.</p>
+                <p className="text-[0.8125rem] text-muted-foreground">
+                  {emptyListText(paging?.links, 'No linked tickets.')}
+                </p>
               ) : (
                 <ul className="flex flex-col gap-2">
                   {links.map((link) => {
@@ -1663,6 +1692,8 @@ export function TicketDetail({
                   })}
                 </ul>
               )}
+
+              {paging && <ListMore list={paging.links} label="Show more links" />}
 
               {!readOnly && (
                 <form
@@ -1752,13 +1783,16 @@ export function TicketDetail({
             <CardHeader className="px-4 py-0">
               <CardTitle>
                 <h3 className="text-[0.9375rem] font-semibold text-foreground">
-                  Comments ({comments.length})
+                  Comments ({paging?.comments.total ?? comments.length})
                 </h3>
               </CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-3 px-4">
+              {paging && <ListMore list={paging.comments} label="Show older comments" />}
               {comments.length === 0 ? (
-                <p className="text-[0.8125rem] text-muted-foreground">No comments yet.</p>
+                <p className="text-[0.8125rem] text-muted-foreground">
+                  {emptyListText(paging?.comments, 'No comments yet.')}
+                </p>
               ) : (
                 <ul className="flex flex-col gap-2.5">
                   {comments.map((comment) => {

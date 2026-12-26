@@ -767,17 +767,23 @@ async function run() {
     token: aliceToken,
   });
   assert.equal(alicePortalDetail.status, 200, `Portal detail failed: ${alicePortalDetail.text}`);
-  assert.equal(alicePortalDetail.json?.comments?.length, 1, 'Portal must return ONLY 1 public comment');
-  assert.equal(alicePortalDetail.json.comments[0].id, pubCommentId);
-  assert.equal(alicePortalDetail.json.comments[0].visibility, 'public');
-  assert.equal(alicePortalDetail.json.comments[0].body, publicBody);
+  assert.deepEqual(Object.keys(alicePortalDetail.json), ['ticket']);
+  const aliceComments = await requestJson(
+    `${WEB_URL}/api/v1/portal/tickets/${inquiryId}/comments`,
+    { token: aliceToken },
+  );
+  assert.equal(aliceComments.status, 200, `Portal comments failed: ${aliceComments.text}`);
+  assert.equal(aliceComments.json.total, 1, 'Portal must return ONLY 1 public comment');
+  assert.equal(aliceComments.json.items[0].id, pubCommentId);
+  assert.equal(aliceComments.json.items[0].visibility, 'public');
+  assert.equal(aliceComments.json.items[0].body, publicBody);
   assert.equal(
-    alicePortalDetail.text.includes(secretInternalBody),
+    aliceComments.text.includes(secretInternalBody),
     false,
     'Internal comment text must never appear in portal response',
   );
   assert.equal(
-    alicePortalDetail.text.includes(intCommentId),
+    aliceComments.text.includes(intCommentId),
     false,
     'Internal comment ID must never appear in portal response',
   );
@@ -842,11 +848,12 @@ async function run() {
   assert.ok(opsDownload.bytes.equals(internalBytes), 'Downloaded bytes must match uploaded bytes');
   assert.equal(opsDownload.headers.get('x-content-type-options'), 'nosniff');
 
-  const aliceAttachments = await requestJson(`${WEB_URL}/api/v1/portal/tickets/${inquiryId}`, {
-    token: aliceToken,
-  });
+  const aliceAttachments = await requestJson(
+    `${WEB_URL}/api/v1/portal/tickets/${inquiryId}/attachments`,
+    { token: aliceToken },
+  );
   assert.deepEqual(
-    aliceAttachments.json?.attachments?.map((a) => a.id),
+    aliceAttachments.json?.items?.map((a) => a.id),
     [publicUpload.json.id],
     'Portal must list only public attachments',
   );
@@ -1311,8 +1318,10 @@ async function run() {
   );
   const carolDetail = await requestJson(sharedTicketUrl, { token: carolToken });
   assert.equal(carolDetail.status, 200, `Carol detail failed: ${carolDetail.text}`);
+  const carolComments = await requestJson(`${sharedTicketUrl}/comments`, { token: carolToken });
+  assert.equal(carolComments.status, 200, `Carol comments failed: ${carolComments.text}`);
   assert.ok(
-    carolDetail.json.comments.every((c) => c.visibility === 'public'),
+    carolComments.json.items.every((c) => c.visibility === 'public'),
     'Participants must only see public comments',
   );
   const carolCancel = await requestJson(`${sharedTicketUrl}/cancel`, {

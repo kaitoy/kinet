@@ -32,3 +32,11 @@ export function jsonResponse(body: unknown, status = 200): Response {
 export function pageOf<T>(items: T[], total = items.length, offset = 0, limit = 25): Page<T> {
   return { items, total, limit, offset };
 }
+
+/** Empty page for a GET of a ticket's comments, attachments, links or watchers, else `null`. */
+export function emptyTicketList(url: string, init?: RequestInit): Response | null {
+  return (init?.method ?? 'GET') === 'GET' &&
+    /\/tickets\/[^/?]+\/(comments|attachments|links|watchers)\?/.test(url)
+    ? jsonResponse(pageOf([]))
+    : null;
+}

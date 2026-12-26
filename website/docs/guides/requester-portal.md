@@ -38,6 +38,7 @@ If you previously contacted IT before your account existed and an operator logge
 Click any ticket card to open its detail view (`/portal/tickets/<id>`):
 
 - You see the ticket's badges, description, timestamps, requester-visible detail values, and **Public Comments** only. Each public comment displays the author's avatar beside their name so you can follow support replies at a glance. Internal operator notes are never visible in the portal.
+- The 25 newest comments are shown first. Click **Show older comments** above them to load earlier ones.
 - On any open ticket, write a message in the reply box and click **Send Reply** to post a public comment.
 - **Automatic status resume**: When a ticket is in `Waiting on Requester` status, the reply section notes that your reply will resume work—posting a reply automatically transitions the ticket back to `In Progress` for the IT team.
 - Closed tickets display a read-only notice and cannot receive new replies.
@@ -47,7 +48,7 @@ Click any ticket card to open its detail view (`/portal/tickets/<id>`):
 When your organization has enabled attachments, the ticket detail page shows an **Attachments** section:
 
 - Click **Attach files**, drop files onto the dashed area, or paste a screenshot (`Ctrl+V` / `Cmd+V`) into the reply box to upload files to an open ticket. Your files are shared with the support team.
-- Attachments the support team shares with you are listed alongside your own. Click an image thumbnail to preview it, or the download icon to save a file.
+- Attachments the support team shares with you are listed alongside your own. Click an image thumbnail to preview it, or the download icon to save a file. If there are more than 25 files, click **Show more attachments** to load the rest.
 - Large files show a live progress bar with transferred size and percentage and automatically retry temporary network errors. If an upload is interrupted while the page stays open, click **Resume** to continue or **Cancel** to discard it.
 - Files larger than the size limit (1 GB by default) and active content such as HTML, SVG, JavaScript, or executables are rejected.
 - Closed tickets keep their attachments available for download but no longer accept new files.

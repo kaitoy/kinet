@@ -218,15 +218,21 @@ async fn operator_upload_download_delete_with_audit(pool: PgPool) {
     );
     assert_eq!(body_bytes(resp).await, b"stack trace");
 
-    // Detail response lists the attachment.
-    let resp = get_raw(
-        &f.app,
-        &format!("/api/v1/tickets/{}", f.ticket_id),
-        &f.ops_auth,
-    )
-    .await;
-    let (_, _, detail) = common::read_response_json(resp).await;
-    assert_eq!(detail["attachments"].as_array().unwrap().len(), 1);
+    // The ticket's attachment list has it, as a ticket-level file.
+    for (query, total) in [
+        ("", 1),
+        ("?q=on_comment:eq:false", 1),
+        ("?q=on_comment:eq:true", 0),
+    ] {
+        let resp = get_raw(
+            &f.app,
+            &format!("/api/v1/tickets/{}/attachments{query}", f.ticket_id),
+            &f.ops_auth,
+        )
+        .await;
+        let (_, _, list) = common::read_response_json(resp).await;
+        assert_eq!(list["total"], total, "{query}: {list}");
+    }
 
     let resp = common::send_request(
         &f.app,
@@ -304,15 +310,19 @@ async fn requesters_never_see_internal_or_foreign_attachments(pool: PgPool) {
     let internal_id = internal["id"].as_str().unwrap();
     let public_id = public["id"].as_str().unwrap();
 
-    // Portal detail only lists public attachments.
+    // The portal only lists public attachments, whatever the filter.
+    let portal_list = format!("/api/v1/portal/tickets/{}/attachments", f.ticket_id);
     let resp = get_raw(
         &f.app,
-        &format!("/api/v1/portal/tickets/{}", f.ticket_id),
+        &format!("{portal_list}?q=visibility:eq:internal"),
         &f.alice_auth,
     )
     .await;
-    let (_, _, detail) = common::read_response_json(resp).await;
-    let listed: Vec<&str> = detail["attachments"]
+    let (_, _, hidden) = common::read_response_json(resp).await;
+    assert_eq!(hidden["total"], 0, "{hidden}");
+    let resp = get_raw(&f.app, &portal_list, &f.alice_auth).await;
+    let (_, _, list) = common::read_response_json(resp).await;
+    let listed: Vec<&str> = list["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -736,12 +746,24 @@ async fn comment_attachments_validate_owner_and_visibility(pool: PgPool) {
     .unwrap();
     let resp = get_raw(
         &f.app,
-        &format!("/api/v1/portal/tickets/{}", f.ticket_id),
+        &format!("/api/v1/portal/tickets/{}/attachments", f.ticket_id),
         &f.alice_auth,
     )
     .await;
-    let (_, _, detail) = common::read_response_json(resp).await;
-    assert_eq!(detail["attachments"], json!([]));
+    let (_, _, list) = common::read_response_json(resp).await;
+    assert_eq!(list["items"], json!([]));
+    // Operators find it among the files on comments.
+    let resp = get_raw(
+        &f.app,
+        &format!(
+            "/api/v1/tickets/{}/attachments?q=comment_id:in:{pending}&q=on_comment:eq:true",
+            f.ticket_id
+        ),
+        &f.ops_auth,
+    )
+    .await;
+    let (_, _, list) = common::read_response_json(resp).await;
+    assert_eq!(list["items"][0]["id"], json!(pending_attachment), "{list}");
     let resp = get_raw(
         &f.app,
         &format!(

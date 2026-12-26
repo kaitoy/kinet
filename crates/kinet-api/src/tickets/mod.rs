@@ -161,6 +161,15 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/tickets/{id}", get(search::get_ticket_detail))
         .route(
+            "/api/v1/tickets/{id}/comments",
+            get(search::list_ticket_comments),
+        )
+        .route("/api/v1/tickets/{id}/links", get(search::list_ticket_links))
+        .route(
+            "/api/v1/tickets/{id}/watchers",
+            get(search::list_ticket_watchers),
+        )
+        .route(
             "/api/v1/tickets/{id}/audit-logs",
             get(search::get_ticket_audit_logs),
         )

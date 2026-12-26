@@ -20,7 +20,7 @@ import type {
   TicketRecord,
   UploadSessionResponse,
 } from '../types';
-import { apiEnvelope, jsonResponse } from '@/test-utils/apiResponse';
+import { apiEnvelope, emptyTicketList, jsonResponse, pageOf } from '@/test-utils/apiResponse';
 
 /** Signed-in requester who owns the fixture tickets. */
 const REQUESTER_ID = 'r1';
@@ -327,6 +327,8 @@ describe('PortalTicketDetail attachments', () => {
     let finishUpload: ((res: Response) => void) | null = null;
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return Promise.resolve(emptyList);
       if (init?.method === 'POST') {
         return new Promise<Response>((resolve) => {
           finishUpload = resolve;
@@ -336,7 +338,7 @@ describe('PortalTicketDetail attachments', () => {
         return Promise.resolve(jsonResponse({ items: [] }));
       }
       const id = url.split('/').at(-1)!;
-      return Promise.resolve(jsonResponse({ ticket: makeTicket(id), comments: [], attachments: [] }));
+      return Promise.resolve(jsonResponse({ ticket: makeTicket(id) }));
     }) as typeof fetch;
 
     const { rerender } = render(<PortalTicketDetail currentUserId={REQUESTER_ID} ticketId="t1" onBack={vi.fn()} />);
@@ -378,12 +380,15 @@ describe('PortalTicketDetail attachments', () => {
     const uploads: FormData[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      // The server only ever returns public attachments to requesters.
+      if (url.startsWith('/api/v1/portal/tickets/t1/attachments?')) {
+        return jsonResponse(pageOf([makeAttachment({ filename: 'public.txt' })]));
+      }
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       if (url === '/api/v1/portal/tickets/t1') {
         return jsonResponse({
           ticket,
-          comments: [],
-          // The server only ever returns public attachments to requesters.
-          attachments: [makeAttachment({ filename: 'public.txt' })],
         });
       }
       if (url === '/api/v1/portal/tickets/t1/attachments' && init?.method === 'POST') {
@@ -458,11 +463,13 @@ describe('PortalTicketDetail attachments', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       const method = init?.method ?? 'GET';
       calls.push(`${method} ${url}`);
 
       if (method === 'GET' && url === '/api/v1/portal/tickets/t1') {
-        return jsonResponse({ ticket, comments: [], attachments: [] });
+        return jsonResponse({ ticket });
       }
       if (method === 'GET' && url === '/api/v1/portal/tickets/t1/participants?limit=1000&offset=0') {
         return jsonResponse({ items: [] });

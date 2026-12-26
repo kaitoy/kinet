@@ -3155,7 +3155,7 @@
         "tags": [
           "portal"
         ],
-        "summary": "Fetch an `inquiry`/`request` ticket the requester owns or participates in, with `public` comments only.",
+        "summary": "Fetch an `inquiry`/`request` ticket the requester owns or participates in.",
         "operationId": "portal_get_ticket_detail",
         "parameters": [
           {
@@ -3171,7 +3171,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Portal ticket detail with public comments only",
+            "description": "Portal ticket detail",
             "content": {
               "application/json": {
                 "schema": {
@@ -3219,6 +3219,123 @@
       }
     },
     "/api/v1/portal/tickets/{id}/attachments": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "List the requester-visible attachments of a portal ticket, oldest first by default.",
+        "operationId": "portal_list_attachments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requester-visible attachments only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_TicketAttachmentRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found or not accessible to the requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "portal"
@@ -3689,6 +3806,123 @@
       }
     },
     "/api/v1/portal/tickets/{id}/comments": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "List the `public` comments of a portal ticket, oldest first by default.",
+        "operationId": "portal_list_comments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public comments only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_TicketCommentItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found or not accessible to the requester",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "portal"
@@ -5450,7 +5684,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Fetch full ticket detail (including archived tickets), ordered comments, bidirectional links, and attachments.",
+        "summary": "Fetch one ticket, archived or not. Its comments, attachments, links and watchers are separate\nlists below this path.",
         "operationId": "tickets_get_detail",
         "parameters": [
           {
@@ -5466,7 +5700,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Full ticket detail including comments and links",
+            "description": "Ticket detail",
             "content": {
               "application/json": {
                 "schema": {
@@ -5514,6 +5748,123 @@
       }
     },
     "/api/v1/tickets/{id}/attachments": {
+      "get": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "List the attachments of a ticket and its comments, oldest first by default.",
+        "operationId": "attachments_list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public and internal attachments of the ticket and its comments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_TicketAttachmentRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "attachments"
@@ -5860,6 +6211,244 @@
         ]
       }
     },
+    "/api/v1/tickets/{id}/comments": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "List the comments of a ticket, oldest first by default.",
+        "operationId": "tickets_list_comments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public and internal comments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_TicketCommentItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tickets/{id}/links": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "List the links from and to a ticket, oldest first by default.",
+        "operationId": "tickets_list_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Outgoing and incoming links with their peer tickets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_TicketLinkItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/tickets/{id}/reopen": {
       "post": {
         "tags": [
@@ -6020,6 +6609,125 @@
           },
           "504": {
             "description": "Decision API request timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tickets/{id}/watchers": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "List the watchers and participants of a ticket, oldest first by default.",
+        "operationId": "tickets_list_watchers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Watchers and request participants, including archived rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_TicketWatcherItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -8571,6 +9279,353 @@
           }
         }
       },
+      "ApiResponse_Page_TicketAttachmentRecord": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Attachment metadata record returned by upload, detail, and portal endpoints.",
+                  "required": [
+                    "id",
+                    "ticket_id",
+                    "uploaded_by",
+                    "visibility",
+                    "filename",
+                    "content_type",
+                    "size_bytes",
+                    "sha256",
+                    "is_archived",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "comment_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid",
+                      "description": "Comment this file belongs to (`None` for ticket-level attachments)."
+                    },
+                    "content_type": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "filename": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "is_archived": {
+                      "type": "boolean"
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "description": "Lowercase hex SHA-256 digest of the stored bytes."
+                    },
+                    "size_bytes": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "ticket_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "uploaded_by": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "visibility": {
+                      "type": "string",
+                      "description": "`public` (visible to the requester) or `internal`; immutable after upload."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_TicketCommentItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Comment record returned by the operator and portal comment endpoints.",
+                  "required": [
+                    "id",
+                    "ticket_id",
+                    "author_id",
+                    "author_display_name",
+                    "author_avatar_style",
+                    "visibility",
+                    "body",
+                    "is_archived",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "author_avatar_style": {
+                      "type": "string",
+                      "description": "Persisted seed-avatar variant of the comment author (`\"emblem\"` or `\"critter\"`)."
+                    },
+                    "author_avatar_updated_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "Timestamp when the comment author's custom avatar image was last updated (`None` when unset)."
+                    },
+                    "author_display_name": {
+                      "type": "string"
+                    },
+                    "author_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "body": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "is_archived": {
+                      "type": "boolean"
+                    },
+                    "ticket_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "visibility": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_TicketLinkItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Link record (outgoing or incoming) enriched with peer ticket summary for\n`GET /api/v1/tickets/{id}/links`.",
+                  "required": [
+                    "id",
+                    "source_ticket_id",
+                    "target_ticket_id",
+                    "link_type",
+                    "created_by",
+                    "is_archived",
+                    "created_at",
+                    "direction",
+                    "peer_ticket_id",
+                    "peer_ticket_key",
+                    "peer_title",
+                    "peer_ticket_type",
+                    "peer_status"
+                  ],
+                  "properties": {
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "created_by": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "direction": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "is_archived": {
+                      "type": "boolean"
+                    },
+                    "link_type": {
+                      "type": "string"
+                    },
+                    "peer_status": {
+                      "type": "string"
+                    },
+                    "peer_ticket_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "peer_ticket_key": {
+                      "type": "string"
+                    },
+                    "peer_ticket_type": {
+                      "type": "string"
+                    },
+                    "peer_title": {
+                      "type": "string"
+                    },
+                    "source_ticket_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "target_ticket_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_Page_TicketQueueResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -8835,6 +9890,101 @@
           }
         }
       },
+      "ApiResponse_Page_TicketWatcherItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "A `ticket_watchers` row: an operator watching the ticket (`watcher`) or an email address\nit is shared with (`participant`).",
+                  "required": [
+                    "id",
+                    "ticket_id",
+                    "role",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "email": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The normalized email the ticket is shared with (`participant` rows only)."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "role": {
+                      "type": "string",
+                      "description": "`watcher` or `participant`."
+                    },
+                    "ticket_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "user_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid",
+                      "description": "The watching operator (`watcher` rows only)."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_Page_UserGroupResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -9039,26 +10189,11 @@
         "properties": {
           "data": {
             "type": "object",
-            "description": "Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.",
+            "description": "Detail response returned by `GET /api/v1/portal/tickets/{id}`.",
             "required": [
-              "ticket",
-              "comments",
-              "attachments"
+              "ticket"
             ],
             "properties": {
-              "attachments": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/TicketAttachmentRecord"
-                },
-                "description": "Public attachment metadata only; internal attachments are never exposed to requesters."
-              },
-              "comments": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/TicketCommentItem"
-                }
-              },
               "ticket": {
                 "$ref": "#/components/schemas/TicketRecord"
               }
@@ -9418,43 +10553,13 @@
         "properties": {
           "data": {
             "type": "object",
-            "description": "Full operator ticket detail response including archived records, comments, links, and attachments.",
+            "description": "Operator ticket detail response of `GET /api/v1/tickets/{id}`.",
             "required": [
-              "ticket",
-              "comments",
-              "links",
-              "attachments",
-              "watchers"
+              "ticket"
             ],
             "properties": {
-              "attachments": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/TicketAttachmentRecord"
-                },
-                "description": "All attachment metadata (public and internal) for the ticket and its comments."
-              },
-              "comments": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/TicketCommentItem"
-                }
-              },
-              "links": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/TicketLinkItem"
-                }
-              },
               "ticket": {
                 "$ref": "#/components/schemas/TicketRecord"
-              },
-              "watchers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/TicketWatcherItem"
-                },
-                "description": "Watchers and request participants, including archived rows."
               }
             }
           },
@@ -11728,26 +12833,11 @@
       },
       "PortalTicketDetailResponse": {
         "type": "object",
-        "description": "Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.",
+        "description": "Detail response returned by `GET /api/v1/portal/tickets/{id}`.",
         "required": [
-          "ticket",
-          "comments",
-          "attachments"
+          "ticket"
         ],
         "properties": {
-          "attachments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TicketAttachmentRecord"
-            },
-            "description": "Public attachment metadata only; internal attachments are never exposed to requesters."
-          },
-          "comments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TicketCommentItem"
-            }
-          },
           "ticket": {
             "$ref": "#/components/schemas/TicketRecord"
           }
@@ -12266,7 +13356,7 @@
       },
       "TicketCommentItem": {
         "type": "object",
-        "description": "Comment record returned inside `GET /api/v1/tickets/{id}` and portal ticket detail/comment responses.",
+        "description": "Comment record returned by the operator and portal comment endpoints.",
         "required": [
           "id",
           "ticket_id",
@@ -12328,49 +13418,19 @@
       },
       "TicketDetailResponse": {
         "type": "object",
-        "description": "Full operator ticket detail response including archived records, comments, links, and attachments.",
+        "description": "Operator ticket detail response of `GET /api/v1/tickets/{id}`.",
         "required": [
-          "ticket",
-          "comments",
-          "links",
-          "attachments",
-          "watchers"
+          "ticket"
         ],
         "properties": {
-          "attachments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TicketAttachmentRecord"
-            },
-            "description": "All attachment metadata (public and internal) for the ticket and its comments."
-          },
-          "comments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TicketCommentItem"
-            }
-          },
-          "links": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TicketLinkItem"
-            }
-          },
           "ticket": {
             "$ref": "#/components/schemas/TicketRecord"
-          },
-          "watchers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TicketWatcherItem"
-            },
-            "description": "Watchers and request participants, including archived rows."
           }
         }
       },
       "TicketLinkItem": {
         "type": "object",
-        "description": "Link record (outgoing or incoming) enriched with peer ticket summary for `GET /api/v1/tickets/{id}`.",
+        "description": "Link record (outgoing or incoming) enriched with peer ticket summary for\n`GET /api/v1/tickets/{id}/links`.",
         "required": [
           "id",
           "source_ticket_id",

@@ -36,7 +36,7 @@ import { TicketSidebar } from '../components/TicketSidebar';
 import { LIST_TAB_ID, WorkspaceTabs } from '../components/WorkspaceTabs';
 import { useUsersDirectory } from '../sync/queries';
 import { hasOpenModalOverlay, isEditableKeyboardTarget } from '../ticketFieldMeta';
-import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
+import { emptyTicketList, jsonResponse, pageOf } from '@/test-utils/apiResponse';
 import { selectRadixOption } from '@/test-utils/radix';
 
 
@@ -540,6 +540,8 @@ describe('Operator Workspace UI components', () => {
     setAccessToken('ops-token');
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       if (url.startsWith('/api/v1/tickets/search')) {
         expect(url).not.toContain('is_archived');
         return jsonResponse({
@@ -552,8 +554,6 @@ describe('Operator Workspace UI components', () => {
       if (url === `/api/v1/tickets/${archivedTicket.id}`) {
         return jsonResponse({
           ticket: archivedTicket,
-          comments: [],
-          links: [],
         });
       }
       if (url.startsWith(`/api/v1/tickets/${archivedTicket.id}/audit-logs`)) {
@@ -973,6 +973,8 @@ describe('Operator Workspace UI components', () => {
 
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return Promise.resolve(emptyList);
       if (url.startsWith('/api/v1/tickets/search')) {
         seenSearchUrls.push(url);
         if (url.includes('q=text%3Alike%3Afirst')) {
@@ -1004,7 +1006,7 @@ describe('Operator Workspace UI components', () => {
       }
       if (url === `/api/v1/tickets/${ticket2.id}`) {
         return Promise.resolve(
-          jsonResponse({ ticket: ticket2, comments: [], links: [] }),
+          jsonResponse({ ticket: ticket2 }),
         );
       }
       return Promise.resolve(jsonResponse({ code: 'not_found', message: 'Not found' }, 404));
@@ -1060,11 +1062,143 @@ describe('Operator Workspace UI components', () => {
     expect(slowDetailSignal?.aborted).toBe(true);
 
     // Resolve stale row 1 detail after row 2 resolved -> must keep row 2 detail!
-    resolveSlowDetail(jsonResponse({ ticket: ticket1, comments: [], links: [] }));
+    resolveSlowDetail(jsonResponse({ ticket: ticket1 }));
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Fresh second result/i })).toBeTruthy();
       expect(screen.queryByRole('heading', { name: /Stale first result/i })).toBeNull();
     });
+  });
+
+  it('pages the comments, files, links and watchers of an archived ticket', async () => {
+    const currentUser = makeOperator();
+    const archivedTicket = makeIncidentTicket({
+      id: 'arch-1',
+      ticket_key: 'INC-700',
+      title: 'Busy archived ticket',
+      status: 'closed',
+      is_archived: true,
+    });
+    const at = '2026-01-01T00:00:00Z';
+    const count = 30;
+    const numbers = Array.from({ length: count }, (_, i) => i + 1);
+    const file = (id: string, commentId: string | null) => ({
+      id,
+      ticket_id: 'arch-1',
+      comment_id: commentId,
+      uploaded_by: currentUser.id,
+      visibility: 'internal',
+      filename: `${id}.txt`,
+      content_type: 'text/plain',
+      size_bytes: 1,
+      sha256: 'x',
+      is_archived: true,
+      created_at: at,
+    });
+    const lists: Record<string, unknown[]> = {
+      comments: [...numbers].reverse().map((n) => ({
+        id: `c${n}`,
+        ticket_id: 'arch-1',
+        author_id: currentUser.id,
+        author_display_name: 'Ops',
+        visibility: 'internal',
+        body: `Note ${n}`,
+        is_archived: true,
+        created_at: at,
+        updated_at: at,
+      })),
+      attachments: numbers.map((n) => file(`ticket-file-${n}`, null)),
+      links: numbers.map((n) => ({
+        id: `l${n}`,
+        source_ticket_id: 'arch-1',
+        target_ticket_id: `peer${n}`,
+        link_type: 'related_to',
+        created_by: currentUser.id,
+        is_archived: true,
+        created_at: at,
+        direction: 'outgoing',
+        peer_ticket_id: `peer${n}`,
+        peer_ticket_key: `PRB-${n}`,
+        peer_title: `Peer ${n}`,
+        peer_ticket_type: 'problem',
+        peer_status: 'closed',
+      })),
+      watchers: numbers.map((n) => ({
+        id: `w${n}`,
+        ticket_id: 'arch-1',
+        user_id: null,
+        email: `w${n}@example.com`,
+        role: 'participant',
+        created_at: at,
+      })),
+    };
+    setAccessToken('ops-token');
+    const commentFileQueries: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/v1/tickets/search') {
+        return jsonResponse(pageOf([archivedTicket]));
+      }
+      if (url.pathname === '/api/v1/tickets/arch-1') {
+        return jsonResponse({ ticket: archivedTicket });
+      }
+      const q = url.searchParams.get('q');
+      if (q?.startsWith('comment_id:in:')) {
+        commentFileQueries.push(q);
+        const ids = q.slice('comment_id:in:'.length).split(',');
+        return jsonResponse(
+          pageOf(['c30', 'c1'].filter((id) => ids.includes(id)).map((id) => file(`on-${id}`, id))),
+        );
+      }
+      const name = url.pathname.split('/').at(-1)!;
+      if (name === 'attachments') {
+        expect(q).toBe('on_comment:eq:false');
+      }
+      const offset = Number(url.searchParams.get('offset'));
+      return jsonResponse(pageOf(lists[name].slice(offset, offset + 25), count, offset));
+    }) as typeof fetch;
+
+    render(
+      <ArchiveSearchView
+        operators={[currentUser]}
+        usersById={new Map([[currentUser.id, currentUser]])}
+        onTicketReopened={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /INC-700/i }));
+
+    expect(await screen.findByRole('heading', { name: 'Comments (30)' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Linked Tickets (30)' })).toBeTruthy();
+    const newest = screen.getByText('Note 30').closest('li')!;
+    expect(within(newest).getByText('on-c30.txt')).toBeTruthy();
+    expect(screen.queryByText('Note 5')).toBeNull();
+
+    for (const [button, before, after] of [
+      ['Show older comments', 'Note 6', 'Note 1'],
+      ['Show more attachments', 'ticket-file-25.txt', 'ticket-file-30.txt'],
+      ['Show more links', 'PRB-25', 'PRB-30'],
+      ['Show more watchers', /w25@example.com/, /w30@example.com/],
+    ] as const) {
+      expect(screen.getByText(before)).toBeTruthy();
+      expect(screen.queryByText(after)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: button }));
+      expect(await screen.findByText(after)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: button })).toBeNull();
+    }
+    const oldest = screen.getByText('Note 1').closest('li')!;
+    expect(within(oldest).getByText('on-c1.txt')).toBeTruthy();
+    expect(commentFileQueries).toHaveLength(2);
+
+    // Clicking the ticket on screen again reloads its lists, not just the ticket.
+    lists.comments = [{ ...(lists.comments[0] as object), id: 'c31', body: 'Note 31' }];
+    lists.attachments = [file('new-file', null)];
+    lists.links = [{ ...(lists.links[0] as object), id: 'l31', peer_ticket_key: 'PRB-31' }];
+    lists.watchers = [{ ...(lists.watchers[0] as object), id: 'w31', email: 'w31@example.com' }];
+    fireEvent.click(screen.getAllByRole('button', { name: /INC-700/i })[0]);
+    expect(await screen.findByText('Note 31')).toBeTruthy();
+    expect(await screen.findByText('new-file.txt')).toBeTruthy();
+    expect(await screen.findByText('PRB-31')).toBeTruthy();
+    expect(await screen.findByText(/w31@example.com/)).toBeTruthy();
+    expect(screen.queryByText('Note 30')).toBeNull();
   });
 
   it('encodes ticketId with encodeURIComponent in ArchiveSearchView and TicketDetail audit-logs fetches', async () => {
@@ -1085,12 +1219,14 @@ describe('Operator Workspace UI components', () => {
     const seenRequests: string[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       seenRequests.push(`${init?.method ?? 'GET'} ${url}`);
       if (url.startsWith('/api/v1/tickets/search')) {
         return jsonResponse({ items: [archivedTicket], total: 1, limit: 25, offset: 0 });
       }
       if (url === `/api/v1/tickets/${encodedId}`) {
-        return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
+        return jsonResponse({ ticket: archivedTicket });
       }
       if (url.startsWith(`/api/v1/tickets/${encodedId}/audit-logs`)) {
         return jsonResponse(pageOf([]));
@@ -2327,11 +2463,13 @@ describe('Operator Workspace UI components', () => {
     setAccessToken('ops-token');
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       if (url.startsWith('/api/v1/tickets/search')) {
         return jsonResponse({ items: [archivedTicket], total: 1, limit: 25, offset: 0 });
       }
       if (url === `/api/v1/tickets/${archivedTicket.id}`) {
-        return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
+        return jsonResponse({ ticket: archivedTicket });
       }
       if (url.startsWith(`/api/v1/tickets/${archivedTicket.id}/audit-logs`)) {
         return jsonResponse(pageOf([

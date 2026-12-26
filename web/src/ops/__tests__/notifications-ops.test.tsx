@@ -14,7 +14,7 @@ import {
   type TicketType,
   type UserRecord,
 } from '@/shared/types';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { emptyTicketList, jsonResponse } from '@/test-utils/apiResponse';
 import type { TicketTabSummary } from '../sync/queries';
 
 const OPERATOR_USER: CurrentUser = {
@@ -243,6 +243,8 @@ describe('Operator Workbench notifications integration', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       const method = (init?.method ?? 'GET').toUpperCase();
 
       if (url === '/api/v1/notifications/preferences' && method === 'GET') {
@@ -287,10 +289,6 @@ describe('Operator Workbench notifications integration', () => {
         fetchedArchiveDetailIds.push(ARCHIVED_TICKET.id);
         return jsonResponse({
           ticket: ARCHIVED_TICKET,
-          comments: [],
-          links: [],
-          attachments: [],
-          watchers: [],
         });
       }
 

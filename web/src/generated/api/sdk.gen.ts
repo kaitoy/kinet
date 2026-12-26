@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AdminDeleteNotificationOutboxItemData, AdminDeleteNotificationOutboxItemErrors, AdminDeleteNotificationOutboxItemResponses, AdminGetNotificationOutboxItemData, AdminGetNotificationOutboxItemErrors, AdminGetNotificationOutboxItemResponses, AdminGetSmtpSettingsData, AdminGetSmtpSettingsErrors, AdminGetSmtpSettingsResponses, AdminListNotificationOutboxData, AdminListNotificationOutboxErrors, AdminListNotificationOutboxResponses, AdminRetryNotificationOutboxItemData, AdminRetryNotificationOutboxItemErrors, AdminRetryNotificationOutboxItemResponses, AdminSendSmtpTestEmailData, AdminSendSmtpTestEmailErrors, AdminSendSmtpTestEmailResponses, AdminUpdateSmtpSettingsData, AdminUpdateSmtpSettingsErrors, AdminUpdateSmtpSettingsResponses, AttachmentsAbortUploadData, AttachmentsAbortUploadErrors, AttachmentsAbortUploadResponses, AttachmentsCompleteUploadData, AttachmentsCompleteUploadErrors, AttachmentsCompleteUploadResponses, AttachmentsCreateUploadData, AttachmentsCreateUploadErrors, AttachmentsCreateUploadResponses, AttachmentsDeleteData, AttachmentsDeleteErrors, AttachmentsDeleteResponses, AttachmentsDownloadData, AttachmentsDownloadErrors, AttachmentsDownloadLinkData, AttachmentsDownloadLinkErrors, AttachmentsDownloadLinkResponses, AttachmentsDownloadResponses, AttachmentsDownloadWithTokenData, AttachmentsDownloadWithTokenErrors, AttachmentsDownloadWithTokenResponses, AttachmentsGetUploadData, AttachmentsGetUploadErrors, AttachmentsGetUploadResponses, AttachmentsUploadData, AttachmentsUploadErrors, AttachmentsUploadPartData, AttachmentsUploadPartErrors, AttachmentsUploadPartResponses, AttachmentsUploadResponses, AuthDeleteMyAvatarData, AuthDeleteMyAvatarErrors, AuthDeleteMyAvatarResponses, AuthImpersonateData, AuthImpersonateErrors, AuthImpersonateResponses, AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginOptionsData, AuthLoginOptionsResponses, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, AuthSelectTenantData, AuthSelectTenantErrors, AuthSelectTenantResponses, AuthStopImpersonatingData, AuthStopImpersonatingErrors, AuthStopImpersonatingResponses, AuthUpdateMeData, AuthUpdateMeErrors, AuthUpdateMeResponses, AuthUploadMyAvatarData, AuthUploadMyAvatarErrors, AuthUploadMyAvatarResponses, HealthzData, HealthzResponses, NotificationsDeleteData, NotificationsDeleteErrors, NotificationsDeleteResponses, NotificationsGetPreferencesData, NotificationsGetPreferencesErrors, NotificationsGetPreferencesResponses, NotificationsListData, NotificationsListErrors, NotificationsListResponses, NotificationsMarkAllReadData, NotificationsMarkAllReadErrors, NotificationsMarkAllReadResponses, NotificationsUpdateData, NotificationsUpdateErrors, NotificationsUpdatePreferencesData, NotificationsUpdatePreferencesErrors, NotificationsUpdatePreferencesResponses, NotificationsUpdateResponses, PlatformCreateTenantData, PlatformCreateTenantErrors, PlatformCreateTenantResponses, PlatformGetTenantData, PlatformGetTenantErrors, PlatformGetTenantResponses, PlatformListImpersonationsData, PlatformListImpersonationsErrors, PlatformListImpersonationsResponses, PlatformListTenantsData, PlatformListTenantsErrors, PlatformListTenantsResponses, PlatformListTenantUsersData, PlatformListTenantUsersErrors, PlatformListTenantUsersResponses, PlatformUpdateTenantData, PlatformUpdateTenantErrors, PlatformUpdateTenantResponses, PortalAbortAttachmentUploadData, PortalAbortAttachmentUploadErrors, PortalAbortAttachmentUploadResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalAddParticipantData, PortalAddParticipantErrors, PortalAddParticipantResponses, PortalAttachmentDownloadLinkData, PortalAttachmentDownloadLinkErrors, PortalAttachmentDownloadLinkResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCompleteAttachmentUploadData, PortalCompleteAttachmentUploadErrors, PortalCompleteAttachmentUploadResponses, PortalCreateAttachmentUploadData, PortalCreateAttachmentUploadErrors, PortalCreateAttachmentUploadResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalDownloadAttachmentData, PortalDownloadAttachmentErrors, PortalDownloadAttachmentResponses, PortalGetAttachmentUploadData, PortalGetAttachmentUploadErrors, PortalGetAttachmentUploadResponses, PortalGetSchemaData, PortalGetSchemaErrors, PortalGetSchemaResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListParticipantsData, PortalListParticipantsErrors, PortalListParticipantsResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, PortalRemoveParticipantData, PortalRemoveParticipantErrors, PortalRemoveParticipantResponses, PortalUploadAttachmentData, PortalUploadAttachmentErrors, PortalUploadAttachmentPartData, PortalUploadAttachmentPartErrors, PortalUploadAttachmentPartResponses, PortalUploadAttachmentResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SchemaCreateFieldData, SchemaCreateFieldErrors, SchemaCreateFieldResponses, SchemaCreateOptionData, SchemaCreateOptionErrors, SchemaCreateOptionResponses, SchemaDeleteFieldData, SchemaDeleteFieldErrors, SchemaDeleteFieldResponses, SchemaDeleteOptionData, SchemaDeleteOptionErrors, SchemaDeleteOptionResponses, SchemaGetData, SchemaGetErrors, SchemaGetResponses, SchemaListAuditLogsData, SchemaListAuditLogsErrors, SchemaListAuditLogsResponses, SchemaReorderFieldsData, SchemaReorderFieldsErrors, SchemaReorderFieldsResponses, SchemaReorderOptionsData, SchemaReorderOptionsErrors, SchemaReorderOptionsResponses, SchemaUpdateFieldData, SchemaUpdateFieldErrors, SchemaUpdateFieldResponses, SchemaUpdateOptionData, SchemaUpdateOptionErrors, SchemaUpdateOptionResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketQueuesCreateData, TicketQueuesCreateErrors, TicketQueuesCreateResponses, TicketQueuesDeleteData, TicketQueuesDeleteErrors, TicketQueuesDeleteResponses, TicketQueuesListData, TicketQueuesListErrors, TicketQueuesListResponses, TicketQueuesUpdateData, TicketQueuesUpdateErrors, TicketQueuesUpdateResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsResolveNamesData, TicketsResolveNamesErrors, TicketsResolveNamesResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UserGroupsAddMemberData, UserGroupsAddMemberErrors, UserGroupsAddMemberResponses, UserGroupsCreateData, UserGroupsCreateErrors, UserGroupsCreateResponses, UserGroupsListData, UserGroupsListErrors, UserGroupsListResponses, UserGroupsRemoveMemberData, UserGroupsRemoveMemberErrors, UserGroupsRemoveMemberResponses, UserGroupsUpdateData, UserGroupsUpdateErrors, UserGroupsUpdateResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersGetAvatarData, UsersGetAvatarErrors, UsersGetAvatarResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersResolveNamesData, UsersResolveNamesErrors, UsersResolveNamesResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
+import type { AdminDeleteNotificationOutboxItemData, AdminDeleteNotificationOutboxItemErrors, AdminDeleteNotificationOutboxItemResponses, AdminGetNotificationOutboxItemData, AdminGetNotificationOutboxItemErrors, AdminGetNotificationOutboxItemResponses, AdminGetSmtpSettingsData, AdminGetSmtpSettingsErrors, AdminGetSmtpSettingsResponses, AdminListNotificationOutboxData, AdminListNotificationOutboxErrors, AdminListNotificationOutboxResponses, AdminRetryNotificationOutboxItemData, AdminRetryNotificationOutboxItemErrors, AdminRetryNotificationOutboxItemResponses, AdminSendSmtpTestEmailData, AdminSendSmtpTestEmailErrors, AdminSendSmtpTestEmailResponses, AdminUpdateSmtpSettingsData, AdminUpdateSmtpSettingsErrors, AdminUpdateSmtpSettingsResponses, AttachmentsAbortUploadData, AttachmentsAbortUploadErrors, AttachmentsAbortUploadResponses, AttachmentsCompleteUploadData, AttachmentsCompleteUploadErrors, AttachmentsCompleteUploadResponses, AttachmentsCreateUploadData, AttachmentsCreateUploadErrors, AttachmentsCreateUploadResponses, AttachmentsDeleteData, AttachmentsDeleteErrors, AttachmentsDeleteResponses, AttachmentsDownloadData, AttachmentsDownloadErrors, AttachmentsDownloadLinkData, AttachmentsDownloadLinkErrors, AttachmentsDownloadLinkResponses, AttachmentsDownloadResponses, AttachmentsDownloadWithTokenData, AttachmentsDownloadWithTokenErrors, AttachmentsDownloadWithTokenResponses, AttachmentsGetUploadData, AttachmentsGetUploadErrors, AttachmentsGetUploadResponses, AttachmentsListData, AttachmentsListErrors, AttachmentsListResponses, AttachmentsUploadData, AttachmentsUploadErrors, AttachmentsUploadPartData, AttachmentsUploadPartErrors, AttachmentsUploadPartResponses, AttachmentsUploadResponses, AuthDeleteMyAvatarData, AuthDeleteMyAvatarErrors, AuthDeleteMyAvatarResponses, AuthImpersonateData, AuthImpersonateErrors, AuthImpersonateResponses, AuthJwksData, AuthJwksResponses, AuthLoginData, AuthLoginErrors, AuthLoginOptionsData, AuthLoginOptionsResponses, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, AuthRefreshData, AuthRefreshErrors, AuthRefreshResponses, AuthSelectTenantData, AuthSelectTenantErrors, AuthSelectTenantResponses, AuthStopImpersonatingData, AuthStopImpersonatingErrors, AuthStopImpersonatingResponses, AuthUpdateMeData, AuthUpdateMeErrors, AuthUpdateMeResponses, AuthUploadMyAvatarData, AuthUploadMyAvatarErrors, AuthUploadMyAvatarResponses, HealthzData, HealthzResponses, NotificationsDeleteData, NotificationsDeleteErrors, NotificationsDeleteResponses, NotificationsGetPreferencesData, NotificationsGetPreferencesErrors, NotificationsGetPreferencesResponses, NotificationsListData, NotificationsListErrors, NotificationsListResponses, NotificationsMarkAllReadData, NotificationsMarkAllReadErrors, NotificationsMarkAllReadResponses, NotificationsUpdateData, NotificationsUpdateErrors, NotificationsUpdatePreferencesData, NotificationsUpdatePreferencesErrors, NotificationsUpdatePreferencesResponses, NotificationsUpdateResponses, PlatformCreateTenantData, PlatformCreateTenantErrors, PlatformCreateTenantResponses, PlatformGetTenantData, PlatformGetTenantErrors, PlatformGetTenantResponses, PlatformListImpersonationsData, PlatformListImpersonationsErrors, PlatformListImpersonationsResponses, PlatformListTenantsData, PlatformListTenantsErrors, PlatformListTenantsResponses, PlatformListTenantUsersData, PlatformListTenantUsersErrors, PlatformListTenantUsersResponses, PlatformUpdateTenantData, PlatformUpdateTenantErrors, PlatformUpdateTenantResponses, PortalAbortAttachmentUploadData, PortalAbortAttachmentUploadErrors, PortalAbortAttachmentUploadResponses, PortalAddCommentData, PortalAddCommentErrors, PortalAddCommentResponses, PortalAddParticipantData, PortalAddParticipantErrors, PortalAddParticipantResponses, PortalAttachmentDownloadLinkData, PortalAttachmentDownloadLinkErrors, PortalAttachmentDownloadLinkResponses, PortalCancelTicketData, PortalCancelTicketErrors, PortalCancelTicketResponses, PortalCompleteAttachmentUploadData, PortalCompleteAttachmentUploadErrors, PortalCompleteAttachmentUploadResponses, PortalCreateAttachmentUploadData, PortalCreateAttachmentUploadErrors, PortalCreateAttachmentUploadResponses, PortalCreateTicketData, PortalCreateTicketErrors, PortalCreateTicketResponses, PortalDownloadAttachmentData, PortalDownloadAttachmentErrors, PortalDownloadAttachmentResponses, PortalGetAttachmentUploadData, PortalGetAttachmentUploadErrors, PortalGetAttachmentUploadResponses, PortalGetSchemaData, PortalGetSchemaErrors, PortalGetSchemaResponses, PortalGetTicketDetailData, PortalGetTicketDetailErrors, PortalGetTicketDetailResponses, PortalListAttachmentsData, PortalListAttachmentsErrors, PortalListAttachmentsResponses, PortalListCommentsData, PortalListCommentsErrors, PortalListCommentsResponses, PortalListParticipantsData, PortalListParticipantsErrors, PortalListParticipantsResponses, PortalListTicketsData, PortalListTicketsErrors, PortalListTicketsResponses, PortalRemoveParticipantData, PortalRemoveParticipantErrors, PortalRemoveParticipantResponses, PortalUploadAttachmentData, PortalUploadAttachmentErrors, PortalUploadAttachmentPartData, PortalUploadAttachmentPartErrors, PortalUploadAttachmentPartResponses, PortalUploadAttachmentResponses, ReadyzData, ReadyzErrors, ReadyzResponses, SchemaCreateFieldData, SchemaCreateFieldErrors, SchemaCreateFieldResponses, SchemaCreateOptionData, SchemaCreateOptionErrors, SchemaCreateOptionResponses, SchemaDeleteFieldData, SchemaDeleteFieldErrors, SchemaDeleteFieldResponses, SchemaDeleteOptionData, SchemaDeleteOptionErrors, SchemaDeleteOptionResponses, SchemaGetData, SchemaGetErrors, SchemaGetResponses, SchemaListAuditLogsData, SchemaListAuditLogsErrors, SchemaListAuditLogsResponses, SchemaReorderFieldsData, SchemaReorderFieldsErrors, SchemaReorderFieldsResponses, SchemaReorderOptionsData, SchemaReorderOptionsErrors, SchemaReorderOptionsResponses, SchemaUpdateFieldData, SchemaUpdateFieldErrors, SchemaUpdateFieldResponses, SchemaUpdateOptionData, SchemaUpdateOptionErrors, SchemaUpdateOptionResponses, SyncUploadData, SyncUploadErrors, SyncUploadResponses, TicketQueuesCreateData, TicketQueuesCreateErrors, TicketQueuesCreateResponses, TicketQueuesDeleteData, TicketQueuesDeleteErrors, TicketQueuesDeleteResponses, TicketQueuesListData, TicketQueuesListErrors, TicketQueuesListResponses, TicketQueuesUpdateData, TicketQueuesUpdateErrors, TicketQueuesUpdateResponses, TicketsGetAuditLogsData, TicketsGetAuditLogsErrors, TicketsGetAuditLogsResponses, TicketsGetDetailData, TicketsGetDetailErrors, TicketsGetDetailResponses, TicketsListCommentsData, TicketsListCommentsErrors, TicketsListCommentsResponses, TicketsListLinksData, TicketsListLinksErrors, TicketsListLinksResponses, TicketsListWatchersData, TicketsListWatchersErrors, TicketsListWatchersResponses, TicketsReopenData, TicketsReopenErrors, TicketsReopenResponses, TicketsResolveNamesData, TicketsResolveNamesErrors, TicketsResolveNamesResponses, TicketsSearchData, TicketsSearchErrors, TicketsSearchResponses, TicketsSuggestData, TicketsSuggestErrors, TicketsSuggestResponses, UserGroupsAddMemberData, UserGroupsAddMemberErrors, UserGroupsAddMemberResponses, UserGroupsCreateData, UserGroupsCreateErrors, UserGroupsCreateResponses, UserGroupsListData, UserGroupsListErrors, UserGroupsListResponses, UserGroupsRemoveMemberData, UserGroupsRemoveMemberErrors, UserGroupsRemoveMemberResponses, UserGroupsUpdateData, UserGroupsUpdateErrors, UserGroupsUpdateResponses, UsersCreateData, UsersCreateErrors, UsersCreateResponses, UsersGetAvatarData, UsersGetAvatarErrors, UsersGetAvatarResponses, UsersListData, UsersListErrors, UsersListResponses, UsersResetPasswordData, UsersResetPasswordErrors, UsersResetPasswordResponses, UsersResolveNamesData, UsersResolveNamesErrors, UsersResolveNamesResponses, UsersUpdateData, UsersUpdateErrors, UsersUpdateResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -476,11 +476,20 @@ export const portalCreateTicket = <ThrowOnError extends boolean = false>(options
 });
 
 /**
- * Fetch an `inquiry`/`request` ticket the requester owns or participates in, with `public` comments only.
+ * Fetch an `inquiry`/`request` ticket the requester owns or participates in.
  */
 export const portalGetTicketDetail = <ThrowOnError extends boolean = false>(options: Options<PortalGetTicketDetailData, ThrowOnError>): RequestResult<PortalGetTicketDetailResponses, PortalGetTicketDetailErrors, ThrowOnError> => (options.client ?? client).get<PortalGetTicketDetailResponses, PortalGetTicketDetailErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/portal/tickets/{id}',
+    ...options
+});
+
+/**
+ * List the requester-visible attachments of a portal ticket, oldest first by default.
+ */
+export const portalListAttachments = <ThrowOnError extends boolean = false>(options: Options<PortalListAttachmentsData, ThrowOnError>): RequestResult<PortalListAttachmentsResponses, PortalListAttachmentsErrors, ThrowOnError> => (options.client ?? client).get<PortalListAttachmentsResponses, PortalListAttachmentsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/portal/tickets/{id}/attachments',
     ...options
 });
 
@@ -535,6 +544,15 @@ export const portalAttachmentDownloadLink = <ThrowOnError extends boolean = fals
 export const portalCancelTicket = <ThrowOnError extends boolean = false>(options: Options<PortalCancelTicketData, ThrowOnError>): RequestResult<PortalCancelTicketResponses, PortalCancelTicketErrors, ThrowOnError> => (options.client ?? client).post<PortalCancelTicketResponses, PortalCancelTicketErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/portal/tickets/{id}/cancel',
+    ...options
+});
+
+/**
+ * List the `public` comments of a portal ticket, oldest first by default.
+ */
+export const portalListComments = <ThrowOnError extends boolean = false>(options: Options<PortalListCommentsData, ThrowOnError>): RequestResult<PortalListCommentsResponses, PortalListCommentsErrors, ThrowOnError> => (options.client ?? client).get<PortalListCommentsResponses, PortalListCommentsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/portal/tickets/{id}/comments',
     ...options
 });
 
@@ -794,11 +812,21 @@ export const ticketsSearch = <ThrowOnError extends boolean = false>(options?: Op
 });
 
 /**
- * Fetch full ticket detail (including archived tickets), ordered comments, bidirectional links, and attachments.
+ * Fetch one ticket, archived or not. Its comments, attachments, links and watchers are separate
+ * lists below this path.
  */
 export const ticketsGetDetail = <ThrowOnError extends boolean = false>(options: Options<TicketsGetDetailData, ThrowOnError>): RequestResult<TicketsGetDetailResponses, TicketsGetDetailErrors, ThrowOnError> => (options.client ?? client).get<TicketsGetDetailResponses, TicketsGetDetailErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/tickets/{id}',
+    ...options
+});
+
+/**
+ * List the attachments of a ticket and its comments, oldest first by default.
+ */
+export const attachmentsList = <ThrowOnError extends boolean = false>(options: Options<AttachmentsListData, ThrowOnError>): RequestResult<AttachmentsListResponses, AttachmentsListErrors, ThrowOnError> => (options.client ?? client).get<AttachmentsListResponses, AttachmentsListErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/tickets/{id}/attachments',
     ...options
 });
 
@@ -839,6 +867,24 @@ export const ticketsGetAuditLogs = <ThrowOnError extends boolean = false>(option
 });
 
 /**
+ * List the comments of a ticket, oldest first by default.
+ */
+export const ticketsListComments = <ThrowOnError extends boolean = false>(options: Options<TicketsListCommentsData, ThrowOnError>): RequestResult<TicketsListCommentsResponses, TicketsListCommentsErrors, ThrowOnError> => (options.client ?? client).get<TicketsListCommentsResponses, TicketsListCommentsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/tickets/{id}/comments',
+    ...options
+});
+
+/**
+ * List the links from and to a ticket, oldest first by default.
+ */
+export const ticketsListLinks = <ThrowOnError extends boolean = false>(options: Options<TicketsListLinksData, ThrowOnError>): RequestResult<TicketsListLinksResponses, TicketsListLinksErrors, ThrowOnError> => (options.client ?? client).get<TicketsListLinksResponses, TicketsListLinksErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/tickets/{id}/links',
+    ...options
+});
+
+/**
  * Reopen a closed or archived ticket, restoring it, its comments, and connected links to active sync.
  */
 export const ticketsReopen = <ThrowOnError extends boolean = false>(options: Options<TicketsReopenData, ThrowOnError>): RequestResult<TicketsReopenResponses, TicketsReopenErrors, ThrowOnError> => (options.client ?? client).post<TicketsReopenResponses, TicketsReopenErrors, ThrowOnError>({
@@ -858,6 +904,15 @@ export const ticketsSuggest = <ThrowOnError extends boolean = false>(options: Op
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * List the watchers and participants of a ticket, oldest first by default.
+ */
+export const ticketsListWatchers = <ThrowOnError extends boolean = false>(options: Options<TicketsListWatchersData, ThrowOnError>): RequestResult<TicketsListWatchersResponses, TicketsListWatchersErrors, ThrowOnError> => (options.client ?? client).get<TicketsListWatchersResponses, TicketsListWatchersErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/tickets/{id}/watchers',
+    ...options
 });
 
 /**
