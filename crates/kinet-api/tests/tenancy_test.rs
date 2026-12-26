@@ -132,6 +132,20 @@ async fn login_resolves_the_account_inside_the_named_tenant(pool: PgPool) {
         assert_eq!(login(missing).await.0, StatusCode::UNAUTHORIZED);
     }
 
+    // The API docs accept the refresh cookie, but only while the tenant is active.
+    let cookie_header = format!("kinet_refresh={cookie}");
+    let docs = || {
+        common::send_request(
+            &app,
+            Method::GET,
+            "/openapi.json",
+            None,
+            None,
+            Some(&cookie_header),
+        )
+    };
+    assert_eq!(docs().await.status(), StatusCode::OK);
+
     // Disabling a tenant blocks sign-in and ends its sessions at the next refresh.
     sqlx::query("UPDATE tenants SET is_active = FALSE WHERE id = $1")
         .bind(b.id)
@@ -139,13 +153,14 @@ async fn login_resolves_the_account_inside_the_named_tenant(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(login(json!("acme")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(docs().await.status(), StatusCode::UNAUTHORIZED);
     let refresh = common::send_request(
         &app,
         Method::POST,
         "/api/v1/auth/refresh",
         None,
         None,
-        Some(&format!("kinet_refresh={cookie}")),
+        Some(&cookie_header),
     )
     .await;
     assert_eq!(refresh.status(), StatusCode::UNAUTHORIZED);
