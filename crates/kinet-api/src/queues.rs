@@ -4,7 +4,7 @@
 //! to the workbench through PowerSync and evaluated locally; these endpoints are the only write
 //! path. Queues with a `group_id` are shown only to members of that group.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, patch};
@@ -19,12 +19,22 @@ use crate::auth::AdminUser;
 use crate::domain::ticket::TicketType;
 use crate::error::{ApiError, ErrorResponse};
 use crate::groups::{validate_description, validate_name};
+use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
 use crate::response::{ApiOk, ApiResponse};
 use crate::AppState;
 
 const MAX_FILTER_VALUE_CHARS: usize = 100;
 const QUEUE_COLUMNS: &str = "id, name, description, group_id, filter_definition, \
                              display_order, is_active, created_at, updated_at";
+
+/// Fields clients can filter and sort the list by.
+const QUEUE_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "id", ColumnKind::Uuid),
+    ListColumn::new("name", "name", ColumnKind::Text).sorted_by("lower(name)"),
+    ListColumn::new("group_id", "group_id", ColumnKind::Uuid),
+    ListColumn::new("display_order", "display_order", ColumnKind::Int),
+    ListColumn::new("is_active", "is_active", ColumnKind::Bool),
+];
 
 /// Build the router for admin ticket queue management endpoints.
 pub fn router() -> Router<AppState> {
@@ -106,15 +116,17 @@ pub struct UpdateTicketQueueRequest {
     pub is_active: Option<bool>,
 }
 
-/// List all ticket queues in sidebar order.
+/// List ticket queues, in sidebar order by default. Fields: `id`, `name`, `group_id`, `display_order`, `is_active`.
 #[utoipa::path(
     get,
     path = "/api/v1/ticket-queues",
     operation_id = "ticket_queues_list",
     tag = "queues",
     security(("bearer_auth" = [])),
+    params(PageParams),
     responses(
-        (status = 200, description = "All ticket queues", body = ApiResponse<Vec<TicketQueueResponse>>),
+        (status = 200, description = "One page of the list", body = ApiResponse<Page<TicketQueueResponse>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
     )
@@ -122,15 +134,21 @@ pub struct UpdateTicketQueueRequest {
 pub async fn list_queues(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
-) -> Result<impl IntoResponse, ApiError> {
-    let queues: Vec<TicketQueueResponse> = sqlx::query_as(&format!(
-        "SELECT {QUEUE_COLUMNS} FROM ticket_queues WHERE tenant_id = $1
-         ORDER BY display_order, lower(name), id"
-    ))
-    .bind(admin.tenant_id)
-    .fetch_all(&state.pool)
-    .await?;
-    Ok(ApiOk(queues))
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<TicketQueueResponse>>, ApiError> {
+    fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        QUEUE_LIST,
+        "display_order,name",
+        QUEUE_COLUMNS,
+        |qb| {
+            qb.push(" FROM ticket_queues WHERE tenant_id = ");
+            qb.push_bind(admin.tenant_id);
+        },
+    )
+    .await
+    .map(ApiOk)
 }
 
 /// Create a ticket queue.

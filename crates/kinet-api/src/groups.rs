@@ -3,7 +3,7 @@
 //! Groups are replicated to the Operator Workbench through PowerSync; these endpoints are the
 //! only write path. Members must be `operator` or `admin` users.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, patch, put};
@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::auth::routes::is_unique_violation;
 use crate::auth::{AdminUser, Role};
 use crate::error::{ApiError, ErrorResponse};
+use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
 use crate::response::{ApiOk, ApiResponse};
 use crate::AppState;
 
@@ -26,6 +27,14 @@ const GROUP_COLUMNS: &str =
     "g.id, g.name, g.slug, g.description, g.is_active, g.created_at, g.updated_at,
      COALESCE((SELECT array_agg(m.user_id ORDER BY m.created_at)
                FROM user_group_members m WHERE m.group_id = g.id), '{}') AS member_ids";
+
+/// Fields clients can filter and sort the list by.
+const GROUP_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "g.id", ColumnKind::Uuid),
+    ListColumn::new("name", "g.name", ColumnKind::Text).sorted_by("lower(g.name)"),
+    ListColumn::new("slug", "g.slug", ColumnKind::Text),
+    ListColumn::new("is_active", "g.is_active", ColumnKind::Bool),
+];
 
 /// Build the router for admin user group management endpoints.
 pub fn router() -> Router<AppState> {
@@ -88,15 +97,17 @@ pub struct UpdateUserGroupRequest {
     pub is_active: Option<bool>,
 }
 
-/// List all user groups with their member IDs, ordered by name.
+/// List user groups. Fields: `id`, `name`, `slug`, `is_active`.
 #[utoipa::path(
     get,
     path = "/api/v1/user-groups",
     operation_id = "user_groups_list",
     tag = "users",
     security(("bearer_auth" = [])),
+    params(PageParams),
     responses(
-        (status = 200, description = "All user groups", body = ApiResponse<Vec<UserGroupResponse>>),
+        (status = 200, description = "One page of the list", body = ApiResponse<Page<UserGroupResponse>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
     )
@@ -104,14 +115,21 @@ pub struct UpdateUserGroupRequest {
 pub async fn list_groups(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
-) -> Result<impl IntoResponse, ApiError> {
-    let groups: Vec<UserGroupResponse> = sqlx::query_as(&format!(
-        "SELECT {GROUP_COLUMNS} FROM user_groups g WHERE g.tenant_id = $1 ORDER BY lower(g.name), g.id"
-    ))
-    .bind(admin.tenant_id)
-    .fetch_all(&state.pool)
-    .await?;
-    Ok(ApiOk(groups))
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<UserGroupResponse>>, ApiError> {
+    fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        GROUP_LIST,
+        "name",
+        GROUP_COLUMNS,
+        |qb| {
+            qb.push(" FROM user_groups g WHERE g.tenant_id = ");
+            qb.push_bind(admin.tenant_id);
+        },
+    )
+    .await
+    .map(ApiOk)
 }
 
 /// Create a user group.

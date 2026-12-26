@@ -1,12 +1,18 @@
-//! Reusable `a2flow`-style collection query parameter parsing (`limit`, `offset`, `s`, `q`, `field`).
+//! Shared paging, filtering and sorting of list endpoints (`limit`, `offset`, `s`, `q`, `field`).
+//!
+//! A list endpoint declares its fields as [`ListColumn`]s and answers with [`fetch_page`].
 
 use std::collections::HashSet;
 
-use serde::Deserialize;
-use utoipa::ToSchema;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgRow;
+use sqlx::{FromRow, PgPool, Postgres, QueryBuilder};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::error::ApiError;
+use crate::tickets::search::escape_ilike_pattern;
 
 /// Default page size for list endpoints following `a2flow` conventions.
 pub const DEFAULT_LIST_LIMIT: i64 = 20;
@@ -63,6 +69,21 @@ pub enum FilterOp {
     Like,
     /// Comma-separated set membership (`IN` / `ANY`).
     In,
+}
+
+impl FilterOp {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Eq => "eq",
+            Self::Ne => "ne",
+            Self::Lt => "lt",
+            Self::Lte => "lte",
+            Self::Gt => "gt",
+            Self::Gte => "gte",
+            Self::Like => "like",
+            Self::In => "in",
+        }
+    }
 }
 
 /// Single parsed filter instruction extracted from a `q=field:op:value` query parameter.
@@ -150,25 +171,7 @@ pub fn parse_list_query(raw_query: Option<&str>) -> Result<ListQuery, ApiError> 
                     }
                 }
                 "s" => {
-                    for token in val.split(',') {
-                        let name = token.trim();
-                        if name.is_empty() {
-                            continue;
-                        }
-                        let (descending, field) = match name.strip_prefix('-') {
-                            Some(rest) => (true, rest.trim()),
-                            None => (false, name),
-                        };
-                        if field.is_empty() {
-                            return Err(ApiError::Validation(
-                                "sort field name must not be empty".to_string(),
-                            ));
-                        }
-                        sort.push(SortSpec {
-                            field: field.to_string(),
-                            descending,
-                        });
-                    }
+                    sort.extend(parse_sort(&val)?);
                 }
                 "q" => {
                     let trimmed = val.trim();
@@ -206,6 +209,281 @@ pub fn parse_list_query(raw_query: Option<&str>) -> Result<ListQuery, ApiError> 
         sort,
         filters,
         fields,
+    })
+}
+
+/// One page of a list, returned by every list endpoint.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    /// Number of rows matching the filters, over all pages.
+    pub total: i64,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// Query parameters of a list endpoint, for the OpenAPI document only: handlers pass the raw query
+/// to [`fetch_page`].
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PageParams {
+    /// Page size (`1..=1000`, defaults to `20`).
+    pub limit: Option<i64>,
+    /// Number of matching records to skip (`>= 0`, defaults to `0`).
+    pub offset: Option<i64>,
+    /// Comma-separated sort fields; prefix `-` for descending.
+    pub s: Option<String>,
+    /// Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+    /// `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+    pub q: Option<Vec<String>>,
+}
+
+/// Type of a [`ListColumn`], which decides its operators and how filter values are parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnKind {
+    /// Case-sensitive `eq`, `ne` and `in`, and case-insensitive `like`.
+    Text,
+    /// Text limited to the given values: `eq`, `ne`, `in`.
+    Enum(&'static [&'static str]),
+    /// `eq`, `ne`, `in`.
+    Uuid,
+    /// `eq`, `ne`.
+    Bool,
+    /// Every operator but `like`.
+    Int,
+    /// Every operator but `like`, on RFC 3339 values.
+    Timestamp,
+}
+
+/// Field of a list endpoint that clients can filter and sort by.
+#[derive(Debug, Clone, Copy)]
+pub struct ListColumn {
+    name: &'static str,
+    expr: &'static str,
+    kind: ColumnKind,
+    sort_expr: Option<&'static str>,
+}
+
+impl ListColumn {
+    /// Expose the SQL expression `expr` as the `snake_case` field `name`.
+    pub const fn new(name: &'static str, expr: &'static str, kind: ColumnKind) -> Self {
+        Self {
+            name,
+            expr,
+            kind,
+            sort_expr: None,
+        }
+    }
+
+    /// Sort by `expr` instead, for example to ignore case.
+    pub const fn sorted_by(self, expr: &'static str) -> Self {
+        Self {
+            sort_expr: Some(expr),
+            ..self
+        }
+    }
+}
+
+fn find_column<'c>(columns: &'c [ListColumn], name: &str) -> Result<&'c ListColumn, ApiError> {
+    columns
+        .iter()
+        .find(|column| column.name == name)
+        .ok_or_else(|| ApiError::Validation(format!("unknown field '{name}'")))
+}
+
+/// Reject the `field` parameter, which only the ticket audit log supports.
+pub(crate) fn reject_fields(query: &ListQuery) -> Result<(), ApiError> {
+    if query.fields.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(
+            "unsupported query parameter 'field'".to_string(),
+        ))
+    }
+}
+
+/// Error for an operator that the filtered field does not support.
+pub(crate) fn unsupported_operator(spec: &FilterSpec) -> ApiError {
+    ApiError::Validation(format!(
+        "operator '{}' is not supported for field '{}'",
+        spec.op.as_str(),
+        spec.field
+    ))
+}
+
+/// Append ` AND …` for each filter to a query that already has a `WHERE` clause.
+pub(crate) fn push_filters(
+    qb: &mut QueryBuilder<'_, Postgres>,
+    columns: &[ListColumn],
+    filters: &[FilterSpec],
+) -> Result<(), ApiError> {
+    for spec in filters {
+        let column = find_column(columns, &spec.field)?;
+        match column.kind {
+            ColumnKind::Text if spec.op == FilterOp::Like => {
+                qb.push(" AND ").push(column.expr).push(" ILIKE ");
+                qb.push_bind(escape_ilike_pattern(&spec.value));
+                qb.push(r" ESCAPE '\'");
+            }
+            ColumnKind::Text => {
+                push_comparison(qb, column, spec, false, |raw| Some(raw.to_string()))?
+            }
+            ColumnKind::Enum(values) => push_comparison(qb, column, spec, false, |raw| {
+                values.contains(&raw).then(|| raw.to_string())
+            })?,
+            ColumnKind::Uuid => {
+                push_comparison(qb, column, spec, false, |raw| Uuid::parse_str(raw).ok())?
+            }
+            ColumnKind::Bool if spec.op == FilterOp::In => return Err(unsupported_operator(spec)),
+            ColumnKind::Bool => {
+                push_comparison(qb, column, spec, false, |raw| raw.parse::<bool>().ok())?
+            }
+            ColumnKind::Int => {
+                push_comparison(qb, column, spec, true, |raw| raw.parse::<i64>().ok())?
+            }
+            ColumnKind::Timestamp => push_comparison(qb, column, spec, true, |raw| {
+                DateTime::parse_from_rfc3339(raw)
+                    .ok()
+                    .map(|value| value.with_timezone(&Utc))
+            })?,
+        }
+    }
+    Ok(())
+}
+
+fn push_comparison<T>(
+    qb: &mut QueryBuilder<'_, Postgres>,
+    column: &ListColumn,
+    spec: &FilterSpec,
+    ordered: bool,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Result<(), ApiError>
+where
+    T: sqlx::Type<Postgres>
+        + sqlx::postgres::PgHasArrayType
+        + for<'q> sqlx::Encode<'q, Postgres>
+        + Send
+        + 'static,
+{
+    let parse = |raw: &str| {
+        let raw = raw.trim();
+        parse(raw).ok_or_else(|| {
+            ApiError::Validation(format!("invalid value '{raw}' for field '{}'", spec.field))
+        })
+    };
+    let operator = match spec.op {
+        FilterOp::Eq => " = ",
+        FilterOp::Ne => " <> ",
+        FilterOp::Lt if ordered => " < ",
+        FilterOp::Lte if ordered => " <= ",
+        FilterOp::Gt if ordered => " > ",
+        FilterOp::Gte if ordered => " >= ",
+        FilterOp::In => {
+            let values = spec
+                .value
+                .split(',')
+                .map(parse)
+                .collect::<Result<Vec<T>, _>>()?;
+            qb.push(" AND ").push(column.expr).push(" = ANY(");
+            qb.push_bind(values).push(")");
+            return Ok(());
+        }
+        _ => return Err(unsupported_operator(spec)),
+    };
+    let value = parse(&spec.value)?;
+    qb.push(" AND ").push(column.expr).push(operator);
+    qb.push_bind(value);
+    Ok(())
+}
+
+/// Append `ORDER BY` for `sort`, ending with `id` so that rows never move between pages.
+fn push_order(
+    qb: &mut QueryBuilder<'_, Postgres>,
+    columns: &[ListColumn],
+    sort: &[SortSpec],
+) -> Result<(), ApiError> {
+    let direction = |descending| if descending { " DESC" } else { " ASC" };
+    qb.push(" ORDER BY ");
+    for (idx, spec) in sort.iter().enumerate() {
+        let column = find_column(columns, &spec.field)?;
+        if idx > 0 {
+            qb.push(", ");
+        }
+        qb.push(column.sort_expr.unwrap_or(column.expr));
+        qb.push(direction(spec.descending));
+    }
+    if !sort.iter().any(|spec| spec.field == "id") {
+        qb.push(", ").push(find_column(columns, "id")?.expr);
+        qb.push(direction(sort.last().is_some_and(|spec| spec.descending)));
+    }
+    Ok(())
+}
+
+fn parse_sort(raw: &str) -> Result<Vec<SortSpec>, ApiError> {
+    let mut sort = Vec::new();
+    for token in raw.split(',') {
+        let name = token.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let (descending, field) = match name.strip_prefix('-') {
+            Some(rest) => (true, rest.trim()),
+            None => (false, name),
+        };
+        if field.is_empty() {
+            return Err(ApiError::Validation(
+                "sort field name must not be empty".to_string(),
+            ));
+        }
+        sort.push(SortSpec {
+            field: field.to_string(),
+            descending,
+        });
+    }
+    Ok(sort)
+}
+
+/// Answer a list endpoint: filter, sort and page the rows that `push_from` selects.
+///
+/// `select` is the column list, and `push_from` appends ` FROM … WHERE …`, including the tenant
+/// condition. `columns` must have an `id` field. `default_sort` has the format of `s` and applies
+/// when the client sends none.
+pub async fn fetch_page<T>(
+    pool: &PgPool,
+    raw_query: Option<&str>,
+    columns: &[ListColumn],
+    default_sort: &str,
+    select: &str,
+    push_from: impl Fn(&mut QueryBuilder<'_, Postgres>),
+) -> Result<Page<T>, ApiError>
+where
+    T: for<'r> FromRow<'r, PgRow> + Send + Unpin,
+{
+    let query = parse_list_query(raw_query)?;
+    reject_fields(&query)?;
+    let sort = if query.sort.is_empty() {
+        parse_sort(default_sort)?
+    } else {
+        query.sort
+    };
+
+    let mut rows = QueryBuilder::<Postgres>::new("SELECT ");
+    rows.push(select);
+    push_from(&mut rows);
+    push_filters(&mut rows, columns, &query.filters)?;
+    push_order(&mut rows, columns, &sort)?;
+    rows.push(" LIMIT ").push_bind(query.limit);
+    rows.push(" OFFSET ").push_bind(query.offset);
+
+    let mut count = QueryBuilder::<Postgres>::new("SELECT COUNT(*)");
+    push_from(&mut count);
+    push_filters(&mut count, columns, &query.filters)?;
+
+    Ok(Page {
+        total: count.build_query_scalar().fetch_one(pool).await?,
+        items: rows.build_query_as().fetch_all(pool).await?,
+        limit: query.limit,
+        offset: query.offset,
     })
 }
 
@@ -382,5 +660,87 @@ mod tests {
             parse_list_query(Some(&too_many_fields)),
             Err(ApiError::Validation(_))
         ));
+    }
+
+    const COLUMNS: &[ListColumn] = &[
+        ListColumn::new("id", "g.id", ColumnKind::Uuid),
+        ListColumn::new("name", "g.name", ColumnKind::Text).sorted_by("lower(g.name)"),
+        ListColumn::new("is_active", "g.is_active", ColumnKind::Bool),
+        ListColumn::new("role", "g.role", ColumnKind::Enum(&["admin", "operator"])),
+        ListColumn::new("count", "g.count", ColumnKind::Int),
+        ListColumn::new("created_at", "g.created_at", ColumnKind::Timestamp),
+    ];
+
+    fn build_sql(raw: &str) -> Result<String, ApiError> {
+        let query = parse_list_query(Some(raw))?;
+        reject_fields(&query)?;
+        let mut qb = QueryBuilder::<Postgres>::new("");
+        push_filters(&mut qb, COLUMNS, &query.filters)?;
+        if !query.sort.is_empty() {
+            push_order(&mut qb, COLUMNS, &query.sort)?;
+        }
+        Ok(qb.sql().to_string())
+    }
+
+    #[test]
+    fn order_appends_id_tie_breaker() {
+        assert_eq!(
+            build_sql("s=-name").unwrap(),
+            " ORDER BY lower(g.name) DESC, g.id DESC"
+        );
+    }
+
+    #[test]
+    fn order_keeps_explicit_id() {
+        assert_eq!(
+            build_sql("s=-name,id").unwrap(),
+            " ORDER BY lower(g.name) DESC, g.id ASC"
+        );
+    }
+
+    #[test]
+    fn filters_bind_values() {
+        for (raw, expected) in [
+            ("q=name:like:50%25_a", r" AND g.name ILIKE $1 ESCAPE '\'"),
+            ("q=name:eq:a:b", " AND g.name = $1"),
+            (
+                "q=name:ne:x&q=role:in:admin,operator",
+                " AND g.name <> $1 AND g.role = ANY($2)",
+            ),
+            ("q=is_active:eq:true", " AND g.is_active = $1"),
+            (
+                "q=count:gte:3&q=count:in:1,2",
+                " AND g.count >= $1 AND g.count = ANY($2)",
+            ),
+            (
+                "q=created_at:lt:2026-12-01T10:00:00Z",
+                " AND g.created_at < $1",
+            ),
+        ] {
+            assert_eq!(build_sql(raw).unwrap(), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn rejects_bad_filters() {
+        for bad in [
+            "q=nope:eq:1",
+            "q=is_active:like:t",
+            "q=is_active:eq:yes",
+            "q=id:eq:x",
+            "q=role:eq:root",
+            "q=role:in:admin,root",
+            "q=name:gt:a",
+            "q=count:eq:many",
+            "q=count:like:1",
+            "q=created_at:gte:yesterday",
+            "s=nope",
+            "field=x",
+        ] {
+            assert!(
+                matches!(build_sql(bad), Err(ApiError::Validation(_))),
+                "expected validation error for '{bad}'"
+            );
+        }
     }
 }

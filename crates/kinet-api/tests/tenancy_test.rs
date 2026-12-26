@@ -410,7 +410,8 @@ async fn records_of_another_tenant_are_not_found(pool: PgPool) {
     assert_eq!(users["total"], 3, "{users}");
     for uri in ["/api/v1/user-groups", "/api/v1/ticket-queues"] {
         let (_, items) = call(&app, Method::GET, uri, None, &b.admin_auth).await;
-        assert_eq!(items, json!([]), "{uri}");
+        assert_eq!(items["items"], json!([]), "{uri}");
+        assert_eq!(items["total"], 0, "{uri}");
     }
     let ids = Some(json!({ "ids": [a.operator, incident] }));
     for uri in [
