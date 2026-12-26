@@ -8,7 +8,7 @@ This directory contains a self-contained CloudFormation template, runtime Docker
 Browser (HTTPS)
    │
    ▼
-Amazon CloudFront (*.cloudfront.net, Always Free tier)
+Amazon CloudFront (*.cloudfront.net, or CUSTOM_DOMAIN + *.CUSTOM_DOMAIN with free us-east-1 ACM cert)
    │  HTTP :80 over IPv6 (EC2 security group restricted to CloudFront origin-facing prefix list)
    ▼
 Origin ENI with a stable IPv6 address (auto-attached by EC2 UserData on every Spot replacement)
@@ -36,7 +36,7 @@ Auto Scaling Group (Desired=1, single AZ, MixedInstancesPolicy: t3.micro / t3a.m
   - CloudFormation does not expose the ENI's public DNS name, so a small Lambda-backed custom resource looks it up during stack updates.
 - **Prebuilt images from Docker Hub (`kaitoy/kinet-api`, `kaitoy/kinet-web`):** A 1 GB RAM Free Tier EC2 instance cannot build Rust or Vite bundles without OOM-ing. `build-push.sh` builds `linux/amd64` images locally and pushes them; EC2 only pulls.
 - **Single memory-tuned PostgreSQL 17 container on EC2 (no RDS):** Running one `postgres:17` container hosting both `kinet` and `powersync_storage` eliminates RDS costs and cuts stack provisioning/teardown time. To fit comfortably on a 1 GB `t3.micro` alongside `powersync`, `kinet-api`, and `kinet-web`, Postgres is constrained with `mem_limit: 256m`, `shm_size: 96m`, `shared_buffers=48MB`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `max_connections=60`, `max_parallel_workers=2`, and `max_slot_wal_keep_size=512MB`, backed by a 2 GB `/swapfile`. The trade-off is that DB state lives on EC2 EBS (acceptable for a demo that resets daily) and shares host resources.
-- **HTTPS via CloudFront without a custom domain:** The Operator Workbench stores WA-SQLite in browser OPFS, which requires a secure HTTPS context, and `kinet-api` sets `Secure` on the refresh cookie (`COOKIE_SECURE=true`). CloudFront provides HTTPS on `*.cloudfront.net` inside the Always Free allowance without requiring a custom domain or Route 53 hosted zone.
+- **HTTPS via CloudFront (default `*.cloudfront.net` or optional custom + wildcard domain):** The Operator Workbench stores WA-SQLite in browser OPFS, which requires a secure HTTPS context, and `kinet-api` sets `Secure` on the refresh cookie (`COOKIE_SECURE=true`). Out of the box, CloudFront provides free HTTPS on `*.cloudfront.net` without a custom domain or Route 53 hosted zone. Setting `CUSTOM_DOMAIN` (e.g. `kinet-demo.kaitoy.xyz`) in `demo.env` attaches a free `us-east-1` ACM wildcard certificate (`<domain>` and `*.<domain>`) to CloudFront and sets `APP_BASE_URL=https://<domain>` on `kinet-api` while CloudFront's `Managed-AllViewer` policy forwards the `Host` header—enabling per-tenant subdomain sign-in (`https://<tenant>.<domain>/login`) with zero DNS API tokens stored on EC2 or in SSM and zero Route 53 cost. If your DNS is hosted on Cloudflare, set all three CNAME records (ACM validation, apex, and wildcard) to **DNS only (gray cloud / Proxied = Off)** because Cloudflare's Free Universal SSL only covers first-level wildcards (`*.kaitoy.xyz`), not second-level wildcards (`*.kinet-demo.kaitoy.xyz`), and skipping Cloudflare's proxy avoids double-proxying PowerSync streams.
 - **Private S3 bucket for attachments (zero static credentials):** CloudFormation provisions an encrypted, public-access-blocked Amazon S3 bucket (`AttachmentBucket`) with TLS-only access and a 2-day expiration / 1-day incomplete-multipart-abort lifecycle rule. `kinet-api` authenticates through the EC2 instance role via IMDSv2 (`HttpPutResponseHopLimit: 2`), supporting up to 1 GiB chunked multipart uploads (concurrency capped at `2` to stay within `kinet-api`'s 192m memory limit).
 - **No SSH keys or open port 22:** Shell access and deployments use AWS Systems Manager (SSM Run Command and Session Manager).
 
@@ -72,6 +72,7 @@ Key settings in `infra/aws/demo.env`:
 - `AWS_REGION` (e.g. `us-east-1`) and `AWS_PROFILE` (e.g. `default`)
 - `DOCKERHUB_NAMESPACE` (e.g. `kaitoy`)
 - `SPOT_INSTANCE_TYPES` (default `t3.micro,t3a.micro,t2.micro`; up to 4 comma-separated x86_64 types), `USE_SPOT` (default `true`; set `false` for On-Demand), and optional `SPOT_MAX_PRICE`
+- `CUSTOM_DOMAIN` (optional, e.g. `kinet-demo.kaitoy.xyz`; leave empty for `*.cloudfront.net`) and optional `ACM_CERTIFICATE_ARN` (if reusing a pre-existing `us-east-1` ACM certificate covering both `<domain>` and `*.<domain>`)
 - `BUDGET_EMAIL` and `BUDGET_LIMIT_USD` (recommended: set an alert email and a low USD cap such as `3`)
 
 ### 2. Build and push `linux/amd64` images
@@ -91,10 +92,22 @@ bash infra/aws/deploy.sh
 `deploy.sh` performs six phases:
 1. Verifies AWS credentials and checks that both images exist on Docker Hub.
 2. Generates strong random passwords and a persistent RSA-2048 PKCS#8 private key in SSM Parameter Store under `/<PROJECT_NAME>/` (existing parameters are preserved on redeploys).
-3. Resolves regional x86_64 candidate instance types from `SPOT_INSTANCE_TYPES` (or `INSTANCE_TYPE`) and the regional CloudFront IPv6 origin-facing prefix list.
-4. Deploys `infra/aws/template.yaml` via CloudFormation (dual-stack VPC, `Ec2AutoScalingGroup` with `MixedInstancesPolicy`, `OriginNetworkInterface`, `DeployBundleBucket`, `AttachmentBucket`, and CloudFront).
+3. Resolves regional x86_64 candidate instance types from `SPOT_INSTANCE_TYPES` (or `INSTANCE_TYPE`) and the regional CloudFront IPv6 origin-facing prefix list. When `CUSTOM_DOMAIN` is set, also ensures an issued `us-east-1` ACM certificate covering `<CUSTOM_DOMAIN>` and `*.<CUSTOM_DOMAIN>` (requesting one on first run, printing the DNS-validation CNAME, and waiting for ACM validation).
+4. Deploys `infra/aws/template.yaml` via CloudFormation (dual-stack VPC, `Ec2AutoScalingGroup` with `MixedInstancesPolicy`, `OriginNetworkInterface`, `DeployBundleBucket`, `AttachmentBucket`, and CloudFront—with custom domain aliases and ACM certificate when `CUSTOM_DOMAIN` is set). Prints the two CloudFront CNAME records to add in your DNS provider when `CUSTOM_DOMAIN` is set.
 5. Uploads the deployment bundle (`docker-compose.yml`, PowerSync config, PostgreSQL SQL, daily reset timer, `seed-demo.mjs`, `config.env`, `bootstrap.sh`, and the Docker Compose plugin) to `DeployBundleBucket`, triggers an ASG instance refresh automatically if `USE_SPOT` or candidate instance types changed (or the running instance has no IPv6 address), and invokes `bootstrap.sh` on the active EC2 instance via SSM Run Command to pull images, start containers, and idempotently seed admin + demo data.
-6. Polls `https://<distribution>.cloudfront.net/readyz` until HTTP `200`.
+6. Polls `${APP_URL}/readyz` (`https://<CUSTOM_DOMAIN>/readyz` or `https://<distribution>.cloudfront.net/readyz`) until HTTP `200`.
+
+#### External DNS records (e.g. Cloudflare) when `CUSTOM_DOMAIN` is set
+
+Add these three `CNAME` records once in your parent DNS zone (for example `kaitoy.xyz`)—**all with Proxy status = DNS only (gray cloud)** on Cloudflare:
+
+| Type | Name | Target | Proxy status (Cloudflare) |
+|---|---|---|---|
+| `CNAME` | `_<hash>.<CUSTOM_DOMAIN>` *(printed by `deploy.sh` in Phase 3)* | `_<hash>.<id>.acm-validations.aws` *(printed by `deploy.sh`)* | **DNS only (gray cloud)** |
+| `CNAME` | `<CUSTOM_DOMAIN>` *(e.g. `kinet-demo`)* | `<distribution>.cloudfront.net` *(printed by `deploy.sh` in Phase 4)* | **DNS only (gray cloud)** |
+| `CNAME` | `*.<CUSTOM_DOMAIN>` *(e.g. `*.kinet-demo`)* | `<distribution>.cloudfront.net` *(printed by `deploy.sh` in Phase 4)* | **DNS only (gray cloud)** |
+
+Once these three records exist, ACM automatically renews the wildcard certificate and CloudFront's domain remains stable across EC2 Spot replacements and Day-2 deployments.
 
 ### 4. *(Optional)* Re-seed administrator and demo data manually
 
@@ -118,7 +131,7 @@ aws ssm get-parameter --name /kinet-demo/admin/password --with-decryption --quer
 bash infra/aws/verify.sh
 ```
 
-This checks `/healthz`, `/readyz`, `/.well-known/jwks.json`, and `/demo.json` through CloudFront, then runs `scripts/e2e-verify.mjs` against the CloudFront URL (covering auth, RBAC, live PowerSync sync streaming, conflict merge, requester portal isolation, S3 attachment upload/download and chunked multipart uploads, archive search/reopen, and zero-WASM bundle isolation).
+This checks `/healthz`, `/readyz`, `/.well-known/jwks.json`, and `/demo.json` through CloudFront; when a custom domain is configured, it also verifies `/api/v1/auth/login-options` on both the apex host and `https://default.<CUSTOM_DOMAIN>` and confirms password sign-in on `https://default.<CUSTOM_DOMAIN>` without sending a `tenant` field. It then runs `scripts/e2e-verify.mjs` against the live URL (covering auth, RBAC, live PowerSync sync streaming, conflict merge, requester portal isolation, S3 attachment upload/download and chunked multipart uploads, archive search/reopen, and zero-WASM bundle isolation).
 
 > **Note:** `scripts/e2e-verify.mjs` creates temporary test users and tickets. After running `verify.sh` on a public demo, trigger a manual demo reset (below) to restore the clean 12-ticket dataset.
 
@@ -162,4 +175,4 @@ To delete every AWS resource (Auto Scaling Group, EC2 instance, origin network i
 bash infra/aws/teardown.sh
 ```
 
-Pass `--yes` to skip the interactive confirmation prompt. `teardown.sh` empties both `AttachmentBucket` and `DeployBundleBucket` (removing all objects and aborting incomplete multipart uploads), waits for CloudFormation stack deletion (typically 5–15 minutes because CloudFront disables the distribution before deleting it), removes all SSM parameters, and queries the AWS Resource Groups Tagging API to verify zero active resources tagged `Project=<PROJECT_NAME>` remain.
+Pass `--yes` to skip the interactive confirmation prompt. `teardown.sh` empties both `AttachmentBucket` and `DeployBundleBucket` (removing all objects and aborting incomplete multipart uploads), waits for CloudFormation stack deletion (typically 5–15 minutes because CloudFront disables the distribution before deleting it), deletes any deploy-managed `us-east-1` ACM certificate created by `deploy.sh` (leaving externally supplied `ACM_CERTIFICATE_ARN` certificates untouched), removes all SSM parameters, and queries the AWS Resource Groups Tagging API (including `us-east-1` when `AWS_REGION` differs) to verify zero active resources tagged `Project=<PROJECT_NAME>` remain.
