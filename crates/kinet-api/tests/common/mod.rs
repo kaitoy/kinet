@@ -269,12 +269,25 @@ pub async fn send_request(
     auth_header: Option<&str>,
     cookie_header: Option<&str>,
 ) -> Response {
+    let headers = [
+        (header::AUTHORIZATION, auth_header),
+        (header::COOKIE, cookie_header),
+    ];
+    let headers = headers.into_iter().filter_map(|(k, v)| Some((k, v?)));
+    send_request_with_headers(app, method, uri, body, headers).await
+}
+
+/// Sends a request with arbitrary extra headers.
+pub async fn send_request_with_headers<'a>(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    headers: impl IntoIterator<Item = (header::HeaderName, &'a str)>,
+) -> Response {
     let mut builder = Request::builder().method(method).uri(uri);
-    if let Some(auth) = auth_header {
-        builder = builder.header(header::AUTHORIZATION, auth);
-    }
-    if let Some(cookie) = cookie_header {
-        builder = builder.header(header::COOKIE, cookie);
+    for (name, value) in headers {
+        builder = builder.header(name, value);
     }
 
     let req = match body {

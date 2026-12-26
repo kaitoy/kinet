@@ -734,13 +734,13 @@ impl Config {
     pub fn tenant_from_host(&self, host: &str) -> Option<String> {
         let base = self.app_base_url.as_deref()?.parse::<Uri>().ok()?;
         let base_host = base.host()?.to_ascii_lowercase();
-        if base_host.starts_with('[') || base_host.parse::<std::net::Ipv4Addr>().is_ok() {
+        if base_host.parse::<std::net::Ipv4Addr>().is_ok() {
             return None;
         }
         let host = host.to_ascii_lowercase();
-        let host = host.split_once(':').map_or(host.as_str(), |(name, _)| name);
+        let host = host.split(':').next()?;
         let slug = host.strip_suffix(&base_host)?.strip_suffix('.')?;
-        crate::groups::validate_slug(slug, crate::tenants::MAX_SLUG_CHARS).ok()
+        crate::tenants::validate_tenant_slug(slug).ok()
     }
 }
 
@@ -1281,6 +1281,10 @@ mod tests {
         );
         assert_eq!(
             config("http://10.0.0.1").tenant_from_host("acme.10.0.0.1"),
+            None
+        );
+        assert_eq!(
+            config("http://[::1]:3000").tenant_from_host("acme.[::1]:3000"),
             None
         );
         let unset = Config::for_test("postgres://localhost/kinet");

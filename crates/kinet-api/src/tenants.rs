@@ -20,12 +20,17 @@ use crate::users::routes::insert_managed_user_tx;
 use crate::AppState;
 
 /// Longest DNS label, since the slug doubles as a subdomain.
-pub(crate) const MAX_SLUG_CHARS: usize = 63;
+const MAX_SLUG_CHARS: usize = 63;
 const TENANT_COLUMNS: &str =
     "t.id, t.slug, t.display_name, t.is_active, t.created_at, t.updated_at,
      (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) AS user_count";
 /// ponytail: the newest rows only; add paging when someone needs older history or longer lists.
 const MAX_ROWS: i64 = 200;
+
+/// Validate a tenant slug, which is also the tenant's subdomain.
+pub(crate) fn validate_tenant_slug(raw: &str) -> Result<String, ApiError> {
+    validate_slug(raw, MAX_SLUG_CHARS)
+}
 
 /// Build the router containing the super admin endpoints.
 pub fn router() -> Router<AppState> {
@@ -182,7 +187,7 @@ pub async fn create_tenant(
     _admin: SuperAdminUser,
     Json(req): Json<CreateTenantRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let slug = validate_slug(&req.slug, MAX_SLUG_CHARS)?;
+    let slug = validate_tenant_slug(&req.slug)?;
     let display_name = validate_name(&req.display_name)?;
     let password_hash = crate::auth::password::hash_password_async(req.admin_password).await?;
     let id = Uuid::now_v7();

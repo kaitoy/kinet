@@ -16,6 +16,7 @@ import { Separator } from '@/components/ui/separator';
 import { KineticLogoMark, ThemeToggle } from '@/shared/DesignPrimitives';
 import { ApiClientError, apiFetch } from '@/shared/api';
 import { useWorkspaceTheme } from '@/shared/theme';
+import type { LoginOptionsResponse } from '@/shared/types';
 import { useAuth } from './AuthContext';
 
 const LAST_TENANT_STORAGE_KEY = 'kinet.lastTenant';
@@ -112,19 +113,13 @@ export default function LoginPage() {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    apiFetch<{ tenant: string | null }>('/api/v1/auth/login-options')
-      .then((options) => {
-        if (active) {
-          setHostTenant(options?.tenant ?? null);
-        }
-      })
+    const controller = new AbortController();
+    apiFetch<LoginOptionsResponse>('/api/v1/auth/login-options', { signal: controller.signal })
+      .then((options) => setHostTenant(options?.tenant ?? null))
       .catch(() => {
         // Keep the tenant field; the server applies the subdomain on sign-in either way.
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
@@ -203,9 +198,7 @@ export default function LoginPage() {
     try {
       const tenantName = hostTenant ?? tenant.trim().toLowerCase();
       await login(tenantName, email.trim(), password);
-      if (!hostTenant) {
-        rememberTenant(tenantName);
-      }
+      rememberTenant(tenantName);
     } catch (error) {
       if (error instanceof ApiClientError) {
         if (error.status === 401) {
