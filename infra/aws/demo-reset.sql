@@ -28,13 +28,8 @@ DELETE FROM tickets;
 DELETE FROM ticket_queues;
 DELETE FROM user_groups;
 
--- 2. Reset ticket key sequences so demo keys stay clean (INC-1, REQ-1, ...)
-ALTER SEQUENCE ticket_seq_incident RESTART WITH 1;
-ALTER SEQUENCE ticket_seq_change_request RESTART WITH 1;
-ALTER SEQUENCE ticket_seq_inquiry RESTART WITH 1;
-ALTER SEQUENCE ticket_seq_problem RESTART WITH 1;
-ALTER SEQUENCE ticket_seq_release RESTART WITH 1;
-ALTER SEQUENCE ticket_seq_request RESTART WITH 1;
+-- 2. Reset ticket numbering so demo keys stay clean (INC-1, REQ-1, ...)
+DELETE FROM ticket_counters;
 
 -- 3. Revoke all active refresh sessions
 DELETE FROM refresh_tokens;

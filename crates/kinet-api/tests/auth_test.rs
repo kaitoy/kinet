@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use axum::http::{Method, StatusCode};
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use kinet_api::auth::jwt::JwtService;
-use kinet_api::auth::{seed_admin, seed_operator, Role};
+use kinet_api::auth::{seed_admin, seed_operator, Role, DEFAULT_TENANT_ID};
 use kinet_api::config::Config;
 use rand::rngs::OsRng;
 use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
@@ -39,7 +39,7 @@ async fn login_issues_rs256_jwt_verifiable_by_jwks_and_rotates_refresh_cookie(po
         Method::POST,
         "/api/v1/auth/login",
         Some(json!({
-            "email": "ops@example.com",
+            "tenant": "default", "email": "ops@example.com",
             "password": "OpsPassword123!"
         })),
         None,
@@ -223,7 +223,7 @@ async fn login_issues_rs256_jwt_verifiable_by_jwks_and_rotates_refresh_cookie(po
         Method::POST,
         "/api/v1/auth/login",
         Some(json!({
-            "email": "ops@example.com",
+            "tenant": "default", "email": "ops@example.com",
             "password": "OpsPassword123!"
         })),
         None,
@@ -274,11 +274,11 @@ async fn first_login_auto_links_all_shadow_requester_tickets_case_insensitively(
     let other_shadow = Uuid::now_v7();
 
     sqlx::query(
-        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email, requester_name)
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email, requester_name, tenant_id)
          VALUES
-           ($1, 'INQ-1', 'inquiry', 'VPN issue', 'new', ' Alice@Example.COM ', 'Alice'),
-           ($2, 'REQ-1', 'request', 'Laptop setup', 'new', 'alice@example.com', 'Alice'),
-           ($3, 'INQ-2', 'inquiry', 'Other user ticket', 'new', 'bob@example.com', 'Bob')",
+           ($1, 'INQ-1', 'inquiry', 'VPN issue', 'new', ' Alice@Example.COM ', 'Alice', '01950000-0000-7000-8000-000000000001'),
+           ($2, 'REQ-1', 'request', 'Laptop setup', 'new', 'alice@example.com', 'Alice', '01950000-0000-7000-8000-000000000001'),
+           ($3, 'INQ-2', 'inquiry', 'Other user ticket', 'new', 'bob@example.com', 'Bob', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(shadow_t1)
     .bind(shadow_t2)
@@ -312,7 +312,7 @@ async fn first_login_auto_links_all_shadow_requester_tickets_case_insensitively(
         Method::POST,
         "/api/v1/auth/login",
         Some(json!({
-            "email": "  ALICE@example.com  ",
+            "tenant": "default", "email": "  ALICE@example.com  ",
             "password": "AlicePass123!"
         })),
         None,
@@ -377,7 +377,7 @@ async fn login_rejects_invalid_credentials_and_inactive_users_and_honors_secure_
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "active@example.com", "password": "WrongPassword!" })),
+        Some(json!({ "tenant": "default", "email": "active@example.com", "password": "WrongPassword!" })),
         None,
         None,
     )
@@ -389,7 +389,7 @@ async fn login_rejects_invalid_credentials_and_inactive_users_and_honors_secure_
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "nobody@example.com", "password": "CorrectPass123!" })),
+        Some(json!({ "tenant": "default", "email": "nobody@example.com", "password": "CorrectPass123!" })),
         None,
         None,
     )
@@ -401,7 +401,7 @@ async fn login_rejects_invalid_credentials_and_inactive_users_and_honors_secure_
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "disabled@example.com", "password": "DisabledPass123!" })),
+        Some(json!({ "tenant": "default", "email": "disabled@example.com", "password": "DisabledPass123!" })),
         None,
         None,
     )
@@ -413,7 +413,7 @@ async fn login_rejects_invalid_credentials_and_inactive_users_and_honors_secure_
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "active@example.com", "password": "CorrectPass123!" })),
+        Some(json!({ "tenant": "default", "email": "active@example.com", "password": "CorrectPass123!" })),
         None,
         None,
     )
@@ -460,8 +460,12 @@ fn jwt_service_supports_pem_keys_rotation_and_rejects_invalid_tokens() {
     assert!(keys.iter().any(|k| k["kid"] == "key-new"));
 
     let uid = Uuid::now_v7();
-    let old_token = old_svc.issue_access_token(uid, Role::Operator).unwrap();
-    let new_token = new_svc.issue_access_token(uid, Role::Requester).unwrap();
+    let old_token = old_svc
+        .issue_access_token(uid, Role::Operator, DEFAULT_TENANT_ID)
+        .unwrap();
+    let new_token = new_svc
+        .issue_access_token(uid, Role::Requester, DEFAULT_TENANT_ID)
+        .unwrap();
 
     let verified_old = new_svc
         .verify_access_token(&old_token)
@@ -479,7 +483,7 @@ fn jwt_service_supports_pem_keys_rotation_and_rejects_invalid_tokens() {
     let other_issuer =
         JwtService::from_pem(&new_priv_pem, "key-new", "evil-iss".into(), 900, None).unwrap();
     let wrong_iss_token = other_issuer
-        .issue_access_token(uid, Role::Operator)
+        .issue_access_token(uid, Role::Operator, DEFAULT_TENANT_ID)
         .unwrap();
     assert!(new_svc.verify_access_token(&wrong_iss_token).is_err());
 
@@ -507,7 +511,7 @@ async fn refresh_rejects_expired_token_deactivated_user_and_parses_multi_cookie_
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "ops@example.com", "password": "PassTwo123!" })),
+        Some(json!({ "tenant": "default", "email": "ops@example.com", "password": "PassTwo123!" })),
         None,
         None,
     )
@@ -554,7 +558,7 @@ async fn refresh_rejects_expired_token_deactivated_user_and_parses_multi_cookie_
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "ops@example.com", "password": "PassTwo123!" })),
+        Some(json!({ "tenant": "default", "email": "ops@example.com", "password": "PassTwo123!" })),
         None,
         None,
     )
@@ -598,7 +602,7 @@ async fn retrying_expired_refresh_token_does_not_revoke_other_active_sessions(po
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "multi-tab@example.com", "password": "MultiTabPass123!" })),
+        Some(json!({ "tenant": "default", "email": "multi-tab@example.com", "password": "MultiTabPass123!" })),
         None,
         None,
     )
@@ -612,7 +616,7 @@ async fn retrying_expired_refresh_token_does_not_revoke_other_active_sessions(po
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "multi-tab@example.com", "password": "MultiTabPass123!" })),
+        Some(json!({ "tenant": "default", "email": "multi-tab@example.com", "password": "MultiTabPass123!" })),
         None,
         None,
     )
@@ -732,7 +736,7 @@ async fn api_doc_accepts_active_operator_refresh_cookie_and_rejects_requester_or
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "ops-doc@example.com", "password": "OpsDocPass123!" })),
+        Some(json!({ "tenant": "default", "email": "ops-doc@example.com", "password": "OpsDocPass123!" })),
         None,
         None,
     )
@@ -744,7 +748,7 @@ async fn api_doc_accepts_active_operator_refresh_cookie_and_rejects_requester_or
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "req-doc@example.com", "password": "ReqDocPass123!" })),
+        Some(json!({ "tenant": "default", "email": "req-doc@example.com", "password": "ReqDocPass123!" })),
         None,
         None,
     )
@@ -836,7 +840,7 @@ async fn seed_admin_is_idempotent_and_allows_admin_login(pool: sqlx::PgPool) {
         Method::POST,
         "/api/v1/auth/login",
         Some(json!({
-            "email": "admin@example.com",
+            "tenant": "default", "email": "admin@example.com",
             "password": "AdminPass2!"
         })),
         None,
@@ -870,7 +874,7 @@ async fn patch_auth_me_updates_avatar_style_without_revoking_refresh_and_blocks_
         Method::POST,
         "/api/v1/auth/login",
         Some(json!({
-            "email": "avatar-req@example.com",
+            "tenant": "default", "email": "avatar-req@example.com",
             "password": "ReqPassword123!"
         })),
         None,
@@ -1037,7 +1041,7 @@ async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
                 &app,
                 Method::POST,
                 "/api/v1/auth/login",
-                Some(json!({ "email": email, "password": password })),
+                Some(json!({ "tenant": "default", "email": email, "password": password })),
                 None,
                 None,
             )
@@ -1224,8 +1228,8 @@ async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
     let ticket_id = Uuid::parse_str(ticket_body["id"].as_str().unwrap()).unwrap();
 
     sqlx::query(
-        "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived)
-         VALUES ($1, $2, $3, 'public', 'Support reply', FALSE)",
+        "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived, tenant_id)
+         VALUES ($1, $2, $3, 'public', 'Support reply', FALSE, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(Uuid::now_v7())
     .bind(ticket_id)

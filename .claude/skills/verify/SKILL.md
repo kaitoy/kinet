@@ -56,7 +56,7 @@ All responses use the `{ meta, data, error }` envelope.
 
 ```bash
 tok() { curl -s -X POST $B/api/v1/auth/login -H 'content-type: application/json' \
-  -d "{\"email\":\"$1\",\"password\":\"$2\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).data.access_token'; }
+  -d "{\"tenant\":\"default\",\"email\":\"$1\",\"password\":\"$2\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).data.access_token'; }
 OT=$(tok operator@kinet.local kinet-operator-pw); RT=$(tok requester@kinet.local kinet-requester-pw)
 call() { curl -s -w ' HTTP %{http_code}\n' "$@"; }
 

@@ -11,7 +11,7 @@ use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{normalize_email, OperatorUser};
+use crate::auth::{normalize_email, AuthUser, OperatorUser};
 use crate::config::Config;
 use crate::domain::comment::validate_visibility_unchanged;
 use crate::domain::conflict::parse_details_value;
@@ -86,15 +86,25 @@ pub async fn handle_upload(
 ) -> Result<impl IntoResponse, ApiError> {
     let request_id = resolve_request_id(&headers, &req);
     let mut tx = state.pool.begin().await?;
-    let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
     let mut ticket_keys = BTreeMap::new();
+
+    // Malformed ops are skipped here; `process_op` rejects them.
+    let created_types: Vec<TicketType> = req
+        .ops
+        .iter()
+        .filter(|op| op.table == "tickets" && op.op == "PUT")
+        .filter_map(|op| op.data.as_ref()?.get("ticket_type")?.as_str())
+        .filter_map(|raw| TicketType::parse(raw).ok())
+        .collect();
+    crate::tickets::lock_ticket_counters(&mut tx, operator.tenant_id, &created_types).await?;
 
     for op in &req.ops {
         process_op(
             &mut tx,
             &schema,
             &state.config,
-            operator.user_id,
+            operator,
             request_id.as_deref(),
             op,
             &mut ticket_keys,
@@ -131,33 +141,33 @@ async fn process_op(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     config: &Config,
-    operator_id: Uuid,
+    operator: AuthUser,
     request_id: Option<&str>,
     op: &CrudOp,
     ticket_keys: &mut BTreeMap<String, String>,
 ) -> Result<(), ApiError> {
     match (op.table.as_str(), op.op.as_str()) {
         ("tickets", "PUT") => {
-            put_ticket(tx, schema, config, operator_id, request_id, op, ticket_keys).await
+            put_ticket(tx, schema, config, operator, request_id, op, ticket_keys).await
         }
-        ("tickets", "PATCH") => patch_ticket(tx, schema, config, operator_id, request_id, op).await,
+        ("tickets", "PATCH") => patch_ticket(tx, schema, config, operator, request_id, op).await,
         ("tickets", "DELETE") => Err(ApiError::MethodNotAllowed(
             "tickets cannot be deleted; transition to cancelled instead".to_string(),
         )),
         ("ticket_comments", "PUT") => {
-            put_comment(tx, schema, config, operator_id, request_id, op).await
+            put_comment(tx, schema, config, operator, request_id, op).await
         }
-        ("ticket_comments", "PATCH") => patch_comment(tx, operator_id, request_id, op).await,
+        ("ticket_comments", "PATCH") => patch_comment(tx, operator, request_id, op).await,
         ("ticket_comments", "DELETE") => Err(ApiError::MethodNotAllowed(
             "ticket comments cannot be deleted".to_string(),
         )),
-        ("ticket_links", "PUT") => put_link(tx, operator_id, request_id, op).await,
-        ("ticket_links", "DELETE") => delete_link(tx, operator_id, request_id, op).await,
+        ("ticket_links", "PUT") => put_link(tx, operator, request_id, op).await,
+        ("ticket_links", "DELETE") => delete_link(tx, operator, request_id, op).await,
         ("ticket_links", "PATCH") => Err(ApiError::Validation(
             "PATCH is not supported on ticket_links; delete and re-create instead".to_string(),
         )),
-        ("ticket_watchers", "PUT") => put_watcher(tx, operator_id, request_id, op).await,
-        ("ticket_watchers", "DELETE") => delete_watcher(tx, operator_id, request_id, op).await,
+        ("ticket_watchers", "PUT") => put_watcher(tx, operator, request_id, op).await,
+        ("ticket_watchers", "DELETE") => delete_watcher(tx, operator, request_id, op).await,
         (table, verb)
             if matches!(
                 table,
@@ -178,16 +188,18 @@ async fn put_ticket(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     config: &Config,
-    operator_id: Uuid,
+    operator: AuthUser,
     request_id: Option<&str>,
     op: &CrudOp,
     ticket_keys: &mut BTreeMap<String, String>,
 ) -> Result<(), ApiError> {
-    if let Some(existing_key) =
-        sqlx::query_scalar::<_, String>("SELECT ticket_key FROM tickets WHERE id = $1")
-            .bind(op.id)
-            .fetch_optional(&mut **tx)
-            .await?
+    if let Some(existing_key) = sqlx::query_scalar::<_, String>(
+        "SELECT ticket_key FROM tickets WHERE id = $1 AND tenant_id = $2",
+    )
+    .bind(op.id)
+    .bind(operator.tenant_id)
+    .fetch_optional(&mut **tx)
+    .await?
     {
         ticket_keys.insert(op.id.to_string(), existing_key);
         return Ok(());
@@ -231,35 +243,34 @@ async fn put_ticket(
     }
 
     if let Some(uid) = requester_id {
-        ensure_user_exists(tx, uid, "requester_id").await?;
+        ensure_user_exists(tx, operator.tenant_id, uid, "requester_id").await?;
     } else if let Some(ref email) = requester_email {
         requester_id = sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM users WHERE lower(trim(email)) = $1 LIMIT 1",
+            "SELECT id FROM users WHERE tenant_id = $2 AND lower(trim(email)) = $1 LIMIT 1",
         )
         .bind(email)
+        .bind(operator.tenant_id)
         .fetch_optional(&mut **tx)
         .await?;
     }
 
     if let Some(uid) = assignee_id {
-        ensure_user_exists(tx, uid, "assignee_id").await?;
+        ensure_user_exists(tx, operator.tenant_id, uid, "assignee_id").await?;
     }
     if let Some(gid) = assignee_group_id {
-        ensure_active_group(tx, gid).await?;
+        ensure_active_group(tx, operator.tenant_id, gid).await?;
     }
 
-    let seq_sql = format!("SELECT nextval('{}')", ticket_type.sequence_name());
-    let seq_num: i64 = sqlx::query_scalar(&seq_sql).fetch_one(&mut **tx).await?;
-    let ticket_key = format!("{}{}", ticket_type.key_prefix(), seq_num);
+    let ticket_key = crate::tickets::next_ticket_key(tx, operator.tenant_id, ticket_type).await?;
     let closed_at = schema.is_closed_status(ticket_type, &status).then(Utc::now);
 
     let inserted_key: Option<String> = sqlx::query_scalar(
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
              requester_id, requester_email, requester_name, assignee_id,
-             assignee_group_id, details, version, is_archived, closed_at
+             assignee_group_id, details, version, is_archived, closed_at, tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, FALSE, $14)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, FALSE, $14, $15)
          ON CONFLICT (id) DO NOTHING
          RETURNING ticket_key",
     )
@@ -277,6 +288,7 @@ async fn put_ticket(
     .bind(assignee_group_id)
     .bind(Value::Object(details.clone()))
     .bind(closed_at)
+    .bind(operator.tenant_id)
     .fetch_optional(&mut **tx)
     .await?;
 
@@ -305,7 +317,7 @@ async fn put_ticket(
             crate::tickets::insert_ticket_audit_log(
                 tx,
                 op.id,
-                operator_id,
+                operator.user_id,
                 "created",
                 &Value::Object(diffs),
                 request_id,
@@ -317,11 +329,12 @@ async fn put_ticket(
                 schema,
                 &TicketNotificationContext {
                     ticket_id: op.id,
+                    tenant_id: operator.tenant_id,
                     ticket_key: &committed_key,
                     ticket_type,
                     title: &title,
                     description: &description,
-                    actor_id: operator_id,
+                    actor_id: operator.user_id,
                     current_assignee_id: assignee_id,
                     current_assignee_group_id: assignee_group_id,
                     current_requester_id: requester_id,
@@ -341,12 +354,14 @@ async fn put_ticket(
 
             committed_key
         }
-        None => {
-            sqlx::query_scalar::<_, String>("SELECT ticket_key FROM tickets WHERE id = $1")
-                .bind(op.id)
-                .fetch_one(&mut **tx)
-                .await?
-        }
+        None => sqlx::query_scalar::<_, String>(
+            "SELECT ticket_key FROM tickets WHERE id = $1 AND tenant_id = $2",
+        )
+        .bind(op.id)
+        .bind(operator.tenant_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(ApiError::NotFound)?,
     };
 
     ticket_keys.insert(op.id.to_string(), final_ticket_key);
@@ -376,7 +391,7 @@ async fn patch_ticket(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     config: &Config,
-    operator_id: Uuid,
+    operator: AuthUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -387,10 +402,11 @@ async fn patch_ticket(
                 assignee_id, assignee_group_id, requester_id, requester_email, requester_name,
                 details, is_archived, closed_at
          FROM tickets
-         WHERE id = $1
+         WHERE id = $1 AND tenant_id = $2
          FOR UPDATE",
     )
     .bind(op.id)
+    .bind(operator.tenant_id)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -405,7 +421,7 @@ async fn patch_ticket(
 
     let ticket_type = TicketType::parse(&row.ticket_type)?;
     let expected_version = resolve_expected_version(op, row.version)?;
-    let patch = parse_ticket_patch(tx, data).await?;
+    let patch = parse_ticket_patch(tx, operator.tenant_id, data).await?;
     let previous = normalize_previous_map(op.previous.as_ref());
 
     let snapshot = TicketSnapshot {
@@ -520,7 +536,7 @@ async fn patch_ticket(
     crate::tickets::insert_ticket_audit_log(
         tx,
         op.id,
-        operator_id,
+        operator.user_id,
         action,
         &Value::Object(merged.field_diffs),
         request_id,
@@ -555,11 +571,12 @@ async fn patch_ticket(
         schema,
         &TicketNotificationContext {
             ticket_id: op.id,
+            tenant_id: operator.tenant_id,
             ticket_key: &row.ticket_key,
             ticket_type,
             title: &merged.title,
             description: &merged.description,
-            actor_id: operator_id,
+            actor_id: operator.user_id,
             current_assignee_id: merged.assignee_id,
             current_assignee_group_id: merged.assignee_group_id,
             current_requester_id: merged.requester_id,
@@ -582,6 +599,7 @@ async fn patch_ticket(
 
 async fn parse_ticket_patch(
     tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
     data: &Map<String, Value>,
 ) -> Result<TicketPatch, ApiError> {
     let title = if data.contains_key("title") {
@@ -615,17 +633,17 @@ async fn parse_ticket_patch(
 
     let assignee_id = optional_nullable_uuid(data, "assignee_id")?;
     if let Some(Some(uid)) = assignee_id {
-        ensure_user_exists(tx, uid, "assignee_id").await?;
+        ensure_user_exists(tx, tenant_id, uid, "assignee_id").await?;
     }
 
     let assignee_group_id = optional_nullable_uuid(data, "assignee_group_id")?;
     if let Some(Some(gid)) = assignee_group_id {
-        ensure_active_group(tx, gid).await?;
+        ensure_active_group(tx, tenant_id, gid).await?;
     }
 
     let requester_id = optional_nullable_uuid(data, "requester_id")?;
     if let Some(Some(uid)) = requester_id {
-        ensure_user_exists(tx, uid, "requester_id").await?;
+        ensure_user_exists(tx, tenant_id, uid, "requester_id").await?;
     }
 
     let requester_email = optional_nullable_mapped_str(data, "requester_email", normalize_email)?;
@@ -726,7 +744,7 @@ async fn put_comment(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     config: &Config,
-    operator_id: Uuid,
+    operator: AuthUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -748,25 +766,27 @@ async fn put_comment(
         "SELECT ticket_key, ticket_type, title, description,
                 assignee_id, assignee_group_id, requester_id, is_archived
          FROM tickets
-         WHERE id = $1",
+         WHERE id = $1 AND tenant_id = $2",
     )
     .bind(ticket_id)
+    .bind(operator.tenant_id)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ApiError::NotFound)?;
 
     let inserted_id: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived, tenant_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (id) DO NOTHING
          RETURNING id",
     )
     .bind(op.id)
     .bind(ticket_id)
-    .bind(operator_id)
+    .bind(operator.user_id)
     .bind(visibility.as_str())
     .bind(&body)
     .bind(ticket.is_archived)
+    .bind(operator.tenant_id)
     .fetch_optional(&mut **tx)
     .await?;
 
@@ -779,7 +799,7 @@ async fn put_comment(
         crate::tickets::insert_ticket_audit_log(
             tx,
             ticket_id,
-            operator_id,
+            operator.user_id,
             "comment_added",
             &diffs,
             request_id,
@@ -792,11 +812,12 @@ async fn put_comment(
             schema,
             &TicketNotificationContext {
                 ticket_id,
+                tenant_id: operator.tenant_id,
                 ticket_key: &ticket.ticket_key,
                 ticket_type,
                 title: &ticket.title,
                 description: &ticket.description,
-                actor_id: operator_id,
+                actor_id: operator.user_id,
                 current_assignee_id: ticket.assignee_id,
                 current_assignee_group_id: ticket.assignee_group_id,
                 current_requester_id: ticket.requester_id,
@@ -828,7 +849,7 @@ struct CommentLockRow {
 
 async fn patch_comment(
     tx: &mut Transaction<'_, Postgres>,
-    operator_id: Uuid,
+    operator: AuthUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -837,15 +858,16 @@ async fn patch_comment(
     let row: CommentLockRow = sqlx::query_as(
         "SELECT ticket_id, author_id, visibility, body
          FROM ticket_comments
-         WHERE id = $1
+         WHERE id = $1 AND tenant_id = $2
          FOR UPDATE",
     )
     .bind(op.id)
+    .bind(operator.tenant_id)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ApiError::NotFound)?;
 
-    if row.author_id != operator_id {
+    if row.author_id != operator.user_id {
         return Err(ApiError::Forbidden);
     }
 
@@ -892,7 +914,7 @@ async fn patch_comment(
     crate::tickets::insert_ticket_audit_log(
         tx,
         row.ticket_id,
-        operator_id,
+        operator.user_id,
         "comment_edited",
         &diffs,
         request_id,
@@ -904,7 +926,7 @@ async fn patch_comment(
 
 async fn put_link(
     tx: &mut Transaction<'_, Postgres>,
-    operator_id: Uuid,
+    operator: AuthUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -924,8 +946,9 @@ async fn put_link(
     validate_not_self_link(source_ticket_id, target_ticket_id)?;
 
     let endpoints: Vec<(Uuid, bool)> =
-        sqlx::query_as("SELECT id, is_archived FROM tickets WHERE id = ANY($1)")
+        sqlx::query_as("SELECT id, is_archived FROM tickets WHERE id = ANY($1) AND tenant_id = $2")
             .bind(&[source_ticket_id, target_ticket_id][..])
+            .bind(operator.tenant_id)
             .fetch_all(&mut **tx)
             .await?;
     if endpoints.len() != 2 {
@@ -950,9 +973,9 @@ async fn put_link(
     let both_archived = endpoints.iter().all(|(_, archived)| *archived);
     let inserted_id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO ticket_links (
-             id, source_ticket_id, target_ticket_id, link_type, created_by, is_archived
+             id, source_ticket_id, target_ticket_id, link_type, created_by, is_archived, tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT DO NOTHING
          RETURNING id",
     )
@@ -960,8 +983,9 @@ async fn put_link(
     .bind(source_ticket_id)
     .bind(target_ticket_id)
     .bind(link_type.as_str())
-    .bind(operator_id)
+    .bind(operator.user_id)
     .bind(both_archived)
+    .bind(operator.tenant_id)
     .fetch_optional(&mut **tx)
     .await?;
 
@@ -974,7 +998,7 @@ async fn put_link(
         crate::tickets::insert_ticket_audit_log(
             tx,
             source_ticket_id,
-            operator_id,
+            operator.user_id,
             "link_added",
             &diffs,
             request_id,
@@ -987,7 +1011,7 @@ async fn put_link(
 
 async fn put_watcher(
     tx: &mut Transaction<'_, Postgres>,
-    operator_id: Uuid,
+    operator: AuthUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -1004,15 +1028,16 @@ async fn put_watcher(
     // Operators only watch tickets themselves: participants are managed by the ticket's
     // requester in the portal, and other operators' watches are theirs to change.
     let data = require_data(op)?;
-    if require_str(data, "role")? != "watcher" || require_uuid(data, "user_id")? != operator_id {
+    if require_str(data, "role")? != "watcher" || require_uuid(data, "user_id")? != operator.user_id
+    {
         return Err(ApiError::Forbidden);
     }
     crate::tickets::watchers::add_ticket_watcher(
         tx,
         op.id,
         require_uuid(data, "ticket_id")?,
-        operator_id,
-        operator_id,
+        operator.user_id,
+        operator.user_id,
         request_id,
     )
     .await
@@ -1021,7 +1046,7 @@ async fn put_watcher(
 /// Remove the operator's own watch; any other `ticket_watchers` row is forbidden.
 async fn delete_watcher(
     tx: &mut Transaction<'_, Postgres>,
-    operator_id: Uuid,
+    operator: AuthUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
@@ -1033,8 +1058,8 @@ async fn delete_watcher(
     match row {
         // Already gone (replayed upload): nothing to do.
         None => Ok(()),
-        Some((user_id, role)) if user_id == Some(operator_id) && role == "watcher" => {
-            crate::tickets::watchers::delete_ticket_watcher(tx, op.id, operator_id, request_id)
+        Some((user_id, role)) if user_id == Some(operator.user_id) && role == "watcher" => {
+            crate::tickets::watchers::delete_ticket_watcher(tx, op.id, operator.user_id, request_id)
                 .await
         }
         Some(_) => Err(ApiError::Forbidden),
@@ -1050,17 +1075,18 @@ struct LinkLockRow {
 
 async fn delete_link(
     tx: &mut Transaction<'_, Postgres>,
-    operator_id: Uuid,
+    operator: AuthUser,
     request_id: Option<&str>,
     op: &CrudOp,
 ) -> Result<(), ApiError> {
     let row: Option<LinkLockRow> = sqlx::query_as(
         "SELECT source_ticket_id, target_ticket_id, link_type
          FROM ticket_links
-         WHERE id = $1
+         WHERE id = $1 AND tenant_id = $2
          FOR UPDATE",
     )
     .bind(op.id)
+    .bind(operator.tenant_id)
     .fetch_optional(&mut **tx)
     .await?;
 
@@ -1081,7 +1107,7 @@ async fn delete_link(
     crate::tickets::insert_ticket_audit_log(
         tx,
         link.source_ticket_id,
-        operator_id,
+        operator.user_id,
         "link_removed",
         &diffs,
         request_id,
@@ -1093,13 +1119,16 @@ async fn delete_link(
 
 async fn ensure_user_exists(
     tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
     user_id: Uuid,
     field_name: &str,
 ) -> Result<(), ApiError> {
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)")
-        .bind(user_id)
-        .fetch_one(&mut **tx)
-        .await?;
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND tenant_id = $2)")
+            .bind(user_id)
+            .bind(tenant_id)
+            .fetch_one(&mut **tx)
+            .await?;
     if !exists {
         return Err(ApiError::Validation(format!(
             "referenced {field_name} '{user_id}' does not exist"
@@ -1110,11 +1139,13 @@ async fn ensure_user_exists(
 
 async fn ensure_active_group(
     tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
     group_id: Uuid,
 ) -> Result<(), ApiError> {
     let active: Option<bool> =
-        sqlx::query_scalar("SELECT is_active FROM user_groups WHERE id = $1")
+        sqlx::query_scalar("SELECT is_active FROM user_groups WHERE id = $1 AND tenant_id = $2")
             .bind(group_id)
+            .bind(tenant_id)
             .fetch_optional(&mut **tx)
             .await?;
     match active {

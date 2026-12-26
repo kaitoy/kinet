@@ -5,7 +5,7 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
 use kinet_api::auth::jwt::JwtService;
-use kinet_api::auth::Role;
+use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
 use kinet_api::config::Config;
 use kinet_api::openapi::{openapi_json_pretty, ApiDoc};
 use kinet_api::{build_router, AppState};
@@ -111,11 +111,11 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers() {
     let user_id = Uuid::now_v7();
     let operator_token = state
         .jwt
-        .issue_access_token(user_id, Role::Operator)
+        .issue_access_token(user_id, Role::Operator, DEFAULT_TENANT_ID)
         .expect("operator token");
     let requester_token = state
         .jwt
-        .issue_access_token(user_id, Role::Requester)
+        .issue_access_token(user_id, Role::Requester, DEFAULT_TENANT_ID)
         .expect("requester token");
 
     for path in ["/openapi.json", "/api-doc", "/api-doc/scalar.js"] {

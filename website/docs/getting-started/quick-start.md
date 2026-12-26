@@ -49,7 +49,7 @@ See [Initial setup & seeding](./initial-setup.md) for password requirements, see
 | `http://localhost:8080/healthz` | API liveness check (`/readyz` checks PostgreSQL readiness) |
 | `http://localhost:8080/.well-known/jwks.json` | Public RS256 JWKS endpoint consumed by PowerSync |
 
-Open `http://localhost:3000/login` and sign in with `admin@kinet.local` and the password you chose above. You will land in the **Operator Workbench** (`/ops`).
+Open `http://localhost:3000/login` and sign in with the tenant name `default`, `admin@kinet.local`, and the password you chose above. You will land in the **Operator Workbench** (`/ops`).
 
 ## 4. Create additional accounts
 

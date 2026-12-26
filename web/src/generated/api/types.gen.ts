@@ -1911,6 +1911,10 @@ export type ListUsersResponse = {
 export type LoginRequest = {
     email: string;
     password: string;
+    /**
+     * Name (slug) of the tenant the account belongs to.
+     */
+    tenant?: string | null;
 };
 
 /**
@@ -3712,7 +3716,7 @@ export type AuthLoginErrors = {
      */
     401: ErrorResponse;
     /**
-     * Account is inactive
+     * Account or tenant is inactive
      */
     403: ErrorResponse;
 };

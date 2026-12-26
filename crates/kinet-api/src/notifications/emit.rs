@@ -21,6 +21,8 @@ use crate::schema::TicketSchemaSnapshot;
 pub(crate) struct TicketNotificationContext<'a> {
     /// Identifier of the mutated ticket.
     pub ticket_id: Uuid,
+    /// Tenant owning the ticket, its recipients, and the emitted notifications.
+    pub tenant_id: Uuid,
     /// Human-readable ticket key (for example `INC-42`).
     pub ticket_key: &'a str,
     /// Immutable ticket type used to enforce portal visibility boundaries.
@@ -172,9 +174,11 @@ pub(crate) async fn emit_ticket_notifications(
                  FROM users
                  WHERE is_active = TRUE
                    AND role IN ('operator', 'admin')
-                   AND id <> $1",
+                   AND id <> $1
+                   AND tenant_id = $2",
             )
             .bind(ctx.actor_id)
+            .bind(ctx.tenant_id)
             .fetch_all(&mut **tx)
             .await?;
             for uid in operator_ids {
@@ -339,7 +343,7 @@ pub(crate) async fn emit_ticket_notifications(
         .collect();
 
     let mut notif_qb = QueryBuilder::<Postgres>::new(
-        "INSERT INTO notifications (id, user_id, ticket_id, actor_id, notification_type, title, body, payload) ",
+        "INSERT INTO notifications (id, user_id, ticket_id, actor_id, notification_type, title, body, payload, tenant_id) ",
     );
     notif_qb.push_values(
         notification_entries.iter(),
@@ -354,7 +358,8 @@ pub(crate) async fn emit_ticket_notifications(
                 .push_bind(kind.as_str())
                 .push_bind(title.as_str())
                 .push_bind(body.as_deref())
-                .push_bind(payload);
+                .push_bind(payload)
+                .push_bind(ctx.tenant_id);
         },
     );
     notif_qb.build().execute(&mut **tx).await?;
@@ -517,7 +522,8 @@ pub(crate) async fn emit_ticket_notifications(
         let mut outbox_qb = QueryBuilder::<Postgres>::new(
             "INSERT INTO notification_outbox (
                  id, channel, notification_id, ticket_id, recipient_user_id,
-                 notification_type, recipient, subject, payload, status, attempts, max_attempts
+                 notification_type, recipient, subject, payload, status, attempts, max_attempts,
+                 tenant_id
              ) ",
         );
         outbox_qb.push_values(
@@ -534,7 +540,8 @@ pub(crate) async fn emit_ticket_notifications(
                     .push_bind(payload)
                     .push_bind("pending")
                     .push_bind(0_i32)
-                    .push_bind(ctx.email_max_attempts);
+                    .push_bind(ctx.email_max_attempts)
+                    .push_bind(ctx.tenant_id);
             },
         );
         outbox_qb.build().execute(&mut **tx).await?;
@@ -596,7 +603,7 @@ async fn fetch_portal_subscribers_cached<'a>(
              UNION
              SELECT u.id
              FROM ticket_watchers w
-             JOIN users u ON lower(trim(u.email)) = w.email
+             JOIN users u ON u.tenant_id = w.tenant_id AND lower(trim(u.email)) = w.email
              WHERE w.ticket_id = $3
                AND w.role = 'participant'
                AND u.is_active = TRUE

@@ -1,33 +1,10 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use axum::Router;
+use common::{call, upload};
 use kinet_api::auth::Role;
 use serde_json::{json, Value};
 use uuid::Uuid;
-
-async fn call(
-    app: &Router,
-    method: Method,
-    uri: &str,
-    body: Option<Value>,
-    auth: &str,
-) -> (StatusCode, Value) {
-    let resp = common::send_request(app, method, uri, body, Some(auth), None).await;
-    let (status, _, body) = common::read_response_json(resp).await;
-    (status, body)
-}
-
-async fn upload(app: &Router, auth: &str, op: Value) -> (StatusCode, Value) {
-    call(
-        app,
-        Method::POST,
-        "/api/v1/sync/upload",
-        Some(json!({ "ops": [op] })),
-        auth,
-    )
-    .await
-}
 
 #[sqlx::test(migrations = "./migrations")]
 async fn admin_manages_groups_and_members(pool: sqlx::PgPool) {

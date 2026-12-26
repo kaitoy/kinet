@@ -11,7 +11,7 @@ kinet は標準的な RFC 7517 JWKS エンドポイント（`/.well-known/jwks.j
 
 | トークン | 保管・送信方式 | 有効期限 | 用途 |
 |---|---|---|---|
-| **アクセストークン (RS256 JWT)** | ブラウザメモリに保持、`Authorization: Bearer <token>` で送信 | 最大 15 分（`JWT_ACCESS_TTL_SECS`、デフォルト `900`） | API リクエスト（`aud: kinet-api`）と PowerSync 同期ストリーム（`aud: kinet-powersync`）を認証。`sub`、`iss`、`aud`、`exp`、`kinet_role` を含む。 |
+| **アクセストークン (RS256 JWT)** | ブラウザメモリに保持、`Authorization: Bearer <token>` で送信 | 最大 15 分（`JWT_ACCESS_TTL_SECS`、デフォルト `900`） | API リクエスト（`aud: kinet-api`）と PowerSync 同期ストリーム（`aud: kinet-powersync`）を認証。`sub`、`iss`、`aud`、`exp`、`kinet_role`、`kinet_tenant` を含む。 |
 | **リフレッシュトークン (不透明)** | `kinet_refresh` `HttpOnly; SameSite=Lax; Path=/api/v1/auth` Cookie（`COOKIE_SECURE=true` 時は `Secure` 付与） | 30 日（`REFRESH_TTL_DAYS`、デフォルト `30`） | リフレッシュごとにローテーション。サーバー側では SHA-256 ハッシュのみを保存。 |
 
 ローカルアカウントのパスワードは **Argon2id** でハッシュ化されます。
@@ -32,7 +32,7 @@ sequenceDiagram
   participant API as kinet-api
   participant PS as PowerSync Service
 
-  Browser->>API: POST /api/v1/auth/login (email, password)
+  Browser->>API: POST /api/v1/auth/login (tenant, email, password)
   API-->>Browser: RS256 アクセストークン + Set-Cookie: kinet_refresh (HttpOnly)
   Browser->>PS: /powersync/ へ接続 (Bearer アクセストークン)
   PS->>API: GET /.well-known/jwks.json (公開鍵をキャッシュ)

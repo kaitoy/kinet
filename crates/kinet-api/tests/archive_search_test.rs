@@ -25,7 +25,7 @@ async fn insert_ticket(pool: &sqlx::PgPool, seed: SeedTicket<'_>) -> Uuid {
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
              requester_id, assignee_id, details, version, is_archived,
-             created_at, updated_at, closed_at
+             created_at, updated_at, closed_at, tenant_id
          )
          VALUES (
              $1, $2, $3, $4, $5, $6, $7,
@@ -33,7 +33,7 @@ async fn insert_ticket(pool: &sqlx::PgPool, seed: SeedTicket<'_>) -> Uuid {
              NOW() - make_interval(days => COALESCE($11, 1) + 5),
              NOW() - make_interval(days => COALESCE($11, 1)),
              CASE WHEN $11 IS NULL THEN NULL ELSE NOW() - make_interval(days => $11) END
-         )",
+         , '01950000-0000-7000-8000-000000000001')",
     )
     .bind(id)
     .bind(seed.ticket_key)
@@ -65,13 +65,13 @@ async fn insert_comment(
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO ticket_comments (
-             id, ticket_id, author_id, visibility, body, is_archived, created_at, updated_at
+             id, ticket_id, author_id, visibility, body, is_archived, created_at, updated_at, tenant_id
          )
          VALUES (
              $1, $2, $3, $4, $5, $6,
              NOW() + make_interval(secs => $7),
              NOW() + make_interval(secs => $7)
-         )",
+         , '01950000-0000-7000-8000-000000000001')",
     )
     .bind(id)
     .bind(ticket_id)
@@ -98,9 +98,9 @@ async fn insert_link(
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO ticket_links (
-             id, source_ticket_id, target_ticket_id, link_type, created_by, is_archived
+             id, source_ticket_id, target_ticket_id, link_type, created_by, is_archived, tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6)",
+         VALUES ($1, $2, $3, $4, $5, $6, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(id)
     .bind(source_ticket_id)
@@ -1038,8 +1038,8 @@ async fn archive_sweep_respects_advisory_lock_retention_and_reopen_targets_all_t
 
     // Audit logs ordered DESC by created_at (insert earlier audit log and verify order)
     sqlx::query(
-        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, created_at)
-         VALUES ($1, $2, $3, 'created', '{}'::jsonb, NOW() - INTERVAL '10 days')",
+        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, created_at, tenant_id)
+         VALUES ($1, $2, $3, 'created', '{}'::jsonb, NOW() - INTERVAL '10 days', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(Uuid::now_v7())
     .bind(rel)
@@ -1405,13 +1405,13 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     sqlx::query(
         "INSERT INTO tickets (
              id, ticket_key, ticket_type, title, description, status, priority,
-             requester_id, requester_email, details, version, is_archived, closed_at
+             requester_id, requester_email, details, version, is_archived, closed_at, tenant_id
          )
          VALUES (
              $1, 'INC-700', 'incident', 'Archived audit test', 'desc', 'closed', 'high',
              $2, 'audit-req@example.com', '{\"severity\":\"sev1\"}'::jsonb, 4, TRUE,
              NOW() - INTERVAL '120 days'
-         )",
+         , '01950000-0000-7000-8000-000000000001')",
     )
     .bind(ticket_id)
     .bind(req_user)
@@ -1448,8 +1448,8 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     ];
     for (actor, action, diffs, ts) in entries {
         sqlx::query(
-            "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6::timestamptz)",
+            "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, created_at, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6::timestamptz, '01950000-0000-7000-8000-000000000001')",
         )
         .bind(Uuid::now_v7())
         .bind(ticket_id)
@@ -1512,8 +1512,8 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     let tie_second = Uuid::parse_str("01950000-0000-7000-8000-000000000002").unwrap();
     for (id, action) in [(tie_first, "comment_added"), (tie_second, "comment_edited")] {
         sqlx::query(
-            "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, created_at)
-             VALUES ($1, $2, $3, $4, '{}'::jsonb, $5::timestamptz)",
+            "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, created_at, tenant_id)
+             VALUES ($1, $2, $3, $4, '{}'::jsonb, $5::timestamptz, '01950000-0000-7000-8000-000000000001')",
         )
         .bind(id)
         .bind(ticket_id)
@@ -1898,8 +1898,8 @@ async fn ticket_detail_and_audit_logs_include_author_and_actor_avatar_styles(poo
     .await;
     insert_comment(&pool, ticket_id, ops_id, "public", "Hello avatar", false, 1).await;
     sqlx::query(
-        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs)
-         VALUES ($1, $2, $3, 'created', '{}'::jsonb)",
+        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, tenant_id)
+         VALUES ($1, $2, $3, 'created', '{}'::jsonb, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(Uuid::now_v7())
     .bind(ticket_id)

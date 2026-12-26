@@ -34,8 +34,8 @@ async fn ops_upload(app: &axum::Router, ops_auth: &str, ops: Value) -> (StatusCo
 async fn create_group(pool: &PgPool, name: &str, slug: &str, member_ids: &[Uuid]) -> Uuid {
     let group_id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO user_groups (id, name, slug, description, is_active)
-         VALUES ($1, $2, $3, '', TRUE)",
+        "INSERT INTO user_groups (id, name, slug, description, is_active, tenant_id)
+         VALUES ($1, $2, $3, '', TRUE, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(group_id)
     .bind(name)
@@ -46,8 +46,8 @@ async fn create_group(pool: &PgPool, name: &str, slug: &str, member_ids: &[Uuid]
 
     for &uid in member_ids {
         sqlx::query(
-            "INSERT INTO user_group_members (id, group_id, user_id)
-             VALUES ($1, $2, $3)",
+            "INSERT INTO user_group_members (id, group_id, user_id, tenant_id)
+             VALUES ($1, $2, $3, '01950000-0000-7000-8000-000000000001')",
         )
         .bind(Uuid::now_v7())
         .bind(group_id)
@@ -62,8 +62,8 @@ async fn create_group(pool: &PgPool, name: &str, slug: &str, member_ids: &[Uuid]
 
 async fn add_watcher(pool: &PgPool, ticket_id: Uuid, user_id: Uuid) {
     sqlx::query(
-        "INSERT INTO ticket_watchers (id, ticket_id, user_id, email, role)
-         VALUES ($1, $2, $3, NULL, 'watcher')",
+        "INSERT INTO ticket_watchers (id, ticket_id, user_id, email, role, tenant_id)
+         VALUES ($1, $2, $3, NULL, 'watcher', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(Uuid::now_v7())
     .bind(ticket_id)
@@ -75,8 +75,8 @@ async fn add_watcher(pool: &PgPool, ticket_id: Uuid, user_id: Uuid) {
 
 async fn add_participant_row(pool: &PgPool, ticket_id: Uuid, email: &str) {
     sqlx::query(
-        "INSERT INTO ticket_watchers (id, ticket_id, user_id, email, role)
-         VALUES ($1, $2, NULL, $3, 'participant')",
+        "INSERT INTO ticket_watchers (id, ticket_id, user_id, email, role, tenant_id)
+         VALUES ($1, $2, NULL, $3, 'participant', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(Uuid::now_v7())
     .bind(ticket_id)
@@ -1117,8 +1117,8 @@ async fn demoting_operator_to_requester_purges_workbench_and_inaccessible_notifi
     ) -> Uuid {
         let id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO notifications (id, user_id, ticket_id, actor_id, notification_type, title, body, payload)
-             VALUES ($1, $2, $3, $4, $5, $6, NULL, '{}'::jsonb)",
+            "INSERT INTO notifications (id, user_id, ticket_id, actor_id, notification_type, title, body, payload, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6, NULL, '{}'::jsonb, '01950000-0000-7000-8000-000000000001')",
         )
         .bind(id)
         .bind(user_id)
@@ -2259,9 +2259,9 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
         sqlx::query(
             "INSERT INTO notification_outbox (
                  id, channel, ticket_id, recipient_user_id, notification_type,
-                 recipient, subject, payload, status, attempts, max_attempts
+                 recipient, subject, payload, status, attempts, max_attempts, tenant_id
              )
-             VALUES ($1, 'email', $2, $3, $4, 'u@example.com', 'subj', '{}'::jsonb, $5, 0, 9)",
+             VALUES ($1, 'email', $2, $3, $4, 'u@example.com', 'subj', '{}'::jsonb, $5, 0, 9, '01950000-0000-7000-8000-000000000001')",
         )
         .bind(id)
         .bind(ticket_id)

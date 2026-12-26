@@ -1,50 +1,59 @@
+# Every bucket is limited to the tenant in the access token's `kinet_tenant` claim.
 bucket_definitions:
   operator_active:
     parameters: |
-      SELECT WHERE request.jwt() ->> 'kinet_role' = 'operator' OR request.jwt() ->> 'kinet_role' = 'admin'
+      SELECT request.jwt() ->> 'kinet_tenant' AS tenant_id
+      WHERE request.jwt() ->> 'kinet_role' = 'operator' OR request.jwt() ->> 'kinet_role' = 'admin'
     data:
       - SELECT id, ticket_key, ticket_type, title, description, status, priority,
                requester_id, requester_email, requester_name, assignee_id,
                assignee_group_id, details, version, created_at, updated_at, closed_at
         FROM tickets
-        WHERE is_archived = false
+        WHERE is_archived = false AND tenant_id = bucket.tenant_id
       - SELECT id, ticket_id, author_id, visibility, body, created_at, updated_at
         FROM ticket_comments
-        WHERE is_archived = false
+        WHERE is_archived = false AND tenant_id = bucket.tenant_id
       - SELECT id, source_ticket_id, target_ticket_id, link_type, created_by, created_at
         FROM ticket_links
-        WHERE is_archived = false
+        WHERE is_archived = false AND tenant_id = bucket.tenant_id
       # Watchers and request participants of active tickets.
       - SELECT id, ticket_id, user_id, email, role, created_at
         FROM ticket_watchers
-        WHERE is_archived = false
+        WHERE is_archived = false AND tenant_id = bucket.tenant_id
       # Attachment metadata only; binary payloads stay in S3-compatible object storage.
       - SELECT id, ticket_id, comment_id, uploaded_by, visibility, filename,
                content_type, size_bytes, sha256, created_at
         FROM ticket_attachments
-        WHERE is_archived = false
+        WHERE is_archived = false AND tenant_id = bucket.tenant_id
       - SELECT id, display_name, email, role, is_active, avatar_style, avatar_updated_at, updated_at
         FROM users
+        WHERE tenant_id = bucket.tenant_id
       - SELECT id, name, slug, description, is_active, created_at, updated_at
         FROM user_groups
+        WHERE tenant_id = bucket.tenant_id
       - SELECT id, group_id, user_id, created_at
         FROM user_group_members
+        WHERE tenant_id = bucket.tenant_id
       # Queues shown to every operator; group queues sync through operator_group_queues.
       - SELECT id, name, description, group_id, filter_definition,
                display_order, is_active, created_at, updated_at
         FROM ticket_queues
-        WHERE group_id IS NULL
+        WHERE group_id IS NULL AND tenant_id = bucket.tenant_id
       - SELECT id, field_key, label, scope, field_kind, storage_kind, is_system,
                is_required, default_value, placeholder, display_order,
                requester_visible, is_active, created_at, updated_at
         FROM ticket_field_definitions
+        WHERE tenant_id = bucket.tenant_id
       - SELECT id, field_definition_id, option_key, label, description,
                display_order, is_active, is_closed, is_initial, is_reopen_target,
                created_at, updated_at
         FROM ticket_field_options
+        WHERE tenant_id = bucket.tenant_id
   # Queues of the groups the user belongs to (members are operators and admins only).
   operator_group_queues:
-    parameters: SELECT group_id FROM user_group_members WHERE user_id = request.user_id()
+    parameters: |
+      SELECT group_id FROM user_group_members
+      WHERE user_id = request.user_id() AND tenant_id = request.jwt() ->> 'kinet_tenant'
     data:
       - SELECT id, name, description, group_id, filter_definition,
                display_order, is_active, created_at, updated_at
@@ -53,8 +62,10 @@ bucket_definitions:
   # Admins manage every queue, including those of groups they are not in.
   admin_queues:
     parameters: |
-      SELECT WHERE request.jwt() ->> 'kinet_role' = 'admin'
+      SELECT request.jwt() ->> 'kinet_tenant' AS tenant_id
+      WHERE request.jwt() ->> 'kinet_role' = 'admin'
     data:
       - SELECT id, name, description, group_id, filter_definition,
                display_order, is_active, created_at, updated_at
         FROM ticket_queues
+        WHERE tenant_id = bucket.tenant_id

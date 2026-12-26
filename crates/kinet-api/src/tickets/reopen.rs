@@ -54,15 +54,16 @@ pub async fn handle_reopen(
         .map(ToString::to_string);
 
     let mut tx = state.pool.begin().await?;
-    let schema = TicketSchemaSnapshot::load_tx(&mut tx).await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
 
     let row: ReopenLockRow = sqlx::query_as(
         "SELECT ticket_type, status, is_archived
          FROM tickets
-         WHERE id = $1
+         WHERE id = $1 AND tenant_id = $2
          FOR UPDATE",
     )
     .bind(ticket_id)
+    .bind(operator.tenant_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -121,6 +122,7 @@ pub async fn handle_reopen(
         &schema,
         &TicketNotificationContext {
             ticket_id,
+            tenant_id: operator.tenant_id,
             ticket_key: &updated_ticket.ticket_key,
             ticket_type,
             title: &updated_ticket.title,

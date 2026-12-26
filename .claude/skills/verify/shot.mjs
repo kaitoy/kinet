@@ -16,6 +16,7 @@ page.on('pageerror', (e) => console.log(`[pageerror] ${e.message}`));
 page.on('response', (r) => r.status() >= 400 && console.log(`[http ${r.status()}] ${r.request().method()} ${r.url()}`));
 
 await page.goto(`${base}/login`);
+await page.fill('#login-tenant', 'default');
 await page.fill('#login-email', email);
 await page.fill('#login-password', password);
 await page.click('button[type=submit]');

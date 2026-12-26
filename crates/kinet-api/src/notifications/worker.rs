@@ -56,7 +56,7 @@ struct EligibilityRow {
 ///
 /// Rules:
 /// - `recipient_user_id == None` (deleted account) is never eligible.
-/// - Missing or deactivated (`is_active = FALSE`) users are never eligible.
+/// - Missing or deactivated (`is_active = FALSE`) users, and users of a disabled tenant, are never eligible.
 /// - Invalid roles/notification types or event types disallowed for the user's role are rejected.
 /// - For `requester` recipients, `ticket_id` must be `Some` and satisfy `portal_access_predicate`.
 ///
@@ -78,7 +78,7 @@ pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
     let query = format!(
         "SELECT
              u.role,
-             u.is_active,
+             u.is_active AND tn.is_active AS is_active,
              CASE
                  WHEN $2::uuid IS NULL THEN FALSE
                  ELSE EXISTS (
@@ -89,6 +89,7 @@ pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
                  )
              END AS portal_accessible
          FROM users u
+         JOIN tenants tn ON tn.id = u.tenant_id
          WHERE u.id = $1"
     );
 

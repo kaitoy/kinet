@@ -36,6 +36,7 @@ pub struct OperatorDocAuth(pub AuthUser);
 #[derive(Debug, sqlx::FromRow)]
 struct RefreshSessionUserRow {
     id: Uuid,
+    tenant_id: Uuid,
     role: String,
     is_active: bool,
 }
@@ -67,9 +68,11 @@ impl FromRequestParts<AppState> for OperatorDocAuth {
         if let Some(raw_cookie) = extract_cookie(&parts.headers, REFRESH_COOKIE_NAME) {
             let token_hash = hash_refresh_token(&raw_cookie);
             let row: Option<RefreshSessionUserRow> = sqlx::query_as(
-                "SELECT u.id, u.role, u.is_active
+                "SELECT u.id, u.tenant_id, u.role,
+                        u.is_active AND COALESCE(t.is_active, TRUE) AS is_active
                  FROM refresh_tokens rt
                  JOIN users u ON u.id = rt.user_id
+                 LEFT JOIN tenants t ON t.id = u.tenant_id
                  WHERE rt.token_hash = $1
                    AND rt.revoked_at IS NULL
                    AND rt.expires_at > NOW()",
@@ -91,6 +94,7 @@ impl FromRequestParts<AppState> for OperatorDocAuth {
             return Ok(Self(AuthUser {
                 user_id: row.id,
                 role,
+                tenant_id: row.tenant_id,
             }));
         }
 
@@ -260,9 +264,18 @@ mod tests {
     async fn api_doc_endpoints_enforce_operator_only_access_control() {
         let (app, state) = stateless_test_app();
         let uid = Uuid::now_v7();
-        let admin_tok = state.jwt.issue_access_token(uid, Role::Admin).unwrap();
-        let ops_tok = state.jwt.issue_access_token(uid, Role::Operator).unwrap();
-        let req_tok = state.jwt.issue_access_token(uid, Role::Requester).unwrap();
+        let admin_tok = state
+            .jwt
+            .issue_access_token(uid, Role::Admin, Uuid::now_v7())
+            .unwrap();
+        let ops_tok = state
+            .jwt
+            .issue_access_token(uid, Role::Operator, Uuid::now_v7())
+            .unwrap();
+        let req_tok = state
+            .jwt
+            .issue_access_token(uid, Role::Requester, Uuid::now_v7())
+            .unwrap();
 
         for path in ["/openapi.json", "/api-doc", "/api-doc/scalar.js"] {
             // Unauthenticated -> 401
@@ -338,7 +351,7 @@ mod tests {
         let (app, state) = stateless_test_app();
         let ops_tok = state
             .jwt
-            .issue_access_token(Uuid::now_v7(), Role::Operator)
+            .issue_access_token(Uuid::now_v7(), Role::Operator, Uuid::now_v7())
             .unwrap();
 
         let resp1 = app

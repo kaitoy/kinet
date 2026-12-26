@@ -1,21 +1,10 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
+use common::call;
 use kinet_api::auth::Role;
 use serde_json::{json, Value};
 use uuid::Uuid;
-
-async fn call(
-    app: &axum::Router,
-    method: Method,
-    uri: &str,
-    body: Option<Value>,
-    auth: &str,
-) -> (StatusCode, Value) {
-    let resp = common::send_request(app, method, uri, body, Some(auth), None).await;
-    let (status, _, body) = common::read_response_json(resp).await;
-    (status, body)
-}
 
 async fn upload(app: &axum::Router, auth: &str, ops: Value) -> (StatusCode, Value) {
     call(

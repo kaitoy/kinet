@@ -61,17 +61,6 @@ impl TicketType {
         }
     }
 
-    pub const fn sequence_name(&self) -> &'static str {
-        match self {
-            Self::Incident => "ticket_seq_incident",
-            Self::ChangeRequest => "ticket_seq_change_request",
-            Self::Inquiry => "ticket_seq_inquiry",
-            Self::Problem => "ticket_seq_problem",
-            Self::Release => "ticket_seq_release",
-            Self::Request => "ticket_seq_request",
-        }
-    }
-
     pub const fn default_initial_status(&self) -> &'static str {
         match self {
             Self::ChangeRequest => "draft",
@@ -374,23 +363,13 @@ mod tests {
     }
 
     #[test]
-    fn provides_exact_key_prefixes_and_sequence_names() {
+    fn provides_exact_key_prefixes() {
         assert_eq!(TicketType::Incident.key_prefix(), "INC-");
         assert_eq!(TicketType::ChangeRequest.key_prefix(), "CHG-");
         assert_eq!(TicketType::Inquiry.key_prefix(), "INQ-");
         assert_eq!(TicketType::Problem.key_prefix(), "PRB-");
         assert_eq!(TicketType::Release.key_prefix(), "REL-");
         assert_eq!(TicketType::Request.key_prefix(), "REQ-");
-
-        assert_eq!(TicketType::Incident.sequence_name(), "ticket_seq_incident");
-        assert_eq!(
-            TicketType::ChangeRequest.sequence_name(),
-            "ticket_seq_change_request"
-        );
-        assert_eq!(TicketType::Inquiry.sequence_name(), "ticket_seq_inquiry");
-        assert_eq!(TicketType::Problem.sequence_name(), "ticket_seq_problem");
-        assert_eq!(TicketType::Release.sequence_name(), "ticket_seq_release");
-        assert_eq!(TicketType::Request.sequence_name(), "ticket_seq_request");
     }
 
     #[test]

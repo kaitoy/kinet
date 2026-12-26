@@ -110,7 +110,7 @@ async function requestJson(url, { method = 'GET', token, body } = {}) {
 async function login(email, password) {
   const res = await requestJson(`${WEB_URL}/api/v1/auth/login`, {
     method: 'POST',
-    body: { email, password },
+    body: { tenant: 'default', email, password },
   });
   if (res.status !== 200 || !res.json?.access_token) {
     throw new Error(`Login failed for ${email} (status ${res.status}): ${res.text}`);

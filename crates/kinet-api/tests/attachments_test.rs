@@ -573,7 +573,7 @@ async fn storage_disabled_returns_503(pool: PgPool) {
             &app,
             Method::POST,
             "/api/v1/auth/login",
-            Some(json!({ "email": email, "password": password })),
+            Some(json!({ "tenant": "default", "email": email, "password": password })),
             None,
             None,
         )
@@ -673,8 +673,8 @@ async fn comment_attachments_validate_owner_and_visibility(pool: PgPool) {
     let uri = format!("/api/v1/tickets/{}/attachments", f.ticket_id);
     let comment_id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body)
-         VALUES ($1, $2, $3, 'internal', 'note')",
+        "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, tenant_id)
+         VALUES ($1, $2, $3, 'internal', 'note', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(comment_id)
     .bind(f.ticket_id)
@@ -725,8 +725,8 @@ async fn comment_attachments_validate_owner_and_visibility(pool: PgPool) {
 
     // The queued comment later syncs as internal: the public file must stay hidden from requesters.
     sqlx::query(
-        "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body)
-         VALUES ($1, $2, $3, 'internal', 'late note')",
+        "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, tenant_id)
+         VALUES ($1, $2, $3, 'internal', 'late note', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(Uuid::parse_str(&pending).unwrap())
     .bind(f.ticket_id)
@@ -877,7 +877,7 @@ async fn single_upload_caps_at_part_bytes_even_when_max_bytes_is_larger(pool: Pg
         &f.app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "email": "alice@example.com", "password": "AlicePassword123!" })),
+        Some(json!({ "tenant": "default", "email": "alice@example.com", "password": "AlicePassword123!" })),
         None,
         None,
     )
@@ -1646,8 +1646,8 @@ async fn upload_gc_sweep_aborts_and_deletes_only_expired_unleased_sessions(pool:
     .await;
     let ticket_id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email)
-         VALUES ($1, 'INQ-9001', 'inquiry', 'GC test ticket', 'new', 'req@example.com')",
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email, tenant_id)
+         VALUES ($1, 'INQ-9001', 'inquiry', 'GC test ticket', 'new', 'req@example.com', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(ticket_id)
     .execute(&pool)
@@ -1687,11 +1687,11 @@ async fn upload_gc_sweep_aborts_and_deletes_only_expired_unleased_sessions(pool:
             "INSERT INTO attachment_upload_sessions (
                  id, ticket_id, uploaded_by, workspace, visibility, filename, content_type,
                  expected_size_bytes, part_size_bytes, total_parts, storage_key,
-                 multipart_upload_id, sha256_state, expires_at, gc_claimed_until
+                 multipart_upload_id, sha256_state, expires_at, gc_claimed_until, tenant_id
              ) VALUES (
                  $1, $2, $3, 'ops', 'internal', 'blob.bin', 'application/octet-stream',
                  1024, 512, 2, $4, $5, $6, {expires_expr}, {lease_expr}
-             )"
+             , '01950000-0000-7000-8000-000000000001')"
         );
         let pool = pool.clone();
         let storage_key = storage_key.to_string();

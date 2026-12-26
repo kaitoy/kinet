@@ -187,7 +187,14 @@ pub async fn create_upload_session(
 ) -> Result<impl IntoResponse, ApiError> {
     let store = storage(&state)?;
     let visibility = CommentVisibility::parse(req.visibility.trim())?;
-    validate_operator_target(&state.pool, ticket_id, req.comment_id, visibility).await?;
+    validate_operator_target(
+        &state.pool,
+        operator.tenant_id,
+        ticket_id,
+        req.comment_id,
+        visibility,
+    )
+    .await?;
     let session = init_upload_session(
         &state,
         store,
@@ -292,6 +299,7 @@ pub async fn complete_upload_session(
     let record = complete_upload_inner(
         &state,
         upload_id,
+        operator.tenant_id,
         operator.user_id,
         WORKSPACE_OPS,
         &ctx.request_id,
@@ -455,6 +463,7 @@ pub async fn portal_complete_upload_session(
     let record = complete_upload_inner(
         &state,
         upload_id,
+        requester.tenant_id,
         requester.user_id,
         WORKSPACE_PORTAL,
         &ctx.request_id,
@@ -560,12 +569,13 @@ async fn init_upload_session(
         "INSERT INTO attachment_upload_sessions (
              id, ticket_id, comment_id, uploaded_by, workspace, visibility,
              filename, content_type, expected_size_bytes, part_size_bytes, total_parts,
-             storage_key, multipart_upload_id, sha256_state, expires_at
+             storage_key, multipart_upload_id, sha256_state, expires_at, tenant_id
          )
          VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, NOW() + INTERVAL '1 hour'
+             $12, $13, $14, NOW() + INTERVAL '1 hour',
+             (SELECT tenant_id FROM tickets WHERE id = $2)
          )
          RETURNING {SESSION_RESPONSE_COLUMNS}"
     );
@@ -820,6 +830,7 @@ async fn upload_part_inner(
 async fn complete_upload_inner(
     state: &AppState,
     upload_id: Uuid,
+    tenant_id: Uuid,
     actor_id: Uuid,
     workspace: &str,
     request_id: &str,
@@ -855,6 +866,7 @@ async fn complete_upload_inner(
         let visibility = CommentVisibility::parse(&session.visibility)?;
         validate_operator_target(
             &state.pool,
+            tenant_id,
             session.ticket_id,
             session.comment_id,
             visibility,
@@ -949,8 +961,8 @@ async fn finalize_completed_attachment(
     }
 
     // FOR SHARE serializes with the archive sweep so the new row inherits the final archive flag.
-    let is_archived: Option<bool> =
-        match sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1 FOR SHARE")
+    let ticket: Option<(bool, Uuid)> =
+        match sqlx::query_as("SELECT is_archived, tenant_id FROM tickets WHERE id = $1 FOR SHARE")
             .bind(session.ticket_id)
             .fetch_optional(&mut *tx)
             .await
@@ -962,13 +974,12 @@ async fn finalize_completed_attachment(
                 return Err(err.into());
             }
         };
-    let Some(is_archived) = is_archived else {
+    let Some((is_archived, tenant_id)) = ticket else {
         let _ = tx.rollback().await;
         delete_object_best_effort(store, &session.storage_key).await;
         return Err(ApiError::NotFound);
     };
 
-    let audit_id = Uuid::now_v7();
     let diffs = attachment_added_diffs(
         session.id,
         session.comment_id,
@@ -981,9 +992,9 @@ async fn finalize_completed_attachment(
     let insert_sql = format!(
         "INSERT INTO ticket_attachments (
              id, ticket_id, comment_id, uploaded_by, visibility, filename,
-             content_type, size_bytes, storage_key, sha256, is_archived
+             content_type, size_bytes, storage_key, sha256, is_archived, tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING {ATTACHMENT_COLUMNS}"
     );
     let record: TicketAttachmentRecord = match sqlx::query_as(&insert_sql)
@@ -998,6 +1009,7 @@ async fn finalize_completed_attachment(
         .bind(&session.storage_key)
         .bind(final_sha256)
         .bind(is_archived)
+        .bind(tenant_id)
         .fetch_one(&mut *tx)
         .await
     {
@@ -1009,16 +1021,14 @@ async fn finalize_completed_attachment(
         }
     };
 
-    let audit_result = sqlx::query(
-        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id)
-         VALUES ($1, $2, $3, 'attachment_added', $4, $5)",
+    let audit_result = crate::tickets::insert_ticket_audit_log(
+        &mut tx,
+        session.ticket_id,
+        actor_id,
+        "attachment_added",
+        &diffs,
+        Some(request_id),
     )
-    .bind(audit_id)
-    .bind(session.ticket_id)
-    .bind(actor_id)
-    .bind(&diffs)
-    .bind(request_id)
-    .execute(&mut *tx)
     .await;
     if let Err(err) = audit_result {
         let _ = tx.rollback().await;

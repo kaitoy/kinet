@@ -901,7 +901,7 @@ async fn portal_validates_inputs_handles_open_closed_states_and_forbids_deletes(
         Method::POST,
         "/api/v1/auth/login",
         Some(json!({
-            "email": "shadowuser@example.com",
+            "tenant": "default", "email": "shadowuser@example.com",
             "password": "ShadowPass123!"
         })),
         None,

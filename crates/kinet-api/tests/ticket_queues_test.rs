@@ -1,21 +1,9 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use axum::Router;
+use common::call;
 use kinet_api::auth::Role;
 use serde_json::{json, Value};
-
-async fn call(
-    app: &Router,
-    method: Method,
-    uri: &str,
-    body: Option<Value>,
-    auth: &str,
-) -> (StatusCode, Value) {
-    let resp = common::send_request(app, method, uri, body, Some(auth), None).await;
-    let (status, _, body) = common::read_response_json(resp).await;
-    (status, body)
-}
 
 #[sqlx::test(migrations = "./migrations")]
 async fn admin_manages_ticket_queues(pool: sqlx::PgPool) {

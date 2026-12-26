@@ -166,7 +166,7 @@ export const attachmentsDownloadLink = <ThrowOnError extends boolean = false>(op
 });
 
 /**
- * Authenticate with email and password, issuing an RS256 access token and HttpOnly refresh cookie.
+ * Authenticate with tenant name, email, and password, issuing an RS256 access token and HttpOnly refresh cookie.
  */
 export const authLogin = <ThrowOnError extends boolean = false>(options: Options<AuthLoginData, ThrowOnError>): RequestResult<AuthLoginResponses, AuthLoginErrors, ThrowOnError> => (options.client ?? client).post<AuthLoginResponses, AuthLoginErrors, ThrowOnError>({
     url: '/api/v1/auth/login',

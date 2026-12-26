@@ -121,11 +121,13 @@ pub struct UpdateTicketQueueRequest {
 )]
 pub async fn list_queues(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let queues: Vec<TicketQueueResponse> = sqlx::query_as(&format!(
-        "SELECT {QUEUE_COLUMNS} FROM ticket_queues ORDER BY display_order, lower(name), id"
+        "SELECT {QUEUE_COLUMNS} FROM ticket_queues WHERE tenant_id = $1
+         ORDER BY display_order, lower(name), id"
     ))
+    .bind(admin.tenant_id)
     .fetch_all(&state.pool)
     .await?;
     Ok(ApiOk(queues))
@@ -148,7 +150,7 @@ pub async fn list_queues(
 )]
 pub async fn create_queue(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Json(req): Json<CreateTicketQueueRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let name = validate_name(&req.name)?;
@@ -160,8 +162,8 @@ pub async fn create_queue(
 
     let queue: TicketQueueResponse = sqlx::query_as(&format!(
         "INSERT INTO ticket_queues
-             (id, name, description, group_id, filter_definition, display_order)
-         VALUES ($1, $2, $3, $4, $5, $6)
+             (id, name, description, group_id, filter_definition, display_order, tenant_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING {QUEUE_COLUMNS}"
     ))
     .bind(Uuid::now_v7())
@@ -170,6 +172,7 @@ pub async fn create_queue(
     .bind(req.group_id)
     .bind(&filter)
     .bind(req.display_order.unwrap_or(0))
+    .bind(admin.tenant_id)
     .fetch_one(&state.pool)
     .await
     .map_err(map_group_fk)?;
@@ -196,7 +199,7 @@ pub async fn create_queue(
 )]
 pub async fn update_queue(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Path(queue_id): Path<Uuid>,
     Json(req): Json<UpdateTicketQueueRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -228,7 +231,7 @@ pub async fn update_queue(
              display_order = COALESCE($7, display_order),
              is_active = COALESCE($8, is_active),
              updated_at = NOW()
-         WHERE id = $1
+         WHERE id = $1 AND tenant_id = $9
          RETURNING {QUEUE_COLUMNS}"
     ))
     .bind(queue_id)
@@ -239,6 +242,7 @@ pub async fn update_queue(
     .bind(&filter)
     .bind(req.display_order)
     .bind(req.is_active)
+    .bind(admin.tenant_id)
     .fetch_optional(&state.pool)
     .await
     .map_err(map_group_fk)?;
@@ -263,11 +267,12 @@ pub async fn update_queue(
 )]
 pub async fn delete_queue(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Path(queue_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let result = sqlx::query("DELETE FROM ticket_queues WHERE id = $1")
+    let result = sqlx::query("DELETE FROM ticket_queues WHERE id = $1 AND tenant_id = $2")
         .bind(queue_id)
+        .bind(admin.tenant_id)
         .execute(&state.pool)
         .await?;
     if result.rows_affected() == 0 {

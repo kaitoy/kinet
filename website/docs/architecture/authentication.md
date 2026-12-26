@@ -11,7 +11,7 @@ kinet uses asymmetric **RS256** JWTs published through a standard RFC 7517 JWKS 
 
 | Token | Storage & Transport | Lifetime | Purpose |
 |---|---|---|---|
-| **Access token (RS256 JWT)** | Held in browser memory; sent as `Authorization: Bearer <token>` | Up to 15 minutes (`JWT_ACCESS_TTL_SECS`, default `900`) | Authenticates API requests (`aud: kinet-api`) and PowerSync sync streams (`aud: kinet-powersync`). Carries `sub`, `iss`, `aud`, `exp`, and `kinet_role`. |
+| **Access token (RS256 JWT)** | Held in browser memory; sent as `Authorization: Bearer <token>` | Up to 15 minutes (`JWT_ACCESS_TTL_SECS`, default `900`) | Authenticates API requests (`aud: kinet-api`) and PowerSync sync streams (`aud: kinet-powersync`). Carries `sub`, `iss`, `aud`, `exp`, `kinet_role`, and `kinet_tenant`. |
 | **Refresh token (opaque)** | `kinet_refresh` `HttpOnly; SameSite=Lax; Path=/api/v1/auth` cookie (`Secure` when `COOKIE_SECURE=true`) | 30 days (`REFRESH_TTL_DAYS`, default `30`) | Rotated on every refresh; stored server-side only as a SHA-256 hash. |
 
 Passwords for local accounts are hashed with **Argon2id**.
@@ -32,7 +32,7 @@ sequenceDiagram
   participant API as kinet-api
   participant PS as PowerSync Service
 
-  Browser->>API: POST /api/v1/auth/login (email, password)
+  Browser->>API: POST /api/v1/auth/login (tenant, email, password)
   API-->>Browser: RS256 access token + Set-Cookie: kinet_refresh (HttpOnly)
   Browser->>PS: Connect /powersync/ (Bearer access token)
   PS->>API: GET /.well-known/jwks.json (cached public keys)

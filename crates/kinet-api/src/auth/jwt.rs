@@ -33,6 +33,9 @@ pub struct AccessTokenClaims {
     pub iss: String,
     pub aud: Vec<String>,
     pub kinet_role: String,
+    /// Tenant UUID every business record access is scoped to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinet_tenant: Option<String>,
     pub iat: u64,
     pub exp: u64,
     pub jti: String,
@@ -181,7 +184,14 @@ impl JwtService {
     }
 
     /// Sign a short-lived RS256 access token carrying both `kinet-api` and `kinet-powersync` audiences.
-    pub fn issue_access_token(&self, user_id: Uuid, role: Role) -> Result<String, ApiError> {
+    ///
+    /// `tenant_id` scopes both the REST API and the PowerSync buckets.
+    pub fn issue_access_token(
+        &self,
+        user_id: Uuid,
+        role: Role,
+        tenant_id: Uuid,
+    ) -> Result<String, ApiError> {
         let iat = now_secs()?;
         let claims = AccessTokenClaims {
             sub: user_id.to_string(),
@@ -191,6 +201,7 @@ impl JwtService {
                 KINET_POWERSYNC_AUDIENCE.to_string(),
             ],
             kinet_role: role.as_str().to_string(),
+            kinet_tenant: Some(tenant_id.to_string()),
             iat,
             exp: iat + self.access_ttl_secs,
             jti: Uuid::now_v7().to_string(),
@@ -264,7 +275,17 @@ impl JwtService {
         let user_id = Uuid::parse_str(&claims.sub).map_err(|_| ApiError::Unauthorized)?;
         let role = Role::parse(&claims.kinet_role).map_err(|_| ApiError::Unauthorized)?;
 
-        Ok(AuthUser { user_id, role })
+        // Tokens issued before multi-tenancy carry no tenant; a 401 makes the client refresh.
+        let tenant_id = claims
+            .kinet_tenant
+            .and_then(|raw| Uuid::parse_str(&raw).ok())
+            .ok_or(ApiError::Unauthorized)?;
+
+        Ok(AuthUser {
+            user_id,
+            role,
+            tenant_id,
+        })
     }
 
     /// Build the RFC 7517 JSON Web Key Set containing active and optional secondary verification keys.
@@ -336,6 +357,7 @@ mod tests {
             iss: "kinet-api".to_string(),
             aud: vec![KINET_API_AUDIENCE.to_string()],
             kinet_role: "operator".to_string(),
+            kinet_tenant: Some(Uuid::now_v7().to_string()),
             iat: past - 60,
             exp: past,
             jti: Uuid::now_v7().to_string(),
@@ -353,6 +375,7 @@ mod tests {
             iss: "kinet-api".to_string(),
             aud: vec![KINET_POWERSYNC_AUDIENCE.to_string()],
             kinet_role: "operator".to_string(),
+            kinet_tenant: Some(Uuid::now_v7().to_string()),
             iat: future - 300,
             exp: future,
             jti: Uuid::now_v7().to_string(),
@@ -374,7 +397,9 @@ mod tests {
             svc.verify_access_token(&download),
             Err(ApiError::Unauthorized)
         ));
-        let access = svc.issue_access_token(attachment_id, Role::Admin).unwrap();
+        let access = svc
+            .issue_access_token(attachment_id, Role::Admin, Uuid::now_v7())
+            .unwrap();
         assert!(matches!(
             svc.verify_download_token(&access),
             Err(ApiError::Unauthorized)

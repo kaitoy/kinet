@@ -21,7 +21,7 @@ docker compose exec kinet-api kinet-api seed-admin \
 ### `seed-admin` の動作 {#what-seed-admin-does}
 
 1. ユーザーレコードを変更する前に、未適用のデータベースマイグレーションを自動実行します。
-2. 正規化（小文字化・前後空白除去）されたメールアドレスと Argon2id ハッシュ化パスワードで有効な `admin` アカウントを作成します。
+2. 正規化（小文字化・前後空白除去）したメールアドレスと Argon2id ハッシュ化パスワードで、有効な `admin` アカウントを [`default` テナント](../concepts/tenants.md#default-tenant)に作成します。
 3. 同一メールアドレスのアカウントが既に存在する場合は、表示名・ロール・有効状態・パスワードを冪等に更新します。
 4. そのメールアドレスで作成済みのシャドウリクエスターチケットがあれば自動的に紐づけます（[ロールと権限](../concepts/roles-and-permissions.md#shadow-requester-linking) を参照）。
 

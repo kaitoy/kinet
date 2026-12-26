@@ -141,26 +141,15 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
         "notification tables must not be included in the powersync publication; found: {in_powersync_pub:?}"
     );
 
-    let sequences: Vec<String> = sqlx::query_scalar(
-        "SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' ORDER BY sequencename",
+    // Ticket numbers are counted per tenant; the old global sequences are gone.
+    let counters: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ticket_counters
+         WHERE tenant_id = '01950000-0000-7000-8000-000000000001' AND last_number = 0",
     )
-    .fetch_all(&pool)
+    .fetch_one(&pool)
     .await
     .unwrap();
-
-    for expected in [
-        "ticket_seq_change_request",
-        "ticket_seq_incident",
-        "ticket_seq_inquiry",
-        "ticket_seq_problem",
-        "ticket_seq_release",
-        "ticket_seq_request",
-    ] {
-        assert!(
-            sequences.contains(&expected.to_string()),
-            "missing sequence {expected}; found: {sequences:?}"
-        );
-    }
+    assert_eq!(counters, 6);
 
     let has_trgm: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm')")
@@ -171,8 +160,8 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
 
     // Verify CHECK constraint: requester_id IS NOT NULL OR requester_email IS NOT NULL
     let err = sqlx::query(
-        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, created_at, updated_at)
-         VALUES (gen_random_uuid(), 'INC-1', 'incident', 't', 'new', now(), now())",
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, created_at, updated_at, tenant_id)
+         VALUES (gen_random_uuid(), 'INC-1', 'incident', 't', 'new', now(), now(), '01950000-0000-7000-8000-000000000001')",
     )
     .execute(&pool)
     .await
@@ -185,8 +174,8 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
     // Shadow requester ticket with NULL requester_id and non-NULL requester_email succeeds
     let shadow_ticket_id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email)
-         VALUES ($1, 'INQ-1', 'inquiry', 'Shadow inquiry', 'new', 'alice@example.com')",
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email, tenant_id)
+         VALUES ($1, 'INQ-1', 'inquiry', 'Shadow inquiry', 'new', 'alice@example.com', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(shadow_ticket_id)
     .execute(&pool)
@@ -196,8 +185,8 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
     // Verify self-link check constraint on ticket_links
     let user_id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO users (id, display_name, email, role)
-         VALUES ($1, 'Ops User', 'ops@example.com', 'operator')",
+        "INSERT INTO users (id, display_name, email, role, tenant_id)
+         VALUES ($1, 'Ops User', 'ops@example.com', 'operator', '01950000-0000-7000-8000-000000000001')",
     )
     .bind(user_id)
     .execute(&pool)
@@ -223,8 +212,8 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
     );
 
     let self_link_err = sqlx::query(
-        "INSERT INTO ticket_links (id, source_ticket_id, target_ticket_id, link_type, created_by)
-         VALUES ($1, $2, $2, 'related_to', $3)",
+        "INSERT INTO ticket_links (id, source_ticket_id, target_ticket_id, link_type, created_by, tenant_id)
+         VALUES ($1, $2, $2, 'related_to', $3, '01950000-0000-7000-8000-000000000001')",
     )
     .bind(Uuid::now_v7())
     .bind(shadow_ticket_id)

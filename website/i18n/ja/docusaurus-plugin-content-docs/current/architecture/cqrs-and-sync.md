@@ -34,7 +34,7 @@ flowchart LR
 
 ## 同期ルールとアクティブバケットの範囲 {#sync-rules-and-active-bucket-scope}
 
-PowerSync は JWT の `kinet_role` クレーム（`operator` または `admin`）で保護されたオペレーターバケット（`operator_active`）を定義します。リクエスターが直接接続を試みても同期境界で拒否されます。全員向けでないカスタムキューは別の 2 つのバケットで同期します。`operator_group_queues` には所属グループごとのキューが入り、`admin_queues` は管理者にすべてのキューを渡します。
+PowerSync は JWT の `kinet_role` クレーム（`operator` または `admin`）で保護されたオペレーターバケット（`operator_active`）を定義します。リクエスターが直接接続を試みても同期境界で拒否されます。全員向けでないカスタムキューは別の 2 つのバケットで同期します。`operator_group_queues` には所属グループごとのキューが入り、`admin_queues` は管理者にすべてのキューを渡します。どのバケットも JWT の `kinet_tenant` クレームのテナントに限定されるため、ブラウザが受け取るのは自分のテナントの行だけです。
 
 | テーブル | オペレーター OPFS への同期 | フィルタ・備考 |
 |---|---|---|

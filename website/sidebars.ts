@@ -23,6 +23,7 @@ const sidebars: SidebarsConfig = {
       label: 'Concepts',
       items: [
         'concepts/ticket-types',
+        'concepts/tenants',
         'concepts/roles-and-permissions',
         'concepts/sync-and-conflicts',
       ],

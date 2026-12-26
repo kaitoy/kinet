@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::routes::is_unique_violation;
-use crate::auth::{AdminUser, OperatorUser, RequesterUser};
+use crate::auth::{AdminUser, AuthUser, OperatorUser, RequesterUser};
 use crate::error::{ApiError, ErrorResponse};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{
@@ -220,9 +220,9 @@ pub struct SchemaAuditLogsResponse {
 )]
 pub async fn get_schema(
     State(state): State<AppState>,
-    _operator: OperatorUser,
+    OperatorUser(operator): OperatorUser,
 ) -> Result<impl IntoResponse, ApiError> {
-    let snapshot = TicketSchemaSnapshot::load(&state.pool).await?;
+    let snapshot = TicketSchemaSnapshot::load(&state.pool, operator.tenant_id).await?;
     Ok(ApiOk(TicketSchemaResponse {
         fields: snapshot.fields().to_vec(),
     }))
@@ -243,9 +243,9 @@ pub async fn get_schema(
 )]
 pub async fn get_portal_schema(
     State(state): State<AppState>,
-    _requester: RequesterUser,
+    RequesterUser(requester): RequesterUser,
 ) -> Result<impl IntoResponse, ApiError> {
-    let snapshot = TicketSchemaSnapshot::load(&state.pool).await?;
+    let snapshot = TicketSchemaSnapshot::load(&state.pool, requester.tenant_id).await?;
     Ok(ApiOk(TicketSchemaResponse {
         fields: snapshot.portal_fields(),
     }))
@@ -327,23 +327,26 @@ pub async fn create_field(
         sqlx::query_scalar(
             "SELECT EXISTS (
                  SELECT 1 FROM ticket_field_definitions
-                 WHERE storage_kind = 'detail' AND field_key = $1
+                 WHERE tenant_id = $2 AND storage_kind = 'detail' AND field_key = $1
              )",
         )
         .bind(field_key)
+        .bind(admin.tenant_id)
         .fetch_one(&mut *tx)
         .await?
     } else {
         sqlx::query_scalar(
             "SELECT EXISTS (
                  SELECT 1 FROM ticket_field_definitions
-                 WHERE storage_kind = 'detail'
+                 WHERE tenant_id = $3
+                   AND storage_kind = 'detail'
                    AND field_key = $1
                    AND (scope = 'global' OR scope = $2)
              )",
         )
         .bind(field_key)
         .bind(scope.as_str())
+        .bind(admin.tenant_id)
         .fetch_one(&mut *tx)
         .await?
     };
@@ -358,9 +361,10 @@ pub async fn create_field(
     let next_order: i32 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(display_order) + 1, 0)
          FROM ticket_field_definitions
-         WHERE scope = $1",
+         WHERE scope = $1 AND tenant_id = $2",
     )
     .bind(scope.as_str())
+    .bind(admin.tenant_id)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -368,9 +372,10 @@ pub async fn create_field(
     let definition: FieldDefinitionRecord = sqlx::query_as(
         "INSERT INTO ticket_field_definitions (
              id, field_key, label, scope, field_kind, storage_kind, is_system,
-             is_required, default_value, placeholder, display_order, requester_visible, is_active
+             is_required, default_value, placeholder, display_order, requester_visible, is_active,
+             tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, 'detail', FALSE, $6, $7, $8, $9, $10, TRUE)
+         VALUES ($1, $2, $3, $4, $5, 'detail', FALSE, $6, $7, $8, $9, $10, TRUE, $11)
          RETURNING id, field_key, label, scope, field_kind, storage_kind, is_system,
                    is_required, default_value, placeholder, display_order,
                    requester_visible, is_active, created_at, updated_at",
@@ -385,6 +390,7 @@ pub async fn create_field(
     .bind(&placeholder)
     .bind(next_order)
     .bind(req.requester_visible)
+    .bind(admin.tenant_id)
     .fetch_one(&mut *tx)
     .await
     .map_err(|err| {
@@ -403,9 +409,9 @@ pub async fn create_field(
         let opt_row: FieldOptionRecord = sqlx::query_as(
             "INSERT INTO ticket_field_options (
                  id, field_definition_id, option_key, label, description, display_order,
-                 is_active, is_closed, is_initial, is_reopen_target
+                 is_active, is_closed, is_initial, is_reopen_target, tenant_id
              )
-             VALUES ($1, $2, $3, $4, $5, $6, TRUE, FALSE, FALSE, FALSE)
+             VALUES ($1, $2, $3, $4, $5, $6, TRUE, FALSE, FALSE, FALSE, $7)
              RETURNING id, field_definition_id, option_key, label, description,
                        display_order, is_active, is_closed, is_initial, is_reopen_target,
                        created_at, updated_at",
@@ -416,6 +422,7 @@ pub async fn create_field(
         .bind(&opt_label)
         .bind(&opt_desc)
         .bind(idx as i32)
+        .bind(admin.tenant_id)
         .fetch_one(&mut *tx)
         .await?;
         created_options.push(opt_row);
@@ -433,7 +440,7 @@ pub async fn create_field(
     });
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_definition",
         field_id,
         "field_created",
@@ -480,7 +487,7 @@ pub async fn update_field(
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
-    let current = lock_field_definition(&mut tx, field_id).await?;
+    let current = lock_field_definition(&mut tx, admin.tenant_id, field_id).await?;
     let options = load_field_options(&mut tx, field_id).await?;
     let field_kind = FieldKind::parse(&current.field_kind)?;
 
@@ -620,7 +627,7 @@ pub async fn update_field(
 
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_definition",
         field_id,
         action,
@@ -664,11 +671,12 @@ pub async fn reorder_fields(
 
     let existing_ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM ticket_field_definitions
-         WHERE scope = $1
+         WHERE scope = $1 AND tenant_id = $2
          ORDER BY display_order ASC, id ASC
          FOR UPDATE",
     )
     .bind(scope.as_str())
+    .bind(admin.tenant_id)
     .fetch_all(&mut *tx)
     .await?;
 
@@ -693,7 +701,7 @@ pub async fn reorder_fields(
         });
         insert_schema_audit_log(
             &mut tx,
-            admin.user_id,
+            admin,
             "field_definition",
             first_id,
             "field_reordered",
@@ -703,7 +711,7 @@ pub async fn reorder_fields(
         .await?;
     }
 
-    let snapshot = TicketSchemaSnapshot::load_tx(&mut tx).await?;
+    let snapshot = TicketSchemaSnapshot::load_tx(&mut tx, admin.tenant_id).await?;
     tx.commit().await?;
 
     Ok(ApiOk(TicketSchemaResponse {
@@ -737,7 +745,7 @@ pub async fn delete_field(
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
-    let current = lock_field_definition(&mut tx, field_id).await?;
+    let current = lock_field_definition(&mut tx, admin.tenant_id, field_id).await?;
     if current.is_system {
         return Err(ApiError::Validation(format!(
             "system field '{}' cannot be deleted",
@@ -748,12 +756,14 @@ pub async fn delete_field(
     let in_use: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT 1 FROM tickets
-             WHERE details ? $1
+             WHERE tenant_id = $3
+               AND details ? $1
                AND ($2 = 'global' OR ticket_type = $2)
          )",
     )
     .bind(&current.field_key)
     .bind(&current.scope)
+    .bind(admin.tenant_id)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -776,7 +786,7 @@ pub async fn delete_field(
     });
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_definition",
         field_id,
         "field_deleted",
@@ -825,7 +835,7 @@ pub async fn create_option(
     let request_id = extract_request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
-    let parent = lock_field_definition(&mut tx, field_id).await?;
+    let parent = lock_field_definition(&mut tx, admin.tenant_id, field_id).await?;
     let kind = FieldKind::parse(&parent.field_kind)?;
     if !kind.has_options() {
         return Err(ApiError::Validation(format!(
@@ -883,9 +893,9 @@ pub async fn create_option(
     let created: FieldOptionRecord = sqlx::query_as(
         "INSERT INTO ticket_field_options (
              id, field_definition_id, option_key, label, description, display_order,
-             is_active, is_closed, is_initial, is_reopen_target
+             is_active, is_closed, is_initial, is_reopen_target, tenant_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $8, $9)
+         VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $8, $9, $10)
          RETURNING id, field_definition_id, option_key, label, description,
                    display_order, is_active, is_closed, is_initial, is_reopen_target,
                    created_at, updated_at",
@@ -899,6 +909,7 @@ pub async fn create_option(
     .bind(req.is_closed)
     .bind(req.is_initial)
     .bind(req.is_reopen_target)
+    .bind(admin.tenant_id)
     .fetch_one(&mut *tx)
     .await
     .map_err(|err| {
@@ -924,7 +935,7 @@ pub async fn create_option(
     });
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_option",
         opt_id,
         "option_created",
@@ -966,15 +977,8 @@ pub async fn update_option(
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
-    let parent_id: Uuid =
-        sqlx::query_scalar("SELECT field_definition_id FROM ticket_field_options WHERE id = $1")
-            .bind(option_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(ApiError::NotFound)?;
-
-    let parent = lock_field_definition(&mut tx, parent_id).await?;
-    let siblings = lock_field_options(&mut tx, parent_id).await?;
+    let parent = lock_option_parent(&mut tx, admin.tenant_id, option_id).await?;
+    let siblings = lock_field_options(&mut tx, parent.id).await?;
     let current = siblings
         .iter()
         .find(|o| o.id == option_id)
@@ -1021,7 +1025,8 @@ pub async fn update_option(
             ));
         }
         if next_closed != current.is_closed {
-            let status_in_use = option_in_use(&mut tx, &parent, &current.option_key).await?;
+            let status_in_use =
+                option_in_use(&mut tx, admin.tenant_id, &parent, &current.option_key).await?;
             if status_in_use {
                 return Err(ApiError::BusinessConflict(format!(
                     "Status '{}' is used by existing or archived tickets and its open/closed state cannot be changed; create a new status and deactivate this one instead.",
@@ -1093,7 +1098,7 @@ pub async fn update_option(
                  SET is_initial = FALSE, updated_at = NOW()
                  WHERE field_definition_id = $1 AND is_initial = TRUE AND id <> $2",
             )
-            .bind(parent_id)
+            .bind(parent.id)
             .bind(option_id)
             .execute(&mut *tx)
             .await?;
@@ -1104,7 +1109,7 @@ pub async fn update_option(
                  SET is_reopen_target = FALSE, updated_at = NOW()
                  WHERE field_definition_id = $1 AND is_reopen_target = TRUE AND id <> $2",
             )
-            .bind(parent_id)
+            .bind(parent.id)
             .bind(option_id)
             .execute(&mut *tx)
             .await?;
@@ -1223,7 +1228,7 @@ pub async fn update_option(
 
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_option",
         option_id,
         action,
@@ -1263,7 +1268,7 @@ pub async fn reorder_options(
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
-    let parent = lock_field_definition(&mut tx, field_id).await?;
+    let parent = lock_field_definition(&mut tx, admin.tenant_id, field_id).await?;
     let existing = lock_field_options(&mut tx, field_id).await?;
     let existing_ids: Vec<Uuid> = existing.iter().map(|o| o.id).collect();
     validate_exact_reorder_ids(&existing_ids, &req.option_ids, "option_ids")?;
@@ -1288,7 +1293,7 @@ pub async fn reorder_options(
         });
         insert_schema_audit_log(
             &mut tx,
-            admin.user_id,
+            admin,
             "field_option",
             first_id,
             "option_reordered",
@@ -1333,15 +1338,8 @@ pub async fn delete_option(
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
-    let parent_id: Uuid =
-        sqlx::query_scalar("SELECT field_definition_id FROM ticket_field_options WHERE id = $1")
-            .bind(option_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(ApiError::NotFound)?;
-
-    let parent = lock_field_definition(&mut tx, parent_id).await?;
-    let siblings = lock_field_options(&mut tx, parent_id).await?;
+    let parent = lock_option_parent(&mut tx, admin.tenant_id, option_id).await?;
+    let siblings = lock_field_options(&mut tx, parent.id).await?;
     let current = siblings
         .iter()
         .find(|o| o.id == option_id)
@@ -1382,7 +1380,7 @@ pub async fn delete_option(
         }
     }
 
-    if option_in_use(&mut tx, &parent, &current.option_key).await? {
+    if option_in_use(&mut tx, admin.tenant_id, &parent, &current.option_key).await? {
         return Err(ApiError::BusinessConflict(format!(
             "Option '{}' is used by existing tickets and cannot be deleted; deactivate it instead.",
             current.option_key
@@ -1390,7 +1388,7 @@ pub async fn delete_option(
     }
 
     let mut diffs = Map::new();
-    diffs.insert("field_id".to_string(), json!(parent_id));
+    diffs.insert("field_id".to_string(), json!(parent.id));
     diffs.insert("field_key".to_string(), json!(parent.field_key));
     diffs.insert(
         "option_key".to_string(),
@@ -1422,7 +1420,7 @@ pub async fn delete_option(
 
     insert_schema_audit_log(
         &mut tx,
-        admin.user_id,
+        admin,
         "field_option",
         option_id,
         "option_deleted",
@@ -1553,9 +1551,11 @@ fn parse_schema_audit_filters(
 
 fn apply_schema_audit_filters<'a>(
     qb: &mut QueryBuilder<'a, Postgres>,
+    tenant_id: Uuid,
     filters: &'a ParsedSchemaAuditFilters,
 ) {
-    qb.push(" WHERE 1=1");
+    qb.push(" WHERE a.tenant_id = ");
+    qb.push_bind(tenant_id);
     if let Some(ref pattern) = filters.action_pattern {
         qb.push(" AND a.action ILIKE ");
         qb.push_bind(pattern.as_str());
@@ -1589,7 +1589,7 @@ fn apply_schema_audit_filters<'a>(
 )]
 pub async fn list_schema_audit_logs(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     Query(query): Query<SchemaAuditLogsQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let filters = parse_schema_audit_filters(&query)?;
@@ -1597,7 +1597,7 @@ pub async fn list_schema_audit_logs(
     let mut count_qb = QueryBuilder::<Postgres>::new(
         "SELECT COUNT(*) FROM schema_audit_logs a JOIN users u ON u.id = a.actor_id",
     );
-    apply_schema_audit_filters(&mut count_qb, &filters);
+    apply_schema_audit_filters(&mut count_qb, admin.tenant_id, &filters);
     let total: i64 = count_qb.build_query_scalar().fetch_one(&state.pool).await?;
 
     let mut select_qb = QueryBuilder::<Postgres>::new(
@@ -1614,7 +1614,7 @@ pub async fn list_schema_audit_logs(
          FROM schema_audit_logs a
          JOIN users u ON u.id = a.actor_id",
     );
-    apply_schema_audit_filters(&mut select_qb, &filters);
+    apply_schema_audit_filters(&mut select_qb, admin.tenant_id, &filters);
 
     let dir = filters.sort_dir.as_sql();
     select_qb.push(" ORDER BY ");
@@ -1655,6 +1655,7 @@ pub async fn list_schema_audit_logs(
 
 async fn lock_field_definition(
     tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
     field_id: Uuid,
 ) -> Result<FieldDefinitionRecord, ApiError> {
     sqlx::query_as(
@@ -1662,13 +1663,31 @@ async fn lock_field_definition(
                 is_required, default_value, placeholder, display_order,
                 requester_visible, is_active, created_at, updated_at
          FROM ticket_field_definitions
-         WHERE id = $1
+         WHERE id = $1 AND tenant_id = $2
          FOR UPDATE",
     )
     .bind(field_id)
+    .bind(tenant_id)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ApiError::NotFound)
+}
+
+/// Lock the field definition that owns `option_id`.
+async fn lock_option_parent(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    option_id: Uuid,
+) -> Result<FieldDefinitionRecord, ApiError> {
+    let field_id: Uuid = sqlx::query_scalar(
+        "SELECT field_definition_id FROM ticket_field_options WHERE id = $1 AND tenant_id = $2",
+    )
+    .bind(option_id)
+    .bind(tenant_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    lock_field_definition(tx, tenant_id, field_id).await
 }
 
 async fn load_field_options(
@@ -1710,6 +1729,7 @@ async fn lock_field_options(
 
 async fn option_in_use(
     tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
     parent: &FieldDefinitionRecord,
     option_key: &str,
 ) -> Result<bool, ApiError> {
@@ -1718,11 +1738,12 @@ async fn option_in_use(
             sqlx::query_scalar(
                 "SELECT EXISTS (
                      SELECT 1 FROM tickets
-                     WHERE ticket_type = $1 AND status = $2
+                     WHERE tenant_id = $3 AND ticket_type = $1 AND status = $2
                  )",
             )
             .bind(&parent.scope)
             .bind(option_key)
+            .bind(tenant_id)
             .fetch_one(&mut **tx)
             .await?
         }
@@ -1730,10 +1751,11 @@ async fn option_in_use(
             sqlx::query_scalar(
                 "SELECT EXISTS (
                      SELECT 1 FROM tickets
-                     WHERE priority = $1
+                     WHERE tenant_id = $2 AND priority = $1
                  )",
             )
             .bind(option_key)
+            .bind(tenant_id)
             .fetch_one(&mut **tx)
             .await?
         }
@@ -1741,7 +1763,8 @@ async fn option_in_use(
             sqlx::query_scalar(
                 "SELECT EXISTS (
                      SELECT 1 FROM tickets
-                     WHERE ($1 = 'global' OR ticket_type = $1)
+                     WHERE tenant_id = $4
+                       AND ($1 = 'global' OR ticket_type = $1)
                        AND jsonb_typeof(details -> $2) = 'array'
                        AND (details -> $2) ? $3
                  )",
@@ -1749,6 +1772,7 @@ async fn option_in_use(
             .bind(&parent.scope)
             .bind(&parent.field_key)
             .bind(option_key)
+            .bind(tenant_id)
             .fetch_one(&mut **tx)
             .await?
         }
@@ -1756,13 +1780,15 @@ async fn option_in_use(
             sqlx::query_scalar(
                 "SELECT EXISTS (
                      SELECT 1 FROM tickets
-                     WHERE ($1 = 'global' OR ticket_type = $1)
+                     WHERE tenant_id = $4
+                       AND ($1 = 'global' OR ticket_type = $1)
                        AND details ->> $2 = $3
                  )",
             )
             .bind(&parent.scope)
             .bind(&parent.field_key)
             .bind(option_key)
+            .bind(tenant_id)
             .fetch_one(&mut **tx)
             .await?
         }
@@ -1894,7 +1920,7 @@ fn record_diff_if_changed(diffs: &mut Map<String, Value>, key: &str, before: Val
 
 async fn insert_schema_audit_log(
     tx: &mut Transaction<'_, Postgres>,
-    actor_id: Uuid,
+    actor: AuthUser,
     entity_type: &str,
     entity_id: Uuid,
     action: &str,
@@ -1902,16 +1928,19 @@ async fn insert_schema_audit_log(
     request_id: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO schema_audit_logs (id, actor_id, entity_type, entity_id, action, diffs, request_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO schema_audit_logs (
+             id, actor_id, entity_type, entity_id, action, diffs, request_id, tenant_id
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(Uuid::now_v7())
-    .bind(actor_id)
+    .bind(actor.user_id)
     .bind(entity_type)
     .bind(entity_id)
     .bind(action)
     .bind(diffs)
     .bind(request_id)
+    .bind(actor.tenant_id)
     .execute(&mut **tx)
     .await?;
     Ok(())

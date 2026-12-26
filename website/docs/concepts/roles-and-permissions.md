@@ -5,7 +5,7 @@ description: Role-based access control across Admin, Operator, and Requester rol
 
 # Roles & permissions
 
-kinet enforces role-based access control at three layers: the web router, the API server, and the PowerSync sync rules.
+kinet enforces role-based access control at three layers: the web router, the API server, and the PowerSync sync rules. Roles apply inside the user's own [tenant](./tenants.md).
 
 ## Role matrix
 
@@ -35,10 +35,10 @@ Operators frequently log tickets on behalf of colleagues or external contacts wh
 
 1. In the **New Ticket** modal, check **Unregistered / External Requester** and enter the person's **Requester Email** (and optional **Requester Name**).
 2. kinet stores the ticket with their email address without requiring a user account first.
-3. Later, when an administrator creates an account with that email address (or seeds one via the CLI, updates an existing user's email to match, or the user signs in), kinet **atomically links** all matching shadow tickets to the new user account (case-insensitive, trimmed email match).
+3. Later, when an administrator creates an account with that email address in the same tenant (or seeds one via the CLI, updates an existing user's email to match, or the user signs in), kinet **atomically links** all matching shadow tickets to the new user account (case-insensitive, trimmed email match).
 4. From that moment onward, any linked **Inquiry** and **Request** tickets appear automatically in the requester's **My Tickets** list in the Requester Portal.
 
 ## Session and privilege safeguards
 
-- **Last-admin protection**: kinet blocks deactivating or demoting the last active `admin` user so an instance cannot lock itself out of administration.
+- **Last-admin protection**: kinet blocks deactivating or demoting the last active `admin` user of a tenant so it cannot lock itself out of administration.
 - **Immediate session revocation**: Deactivating a user, downgrading a user's role, or resetting their password immediately revokes all active refresh tokens for that account. If an administrator triggers a self-revoking change, the workbench signs them out right away.
