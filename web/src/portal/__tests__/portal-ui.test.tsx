@@ -10,7 +10,7 @@ import PortalApp from '../PortalApp';
 import { PortalCreateTicket } from '../PortalCreateTicket';
 import { PortalTicketDetail } from '../PortalTicketDetail';
 import { PortalTicketList } from '../PortalTicketList';
-import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
+import { emptyTicketList, jsonResponse, pageOf } from '@/test-utils/apiResponse';
 import { selectRadixOption } from '@/test-utils/radix';
 
 
@@ -194,8 +194,10 @@ describe('Requester Portal UI', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       if (url === `/api/v1/portal/tickets/${newTicket.id}` && (!init?.method || init.method === 'GET')) {
-        return jsonResponse({ ticket: newTicket, comments: [] });
+        return jsonResponse({ ticket: newTicket });
       }
       if (url === `/api/v1/portal/tickets/${newTicket.id}/cancel` && init?.method === 'POST') {
         return jsonResponse({
@@ -210,7 +212,7 @@ describe('Requester Portal UI', () => {
         url === `/api/v1/portal/tickets/${inProgressTicket.id}` &&
         (!init?.method || init.method === 'GET')
       ) {
-        return jsonResponse({ ticket: inProgressTicket, comments: [] });
+        return jsonResponse({ ticket: inProgressTicket });
       }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
@@ -266,11 +268,16 @@ describe('Requester Portal UI', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith(`/api/v1/portal/tickets/${waitingTicket.id}/comments?`)) {
+        return jsonResponse(pageOf([initialComment]));
+      }
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       if (
         url === `/api/v1/portal/tickets/${waitingTicket.id}` &&
         (!init?.method || init.method === 'GET')
       ) {
-        return jsonResponse({ ticket: waitingTicket, comments: [initialComment] });
+        return jsonResponse({ ticket: waitingTicket });
       }
       if (url === `/api/v1/portal/tickets/${waitingTicket.id}/comments` && init?.method === 'POST') {
         const body = JSON.parse(String(init.body));
@@ -375,6 +382,8 @@ describe('Requester Portal UI', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       if (url === '/api/v1/auth/refresh') {
         return jsonResponse({
           access_token: 'portal-test-token',
@@ -396,7 +405,7 @@ describe('Requester Portal UI', () => {
         return jsonResponse(created, 201);
       }
       if (url === `/api/v1/portal/tickets/${created.id}`) {
-        return jsonResponse({ ticket: created, comments: [] });
+        return jsonResponse({ ticket: created });
       }
       if (url.startsWith('/api/v1/notifications')) {
         return jsonResponse({ items: [], total: 0, unread_count: 0, limit: 50, offset: 0 });
@@ -439,6 +448,8 @@ describe('Requester Portal UI', () => {
       const offsets: number[] = [];
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'http://localhost');
+        const emptyList = emptyTicketList(String(url));
+        if (emptyList) return emptyList;
         if (url.pathname === '/api/v1/auth/refresh') {
           return jsonResponse({
             access_token: 'portal-test-token',
@@ -466,7 +477,7 @@ describe('Requester Portal UI', () => {
         }
         if (url.pathname === '/api/v1/portal/tickets/t26') {
           const ticket = makeInquiryTicket({ id: 't26', ticket_key: 'INQ-26' });
-          return jsonResponse({ ticket, comments: [] });
+          return jsonResponse({ ticket });
         }
         return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
       }) as typeof fetch;
@@ -561,15 +572,17 @@ describe('Requester Portal UI', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       if (url === `/api/v1/portal/tickets/${ticketOne.id}` && (!init?.method || init.method === 'GET')) {
-        return jsonResponse({ ticket: ticketOne, comments: [] });
+        return jsonResponse({ ticket: ticketOne });
       }
       if (url === `/api/v1/portal/tickets/${ticketOne.id}/comments` && init?.method === 'POST') {
         replySignal = init.signal;
         return inFlightReplyDeferred;
       }
       if (url === `/api/v1/portal/tickets/${ticketTwo.id}` && (!init?.method || init.method === 'GET')) {
-        return jsonResponse({ ticket: ticketTwo, comments: [] });
+        return jsonResponse({ ticket: ticketTwo });
       }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     });
@@ -632,9 +645,11 @@ describe('Requester Portal UI', () => {
     const requestedUrls: string[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       requestedUrls.push(`${init?.method ?? 'GET'} ${url}`);
       if (url === `/api/v1/portal/tickets/${encodedId}`) {
-        return jsonResponse({ ticket: specialTicket, comments: [] });
+        return jsonResponse({ ticket: specialTicket });
       }
       if (url === `/api/v1/portal/tickets/${encodedId}/comments` && init?.method === 'POST') {
         return jsonResponse(
@@ -793,6 +808,8 @@ describe('Requester Portal UI', () => {
     let submittedPayload: Record<string, unknown> | null = null;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       if (url === '/api/v1/portal/tickets' && init?.method === 'POST') {
         submittedPayload = JSON.parse(String(init.body)) as Record<string, unknown>;
         return jsonResponse(
@@ -811,7 +828,6 @@ describe('Requester Portal UI', () => {
             priority: 'vip',
             details: { department: 'Finance', internal_triage: 'secret' },
           }),
-          comments: [],
         });
       }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
@@ -904,8 +920,10 @@ describe('Requester Portal UI', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       if (url === `/api/v1/portal/tickets/${waitingTicket.id}` && (!init?.method || init.method === 'GET')) {
-        return jsonResponse({ ticket: waitingTicket, comments: [] });
+        return jsonResponse({ ticket: waitingTicket });
       }
       if (url === `/api/v1/portal/tickets/${waitingTicket.id}/comments` && init?.method === 'POST') {
         return jsonResponse(
@@ -1266,20 +1284,114 @@ describe('Requester Portal UI', () => {
       body: 'Secret internal operator note.',
     });
 
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
-      String(input).includes('/participants?')
-        ? jsonResponse({ items: [] })
-        : jsonResponse({ ticket: closedTicket, comments: [publicComment, internalComment] }),
-    ) as typeof fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/comments?')) {
+        return jsonResponse(pageOf([publicComment, internalComment]));
+      }
+      if (url.includes('/participants?')) {
+        return jsonResponse({ items: [] });
+      }
+      return emptyTicketList(url) ?? jsonResponse({ ticket: closedTicket });
+    }) as typeof fetch;
 
     render(<PortalTicketDetail currentUserId={REQUESTER_ID} ticketId={closedTicket.id} onBack={vi.fn()} />);
 
     await screen.findByRole('heading', { name: closedTicket.title });
-    expect(screen.getByText('Public reply visible.')).toBeTruthy();
+    expect(await screen.findByText('Public reply visible.')).toBeTruthy();
     expect(screen.queryByText('Secret internal operator note.')).toBeNull();
     expect(screen.queryByText('Channel')).toBeNull();
     expect(screen.getByText(/no longer accepts new replies/i)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByLabelText(/^reply$/i)).toBeNull();
+  });
+
+  it('loads older comments above the newest ones and keeps the ticket when a list fails', async () => {
+    const ticket = makeInquiryTicket({ status: 'in_progress' });
+    // Newest first, as the API returns them: Comment 30 down to Comment 1.
+    const all = Array.from({ length: 30 }, (_, i) =>
+      makeComment({ id: `c${30 - i}`, ticket_id: ticket.id, body: `Comment ${30 - i}` }),
+    );
+    let failOlder = true;
+    let failAttachments = true;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/comments') && init?.method === 'POST') {
+        const comment = makeComment({ id: 'mine', ticket_id: ticket.id, body: 'My reply' });
+        all.unshift(comment);
+        return jsonResponse({ comment, ticket_status: 'in_progress' }, 201);
+      }
+      if (url.pathname.endsWith('/comments')) {
+        expect(url.searchParams.get('s')).toBe('-created_at');
+        const offset = Number(url.searchParams.get('offset'));
+        if (offset > 0 && failOlder) {
+          failOlder = false;
+          return jsonResponse({ code: 'internal', message: 'Older page failed' }, 500);
+        }
+        return jsonResponse(pageOf(all.slice(offset, offset + 25), all.length, offset));
+      }
+      if (url.pathname.endsWith('/attachments') && failAttachments) {
+        failAttachments = false;
+        return jsonResponse({ code: 'internal', message: 'Files failed' }, 500);
+      }
+      return emptyTicketList(String(input), init) ?? jsonResponse({ ticket, items: [] });
+    }) as typeof fetch;
+
+    render(
+      <PortalTicketDetail currentUserId={REQUESTER_ID} ticketId={ticket.id} onBack={vi.fn()} />,
+    );
+    const bodies = () => screen.getAllByText(/^(Comment \d+|My reply)$/).map((el) => el.textContent);
+
+    // The failed attachment list does not take the ticket or its comments down.
+    expect(await screen.findByText('Files failed')).toBeTruthy();
+    expect(await screen.findByText('Comment 30')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: ticket.title })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Public Comments (30)' })).toBeTruthy();
+    expect(bodies()).toHaveLength(25);
+    expect(bodies()[0]).toBe('Comment 6');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByText('Files failed')).toBeNull());
+
+    // A reply shifts the pages by one, which must neither skip nor repeat a comment.
+    fireEvent.change(screen.getByLabelText(/^reply$/i), { target: { value: 'My reply' } });
+    fireEvent.click(screen.getByRole('button', { name: /send reply/i }));
+    await waitFor(() => expect(bodies().at(-1)).toBe('My reply'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show older comments' }));
+    expect(await screen.findByText('Older page failed')).toBeTruthy();
+    expect(bodies()).toHaveLength(26);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Comment 1')).toBeTruthy();
+    expect(bodies()).toEqual([
+      ...Array.from({ length: 30 }, (_, i) => `Comment ${i + 1}`),
+      'My reply',
+    ]);
+    expect(screen.queryByRole('button', { name: 'Show older comments' })).toBeNull();
+  });
+
+  it('reloads the comments and attachments along with the ticket on Retry', async () => {
+    const ticket = makeInquiryTicket({ status: 'in_progress' });
+    let offline = true;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (offline && url.includes(`/tickets/${ticket.id}`)) {
+        return jsonResponse({ code: 'internal', message: 'Offline' }, 500);
+      }
+      if (url.includes('/comments?')) {
+        return jsonResponse(pageOf([makeComment({ ticket_id: ticket.id, body: 'Back again' })]));
+      }
+      return emptyTicketList(url, init) ?? jsonResponse({ ticket, items: [] });
+    }) as typeof fetch;
+
+    render(
+      <PortalTicketDetail currentUserId={REQUESTER_ID} ticketId={ticket.id} onBack={vi.fn()} />,
+    );
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    offline = false;
+    fireEvent.click(retry);
+
+    expect(await screen.findByText('Back again')).toBeTruthy();
+    expect(screen.queryByText('Offline')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 });

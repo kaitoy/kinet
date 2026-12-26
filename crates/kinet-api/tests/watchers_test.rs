@@ -96,18 +96,18 @@ async fn operators_watch_and_unwatch_tickets_through_sync_upload(pool: sqlx::PgP
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // The ticket detail (used for archived tickets) lists the watch.
-    let (status, detail) = call(
+    // The watcher list (used for archived tickets) has the watch.
+    let (status, list) = call(
         &app,
         Method::GET,
-        &format!("/api/v1/tickets/{ticket_id}"),
+        &format!("/api/v1/tickets/{ticket_id}/watchers?q=role:eq:watcher"),
         None,
         &ops,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{detail}");
-    assert_eq!(detail["watchers"][0]["user_id"], json!(ops_id));
-    assert_eq!(detail["watchers"][0]["role"], "watcher");
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["items"][0]["user_id"], json!(ops_id));
+    assert_eq!(list["items"][0]["role"], "watcher");
 
     // Another operator cannot remove someone else's watch.
     let unwatch = json!([{ "op": "DELETE", "table": "ticket_watchers", "id": watcher_id }]);

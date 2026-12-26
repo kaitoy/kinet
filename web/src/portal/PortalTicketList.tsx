@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { AlertCircle, Inbox, Plus, RotateCcw } from 'lucide-react';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Inbox, Plus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ListPager } from '@/components/ui/list-pager';
+import { RetryAlert } from '@/components/ui/retry-alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   PriorityBadge,
@@ -91,20 +91,7 @@ export function PortalTicketList({
       </CardHeader>
 
       <CardContent className="space-y-4">
-        {error ? (
-          <Alert variant="destructive">
-            <AlertCircle aria-hidden="true" focusable="false" />
-            <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
-              <span>{error}</span>
-              {onRetry ? (
-                <Button type="button" variant="outline" onClick={onRetry}>
-                  <RotateCcw className="size-4" aria-hidden="true" focusable="false" />
-                  <span>Retry</span>
-                </Button>
-              ) : null}
-            </AlertDescription>
-          </Alert>
-        ) : null}
+        {error ? <RetryAlert message={error} onRetry={onRetry} /> : null}
 
         {showLoading ? (
           <div

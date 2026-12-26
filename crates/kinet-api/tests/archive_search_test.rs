@@ -602,14 +602,63 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
     assert_eq!(detail_body["ticket"]["ticket_key"], "INC-10");
     assert_eq!(detail_body["ticket"]["is_archived"], true);
 
-    let comments = detail_body["comments"].as_array().unwrap();
+    // Related records are separate lists.
+    assert_eq!(detail_body.as_object().unwrap().len(), 1, "{detail_body}");
+    let base = format!("/api/v1/tickets/{archived_incident}");
+
+    let (_, body) = common::call(
+        &app,
+        Method::GET,
+        &format!("{base}/comments"),
+        None,
+        &ops_auth,
+    )
+    .await;
+    assert_eq!(body["total"], 2);
+    let comments = body["items"].as_array().unwrap();
     assert_eq!(comments.len(), 2);
     assert_eq!(comments[0]["visibility"], "public");
     assert_eq!(comments[0]["author_display_name"], "Ops One");
     assert_eq!(comments[1]["visibility"], "internal");
     assert_eq!(comments[1]["author_display_name"], "Ops Two");
 
-    let links = detail_body["links"].as_array().unwrap();
+    // Paging, sorting and filtering.
+    let (_, page) = common::call(
+        &app,
+        Method::GET,
+        &format!("{base}/comments?s=-created_at&limit=1"),
+        None,
+        &ops_auth,
+    )
+    .await;
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["id"], comments[1]["id"]);
+    let (_, public) = common::call(
+        &app,
+        Method::GET,
+        &format!("{base}/comments?q=visibility:eq:public"),
+        None,
+        &ops_auth,
+    )
+    .await;
+    assert_eq!(public["total"], 1);
+    assert_eq!(public["items"][0]["id"], comments[0]["id"]);
+    for bad in [
+        "comments?q=body:like:x",
+        "attachments?q=on_comment:eq:maybe",
+        "links?q=link_type:eq:bogus",
+        "watchers?s=nope",
+    ] {
+        let (status, body) =
+            common::call(&app, Method::GET, &format!("{base}/{bad}"), None, &ops_auth).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+
+    let (_, body) =
+        common::call(&app, Method::GET, &format!("{base}/links"), None, &ops_auth).await;
+    assert_eq!(body["total"], 2);
+    let links = body["items"].as_array().unwrap();
     assert_eq!(links.len(), 2);
     let out_link = links
         .iter()
@@ -627,21 +676,43 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
     assert_eq!(in_link["peer_title"], "Memory leak in worker");
     assert_eq!(in_link["link_type"], "related_to");
 
-    // 404 on non-existent ticket across detail, audit-logs, reopen
+    let (_, by_peer) = common::call(
+        &app,
+        Method::GET,
+        &format!("{base}/links?q=peer_ticket_key:eq:PRB-20"),
+        None,
+        &ops_auth,
+    )
+    .await;
+    assert_eq!(by_peer["total"], 1);
+    assert_eq!(by_peer["items"][0]["id"], in_link["id"]);
+
+    // 404 on non-existent ticket across detail, its lists, audit-logs, reopen
     let missing = Uuid::now_v7();
     for (method, path) in [
         (Method::GET, format!("/api/v1/tickets/{missing}")),
         (Method::GET, format!("/api/v1/tickets/{missing}/audit-logs")),
+        (Method::GET, format!("/api/v1/tickets/{missing}/comments")),
+        (
+            Method::GET,
+            format!("/api/v1/tickets/{missing}/attachments"),
+        ),
+        (Method::GET, format!("/api/v1/tickets/{missing}/links")),
+        (Method::GET, format!("/api/v1/tickets/{missing}/watchers")),
         (Method::POST, format!("/api/v1/tickets/{missing}/reopen")),
     ] {
         let r = common::send_request(&app, method, &path, None, Some(&ops_auth), None).await;
         assert_eq!(r.status(), StatusCode::NOT_FOUND, "path {path}");
     }
 
-    // 401 unauthenticated and 403 requester on all 4 operator ticket endpoints
+    // 401 unauthenticated and 403 requester on the operator ticket endpoints
     for (method, path) in [
         (Method::GET, "/api/v1/tickets/search".to_string()),
         (Method::GET, format!("/api/v1/tickets/{archived_incident}")),
+        (Method::GET, format!("{base}/comments")),
+        (Method::GET, format!("{base}/attachments")),
+        (Method::GET, format!("{base}/links")),
+        (Method::GET, format!("{base}/watchers")),
         (
             Method::GET,
             format!("/api/v1/tickets/{archived_incident}/audit-logs"),
@@ -1490,6 +1561,24 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     assert_eq!(p2[0]["action"], "updated");
     assert_eq!(p2[1]["action"], "created");
 
+    // `total` is the same on a full page, a short one and one past the end.
+    for query in ["limit=2&offset=0", "limit=3&offset=2", "limit=2&offset=50"] {
+        let (st, _, page) = common::read_response_json(
+            common::send_request(
+                &app,
+                Method::GET,
+                &format!("/api/v1/tickets/{ticket_id}/audit-logs?{query}"),
+                None,
+                Some(&ops_auth),
+                None,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{query}: {page}");
+        assert_eq!(page["total"], 4, "{query}");
+    }
+
     // 2. Sort ascending by created_at (including same-timestamp UUIDv7 tie-breaker ASC)
     let same_ts = "2026-10-05T10:00:00Z";
     let tie_first = Uuid::parse_str("01950000-0000-7000-8000-000000000001").unwrap();
@@ -1898,7 +1987,7 @@ async fn ticket_detail_and_audit_logs_include_author_and_actor_avatar_styles(poo
         common::send_request(
             &app,
             Method::GET,
-            &format!("/api/v1/tickets/{ticket_id}"),
+            &format!("/api/v1/tickets/{ticket_id}/comments"),
             None,
             Some(&ops_auth),
             None,
@@ -1906,8 +1995,8 @@ async fn ticket_detail_and_audit_logs_include_author_and_actor_avatar_styles(poo
         .await,
     )
     .await;
-    assert_eq!(det_st, StatusCode::OK, "detail: {det_body}");
-    assert_eq!(det_body["comments"][0]["author_avatar_style"], "critter");
+    assert_eq!(det_st, StatusCode::OK, "comments: {det_body}");
+    assert_eq!(det_body["items"][0]["author_avatar_style"], "critter");
 
     let (aud_st, _, aud_body) = common::read_response_json(
         common::send_request(

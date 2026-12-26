@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowLeft, CheckCircle2, Info, RotateCcw, Send } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, Info, Send } from 'lucide-react';
 import {
   type FormEvent,
   useCallback,
@@ -18,6 +18,8 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
+import { ListMore } from '@/components/ui/list-more';
+import { RetryAlert } from '@/components/ui/retry-alert';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
@@ -54,6 +56,7 @@ import type {
   TicketStatus,
 } from '@/shared/types';
 import { formatTimestamp } from '@/shared/formatTimestamp';
+import { useGrowingList } from '@/shared/useGrowingList';
 import {
   getPortalErrorMessage,
   isAbortError,
@@ -62,8 +65,6 @@ import { PortalParticipants } from './PortalParticipants';
 
 interface PortalTicketDetailResponse {
   ticket: TicketRecord;
-  comments: TicketCommentRecord[];
-  attachments: TicketAttachmentRecord[];
 }
 
 interface PortalCommentResponse {
@@ -105,14 +106,20 @@ export function PortalTicketDetail({
   const mutationControllerRef = useRef<AbortController | null>(null);
 
   const [ticket, setTicket] = useState<TicketRecord | null>(null);
-  const [comments, setComments] = useState<TicketCommentRecord[]>([]);
-  const [attachments, setAttachments] = useState<TicketAttachmentRecord[]>([]);
+  const base = `/api/v1/portal/tickets/${encodeURIComponent(ticketId)}`;
+  const [reloadKey, setReloadKey] = useState(0);
+  const comments = useGrowingList<TicketCommentRecord>(`${base}/comments`, {
+    newestFirst: true,
+    reloadKey,
+  });
+  const publicComments = comments.items.filter((c) => c.visibility === 'public');
+  const attachments = useGrowingList<TicketAttachmentRecord>(`${base}/attachments`, { reloadKey });
   const attachmentSettings = useAttachmentSettings();
   const uploadQueue = useAttachmentUploadQueue({
     workspace: 'portal',
     ticketId: ticket?.id ?? null,
     settings: attachmentSettings,
-    onUploaded: (record) => setAttachments((prev) => [...prev, record]),
+    onUploaded: attachments.append,
   });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -132,19 +139,12 @@ export function PortalTicketDetail({
     setLoading(true);
     setLoadError(null);
 
-    void apiFetch<PortalTicketDetailResponse>(
-      `/api/v1/portal/tickets/${encodeURIComponent(ticketId)}`,
-      {
-        signal: controller.signal,
-      },
-    )
+    void apiFetch<PortalTicketDetailResponse>(base, { signal: controller.signal })
       .then((data) => {
         if (controller.signal.aborted) {
           return;
         }
         setTicket(data.ticket);
-        setComments(data.comments.filter((c) => c.visibility === 'public'));
-        setAttachments(data.attachments ?? []);
       })
       .catch((err) => {
         if (isAbortError(err) || controller.signal.aborted) {
@@ -157,12 +157,10 @@ export function PortalTicketDetail({
           setLoading(false);
         }
       });
-  }, [ticketId]);
+  }, [base]);
 
   useEffect(() => {
     setTicket(null);
-    setComments([]);
-    setAttachments([]);
     setReplyBody('');
     setActionError(null);
     setStatusNotice(null);
@@ -175,6 +173,11 @@ export function PortalTicketDetail({
       mutationControllerRef.current?.abort();
     };
   }, [loadTicketDetail]);
+
+  const handleRetry = () => {
+    loadTicketDetail();
+    setReloadKey((key) => key + 1);
+  };
 
   const handleCancelTicket = async () => {
     if (!ticket || !isInitialStatusFromSchema(schema, ticket.ticket_type, ticket.status)) {
@@ -258,7 +261,7 @@ export function PortalTicketDetail({
         return;
       }
 
-      setComments((prev) => [...prev, result.comment]);
+      comments.append(result.comment);
       setReplyBody('');
 
       if (result.ticket_status !== previousStatus) {
@@ -343,16 +346,7 @@ export function PortalTicketDetail({
           </Button>
         </CardHeader>
         <CardContent>
-          <Alert variant="destructive">
-            <AlertCircle aria-hidden="true" focusable="false" />
-            <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
-              <span>{loadError ?? 'Ticket not found.'}</span>
-              <Button type="button" variant="outline" onClick={loadTicketDetail}>
-                <RotateCcw className="size-4" aria-hidden="true" focusable="false" />
-                <span>Retry</span>
-              </Button>
-            </AlertDescription>
-          </Alert>
+          <RetryAlert message={loadError ?? 'Ticket not found.'} onRetry={handleRetry} />
         </CardContent>
       </Card>
     );
@@ -501,7 +495,8 @@ export function PortalTicketDetail({
             ))}
           </dl>
 
-          {attachments.length > 0 ||
+          {attachments.total > 0 ||
+          attachments.error ||
           uploadQueue.tasks.length > 0 ||
           (attachmentSettings?.enabled && !closed) ? (
             <section aria-labelledby="portal-attachments-heading" className="space-y-2">
@@ -509,15 +504,16 @@ export function PortalTicketDetail({
                 id="portal-attachments-heading"
                 className="text-sm font-semibold text-foreground"
               >
-                Attachments ({attachments.length})
+                Attachments ({attachments.total})
               </h3>
               <AttachmentList
-                attachments={attachments}
+                attachments={attachments.items}
                 downloadUrl={(item) =>
                   `/api/v1/portal/tickets/${encodeURIComponent(ticket.id)}/attachments/${encodeURIComponent(item.id)}/download`
                 }
                 onError={setActionError}
               />
+              <ListMore list={attachments} label="Show more attachments" size="default" />
               {attachmentSettings?.enabled && !closed ? (
                 <AttachmentDropzone
                   busy={uploadQueue.isUploading}
@@ -542,7 +538,7 @@ export function PortalTicketDetail({
         <CardHeader>
           <CardTitle>
             <h3 id="portal-comments-heading" className="text-base font-semibold text-foreground">
-              Public Comments ({comments.length})
+              Public Comments ({comments.total})
             </h3>
           </CardTitle>
           <CardDescription>
@@ -551,11 +547,16 @@ export function PortalTicketDetail({
         </CardHeader>
 
         <CardContent className="space-y-5">
-          {comments.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No public comments yet.</p>
+          <ListMore list={comments} label="Show older comments" size="default" />
+          {publicComments.length === 0 ? (
+            comments.error ? null : (
+              <p className="text-sm text-muted-foreground">
+                {comments.loading ? 'Loading comments...' : 'No public comments yet.'}
+              </p>
+            )
           ) : (
             <ul className="space-y-3">
-              {comments.map((comment) => (
+              {publicComments.map((comment) => (
                 <li key={comment.id}>
                   <Card className="gap-2.5 py-4 shadow-none">
                     <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 py-0">

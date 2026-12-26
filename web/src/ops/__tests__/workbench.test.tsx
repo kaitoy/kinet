@@ -226,7 +226,7 @@ vi.mock('../sync/mutations', async (importOriginal) => {
 });
 
 import { OpsWorkspaceShell } from '../OpsApp';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { emptyTicketList, jsonResponse } from '@/test-utils/apiResponse';
 import { selectRadixOption } from '@/test-utils/radix';
 
 
@@ -581,11 +581,13 @@ describe('Operator Workbench redesigned layout & tabbed workflows', () => {
     setAccessToken('ops-token');
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       if (url.startsWith('/api/v1/tickets/search')) {
         return jsonResponse({ items: [archivedTicket], total: 1, limit: 25, offset: 0 });
       }
       if (url === `/api/v1/tickets/${archivedTicket.id}`) {
-        return jsonResponse({ ticket: archivedTicket, comments: [], links: [] });
+        return jsonResponse({ ticket: archivedTicket });
       }
       if (url === `/api/v1/tickets/${archivedTicket.id}/reopen` && init?.method === 'POST') {
         return jsonResponse(reopenedTicket);

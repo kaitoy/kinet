@@ -247,6 +247,26 @@ async fn records_of_another_tenant_are_not_found(pool: PgPool) {
         (Method::GET, format!("/api/v1/tickets/{incident}"), None),
         (
             Method::GET,
+            format!("/api/v1/tickets/{incident}/comments"),
+            None,
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/tickets/{incident}/attachments"),
+            None,
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/tickets/{incident}/links"),
+            None,
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/tickets/{incident}/watchers"),
+            None,
+        ),
+        (
+            Method::GET,
             format!("/api/v1/tickets/{incident}/audit-logs"),
             None,
         ),

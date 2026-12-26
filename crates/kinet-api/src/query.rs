@@ -492,13 +492,22 @@ where
     rows.push(" LIMIT ").push_bind(query.limit);
     rows.push(" OFFSET ").push_bind(query.offset);
 
-    let mut count = QueryBuilder::<Postgres>::new("SELECT COUNT(*)");
-    push_from(&mut count);
-    push_filters(&mut count, columns, &query.filters)?;
+    let items: Vec<T> = rows.build_query_as().fetch_all(pool).await?;
+
+    let loaded = items.len() as i64;
+    // A page that is not full ends the list, unless it is empty because `offset` is past the end.
+    let total = if loaded < query.limit && (loaded > 0 || query.offset == 0) {
+        query.offset + loaded
+    } else {
+        let mut count = QueryBuilder::<Postgres>::new("SELECT COUNT(*)");
+        push_from(&mut count);
+        push_filters(&mut count, columns, &query.filters)?;
+        count.build_query_scalar().fetch_one(pool).await?
+    };
 
     Ok(Page {
-        total: count.build_query_scalar().fetch_one(pool).await?,
-        items: rows.build_query_as().fetch_all(pool).await?,
+        total,
+        items,
         limit: query.limit,
         offset: query.offset,
     })

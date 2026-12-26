@@ -77,22 +77,28 @@ impl Modify for SecurityAddon {
         crate::tickets::search::search_tickets,
         crate::tickets::search::resolve_ticket_names,
         crate::tickets::search::get_ticket_detail,
+        crate::tickets::search::list_ticket_comments,
+        crate::tickets::search::list_ticket_links,
+        crate::tickets::search::list_ticket_watchers,
         crate::tickets::search::get_ticket_audit_logs,
         crate::tickets::reopen::handle_reopen,
         crate::tickets::suggestions::suggest_ticket_fields,
         crate::portal::routes::list_tickets,
         crate::portal::routes::create_ticket,
         crate::portal::routes::get_ticket_detail,
+        crate::portal::routes::list_comments,
         crate::portal::routes::add_comment,
         crate::portal::routes::cancel_ticket,
         crate::portal::routes::list_participants,
         crate::portal::routes::add_participant,
         crate::portal::routes::remove_participant,
+        crate::attachments::list_attachments,
         crate::attachments::upload_ticket_attachment,
         crate::attachments::download_attachment,
         crate::attachments::attachment_download_link,
         crate::attachments::download_attachment_with_token,
         crate::attachments::delete_attachment,
+        crate::attachments::portal_list_attachments,
         crate::attachments::portal_upload_attachment,
         crate::attachments::portal_download_attachment,
         crate::attachments::portal_attachment_download_link,
@@ -282,6 +288,9 @@ mod tests {
             "/api/v1/tickets/search",
             "/api/v1/tickets/resolve-names",
             "/api/v1/tickets/{id}",
+            "/api/v1/tickets/{id}/comments",
+            "/api/v1/tickets/{id}/links",
+            "/api/v1/tickets/{id}/watchers",
             "/api/v1/tickets/{id}/audit-logs",
             "/api/v1/tickets/{id}/reopen",
             "/api/v1/tickets/{id}/suggestions",
@@ -440,6 +449,6 @@ mod tests {
             problems.join("\n")
         );
         // Guards the detection above; a new list raises the count.
-        assert!(lists.len() >= 14, "found only {lists:?}");
+        assert!(lists.len() >= 20, "found only {lists:?}");
     }
 }

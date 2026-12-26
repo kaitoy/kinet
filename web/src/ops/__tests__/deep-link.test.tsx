@@ -12,7 +12,7 @@ import {
   type TicketType,
   type UserRecord,
 } from '@/shared/types';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { emptyTicketList, jsonResponse } from '@/test-utils/apiResponse';
 import type { TicketTabSummary } from '../sync/queries';
 
 const OPERATOR_USER: CurrentUser = {
@@ -201,6 +201,8 @@ describe('OpsWorkspaceShell /ops/tickets/:ticketId deep-link handling', () => {
     storeActiveTickets = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      const emptyList = emptyTicketList(url);
+      if (emptyList) return emptyList;
       if (url.startsWith('/api/v1/notifications')) {
         return jsonResponse({ items: [], total: 0, unread_count: 0, limit: 50, offset: 0 });
       }
@@ -210,10 +212,6 @@ describe('OpsWorkspaceShell /ops/tickets/:ticketId deep-link handling', () => {
       if (url === `/api/v1/tickets/${ARCHIVED_TICKET.id}`) {
         return jsonResponse({
           ticket: ARCHIVED_TICKET,
-          comments: [],
-          links: [],
-          attachments: [],
-          watchers: [],
         });
       }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);

@@ -4,7 +4,7 @@ import { clearAuthSession, setAccessToken } from '../../shared/api';
 import type { TicketRecord } from '../../shared/types';
 import { PortalTicketDetail } from '../PortalTicketDetail';
 import { PortalTicketList } from '../PortalTicketList';
-import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
+import { emptyTicketList, jsonResponse, pageOf } from '@/test-utils/apiResponse';
 
 const OWNER_ID = '01950000-0000-7000-8000-000000000020';
 const BOB_USER_ID = '01950000-0000-7000-8000-000000000021';
@@ -45,8 +45,10 @@ describe('Portal participants', () => {
     setAccessToken('portal-test-token');
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      const emptyList = emptyTicketList(url, init);
+      if (emptyList) return emptyList;
       const method = init?.method ?? 'GET';
-      if (url === BASE) return jsonResponse({ ticket: TICKET, comments: [], attachments: [] });
+      if (url === BASE) return jsonResponse({ ticket: TICKET });
       if (url === `${BASE}/participants?limit=1000&offset=0` && method === 'GET') return jsonResponse({ items: [] });
       if (url === `${BASE}/participants` && method === 'POST') {
         const { email } = JSON.parse(String(init?.body));

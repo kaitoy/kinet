@@ -6,7 +6,7 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{PgPool, Postgres, QueryBuilder};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -14,8 +14,9 @@ use crate::auth::{OperatorReader, OperatorUser};
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
 use crate::query::{
-    parse_list_query, push_filters, reject_fields, unsupported_operator, validate_resolve_ids,
-    ColumnKind, FilterOp, FilterSpec, ListColumn, Page, PageParams, ResolveIdsRequest, SortSpec,
+    fetch_page, parse_list_query, push_filters, reject_fields, unsupported_operator,
+    validate_resolve_ids, ColumnKind, FilterOp, FilterSpec, ListColumn, Page, PageParams,
+    ResolveIdsRequest, SortSpec,
 };
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{FieldKind, TicketSchemaSnapshot};
@@ -52,10 +53,61 @@ const SEARCH_LIST: &[ListColumn] = &[
     ListColumn::new("updated_at", "t.updated_at", ColumnKind::Timestamp),
 ];
 
+/// Comment fields clients can filter and sort by.
+const COMMENT_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "c.id", ColumnKind::Uuid),
+    ListColumn::new("author_id", "c.author_id", ColumnKind::Uuid),
+    ListColumn::new(
+        "visibility",
+        "c.visibility",
+        ColumnKind::Enum(&["public", "internal"]),
+    ),
+    ListColumn::new("created_at", "c.created_at", ColumnKind::Timestamp),
+    ListColumn::new("updated_at", "c.updated_at", ColumnKind::Timestamp),
+];
+
+/// Link fields operators can filter and sort by.
+const LINK_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "l.id", ColumnKind::Uuid),
+    ListColumn::new(
+        "link_type",
+        "l.link_type",
+        ColumnKind::Enum(&[
+            "caused_by",
+            "resolved_by",
+            "included_in",
+            "duplicates",
+            "related_to",
+        ]),
+    ),
+    ListColumn::new("peer_ticket_id", "peer.id", ColumnKind::Uuid),
+    ListColumn::new("peer_ticket_key", "peer.ticket_key", ColumnKind::Text),
+    ListColumn::new("created_at", "l.created_at", ColumnKind::Timestamp),
+];
+
+/// Watcher and participant fields operators can filter and sort by.
+const WATCHER_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "id", ColumnKind::Uuid),
+    ListColumn::new("user_id", "user_id", ColumnKind::Uuid),
+    ListColumn::new("email", "email", ColumnKind::Text),
+    ListColumn::new(
+        "role",
+        "role",
+        ColumnKind::Enum(&["watcher", "participant"]),
+    ),
+    ListColumn::new("created_at", "created_at", ColumnKind::Timestamp),
+];
+
 /// Prefix of filter and sort fields that name a custom detail field.
 const DETAILS_PREFIX: &str = "details.";
 
-/// Comment record returned inside `GET /api/v1/tickets/{id}` and portal ticket detail/comment responses.
+/// Select list of [`TicketCommentItem`] over a comment `c` and its author `u`.
+pub(crate) const COMMENT_COLUMNS: &str =
+    "c.id, c.ticket_id, c.author_id, u.display_name AS author_display_name,
+         u.avatar_style AS author_avatar_style, u.avatar_updated_at AS author_avatar_updated_at,
+         c.visibility, c.body, c.is_archived, c.created_at, c.updated_at";
+
+/// Comment record returned by the operator and portal comment endpoints.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct TicketCommentItem {
     pub id: Uuid,
@@ -73,7 +125,8 @@ pub struct TicketCommentItem {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Link record (outgoing or incoming) enriched with peer ticket summary for `GET /api/v1/tickets/{id}`.
+/// Link record (outgoing or incoming) enriched with peer ticket summary for
+/// `GET /api/v1/tickets/{id}/links`.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct TicketLinkItem {
     pub id: Uuid,
@@ -91,16 +144,10 @@ pub struct TicketLinkItem {
     pub peer_status: String,
 }
 
-/// Full operator ticket detail response including archived records, comments, links, and attachments.
+/// Operator ticket detail response of `GET /api/v1/tickets/{id}`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct TicketDetailResponse {
     pub ticket: TicketRecord,
-    pub comments: Vec<TicketCommentItem>,
-    pub links: Vec<TicketLinkItem>,
-    /// All attachment metadata (public and internal) for the ticket and its comments.
-    pub attachments: Vec<crate::attachments::TicketAttachmentRecord>,
-    /// Watchers and request participants, including archived rows.
-    pub watchers: Vec<TicketWatcherItem>,
 }
 
 /// A `ticket_watchers` row: an operator watching the ticket (`watcher`) or an email address
@@ -233,7 +280,8 @@ pub async fn search_tickets(
     }))
 }
 
-/// Fetch full ticket detail (including archived tickets), ordered comments, bidirectional links, and attachments.
+/// Fetch one ticket, archived or not. Its comments, attachments, links and watchers are separate
+/// lists below this path.
 #[utoipa::path(
     get,
     path = "/api/v1/tickets/{id}",
@@ -244,7 +292,7 @@ pub async fn search_tickets(
         ("id" = Uuid, Path, description = "Ticket UUID")
     ),
     responses(
-        (status = 200, description = "Full ticket detail including comments and links", body = ApiResponse<TicketDetailResponse>),
+        (status = 200, description = "Ticket detail", body = ApiResponse<TicketDetailResponse>),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
         (status = 404, description = "Ticket not found", body = ErrorResponse),
@@ -257,76 +305,190 @@ pub async fn get_ticket_detail(
 ) -> Result<impl IntoResponse, ApiError> {
     let ticket_sql =
         format!("SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1 AND tenant_id = $2");
-    let (ticket, comments, links, attachments, watchers) = tokio::try_join!(
-        sqlx::query_as::<_, TicketRecord>(&ticket_sql)
-            .bind(ticket_id)
-            .bind(operator.tenant_id)
-            .fetch_optional(&state.pool),
-        sqlx::query_as::<_, TicketCommentItem>(
-            "SELECT
-                 c.id,
-                 c.ticket_id,
-                 c.author_id,
-                 u.display_name AS author_display_name,
-                 u.avatar_style AS author_avatar_style,
-                 u.avatar_updated_at AS author_avatar_updated_at,
-                 c.visibility,
-                 c.body,
-                 c.is_archived,
-                 c.created_at,
-                 c.updated_at
-             FROM ticket_comments c
-             JOIN users u ON u.id = c.author_id
-             WHERE c.ticket_id = $1
-             ORDER BY c.created_at ASC, c.id ASC",
-        )
+    let ticket: TicketRecord = sqlx::query_as(&ticket_sql)
         .bind(ticket_id)
-        .fetch_all(&state.pool),
-        sqlx::query_as::<_, TicketLinkItem>(
-            "SELECT
-                 l.id,
-                 l.source_ticket_id,
-                 l.target_ticket_id,
-                 l.link_type,
-                 l.created_by,
-                 l.is_archived,
-                 l.created_at,
-                 CASE WHEN l.source_ticket_id = $1 THEN 'outgoing' ELSE 'incoming' END AS direction,
-                 peer.id AS peer_ticket_id,
-                 peer.ticket_key AS peer_ticket_key,
-                 peer.title AS peer_title,
-                 peer.ticket_type AS peer_ticket_type,
-                 peer.status AS peer_status
-             FROM ticket_links l
-             JOIN tickets peer
-               ON peer.id = CASE
-                   WHEN l.source_ticket_id = $1 THEN l.target_ticket_id
-                   ELSE l.source_ticket_id
-               END
-             WHERE l.source_ticket_id = $1 OR l.target_ticket_id = $1
-             ORDER BY l.created_at ASC, l.id ASC",
-        )
-        .bind(ticket_id)
-        .fetch_all(&state.pool),
-        crate::attachments::list_ticket_attachments(&state.pool, ticket_id, false),
-        sqlx::query_as::<_, TicketWatcherItem>(
-            "SELECT id, ticket_id, user_id, email, role, created_at
-             FROM ticket_watchers
-             WHERE ticket_id = $1
-             ORDER BY created_at ASC, id ASC",
-        )
-        .bind(ticket_id)
-        .fetch_all(&state.pool),
-    )?;
-    let ticket = ticket.ok_or(ApiError::NotFound)?;
+        .bind(operator.tenant_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(ApiOk(TicketDetailResponse { ticket }))
+}
 
-    Ok(ApiOk(TicketDetailResponse {
-        ticket,
-        comments,
-        links,
-        attachments,
-        watchers,
-    }))
+/// Answer `404` unless `tenant_id` has the ticket.
+pub(crate) async fn ensure_ticket_exists(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    ticket_id: Uuid,
+) -> Result<(), ApiError> {
+    sqlx::query("SELECT 1 FROM tickets WHERE id = $1 AND tenant_id = $2")
+        .bind(ticket_id)
+        .bind(tenant_id)
+        .fetch_optional(pool)
+        .await?
+        .map(|_| ())
+        .ok_or(ApiError::NotFound)
+}
+
+/// One page of a ticket's comments, only the `public` ones if `public_only`. The caller checks
+/// access to the ticket.
+pub(crate) async fn fetch_ticket_comments(
+    pool: &PgPool,
+    raw_query: Option<&str>,
+    tenant_id: Uuid,
+    ticket_id: Uuid,
+    public_only: bool,
+) -> Result<Page<TicketCommentItem>, ApiError> {
+    fetch_page(
+        pool,
+        raw_query,
+        COMMENT_LIST,
+        "created_at",
+        COMMENT_COLUMNS,
+        |qb| {
+            qb.push(
+                " FROM ticket_comments c JOIN users u ON u.id = c.author_id WHERE c.ticket_id = ",
+            );
+            qb.push_bind(ticket_id);
+            qb.push(" AND c.tenant_id = ").push_bind(tenant_id);
+            if public_only {
+                qb.push(" AND c.visibility = 'public'");
+            }
+        },
+    )
+    .await
+}
+
+/// List the comments of a ticket, oldest first by default.
+#[utoipa::path(
+    get,
+    path = "/api/v1/tickets/{id}/comments",
+    operation_id = "tickets_list_comments",
+    tag = "tickets",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID"),
+        PageParams,
+    ),
+    responses(
+        (status = 200, description = "Public and internal comments", body = ApiResponse<Page<TicketCommentItem>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found", body = ErrorResponse),
+    )
+)]
+pub async fn list_ticket_comments(
+    State(state): State<AppState>,
+    OperatorUser(operator): OperatorUser,
+    Path(ticket_id): Path<Uuid>,
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<TicketCommentItem>>, ApiError> {
+    ensure_ticket_exists(&state.pool, operator.tenant_id, ticket_id).await?;
+    fetch_ticket_comments(
+        &state.pool,
+        raw_query.as_deref(),
+        operator.tenant_id,
+        ticket_id,
+        false,
+    )
+    .await
+    .map(ApiOk)
+}
+
+/// List the links from and to a ticket, oldest first by default.
+#[utoipa::path(
+    get,
+    path = "/api/v1/tickets/{id}/links",
+    operation_id = "tickets_list_links",
+    tag = "tickets",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID"),
+        PageParams,
+    ),
+    responses(
+        (status = 200, description = "Outgoing and incoming links with their peer tickets", body = ApiResponse<Page<TicketLinkItem>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found", body = ErrorResponse),
+    )
+)]
+pub async fn list_ticket_links(
+    State(state): State<AppState>,
+    OperatorUser(operator): OperatorUser,
+    Path(ticket_id): Path<Uuid>,
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<TicketLinkItem>>, ApiError> {
+    ensure_ticket_exists(&state.pool, operator.tenant_id, ticket_id).await?;
+    fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        LINK_LIST,
+        "created_at",
+        "l.id, l.source_ticket_id, l.target_ticket_id, l.link_type, l.created_by, l.is_archived,
+         l.created_at,
+         CASE WHEN l.source_ticket_id = t.id THEN 'outgoing' ELSE 'incoming' END AS direction,
+         peer.id AS peer_ticket_id, peer.ticket_key AS peer_ticket_key, peer.title AS peer_title,
+         peer.ticket_type AS peer_ticket_type, peer.status AS peer_status",
+        |qb| {
+            qb.push(
+                " FROM tickets t
+                  JOIN ticket_links l ON t.id IN (l.source_ticket_id, l.target_ticket_id)
+                  JOIN tickets peer ON peer.id = CASE
+                      WHEN l.source_ticket_id = t.id THEN l.target_ticket_id
+                      ELSE l.source_ticket_id
+                  END
+                  WHERE t.id = ",
+            );
+            qb.push_bind(ticket_id);
+            qb.push(" AND t.tenant_id = ").push_bind(operator.tenant_id);
+        },
+    )
+    .await
+    .map(ApiOk)
+}
+
+/// List the watchers and participants of a ticket, oldest first by default.
+#[utoipa::path(
+    get,
+    path = "/api/v1/tickets/{id}/watchers",
+    operation_id = "tickets_list_watchers",
+    tag = "tickets",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID"),
+        PageParams,
+    ),
+    responses(
+        (status = 200, description = "Watchers and request participants, including archived rows", body = ApiResponse<Page<TicketWatcherItem>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found", body = ErrorResponse),
+    )
+)]
+pub async fn list_ticket_watchers(
+    State(state): State<AppState>,
+    OperatorUser(operator): OperatorUser,
+    Path(ticket_id): Path<Uuid>,
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<TicketWatcherItem>>, ApiError> {
+    ensure_ticket_exists(&state.pool, operator.tenant_id, ticket_id).await?;
+    fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        WATCHER_LIST,
+        "created_at",
+        "id, ticket_id, user_id, email, role, created_at",
+        |qb| {
+            qb.push(" FROM ticket_watchers WHERE ticket_id = ")
+                .push_bind(ticket_id);
+            qb.push(" AND tenant_id = ").push_bind(operator.tenant_id);
+        },
+    )
+    .await
+    .map(ApiOk)
 }
 
 /// Fetch paginated, filterable, sortable immutable audit history for a ticket in `{ meta, data, error }` format.
@@ -454,16 +616,7 @@ async fn query_ticket_audit_logs(
         .map(|spec| Ok((AuditLogColumn::parse(&spec.field)?, spec)))
         .collect::<Result<_, ApiError>>()?;
 
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM tickets WHERE id = $1 AND tenant_id = $2)",
-    )
-    .bind(ticket_id)
-    .bind(tenant_id)
-    .fetch_one(&state.pool)
-    .await?;
-    if !exists {
-        return Err(ApiError::NotFound);
-    }
+    ensure_ticket_exists(&state.pool, tenant_id, ticket_id).await?;
 
     let push_from = |qb: &mut QueryBuilder<'_, Postgres>| -> Result<(), ApiError> {
         qb.push(

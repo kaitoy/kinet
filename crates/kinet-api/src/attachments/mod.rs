@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, RawQuery, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -35,13 +35,37 @@ use crate::auth::{OperatorReader, OperatorUser, RequesterUser};
 use crate::config::StorageConfig;
 use crate::domain::comment::CommentVisibility;
 use crate::error::{ApiError, ErrorResponse};
-use crate::portal::routes::portal_access_predicate;
+use crate::portal::routes::{ensure_portal_ticket, portal_access_predicate};
+use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
 use crate::response::{ApiOk, ApiResponse, RequestContext};
+use crate::tickets::search::ensure_ticket_exists;
 use crate::AppState;
 
 /// Metadata columns returned to clients (`storage_key` stays server-side).
 pub(crate) const ATTACHMENT_COLUMNS: &str = "id, ticket_id, comment_id, uploaded_by, visibility, \
      filename, content_type, size_bytes, sha256, is_archived, created_at";
+
+/// Attachment fields clients can filter and sort by.
+const ATTACHMENT_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "id", ColumnKind::Uuid),
+    ListColumn::new("comment_id", "comment_id", ColumnKind::Uuid),
+    // False for ticket-level files, and for files whose comment has not been synced yet.
+    ListColumn::new(
+        "on_comment",
+        "EXISTS (SELECT 1 FROM ticket_comments oc WHERE oc.id = ticket_attachments.comment_id)",
+        ColumnKind::Bool,
+    ),
+    ListColumn::new("uploaded_by", "uploaded_by", ColumnKind::Uuid),
+    ListColumn::new(
+        "visibility",
+        "visibility",
+        ColumnKind::Enum(&["public", "internal"]),
+    ),
+    ListColumn::new("filename", "filename", ColumnKind::Text).sorted_by("lower(filename)"),
+    ListColumn::new("content_type", "content_type", ColumnKind::Text),
+    ListColumn::new("size_bytes", "size_bytes", ColumnKind::Int),
+    ListColumn::new("created_at", "created_at", ColumnKind::Timestamp),
+];
 
 /// Requester-visible attachments: `public`, and not tied to an `internal` comment. The second
 /// clause also covers files uploaded while their comment was still in the PowerSync queue.
@@ -192,11 +216,11 @@ pub fn router(max_bytes: u64, part_bytes: u64) -> Router<AppState> {
     let single_upload_routes = Router::new()
         .route(
             "/api/v1/tickets/{id}/attachments",
-            post(upload_ticket_attachment),
+            get(list_attachments).post(upload_ticket_attachment),
         )
         .route(
             "/api/v1/portal/tickets/{id}/attachments",
-            post(portal_upload_attachment),
+            get(portal_list_attachments).post(portal_upload_attachment),
         )
         .layer(DefaultBodyLimit::max(single_body_limit));
 
@@ -287,24 +311,105 @@ pub fn build_object_store(cfg: &StorageConfig) -> anyhow::Result<Arc<dyn Attachm
     Ok(Arc::new(builder.build()?))
 }
 
-/// List a ticket's attachments oldest-first, optionally restricted to requester-visible ones.
-pub(crate) async fn list_ticket_attachments(
+/// One page of a ticket's attachments, only the requester-visible ones if `public_only`. The
+/// caller checks access to the ticket.
+async fn fetch_ticket_attachments(
     pool: &PgPool,
+    raw_query: Option<&str>,
+    tenant_id: Uuid,
     ticket_id: Uuid,
     public_only: bool,
-) -> Result<Vec<TicketAttachmentRecord>, sqlx::Error> {
-    let sql = format!(
-        "SELECT {ATTACHMENT_COLUMNS}
-         FROM ticket_attachments
-         WHERE ticket_id = $1
-           AND ($2 = FALSE OR ({REQUESTER_VISIBLE_FILTER}))
-         ORDER BY created_at ASC, id ASC"
-    );
-    sqlx::query_as(&sql)
-        .bind(ticket_id)
-        .bind(public_only)
-        .fetch_all(pool)
-        .await
+) -> Result<Page<TicketAttachmentRecord>, ApiError> {
+    fetch_page(
+        pool,
+        raw_query,
+        ATTACHMENT_LIST,
+        "created_at",
+        ATTACHMENT_COLUMNS,
+        |qb| {
+            qb.push(" FROM ticket_attachments WHERE ticket_id = ");
+            qb.push_bind(ticket_id);
+            qb.push(" AND tenant_id = ").push_bind(tenant_id);
+            if public_only {
+                qb.push(" AND ").push(REQUESTER_VISIBLE_FILTER);
+            }
+        },
+    )
+    .await
+}
+
+/// List the attachments of a ticket and its comments, oldest first by default.
+#[utoipa::path(
+    get,
+    path = "/api/v1/tickets/{id}/attachments",
+    operation_id = "attachments_list",
+    tag = "attachments",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID"),
+        PageParams,
+    ),
+    responses(
+        (status = 200, description = "Public and internal attachments of the ticket and its comments", body = ApiResponse<Page<TicketAttachmentRecord>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found", body = ErrorResponse),
+    )
+)]
+pub async fn list_attachments(
+    State(state): State<AppState>,
+    OperatorUser(operator): OperatorUser,
+    Path(ticket_id): Path<Uuid>,
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<TicketAttachmentRecord>>, ApiError> {
+    ensure_ticket_exists(&state.pool, operator.tenant_id, ticket_id).await?;
+    fetch_ticket_attachments(
+        &state.pool,
+        raw_query.as_deref(),
+        operator.tenant_id,
+        ticket_id,
+        false,
+    )
+    .await
+    .map(ApiOk)
+}
+
+/// List the requester-visible attachments of a portal ticket, oldest first by default.
+#[utoipa::path(
+    get,
+    path = "/api/v1/portal/tickets/{id}/attachments",
+    operation_id = "portal_list_attachments",
+    tag = "portal",
+    security(("bearer_auth" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Ticket UUID"),
+        PageParams,
+    ),
+    responses(
+        (status = 200, description = "Requester-visible attachments only", body = ApiResponse<Page<TicketAttachmentRecord>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Requester role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found or not accessible to the requester", body = ErrorResponse),
+    )
+)]
+pub async fn portal_list_attachments(
+    State(state): State<AppState>,
+    RequesterUser(requester): RequesterUser,
+    Path(ticket_id): Path<Uuid>,
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<TicketAttachmentRecord>>, ApiError> {
+    ensure_portal_ticket(&state.pool, ticket_id, requester.user_id).await?;
+    fetch_ticket_attachments(
+        &state.pool,
+        raw_query.as_deref(),
+        requester.tenant_id,
+        ticket_id,
+        true,
+    )
+    .await
+    .map(ApiOk)
 }
 
 /// Acquire a global attachment upload concurrency permit, waiting up to 30 seconds.

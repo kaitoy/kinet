@@ -32,6 +32,7 @@ import { useDelayedPending } from '@/shared/DesignPrimitives';
 import { apiFetch } from '@/shared/api';
 import { buildListQuery, type ListFilter } from '@/shared/listQuery';
 import { getDetailFields, getStatusOptions } from '@/shared/ticketSchema';
+import { type GrowingListStatus, useGrowingList } from '@/shared/useGrowingList';
 import type {
   Page,
   Priority,
@@ -49,15 +50,63 @@ import { TicketDetail } from './TicketDetail';
 import { buildTicketColumns } from './ticketColumns';
 import { useReadOnly } from '../readOnly';
 
-/** Ticket snapshot returned by `GET /api/v1/tickets/{id}` for read-only archive previews. */
-export interface TicketDetailResponse {
-  ticket: TicketRecord;
-  comments: TicketCommentRecord[];
-  links: TicketLinkRecord[];
-  /** All attachment metadata (public and internal), including archived files. */
+/** Comment with the attachments that belong to it. */
+interface CommentWithAttachments extends TicketCommentRecord {
   attachments: TicketAttachmentRecord[];
-  /** Watchers and request participants, including archived rows. */
-  watchers: TicketWatcherRecord[];
+}
+
+/** A list as far as it has been loaded. */
+type LoadedList<T> = GrowingListStatus & { items: T[] };
+
+/** Lists of the ticket on screen. */
+interface ArchiveLists {
+  comments: LoadedList<CommentWithAttachments>;
+  attachments: LoadedList<TicketAttachmentRecord>;
+  links: LoadedList<TicketLinkRecord>;
+  watchers: LoadedList<TicketWatcherRecord>;
+}
+
+const PENDING_LIST: LoadedList<never> = {
+  items: [],
+  total: 0,
+  hasMore: false,
+  loading: true,
+  error: null,
+  loadMore: () => undefined,
+};
+const PENDING_LISTS: ArchiveLists = {
+  comments: PENDING_LIST,
+  attachments: PENDING_LIST,
+  links: PENDING_LIST,
+  watchers: PENDING_LIST,
+};
+
+const TICKET_LEVEL_FILES: ListFilter[] = [['on_comment', 'eq', 'false']];
+
+/** Attaches the files of one page of comments of the ticket at `base`, all pages of them. */
+async function withAttachments(
+  base: string,
+  comments: CommentWithAttachments[],
+  signal: AbortSignal,
+): Promise<CommentWithAttachments[]> {
+  if (comments.length === 0) {
+    return comments;
+  }
+  const files: TicketAttachmentRecord[] = [];
+  let page: Page<TicketAttachmentRecord>;
+  do {
+    const query = buildListQuery({
+      filters: [['comment_id', 'in', comments.map((comment) => comment.id).join(',')]],
+      limit: 1000,
+      offset: files.length,
+    });
+    page = await apiFetch<Page<TicketAttachmentRecord>>(`${base}/attachments?${query}`, { signal });
+    files.push(...page.items);
+  } while (page.items.length > 0 && files.length < page.total);
+  return comments.map((comment) => ({
+    ...comment,
+    attachments: files.filter((file) => file.comment_id === comment.id),
+  }));
 }
 
 /** Props for {@link ArchiveSearchView}. */
@@ -180,7 +229,31 @@ export function ArchiveSearchView({
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
 
-  const [selectedDetail, setSelectedDetail] = useState<TicketDetailResponse | null>(null);
+  const [selectedTicket, setSelectedTicket] = useState<TicketRecord | null>(null);
+  // Set on click, before the ticket itself arrives, so that everything loads at once.
+  const [listTicketId, setListTicketId] = useState<string | null>(null);
+  // Changes on every click, so that clicking the ticket on screen reloads its lists too.
+  const [reloadKey, setReloadKey] = useState(0);
+  const listBase =
+    listTicketId === null ? null : `/api/v1/tickets/${encodeURIComponent(listTicketId)}`;
+  const comments = useGrowingList<CommentWithAttachments>(listBase && `${listBase}/comments`, {
+    newestFirst: true,
+    reloadKey,
+    enrich: (items, signal) => withAttachments(listBase!, items, signal),
+  });
+  const attachments = useGrowingList<TicketAttachmentRecord>(
+    listBase && `${listBase}/attachments`,
+    { filters: TICKET_LEVEL_FILES, reloadKey },
+  );
+  const links = useGrowingList<TicketLinkRecord>(listBase && `${listBase}/links`, { reloadKey });
+  const watchers = useGrowingList<TicketWatcherRecord>(listBase && `${listBase}/watchers`, {
+    reloadKey,
+  });
+  // Until the clicked ticket arrives, the previous one stays on screen without lists.
+  const lists: ArchiveLists =
+    selectedTicket?.id === listTicketId
+      ? { comments, attachments, links, watchers }
+      : PENDING_LISTS;
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const showSearchLoading = useDelayedPending(searchLoading && results.length === 0);
@@ -263,10 +336,12 @@ export function ArchiveSearchView({
     detailAbortRef.current = controller;
     const requestSeq = ++detailSeqRef.current;
 
+    setListTicketId(ticketId);
+    setReloadKey((key) => key + 1);
     setDetailLoading(true);
     setDetailError(null);
     try {
-      const detail = await apiFetch<TicketDetailResponse>(
+      const { ticket } = await apiFetch<{ ticket: TicketRecord }>(
         `/api/v1/tickets/${encodeURIComponent(ticketId)}`,
         {
           signal: controller.signal,
@@ -275,7 +350,7 @@ export function ArchiveSearchView({
       if (controller.signal.aborted || requestSeq !== detailSeqRef.current) {
         return;
       }
-      setSelectedDetail(detail);
+      setSelectedTicket(ticket);
     } catch (error) {
       if (
         controller.signal.aborted ||
@@ -284,6 +359,7 @@ export function ArchiveSearchView({
       ) {
         return;
       }
+      setSelectedTicket(null);
       setDetailError(error instanceof Error ? error.message : 'Unable to load ticket details.');
     } finally {
       if (!controller.signal.aborted && requestSeq === detailSeqRef.current) {
@@ -299,11 +375,11 @@ export function ArchiveSearchView({
   }, [handleSelectRow, initialTicketId, initialTicketSeq]);
 
   async function handleReopenSelected() {
-    if (!selectedDetail) {
+    if (!selectedTicket) {
       return;
     }
     const reopened = await apiFetch<TicketRecord>(
-      `/api/v1/tickets/${encodeURIComponent(selectedDetail.ticket.id)}/reopen`,
+      `/api/v1/tickets/${encodeURIComponent(selectedTicket.id)}/reopen`,
       { method: 'POST' },
     );
     onTicketReopened(reopened);
@@ -597,7 +673,7 @@ export function ArchiveSearchView({
           onSortChange={handleSortChange}
           filters={tableFilters}
           onFilterChange={handleTableFilterChange}
-          selectedRowKey={selectedDetail?.ticket.id ?? null}
+          selectedRowKey={selectedTicket?.id ?? null}
           onRowClick={(ticket) => void handleSelectRow(ticket.id)}
           containerClassName="min-h-48 max-h-[48dvh]"
         />
@@ -611,11 +687,15 @@ export function ArchiveSearchView({
           </Alert>
         )}
         <TicketDetail
-          ticket={selectedDetail?.ticket ?? null}
-          comments={selectedDetail?.comments ?? []}
-          links={selectedDetail?.links ?? []}
-          attachments={selectedDetail?.attachments ?? []}
-          watchers={selectedDetail?.watchers}
+          ticket={selectedTicket}
+          comments={lists.comments.items}
+          links={lists.links.items}
+          attachments={[
+            ...lists.attachments.items,
+            ...lists.comments.items.flatMap((comment) => comment.attachments),
+          ]}
+          watchers={lists.watchers.items}
+          paging={lists}
           currentUserId={currentUserId}
           operators={operators}
           usersById={usersById}

@@ -24,7 +24,7 @@ Results are paginated at **25 tickets per page** with **Previous** and **Next** 
 
 ## Previewing and reopening an archived ticket
 
-1. Click any row (or ticket key) in the full-width results table to load its read-only detail pane below the table (including description, detail fields, links, comments, downloadable attachments, and the **Audit History** tab with filtering, pagination, and resolved user/ticket references).
+1. Click any row (or ticket key) in the full-width results table to load its read-only detail pane below the table (including description, detail fields, links, comments, downloadable attachments, and the **Audit History** tab with filtering, pagination, and resolved user/ticket references). Comments, ticket attachments, links, and watchers load 25 at a time: click **Show older comments**, **Show more attachments**, **Show more links**, or **Show more watchers** to load the rest.
 2. If the ticket is closed or archived and needs further work, click **Reopen Ticket**.
 3. kinet performs the following atomically on PostgreSQL:
    - Clears `is_archived` and `closed_at` on the ticket.

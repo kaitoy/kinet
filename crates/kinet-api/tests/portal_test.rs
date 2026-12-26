@@ -368,6 +368,7 @@ async fn requester_cannot_access_other_users_non_portal_types_ops_apis_or_intern
 
     let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
     let alice_auth = common::bearer_for(&state, alice_id, Role::Requester);
+    let bob_auth = common::bearer_for(&state, bob_id, Role::Requester);
 
     let alice_inquiry = Uuid::now_v7();
     let alice_incident = Uuid::now_v7();
@@ -463,17 +464,53 @@ async fn requester_cannot_access_other_users_non_portal_types_ops_apis_or_intern
     let (detail_status, _, detail_body) = common::read_response_json(detail_resp).await;
     assert_eq!(detail_status, StatusCode::OK, "detail: {detail_body}");
     assert_eq!(detail_body["ticket"]["id"], alice_inquiry.to_string());
-    assert!(detail_body.get("links").is_none());
+    assert_eq!(detail_body.as_object().unwrap().len(), 1, "{detail_body}");
 
-    let comments = detail_body["comments"].as_array().expect("comments array");
+    let comments_uri = format!("/api/v1/portal/tickets/{alice_inquiry}/comments");
+    let (_, list) = common::call(&app, Method::GET, &comments_uri, None, &alice_auth).await;
+    assert_eq!(list["total"], 1);
+    let comments = list["items"].as_array().expect("items array");
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0]["visibility"], "public");
     assert_eq!(comments[0]["body"], "We are checking your latest invoice.");
     assert_eq!(comments[0]["author_display_name"], "Ops One");
     assert!(
-        !detail_body.to_string().contains(internal_secret),
-        "internal comment leaked in portal response: {detail_body}"
+        !list.to_string().contains(internal_secret),
+        "internal comment leaked in portal response: {list}"
     );
+    // No filter reaches internal comments.
+    let (status, hidden) = common::call(
+        &app,
+        Method::GET,
+        &format!("{comments_uri}?q=visibility:eq:internal"),
+        None,
+        &alice_auth,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{hidden}");
+    assert_eq!(hidden["total"], 0);
+    assert_eq!(hidden["items"], json!([]));
+
+    // A participant reads the lists too, but only once the ticket is shared with them.
+    for (shared, expected) in [(false, StatusCode::NOT_FOUND), (true, StatusCode::OK)] {
+        if shared {
+            sqlx::query(
+                "INSERT INTO ticket_watchers (id, tenant_id, ticket_id, email, role)
+                 SELECT $1, tenant_id, $2, email, 'participant' FROM users WHERE id = $3",
+            )
+            .bind(Uuid::now_v7())
+            .bind(alice_inquiry)
+            .bind(bob_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for list in ["comments", "attachments"] {
+            let uri = format!("/api/v1/portal/tickets/{alice_inquiry}/{list}");
+            let (status, body) = common::call(&app, Method::GET, &uri, None, &bob_auth).await;
+            assert_eq!(status, expected, "{uri} shared={shared}: {body}");
+        }
+    }
 
     // 3. Alice's Incident (non-portal type) and Bob's Inquiry (other user) -> 404 across GET/comments/cancel
     for forbidden_target in [alice_incident, bob_inquiry] {
@@ -487,6 +524,11 @@ async fn requester_cannot_access_other_users_non_portal_types_ops_apis_or_intern
         )
         .await;
         assert_eq!(get_r.status(), StatusCode::NOT_FOUND);
+        for list in ["comments", "attachments"] {
+            let uri = format!("/api/v1/portal/tickets/{forbidden_target}/{list}");
+            let (status, _) = common::call(&app, Method::GET, &uri, None, &alice_auth).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        }
 
         let comment_r = common::send_request(
             &app,
@@ -918,7 +960,7 @@ async fn portal_validates_inputs_handles_open_closed_states_and_forbids_deletes(
     let shadow_detail = common::send_request(
         &app,
         Method::GET,
-        &format!("/api/v1/portal/tickets/{shadow_inq}"),
+        &format!("/api/v1/portal/tickets/{shadow_inq}/comments"),
         None,
         Some(&shadow_auth),
         None,
@@ -926,7 +968,7 @@ async fn portal_validates_inputs_handles_open_closed_states_and_forbids_deletes(
     .await;
     let (sd_status, _, sd_body) = common::read_response_json(shadow_detail).await;
     assert_eq!(sd_status, StatusCode::OK, "shadow detail: {sd_body}");
-    let sd_comments = sd_body["comments"].as_array().unwrap();
+    let sd_comments = sd_body["items"].as_array().unwrap();
     assert_eq!(sd_comments.len(), 1);
     assert_eq!(sd_comments[0]["body"], "Logged from call center");
     assert_eq!(sd_comments[0]["author_avatar_style"], "emblem");

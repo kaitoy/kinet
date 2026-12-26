@@ -827,6 +827,137 @@ export type ApiResponsePageTenantUserItem = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponsePageTicketAttachmentRecord = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * Comment this file belongs to (`None` for ticket-level attachments).
+             */
+            comment_id?: string | null;
+            content_type: string;
+            created_at: string;
+            filename: string;
+            id: string;
+            is_archived: boolean;
+            /**
+             * Lowercase hex SHA-256 digest of the stored bytes.
+             */
+            sha256: string;
+            size_bytes: number;
+            ticket_id: string;
+            uploaded_by: string;
+            /**
+             * `public` (visible to the requester) or `internal`; immutable after upload.
+             */
+            visibility: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageTicketCommentItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * Persisted seed-avatar variant of the comment author (`"emblem"` or `"critter"`).
+             */
+            author_avatar_style: string;
+            /**
+             * Timestamp when the comment author's custom avatar image was last updated (`None` when unset).
+             */
+            author_avatar_updated_at?: string | null;
+            author_display_name: string;
+            author_id: string;
+            body: string;
+            created_at: string;
+            id: string;
+            is_archived: boolean;
+            ticket_id: string;
+            updated_at: string;
+            visibility: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageTicketLinkItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            created_at: string;
+            created_by: string;
+            direction: string;
+            id: string;
+            is_archived: boolean;
+            link_type: string;
+            peer_status: string;
+            peer_ticket_id: string;
+            peer_ticket_key: string;
+            peer_ticket_type: string;
+            peer_title: string;
+            source_ticket_id: string;
+            target_ticket_id: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponsePageTicketQueueResponse = {
     /**
      * One page of a list, returned by every list endpoint.
@@ -919,6 +1050,48 @@ export type ApiResponsePageTicketRecord = {
             title: string;
             updated_at: string;
             version: number;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageTicketWatcherItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            created_at: string;
+            /**
+             * The normalized email the ticket is shared with (`participant` rows only).
+             */
+            email?: string | null;
+            id: string;
+            /**
+             * `watcher` or `participant`.
+             */
+            role: string;
+            ticket_id: string;
+            /**
+             * The watching operator (`watcher` rows only).
+             */
+            user_id?: string | null;
         }>;
         limit: number;
         offset: number;
@@ -1051,14 +1224,9 @@ export type ApiResponsePortalParticipant = {
  */
 export type ApiResponsePortalTicketDetailResponse = {
     /**
-     * Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
+     * Detail response returned by `GET /api/v1/portal/tickets/{id}`.
      */
     data?: {
-        /**
-         * Public attachment metadata only; internal attachments are never exposed to requesters.
-         */
-        attachments: Array<TicketAttachmentRecord>;
-        comments: Array<TicketCommentItem>;
         ticket: TicketRecord;
     };
     error?: null | ApiEnvelopeError;
@@ -1252,20 +1420,10 @@ export type ApiResponseTicketAttachmentRecord = {
  */
 export type ApiResponseTicketDetailResponse = {
     /**
-     * Full operator ticket detail response including archived records, comments, links, and attachments.
+     * Operator ticket detail response of `GET /api/v1/tickets/{id}`.
      */
     data?: {
-        /**
-         * All attachment metadata (public and internal) for the ticket and its comments.
-         */
-        attachments: Array<TicketAttachmentRecord>;
-        comments: Array<TicketCommentItem>;
-        links: Array<TicketLinkItem>;
         ticket: TicketRecord;
-        /**
-         * Watchers and request participants, including archived rows.
-         */
-        watchers: Array<TicketWatcherItem>;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -2578,14 +2736,9 @@ export type PortalParticipant = {
 };
 
 /**
- * Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
+ * Detail response returned by `GET /api/v1/portal/tickets/{id}`.
  */
 export type PortalTicketDetailResponse = {
-    /**
-     * Public attachment metadata only; internal attachments are never exposed to requesters.
-     */
-    attachments: Array<TicketAttachmentRecord>;
-    comments: Array<TicketCommentItem>;
     ticket: TicketRecord;
 };
 
@@ -2893,7 +3046,7 @@ export type TicketAttachmentRecord = {
 };
 
 /**
- * Comment record returned inside `GET /api/v1/tickets/{id}` and portal ticket detail/comment responses.
+ * Comment record returned by the operator and portal comment endpoints.
  */
 export type TicketCommentItem = {
     /**
@@ -2916,24 +3069,15 @@ export type TicketCommentItem = {
 };
 
 /**
- * Full operator ticket detail response including archived records, comments, links, and attachments.
+ * Operator ticket detail response of `GET /api/v1/tickets/{id}`.
  */
 export type TicketDetailResponse = {
-    /**
-     * All attachment metadata (public and internal) for the ticket and its comments.
-     */
-    attachments: Array<TicketAttachmentRecord>;
-    comments: Array<TicketCommentItem>;
-    links: Array<TicketLinkItem>;
     ticket: TicketRecord;
-    /**
-     * Watchers and request participants, including archived rows.
-     */
-    watchers: Array<TicketWatcherItem>;
 };
 
 /**
- * Link record (outgoing or incoming) enriched with peer ticket summary for `GET /api/v1/tickets/{id}`.
+ * Link record (outgoing or incoming) enriched with peer ticket summary for
+ * `GET /api/v1/tickets/{id}/links`.
  */
 export type TicketLinkItem = {
     created_at: string;
@@ -5163,12 +5307,72 @@ export type PortalGetTicketDetailError = PortalGetTicketDetailErrors[keyof Porta
 
 export type PortalGetTicketDetailResponses = {
     /**
-     * Portal ticket detail with public comments only
+     * Portal ticket detail
      */
     200: ApiResponsePortalTicketDetailResponse;
 };
 
 export type PortalGetTicketDetailResponse = PortalGetTicketDetailResponses[keyof PortalGetTicketDetailResponses];
+
+export type PortalListAttachmentsData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/portal/tickets/{id}/attachments';
+};
+
+export type PortalListAttachmentsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found or not accessible to the requester
+     */
+    404: ErrorResponse;
+};
+
+export type PortalListAttachmentsError = PortalListAttachmentsErrors[keyof PortalListAttachmentsErrors];
+
+export type PortalListAttachmentsResponses = {
+    /**
+     * Requester-visible attachments only
+     */
+    200: ApiResponsePageTicketAttachmentRecord;
+};
+
+export type PortalListAttachmentsResponse = PortalListAttachmentsResponses[keyof PortalListAttachmentsResponses];
 
 export type PortalUploadAttachmentData = {
     body: AttachmentUploadForm;
@@ -5403,6 +5607,66 @@ export type PortalCancelTicketResponses = {
 };
 
 export type PortalCancelTicketResponse = PortalCancelTicketResponses[keyof PortalCancelTicketResponses];
+
+export type PortalListCommentsData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/portal/tickets/{id}/comments';
+};
+
+export type PortalListCommentsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found or not accessible to the requester
+     */
+    404: ErrorResponse;
+};
+
+export type PortalListCommentsError = PortalListCommentsErrors[keyof PortalListCommentsErrors];
+
+export type PortalListCommentsResponses = {
+    /**
+     * Public comments only
+     */
+    200: ApiResponsePageTicketCommentItem;
+};
+
+export type PortalListCommentsResponse = PortalListCommentsResponses[keyof PortalListCommentsResponses];
 
 export type PortalAddCommentData = {
     body: CreatePortalCommentRequest;
@@ -6332,12 +6596,72 @@ export type TicketsGetDetailError = TicketsGetDetailErrors[keyof TicketsGetDetai
 
 export type TicketsGetDetailResponses = {
     /**
-     * Full ticket detail including comments and links
+     * Ticket detail
      */
     200: ApiResponseTicketDetailResponse;
 };
 
 export type TicketsGetDetailResponse = TicketsGetDetailResponses[keyof TicketsGetDetailResponses];
+
+export type AttachmentsListData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/tickets/{id}/attachments';
+};
+
+export type AttachmentsListErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+};
+
+export type AttachmentsListError = AttachmentsListErrors[keyof AttachmentsListErrors];
+
+export type AttachmentsListResponses = {
+    /**
+     * Public and internal attachments of the ticket and its comments
+     */
+    200: ApiResponsePageTicketAttachmentRecord;
+};
+
+export type AttachmentsListResponse = AttachmentsListResponses[keyof AttachmentsListResponses];
 
 export type AttachmentsUploadData = {
     body: AttachmentUploadForm;
@@ -6502,6 +6826,126 @@ export type TicketsGetAuditLogsResponses = {
 
 export type TicketsGetAuditLogsResponse = TicketsGetAuditLogsResponses[keyof TicketsGetAuditLogsResponses];
 
+export type TicketsListCommentsData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/tickets/{id}/comments';
+};
+
+export type TicketsListCommentsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+};
+
+export type TicketsListCommentsError = TicketsListCommentsErrors[keyof TicketsListCommentsErrors];
+
+export type TicketsListCommentsResponses = {
+    /**
+     * Public and internal comments
+     */
+    200: ApiResponsePageTicketCommentItem;
+};
+
+export type TicketsListCommentsResponse = TicketsListCommentsResponses[keyof TicketsListCommentsResponses];
+
+export type TicketsListLinksData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/tickets/{id}/links';
+};
+
+export type TicketsListLinksErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+};
+
+export type TicketsListLinksError = TicketsListLinksErrors[keyof TicketsListLinksErrors];
+
+export type TicketsListLinksResponses = {
+    /**
+     * Outgoing and incoming links with their peer tickets
+     */
+    200: ApiResponsePageTicketLinkItem;
+};
+
+export type TicketsListLinksResponse = TicketsListLinksResponses[keyof TicketsListLinksResponses];
+
 export type TicketsReopenData = {
     body?: never;
     path: {
@@ -6589,6 +7033,66 @@ export type TicketsSuggestResponses = {
 };
 
 export type TicketsSuggestResponse = TicketsSuggestResponses[keyof TicketsSuggestResponses];
+
+export type TicketsListWatchersData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/tickets/{id}/watchers';
+};
+
+export type TicketsListWatchersErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+};
+
+export type TicketsListWatchersError = TicketsListWatchersErrors[keyof TicketsListWatchersErrors];
+
+export type TicketsListWatchersResponses = {
+    /**
+     * Watchers and request participants, including archived rows
+     */
+    200: ApiResponsePageTicketWatcherItem;
+};
+
+export type TicketsListWatchersResponse = TicketsListWatchersResponses[keyof TicketsListWatchersResponses];
 
 export type UserGroupsListData = {
     body?: never;
