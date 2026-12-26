@@ -16,6 +16,10 @@ A **tenant** is one organization using a kinet deployment. Tickets, users, group
 
 Enter the tenant name together with your email and password. The browser remembers the last tenant name you signed in to. The sign-in page never lists tenants, and an unknown name gives the same error as a wrong password.
 
+## A tenant's own address {#subdomains}
+
+If your operator has set up subdomains, each tenant also has its own address, such as `https://acme.kinet.example.com` for the tenant `acme`. The sign-in page there asks only for email and password. Sessions are separate per address, so you can be signed in to two tenants in one browser. Links in notification emails always use the main address. See [Tenant subdomains](../operations/deployment.md#tenant-subdomains).
+
 ## The default tenant {#default-tenant}
 
 Each deployment starts with a tenant named `default`. Accounts created with `seed-admin` and `seed-operator` belong to it. When you upgrade a deployment from before tenants existed, all existing users and tickets move to `default` and keep their ticket numbers, so existing users enter `default` as the tenant name. Workbench browsers download their local copy again after the upgrade.

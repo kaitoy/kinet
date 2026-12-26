@@ -23,7 +23,7 @@ This page collects every environment variable and configuration file setting acr
 | `JWT_PRIVATE_KEY_PEM` | *(unset — ephemeral 2048-bit RSA keypair)* | RSA >=2048-bit PKCS#8 or PKCS#1 PEM (`\n` escapes supported) | Active RS256 signing private key. Required in production and across multiple replicas. |
 | `JWT_PUBLIC_KEY_PEM` | *(unset — derived from private key)* | SPKI or PKCS#1 PEM | Optional public key verified against `JWT_PRIVATE_KEY_PEM` at startup. |
 | `JWT_SECONDARY_PUBLIC_KEY_PEM` | *(unset)* | SPKI or PKCS#1 PEM | Previous public key published alongside the active key in `/.well-known/jwks.json` during zero-downtime key rotation. |
-| `APP_BASE_URL` | *(unset)* | `http://` or `https://` origin only (no path, query, fragment, or userinfo; single trailing `/` stripped) | Public origin used for clickable ticket deep links (`/ops/tickets/{id}`, `/portal/tickets/{id}`) and email threading header domains. Invalid values fail startup. When unset, emails omit links. |
+| `APP_BASE_URL` | *(unset)* | `http://` or `https://` origin only (no path, query, fragment, or userinfo; single trailing `/` stripped) | Main public address. Tenants' own addresses are [subdomains](./deployment.md#tenant-subdomains) of it. Also used for clickable ticket deep links (`/ops/tickets/{id}`, `/portal/tickets/{id}`) and email threading header domains. Invalid values fail startup. When unset, emails omit links. |
 | `RUST_LOG` | `kinet_api=info,tower_http=info` | Tracing filter syntax | Controls structured log verbosity. |
 
 ## Secret encryption

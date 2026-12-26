@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
 import { ReadOnlyProvider } from '@/ops/readOnly';
 import { getOpsDatabase } from '@/ops/OpsApp';
@@ -83,6 +83,11 @@ function renderApp(path: string) {
     </MemoryRouter>,
   );
 }
+
+// Transform the lazy workspaces up front, so the first test does not wait for it.
+beforeAll(async () => {
+  await Promise.all([import('../PlatformApp'), import('@/portal/PortalApp')]);
+});
 
 beforeEach(() => {
   requests = [];

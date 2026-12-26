@@ -198,6 +198,29 @@ export type ApiResponseListUsersResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseLoginOptionsResponse = {
+    /**
+     * What the sign-in page needs to know about the address it was opened at.
+     */
+    data?: {
+        /**
+         * Tenant named by the subdomain, whether or not it exists; `None` on the main address.
+         */
+        tenant?: string | null;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseManagedUserResponse = {
     /**
      * User record returned by admin user management endpoints.
@@ -2082,6 +2105,16 @@ export type ListUsersResponse = {
 };
 
 /**
+ * What the sign-in page needs to know about the address it was opened at.
+ */
+export type LoginOptionsResponse = {
+    /**
+     * Tenant named by the subdomain, whether or not it exists; `None` on the main address.
+     */
+    tenant?: string | null;
+};
+
+/**
  * Request payload for `POST /api/v1/auth/login`.
  */
 export type LoginRequest = {
@@ -2089,6 +2122,7 @@ export type LoginRequest = {
     password: string;
     /**
      * Name (slug) of the tenant the account belongs to; empty for a super admin.
+     * Ignored on a tenant's own subdomain, which always signs in to that tenant.
      */
     tenant?: string | null;
 };
@@ -4030,6 +4064,22 @@ export type AuthLoginResponses = {
 };
 
 export type AuthLoginResponse = AuthLoginResponses[keyof AuthLoginResponses];
+
+export type AuthLoginOptionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/login-options';
+};
+
+export type AuthLoginOptionsResponses = {
+    /**
+     * Sign-in options of this address
+     */
+    200: ApiResponseLoginOptionsResponse;
+};
+
+export type AuthLoginOptionsResponse = AuthLoginOptionsResponses[keyof AuthLoginOptionsResponses];
 
 export type AuthLogoutData = {
     body?: never;

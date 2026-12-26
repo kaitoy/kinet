@@ -1337,6 +1337,27 @@
         }
       }
     },
+    "/api/v1/auth/login-options": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Report which tenant the address of the sign-in page stands for.",
+        "operationId": "auth_login_options",
+        "responses": {
+          "200": {
+            "description": "Sign-in options of this address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_LoginOptionsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/logout": {
       "post": {
         "tags": [
@@ -7143,6 +7164,43 @@
           }
         }
       },
+      "ApiResponse_LoginOptionsResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "What the sign-in page needs to know about the address it was opened at.",
+            "properties": {
+              "tenant": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Tenant named by the subdomain, whether or not it exists; `None` on the main address."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_ManagedUserResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -10630,6 +10688,19 @@
           }
         }
       },
+      "LoginOptionsResponse": {
+        "type": "object",
+        "description": "What the sign-in page needs to know about the address it was opened at.",
+        "properties": {
+          "tenant": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tenant named by the subdomain, whether or not it exists; `None` on the main address."
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/auth/login`.",
@@ -10649,7 +10720,7 @@
               "string",
               "null"
             ],
-            "description": "Name (slug) of the tenant the account belongs to; empty for a super admin."
+            "description": "Name (slug) of the tenant the account belongs to; empty for a super admin.\nIgnored on a tenant's own subdomain, which always signs in to that tenant."
           }
         }
       },

@@ -127,6 +127,7 @@ async fn super_admins_manage_tenants_and_nobody_else_does(pool: PgPool) {
     for (slug, expected) in [
         ("acme", StatusCode::CONFLICT),
         ("Not A Slug", StatusCode::BAD_REQUEST),
+        ("www", StatusCode::BAD_REQUEST),
         (&"a".repeat(64), StatusCode::BAD_REQUEST),
     ] {
         let body = json!({

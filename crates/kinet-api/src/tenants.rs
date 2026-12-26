@@ -21,11 +21,23 @@ use crate::AppState;
 
 /// Longest DNS label, since the slug doubles as a subdomain.
 const MAX_SLUG_CHARS: usize = 63;
+/// Subdomains that commonly serve something other than a tenant.
+/// ponytail: a fixed list; make it configurable if a deployment uses other aliases.
+const RESERVED_SLUGS: [&str; 5] = ["admin", "api", "app", "staging", "www"];
 const TENANT_COLUMNS: &str =
     "t.id, t.slug, t.display_name, t.is_active, t.created_at, t.updated_at,
      (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) AS user_count";
 /// ponytail: the newest rows only; add paging when someone needs older history or longer lists.
 const MAX_ROWS: i64 = 200;
+
+/// Validate a tenant slug, which is also the tenant's subdomain. Reserved names are rejected.
+pub(crate) fn validate_tenant_slug(raw: &str) -> Result<String, ApiError> {
+    let slug = validate_slug(raw, MAX_SLUG_CHARS)?;
+    if RESERVED_SLUGS.contains(&slug.as_str()) {
+        return Err(ApiError::Validation(format!("slug '{slug}' is reserved")));
+    }
+    Ok(slug)
+}
 
 /// Build the router containing the super admin endpoints.
 pub fn router() -> Router<AppState> {
@@ -182,7 +194,7 @@ pub async fn create_tenant(
     _admin: SuperAdminUser,
     Json(req): Json<CreateTenantRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let slug = validate_slug(&req.slug, MAX_SLUG_CHARS)?;
+    let slug = validate_tenant_slug(&req.slug)?;
     let display_name = validate_name(&req.display_name)?;
     let password_hash = crate::auth::password::hash_password_async(req.admin_password).await?;
     let id = Uuid::now_v7();

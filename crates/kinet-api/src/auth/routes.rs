@@ -29,6 +29,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/.well-known/jwks.json", get(jwks))
         .route("/api/v1/auth/login", post(login))
+        .route("/api/v1/auth/login-options", get(login_options))
         .route("/api/v1/auth/refresh", post(session::refresh))
         .route("/api/v1/auth/tenant", post(session::select_tenant))
         .route("/api/v1/auth/impersonate", post(session::impersonate))
@@ -62,10 +63,18 @@ pub struct JwksResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct LoginRequest {
     /// Name (slug) of the tenant the account belongs to; empty for a super admin.
+    /// Ignored on a tenant's own subdomain, which always signs in to that tenant.
     #[serde(default)]
     pub tenant: Option<String>,
     pub email: String,
     pub password: String,
+}
+
+/// What the sign-in page needs to know about the address it was opened at.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LoginOptionsResponse {
+    /// Tenant named by the subdomain, whether or not it exists; `None` on the main address.
+    pub tenant: Option<String>,
 }
 
 /// Authenticated user summary embedded in login and refresh responses.
@@ -151,6 +160,27 @@ pub async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
     (StatusCode::OK, Json(state.jwt.jwks_json()))
 }
 
+/// Report which tenant the address of the sign-in page stands for.
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/login-options",
+    operation_id = "auth_login_options",
+    tag = "auth",
+    responses(
+        (status = 200, description = "Sign-in options of this address", body = ApiResponse<LoginOptionsResponse>),
+    )
+)]
+pub async fn login_options(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    ApiOk(LoginOptionsResponse {
+        tenant: tenant_of_host(&state, &headers),
+    })
+}
+
+fn tenant_of_host(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    state.config.tenant_from_host(host)
+}
+
 /// Authenticate with tenant name, email, and password, issuing an RS256 access token and HttpOnly refresh cookie.
 #[utoipa::path(
     post,
@@ -167,6 +197,7 @@ pub async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
 )]
 pub async fn login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let email = normalize_email(&req.email);
@@ -175,7 +206,8 @@ pub async fn login(
     }
 
     // A missing or unknown tenant fails like a wrong password, so names cannot be probed.
-    let tenant = req.tenant.unwrap_or_default().trim().to_lowercase();
+    let tenant = tenant_of_host(&state, &headers)
+        .unwrap_or_else(|| req.tenant.unwrap_or_default().trim().to_lowercase());
 
     // Perform credential lookup and CPU-bound Argon2id verification before opening a DB transaction or locking rows.
     let creds: Option<LoginCredentialsRow> = sqlx::query_as(

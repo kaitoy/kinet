@@ -23,7 +23,7 @@ description: kinet-api、シークレット暗号化、送信メール通知、�
 | `JWT_PRIVATE_KEY_PEM` | *(未設定 — 一時 2048 bit RSA 鍵ペア)* | RSA 2048 bit 以上の PKCS#8 または PKCS#1 PEM（`\n` エスケープ対応） | アクティブな RS256 署名秘密鍵。本番および複数レプリカ構成では必須。 |
 | `JWT_PUBLIC_KEY_PEM` | *(未設定 — 秘密鍵から導出)* | SPKI または PKCS#1 PEM | 起動時に `JWT_PRIVATE_KEY_PEM` との整合を検証する任意の公開鍵。 |
 | `JWT_SECONDARY_PUBLIC_KEY_PEM` | *(未設定)* | SPKI または PKCS#1 PEM | 無停止鍵ローテーション時に `/.well-known/jwks.json` へ併記する旧公開鍵。 |
-| `APP_BASE_URL` | *(未設定)* | `http://` または `https://` のオリジンのみ（パス・クエリ・フラグメント・認証情報不可、末尾の `/` 1 つは除去） | メール内のチケット直接リンク（`/ops/tickets/{id}`、`/portal/tickets/{id}`）およびスレッドヘッダーのドメイン生成に使う公開オリジン。不正な値は起動エラーになります。未設定時はリンクを省略して送信します。 |
+| `APP_BASE_URL` | *(未設定)* | `http://` または `https://` のオリジンのみ（パス・クエリ・フラグメント・認証情報不可、末尾の `/` 1 つは除去） | メインの公開アドレス。テナント専用のアドレスはこの[サブドメイン](./deployment.md#tenant-subdomains)になります。メール内のチケット直接リンク（`/ops/tickets/{id}`、`/portal/tickets/{id}`）およびスレッドヘッダーのドメイン生成に使う公開オリジン。不正な値は起動エラーになります。未設定時はリンクを省略して送信します。 |
 | `RUST_LOG` | `kinet_api=info,tower_http=info` | Tracing フィルタ構文 | 構造化ログの出力レベルを制御。 |
 
 ## シークレット暗号化 {#secret-encryption}

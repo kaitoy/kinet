@@ -530,6 +530,12 @@ export interface ImpersonatorSummary {
   display_name: string;
 }
 
+/** What the sign-in page needs to know about the address it was opened at. */
+export interface LoginOptionsResponse {
+  /** Tenant named by the subdomain, whether or not it exists; `null` on the main address. */
+  tenant: string | null;
+}
+
 export interface AuthSessionResponse {
   access_token: string;
   token_type: 'Bearer';
