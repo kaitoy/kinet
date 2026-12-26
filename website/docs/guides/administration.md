@@ -118,7 +118,7 @@ If environment variables (`SMTP_*`) are also configured on the server, they are 
 
 ### Delivery Queue
 
-Use the **Delivery Queue** tab to monitor outbound email delivery and resolve dead letters:
+Use the **Delivery Queue** tab to monitor outbound email delivery and resolve dead letters. The queue shows only the emails of your own tenant:
 
 - **Status summary filters**: Click **All**, **Failed**, **Pending**, **Sending**, or **Sent** filter buttons (each showing its live count) to focus the table.
 - **Columns and filtering**: View **Status**, **Event Type**, **Recipient**, **Subject**, **Attempts** (`attempts / max_attempts`), **Created / Sent**, and **Actions**. Sort column headers or filter by **Event Type** and **Recipient**.

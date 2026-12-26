@@ -69,6 +69,32 @@ pub(crate) async fn next_ticket_key(
     Ok(format!("{}{number}", ticket_type.key_prefix()))
 }
 
+/// Lock the tenant's counters of the given ticket types, always in the same order.
+///
+/// A transaction that creates tickets of several types must call this before taking any other
+/// row lock; otherwise two of them can take the counters in opposite orders and deadlock.
+pub(crate) async fn lock_ticket_counters(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant_id: Uuid,
+    ticket_types: &[TicketType],
+) -> Result<(), sqlx::Error> {
+    if ticket_types.is_empty() {
+        return Ok(());
+    }
+    let types: Vec<&str> = ticket_types.iter().map(TicketType::as_str).collect();
+    // Upsert rather than SELECT FOR UPDATE: a new tenant has no counter rows to lock yet.
+    sqlx::query(
+        "INSERT INTO ticket_counters AS c (tenant_id, ticket_type, last_number)
+         SELECT $1, kind, 0 FROM (SELECT DISTINCT unnest($2::text[]) AS kind) kinds ORDER BY kind
+         ON CONFLICT (tenant_id, ticket_type) DO UPDATE SET last_number = c.last_number",
+    )
+    .bind(tenant_id)
+    .bind(&types)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Un-archive a ticket's comments, attachments, watchers, and connected links inside an active transaction.
 pub(crate) async fn unarchive_ticket_relations(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,

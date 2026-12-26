@@ -89,6 +89,16 @@ pub async fn handle_upload(
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
     let mut ticket_keys = BTreeMap::new();
 
+    // Malformed ops are skipped here; `process_op` rejects them.
+    let created_types: Vec<TicketType> = req
+        .ops
+        .iter()
+        .filter(|op| op.table == "tickets" && op.op == "PUT")
+        .filter_map(|op| op.data.as_ref()?.get("ticket_type")?.as_str())
+        .filter_map(|raw| TicketType::parse(raw).ok())
+        .collect();
+    crate::tickets::lock_ticket_counters(&mut tx, operator.tenant_id, &created_types).await?;
+
     for op in &req.ops {
         process_op(
             &mut tx,

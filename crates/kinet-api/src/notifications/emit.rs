@@ -522,7 +522,8 @@ pub(crate) async fn emit_ticket_notifications(
         let mut outbox_qb = QueryBuilder::<Postgres>::new(
             "INSERT INTO notification_outbox (
                  id, channel, notification_id, ticket_id, recipient_user_id,
-                 notification_type, recipient, subject, payload, status, attempts, max_attempts
+                 notification_type, recipient, subject, payload, status, attempts, max_attempts,
+                 tenant_id
              ) ",
         );
         outbox_qb.push_values(
@@ -539,7 +540,8 @@ pub(crate) async fn emit_ticket_notifications(
                     .push_bind(payload)
                     .push_bind("pending")
                     .push_bind(0_i32)
-                    .push_bind(ctx.email_max_attempts);
+                    .push_bind(ctx.email_max_attempts)
+                    .push_bind(ctx.tenant_id);
             },
         );
         outbox_qb.build().execute(&mut **tx).await?;

@@ -7,6 +7,7 @@ use axum::http::{Method, StatusCode};
 use axum::Router;
 use common::{call, upload};
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
+use kinet_api::notifications::worker::is_outbox_recipient_eligible;
 use kinet_api::AppState;
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -529,4 +530,116 @@ async fn equal_emails_do_not_connect_tenants(pool: PgPool) {
         err.to_string().contains("tickets_assignee_id_fkey"),
         "{err}"
     );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn outgoing_emails_stay_inside_the_tenant(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+    sqlx::query(
+        "UPDATE smtp_settings
+         SET enabled = TRUE, host = 'smtp.example.com', from_email = 'noreply@example.com'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Creating a ticket queues an email to the tenant's other workbench user, its admin.
+    let ticket = Uuid::now_v7();
+    create_incident(&app, &a, ticket, "A one").await;
+    let (email, owner, recipient): (Uuid, Uuid, Uuid) =
+        sqlx::query_as("SELECT id, tenant_id, recipient_user_id FROM notification_outbox")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((owner, recipient), (a.id, a.admin));
+    sqlx::query("UPDATE notification_outbox SET status = 'failed'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let list = "/api/v1/admin/notifications/outbox";
+    let item = format!("{list}/{email}");
+    let retry = format!("{item}/retry");
+    for (t, count) in [(&a, 1), (&b, 0)] {
+        let (_, body) = call(&app, Method::GET, list, None, &t.admin_auth).await;
+        assert_eq!(body["total"], count, "{body}");
+        assert_eq!(body["failed_count"], count, "{body}");
+        assert_eq!(body["items"].as_array().unwrap().len(), count, "{body}");
+    }
+    for (method, uri) in [
+        (Method::GET, &item),
+        (Method::POST, &retry),
+        (Method::DELETE, &item),
+    ] {
+        let (status, body) = call(&app, method.clone(), uri, None, &b.admin_auth).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {body}");
+    }
+
+    // A disabled tenant's users get no more emails.
+    for active in [true, false] {
+        sqlx::query("UPDATE tenants SET is_active = $1 WHERE id = $2")
+            .bind(active)
+            .bind(a.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let eligible =
+            is_outbox_recipient_eligible(&pool, Some(a.admin), Some(ticket), "ticket_created")
+                .await
+                .unwrap();
+        assert_eq!(eligible, active);
+    }
+}
+
+/// While another transaction holds the `incident` counter, an upload that lists `request` first
+/// must wait without holding the `request` counter; taking it would allow a deadlock.
+#[sqlx::test(migrations = "./migrations")]
+async fn uploads_lock_ticket_counters_in_a_fixed_order(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let t = tenant(&pool, &state, "default").await;
+    let lock = "SELECT last_number FROM ticket_counters
+                WHERE tenant_id = $1 AND ticket_type = $2 FOR UPDATE NOWAIT";
+    let mut other = pool.begin().await.unwrap();
+    sqlx::query(lock)
+        .bind(t.id)
+        .bind("incident")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+
+    let ops: Vec<Value> = ["request", "incident"]
+        .iter()
+        .map(|kind| {
+            json!({ "op": "PUT", "table": "tickets", "id": Uuid::now_v7(), "data": {
+                "ticket_type": kind, "title": kind, "requester_id": t.requester } })
+        })
+        .collect();
+    let auth = t.operator_auth.clone();
+    let upload = tokio::spawn(async move {
+        let body = Some(json!({ "ops": ops }));
+        call(&app, Method::POST, "/api/v1/sync/upload", body, &auth).await
+    });
+
+    // Wait until the upload is blocked on the counter held above.
+    let blocked = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock')";
+    for attempt in 0.. {
+        assert!(attempt < 200, "upload never waited for the counter");
+        if sqlx::query_scalar(blocked).fetch_one(&pool).await.unwrap() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    sqlx::query(lock)
+        .bind(t.id)
+        .bind("request")
+        .execute(&mut *other)
+        .await
+        .expect("the waiting upload must not hold the request counter");
+    other.commit().await.unwrap();
+
+    let (status, body) = upload.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

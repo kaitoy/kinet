@@ -118,7 +118,7 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 
 ### 配信キュー {#delivery-queue}
 
-**Delivery Queue** タブでは送信メールの配信状況を確認し、デッドレター（失敗した配信）を操作できます。
+**Delivery Queue** タブでは送信メールの配信状況を確認し、デッドレター（失敗した配信）を操作できます。表示されるのは自分のテナントのメールだけです。
 
 - **ステータス絞り込み**: 件数付きの **All**、**Failed**、**Pending**、**Sending**、**Sent** ボタンをクリックして一覧を絞り込めます。
 - **列とフィルタ**: **Status**、**Event Type**、**Recipient**、**Subject**、**Attempts**（`試行回数 / 最大回数`）、**Created / Sent**、**Actions** を表示します。列ヘッダーでソートし、**Event Type** や **Recipient** で絞り込めます。

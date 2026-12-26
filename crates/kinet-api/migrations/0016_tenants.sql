@@ -44,6 +44,8 @@ ALTER TABLE schema_audit_logs ADD COLUMN tenant_id UUID NOT NULL DEFAULT '019500
 ALTER TABLE schema_audit_logs ALTER COLUMN tenant_id DROP DEFAULT;
 ALTER TABLE notifications ADD COLUMN tenant_id UUID NOT NULL DEFAULT '01950000-0000-7000-8000-000000000001' REFERENCES tenants(id);
 ALTER TABLE notifications ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE notification_outbox ADD COLUMN tenant_id UUID NOT NULL DEFAULT '01950000-0000-7000-8000-000000000001' REFERENCES tenants(id);
+ALTER TABLE notification_outbox ALTER COLUMN tenant_id DROP DEFAULT;
 
 -- Platform-level super admins are the only users without a tenant.
 ALTER TABLE users DROP CONSTRAINT users_role_check;
@@ -140,6 +142,12 @@ ALTER TABLE notifications ADD CONSTRAINT notifications_ticket_id_fkey
 ALTER TABLE notifications DROP CONSTRAINT notifications_actor_id_fkey;
 ALTER TABLE notifications ADD CONSTRAINT notifications_actor_id_fkey
     FOREIGN KEY (tenant_id, actor_id) REFERENCES users (tenant_id, id) ON DELETE SET NULL (actor_id);
+ALTER TABLE notification_outbox DROP CONSTRAINT notification_outbox_ticket_id_fkey;
+ALTER TABLE notification_outbox ADD CONSTRAINT notification_outbox_ticket_id_fkey
+    FOREIGN KEY (tenant_id, ticket_id) REFERENCES tickets (tenant_id, id) ON DELETE SET NULL (ticket_id);
+ALTER TABLE notification_outbox DROP CONSTRAINT notification_outbox_recipient_user_id_fkey;
+ALTER TABLE notification_outbox ADD CONSTRAINT notification_outbox_recipient_user_id_fkey
+    FOREIGN KEY (tenant_id, recipient_user_id) REFERENCES users (tenant_id, id) ON DELETE SET NULL (recipient_user_id);
 
 CREATE INDEX idx_tickets_tenant_active_updated ON tickets (tenant_id, is_archived, updated_at DESC);
 CREATE INDEX idx_users_tenant_created ON users (tenant_id, created_at DESC, id DESC);

@@ -63,9 +63,10 @@ async fn insert_outbox_row(
              id, channel, notification_id, ticket_id, recipient_user_id,
              notification_type, recipient, subject, payload, status,
              attempts, max_attempts, next_attempt_at, lease_expires_at,
-             last_error, sent_at, created_at, updated_at
+             last_error, sent_at, created_at, updated_at, tenant_id
          )
-         VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16)",
+         VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16,
+                 '01950000-0000-7000-8000-000000000001')",
     )
     .bind(id)
     .bind(channel)
