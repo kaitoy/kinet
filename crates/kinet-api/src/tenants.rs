@@ -1,21 +1,21 @@
 //! Platform administration (`/api/v1/platform/*`), for super admins only.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::routes::is_unique_violation;
-use crate::auth::{Role, SuperAdminUser};
+use crate::auth::{Role, SuperAdminUser, TENANT_ROLES};
 use crate::error::{ApiError, ErrorResponse};
 use crate::groups::{validate_name, validate_slug};
+use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
 use crate::response::{ApiOk, ApiResponse};
-use crate::tickets::search::escape_ilike_pattern;
 use crate::users::routes::insert_managed_user_tx;
 use crate::AppState;
 
@@ -27,8 +27,65 @@ const RESERVED_SLUGS: [&str; 5] = ["admin", "api", "app", "staging", "www"];
 const TENANT_COLUMNS: &str =
     "t.id, t.slug, t.display_name, t.is_active, t.created_at, t.updated_at,
      (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) AS user_count";
-/// ponytail: the newest rows only; add paging when someone needs older history or longer lists.
-const MAX_ROWS: i64 = 200;
+/// Whether an impersonation ended, is in progress, or ran out with its session.
+const IMPERSONATION_STATE: &str = "(CASE
+         WHEN e.ended_at IS NOT NULL THEN 'ended'
+         WHEN EXISTS (
+             SELECT 1 FROM refresh_tokens rt
+             WHERE rt.impersonation_event_id = e.id
+               AND rt.revoked_at IS NULL
+               AND rt.expires_at > NOW()
+         ) THEN 'in_progress'
+         ELSE 'expired' END)";
+
+const TENANT_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "t.id", ColumnKind::Uuid),
+    ListColumn::new("slug", "t.slug", ColumnKind::Text),
+    ListColumn::new("display_name", "t.display_name", ColumnKind::Text)
+        .sorted_by("lower(t.display_name)"),
+    ListColumn::new("is_active", "t.is_active", ColumnKind::Bool),
+    ListColumn::new(
+        "user_count",
+        "(SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id)",
+        ColumnKind::Int,
+    ),
+    ListColumn::new("created_at", "t.created_at", ColumnKind::Timestamp),
+];
+
+const TENANT_USER_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "id", ColumnKind::Uuid),
+    ListColumn::new("display_name", "display_name", ColumnKind::Text)
+        .sorted_by("lower(display_name)"),
+    ListColumn::new("email", "email", ColumnKind::Text).sorted_by("lower(email)"),
+    ListColumn::new(
+        "name_or_email",
+        "(display_name || ' ' || email)",
+        ColumnKind::Text,
+    ),
+    ListColumn::new("role", "role", ColumnKind::Enum(TENANT_ROLES)),
+    ListColumn::new("is_active", "is_active", ColumnKind::Bool),
+];
+
+const IMPERSONATION_LIST: &[ListColumn] = &[
+    ListColumn::new("id", "e.id", ColumnKind::Uuid),
+    ListColumn::new("impersonator_name", "a.display_name", ColumnKind::Text)
+        .sorted_by("lower(a.display_name)"),
+    ListColumn::new(
+        "target",
+        "(u.display_name || ' ' || u.email)",
+        ColumnKind::Text,
+    )
+    .sorted_by("lower(u.display_name || ' ' || u.email)"),
+    ListColumn::new("tenant_name", "t.display_name", ColumnKind::Text)
+        .sorted_by("lower(t.display_name)"),
+    ListColumn::new("started_at", "e.started_at", ColumnKind::Timestamp),
+    ListColumn::new("ended_at", "e.ended_at", ColumnKind::Timestamp),
+    ListColumn::new(
+        "state",
+        IMPERSONATION_STATE,
+        ColumnKind::Enum(&["ended", "in_progress", "expired"]),
+    ),
+];
 
 /// Validate a tenant slug, which is also the tenant's subdomain. Reserved names are rejected.
 pub(crate) fn validate_tenant_slug(raw: &str) -> Result<String, ApiError> {
@@ -91,14 +148,6 @@ pub struct UpdateTenantRequest {
     pub is_active: Option<bool>,
 }
 
-/// Query parameters for `GET /api/v1/platform/tenants/{id}/users`.
-#[derive(Debug, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct ListTenantUsersQuery {
-    /// Case-insensitive substring of the display name or email.
-    pub q: Option<String>,
-}
-
 /// User of a tenant, listed to pick whom to impersonate.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub struct TenantUserItem {
@@ -125,15 +174,17 @@ pub struct ImpersonationItem {
     pub in_progress: bool,
 }
 
-/// List every tenant ordered by display name.
+/// List tenants. Fields: `id`, `slug`, `display_name`, `is_active`, `user_count`, `created_at`.
 #[utoipa::path(
     get,
     path = "/api/v1/platform/tenants",
     operation_id = "platform_list_tenants",
     tag = "platform",
     security(("bearer_auth" = [])),
+    params(PageParams),
     responses(
-        (status = 200, description = "All tenants", body = ApiResponse<Vec<TenantResponse>>),
+        (status = 200, description = "One page of the list", body = ApiResponse<Page<TenantResponse>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Super admin role required", body = ErrorResponse),
     )
@@ -141,13 +192,20 @@ pub struct ImpersonationItem {
 pub async fn list_tenants(
     State(state): State<AppState>,
     _admin: SuperAdminUser,
-) -> Result<impl IntoResponse, ApiError> {
-    let tenants: Vec<TenantResponse> = sqlx::query_as(&format!(
-        "SELECT {TENANT_COLUMNS} FROM tenants t ORDER BY lower(t.display_name), t.id"
-    ))
-    .fetch_all(&state.pool)
-    .await?;
-    Ok(ApiOk(tenants))
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<TenantResponse>>, ApiError> {
+    fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        TENANT_LIST,
+        "display_name",
+        TENANT_COLUMNS,
+        |qb| {
+            qb.push(" FROM tenants t WHERE TRUE");
+        },
+    )
+    .await
+    .map(ApiOk)
 }
 
 /// Get one tenant.
@@ -274,15 +332,18 @@ pub async fn update_tenant(
 }
 
 /// List a tenant's users, to choose whom to impersonate.
+///
+/// Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`.
 #[utoipa::path(
     get,
     path = "/api/v1/platform/tenants/{id}/users",
     operation_id = "platform_list_tenant_users",
     tag = "platform",
     security(("bearer_auth" = [])),
-    params(("id" = Uuid, Path, description = "Tenant UUID"), ListTenantUsersQuery),
+    params(("id" = Uuid, Path, description = "Tenant UUID"), PageParams),
     responses(
-        (status = 200, description = "Up to 200 matching users", body = ApiResponse<Vec<TenantUserItem>>),
+        (status = 200, description = "One page of the list", body = ApiResponse<Page<TenantUserItem>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Super admin role required", body = ErrorResponse),
         (status = 404, description = "Tenant not found", body = ErrorResponse),
@@ -292,39 +353,40 @@ pub async fn list_tenant_users(
     State(state): State<AppState>,
     _admin: SuperAdminUser,
     Path(id): Path<Uuid>,
-    Query(query): Query<ListTenantUsersQuery>,
-) -> Result<impl IntoResponse, ApiError> {
-    let users: Vec<TenantUserItem> = sqlx::query_as(
-        r"SELECT id, display_name, email, role, is_active
-         FROM users
-         WHERE tenant_id = $1
-           AND (display_name ILIKE $2 ESCAPE '\' OR email ILIKE $2 ESCAPE '\')
-         ORDER BY lower(display_name), id
-         LIMIT $3",
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<TenantUserItem>>, ApiError> {
+    let page: Page<TenantUserItem> = fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        TENANT_USER_LIST,
+        "display_name",
+        "id, display_name, email, role, is_active",
+        |qb| {
+            qb.push(" FROM users WHERE tenant_id = ").push_bind(id);
+        },
     )
-    .bind(id)
-    .bind(escape_ilike_pattern(
-        query.q.as_deref().unwrap_or("").trim(),
-    ))
-    .bind(MAX_ROWS)
-    .fetch_all(&state.pool)
     .await?;
-    if users.is_empty() {
+    if page.total == 0 {
         // Tell an unknown tenant from a search without matches.
         fetch_tenant(&state, id).await?;
     }
-    Ok(ApiOk(users))
+    Ok(ApiOk(page))
 }
 
-/// List the most recent impersonations.
+/// List impersonations, newest first by default.
+///
+/// Fields: `id`, `impersonator_name`, `target` (name and email), `tenant_name`, `started_at`,
+/// `ended_at`, `state` (`ended`, `in_progress` or `expired`).
 #[utoipa::path(
     get,
     path = "/api/v1/platform/impersonations",
     operation_id = "platform_list_impersonations",
     tag = "platform",
     security(("bearer_auth" = [])),
+    params(PageParams),
     responses(
-        (status = 200, description = "The 200 most recent impersonations", body = ApiResponse<Vec<ImpersonationItem>>),
+        (status = 200, description = "One page of the list", body = ApiResponse<Page<ImpersonationItem>>),
+        (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Super admin role required", body = ErrorResponse),
     )
@@ -332,28 +394,31 @@ pub async fn list_tenant_users(
 pub async fn list_impersonations(
     State(state): State<AppState>,
     _admin: SuperAdminUser,
-) -> Result<impl IntoResponse, ApiError> {
-    let events: Vec<ImpersonationItem> = sqlx::query_as(
-        "SELECT e.id, a.display_name AS impersonator_name, e.target_user_id,
-                u.display_name AS target_name, u.email AS target_email,
-                t.display_name AS tenant_name, e.started_at, e.ended_at,
-                e.ended_at IS NULL AND EXISTS (
-                    SELECT 1 FROM refresh_tokens rt
-                    WHERE rt.impersonation_event_id = e.id
-                      AND rt.revoked_at IS NULL
-                      AND rt.expires_at > NOW()
-                ) AS in_progress
-         FROM impersonation_events e
-         JOIN users a ON a.id = e.impersonator_id
-         JOIN users u ON u.id = e.target_user_id
-         JOIN tenants t ON t.id = u.tenant_id
-         ORDER BY e.started_at DESC, e.id DESC
-         LIMIT $1",
+    RawQuery(raw_query): RawQuery,
+) -> Result<ApiOk<Page<ImpersonationItem>>, ApiError> {
+    fetch_page(
+        &state.pool,
+        raw_query.as_deref(),
+        IMPERSONATION_LIST,
+        "-started_at",
+        &format!(
+            "e.id, a.display_name AS impersonator_name, e.target_user_id,
+             u.display_name AS target_name, u.email AS target_email,
+             t.display_name AS tenant_name, e.started_at, e.ended_at,
+             {IMPERSONATION_STATE} = 'in_progress' AS in_progress"
+        ),
+        |qb| {
+            qb.push(
+                " FROM impersonation_events e
+                 JOIN users a ON a.id = e.impersonator_id
+                 JOIN users u ON u.id = e.target_user_id
+                 JOIN tenants t ON t.id = u.tenant_id
+                 WHERE TRUE",
+            );
+        },
     )
-    .bind(MAX_ROWS)
-    .fetch_all(&state.pool)
-    .await?;
-    Ok(ApiOk(events))
+    .await
+    .map(ApiOk)
 }
 
 async fn fetch_tenant(state: &AppState, id: Uuid) -> Result<TenantResponse, ApiError> {

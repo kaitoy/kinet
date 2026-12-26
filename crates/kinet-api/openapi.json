@@ -2032,15 +2032,69 @@
         "tags": [
           "platform"
         ],
-        "summary": "List the most recent impersonations.",
+        "summary": "List impersonations, newest first by default.",
+        "description": "Fields: `id`, `impersonator_name`, `target` (name and email), `tenant_name`, `started_at`,\n`ended_at`, `state` (`ended`, `in_progress` or `expired`).",
         "operationId": "platform_list_impersonations",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "The 200 most recent impersonations",
+            "description": "One page of the list",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_Vec_ImpersonationItem"
+                  "$ref": "#/components/schemas/ApiResponse_Page_ImpersonationItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -2078,15 +2132,68 @@
         "tags": [
           "platform"
         ],
-        "summary": "List every tenant ordered by display name.",
+        "summary": "List tenants. Fields: `id`, `slug`, `display_name`, `is_active`, `user_count`, `created_at`.",
         "operationId": "platform_list_tenants",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "All tenants",
+            "description": "One page of the list",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_Vec_TenantResponse"
+                  "$ref": "#/components/schemas/ApiResponse_Page_TenantResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -2353,6 +2460,7 @@
           "platform"
         ],
         "summary": "List a tenant's users, to choose whom to impersonate.",
+        "description": "Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`.",
         "operationId": "platform_list_tenant_users",
         "parameters": [
           {
@@ -2366,22 +2474,64 @@
             }
           },
           {
-            "name": "q",
+            "name": "limit",
             "in": "query",
-            "description": "Case-insensitive substring of the display name or email.",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Up to 200 matching users",
+            "description": "One page of the list",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_Vec_TenantUserItem"
+                  "$ref": "#/components/schemas/ApiResponse_Page_TenantUserItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -2841,15 +2991,69 @@
         "tags": [
           "portal"
         ],
-        "summary": "List the `inquiry` and `request` tickets the requester owns or participates in, newest-first.",
+        "summary": "List the `inquiry` and `request` tickets the requester owns or participates in.",
+        "description": "Fields: `id`, `ticket_key`, `title`, `ticket_type`, `status`, `priority`, `created_at`,\n`updated_at`. Newest first by default.",
         "operationId": "portal_list_tickets",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Inquiry and request tickets the requester owns or participates in",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_PortalTicketListResponse"
+                  "$ref": "#/components/schemas/ApiResponse_Page_TicketRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -3577,7 +3781,8 @@
         "tags": [
           "portal"
         ],
-        "summary": "List the participants of one of the requester's own portal tickets.",
+        "summary": "List the participants of one of the requester's own portal tickets, oldest first by default.",
+        "description": "Fields: `id`, `email`, `created_at`.",
         "operationId": "portal_list_participants",
         "parameters": [
           {
@@ -3589,6 +3794,47 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
@@ -3597,7 +3843,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_PortalParticipantListResponse"
+                  "$ref": "#/components/schemas/ApiResponse_Page_PortalParticipant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -4740,15 +4996,68 @@
         "tags": [
           "queues"
         ],
-        "summary": "List all ticket queues in sidebar order.",
+        "summary": "List ticket queues, in sidebar order by default. Fields: `id`, `name`, `group_id`, `display_order`, `is_active`.",
         "operationId": "ticket_queues_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "All ticket queues",
+            "description": "One page of the list",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_Vec_TicketQueueResponse"
+                  "$ref": "#/components/schemas/ApiResponse_Page_TicketQueueResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -5848,15 +6157,68 @@
         "tags": [
           "users"
         ],
-        "summary": "List all user groups with their member IDs, ordered by name.",
+        "summary": "List user groups. Fields: `id`, `name`, `slug`, `is_active`.",
         "operationId": "user_groups_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "All user groups",
+            "description": "One page of the list",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_Vec_UserGroupResponse"
+                  "$ref": "#/components/schemas/ApiResponse_Page_UserGroupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -7745,6 +8107,732 @@
           }
         }
       },
+      "ApiResponse_Page_ImpersonationItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "One impersonation session, newest first in the history.",
+                  "required": [
+                    "id",
+                    "impersonator_name",
+                    "target_user_id",
+                    "target_name",
+                    "target_email",
+                    "tenant_name",
+                    "started_at",
+                    "in_progress"
+                  ],
+                  "properties": {
+                    "ended_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "`None` while in progress, and when the session expired without being stopped."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "impersonator_name": {
+                      "type": "string"
+                    },
+                    "in_progress": {
+                      "type": "boolean",
+                      "description": "Whether a live session still acts through this impersonation."
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "target_email": {
+                      "type": "string"
+                    },
+                    "target_name": {
+                      "type": "string"
+                    },
+                    "target_user_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "tenant_name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_PortalParticipant": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "An email address a portal ticket is shared with. Whether an account uses it is never\nrevealed, so requesters cannot probe for accounts.",
+                  "required": [
+                    "id",
+                    "email",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "email": {
+                      "type": "string",
+                      "description": "Normalized (trimmed, lowercase) email address."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Participant ID, used to stop sharing."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_TenantResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Tenant as managed by super admins.",
+                  "required": [
+                    "id",
+                    "slug",
+                    "display_name",
+                    "is_active",
+                    "user_count",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "display_name": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "is_active": {
+                      "type": "boolean",
+                      "description": "Users of an inactive tenant cannot sign in or refresh their session."
+                    },
+                    "slug": {
+                      "type": "string",
+                      "description": "Name typed at sign-in; fixed after creation."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "user_count": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_TenantUserItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "User of a tenant, listed to pick whom to impersonate.",
+                  "required": [
+                    "id",
+                    "display_name",
+                    "email",
+                    "role",
+                    "is_active"
+                  ],
+                  "properties": {
+                    "display_name": {
+                      "type": "string"
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "is_active": {
+                      "type": "boolean"
+                    },
+                    "role": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_TicketQueueResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Ticket queue record returned by admin queue endpoints.",
+                  "required": [
+                    "id",
+                    "name",
+                    "description",
+                    "filter_definition",
+                    "display_order",
+                    "is_active",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Creation timestamp."
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "Free-form description."
+                    },
+                    "display_order": {
+                      "type": "integer",
+                      "format": "int32",
+                      "description": "Ascending sidebar position; ties are ordered by name."
+                    },
+                    "filter_definition": {
+                      "type": "object",
+                      "description": "Saved list filters: any of `ticketType`, `status`, `priority`, `assigneeId`,\n`assigneeGroupId`, each a string (`assigneeId`/`assigneeGroupId` accept `unassigned`)."
+                    },
+                    "group_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid",
+                      "description": "User group whose members see the queue; `null` shows it to every operator."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Queue UUID."
+                    },
+                    "is_active": {
+                      "type": "boolean",
+                      "description": "Whether the queue is shown in the sidebar."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Display name."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Last update timestamp."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_TicketRecord": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Full ticket record returned by operator search, detail, and reopen endpoints.",
+                  "required": [
+                    "id",
+                    "ticket_key",
+                    "ticket_type",
+                    "title",
+                    "description",
+                    "status",
+                    "priority",
+                    "details",
+                    "version",
+                    "is_archived",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "assignee_group_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "assignee_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "closed_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "object"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "is_archived": {
+                      "type": "boolean"
+                    },
+                    "priority": {
+                      "type": "string"
+                    },
+                    "requester_email": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "requester_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "requester_name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "ticket_key": {
+                      "type": "string"
+                    },
+                    "ticket_type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "format": "int32"
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_UserGroupResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "User group record returned by admin group endpoints.",
+                  "required": [
+                    "id",
+                    "name",
+                    "slug",
+                    "description",
+                    "is_active",
+                    "member_ids",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Creation timestamp."
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "Free-form description."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Group UUID."
+                    },
+                    "is_active": {
+                      "type": "boolean",
+                      "description": "Whether the group can receive new ticket assignments."
+                    },
+                    "member_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "description": "Member user UUIDs in the order they were added."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Display name."
+                    },
+                    "slug": {
+                      "type": "string",
+                      "description": "Unique lowercase kebab-case identifier."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Last update timestamp."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_PortalCommentResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -7833,45 +8921,6 @@
           }
         }
       },
-      "ApiResponse_PortalParticipantListResponse": {
-        "type": "object",
-        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "object",
-            "description": "List response returned by `GET /api/v1/portal/tickets/{id}/participants`.",
-            "required": [
-              "items"
-            ],
-            "properties": {
-              "items": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/PortalParticipant"
-                }
-              }
-            }
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error details when the request failed, or `null` on success."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Per-request timing and correlation metadata."
-          }
-        }
-      },
       "ApiResponse_PortalTicketDetailResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -7903,45 +8952,6 @@
               },
               "ticket": {
                 "$ref": "#/components/schemas/TicketRecord"
-              }
-            }
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error details when the request failed, or `null` on success."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Per-request timing and correlation metadata."
-          }
-        }
-      },
-      "ApiResponse_PortalTicketListResponse": {
-        "type": "object",
-        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "object",
-            "description": "List response returned by `GET /api/v1/portal/tickets`.",
-            "required": [
-              "items"
-            ],
-            "properties": {
-              "items": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/TicketRecord"
-                }
               }
             }
           },
@@ -9096,85 +10106,6 @@
           }
         }
       },
-      "ApiResponse_Vec_ImpersonationItem": {
-        "type": "object",
-        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "description": "One impersonation session, newest first in the history.",
-              "required": [
-                "id",
-                "impersonator_name",
-                "target_user_id",
-                "target_name",
-                "target_email",
-                "tenant_name",
-                "started_at",
-                "in_progress"
-              ],
-              "properties": {
-                "ended_at": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "date-time",
-                  "description": "`None` while in progress, and when the session expired without being stopped."
-                },
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "impersonator_name": {
-                  "type": "string"
-                },
-                "in_progress": {
-                  "type": "boolean",
-                  "description": "Whether a live session still acts through this impersonation."
-                },
-                "started_at": {
-                  "type": "string",
-                  "format": "date-time"
-                },
-                "target_email": {
-                  "type": "string"
-                },
-                "target_name": {
-                  "type": "string"
-                },
-                "target_user_id": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "tenant_name": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error details when the request failed, or `null` on success."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Per-request timing and correlation metadata."
-          }
-        }
-      },
       "ApiResponse_Vec_ResolvedTicketName": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -9264,300 +10195,6 @@
                   "type": "string",
                   "format": "uuid",
                   "description": "User UUID."
-                }
-              }
-            }
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error details when the request failed, or `null` on success."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Per-request timing and correlation metadata."
-          }
-        }
-      },
-      "ApiResponse_Vec_TenantResponse": {
-        "type": "object",
-        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "description": "Tenant as managed by super admins.",
-              "required": [
-                "id",
-                "slug",
-                "display_name",
-                "is_active",
-                "user_count",
-                "created_at",
-                "updated_at"
-              ],
-              "properties": {
-                "created_at": {
-                  "type": "string",
-                  "format": "date-time"
-                },
-                "display_name": {
-                  "type": "string"
-                },
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "is_active": {
-                  "type": "boolean",
-                  "description": "Users of an inactive tenant cannot sign in or refresh their session."
-                },
-                "slug": {
-                  "type": "string",
-                  "description": "Name typed at sign-in; fixed after creation."
-                },
-                "updated_at": {
-                  "type": "string",
-                  "format": "date-time"
-                },
-                "user_count": {
-                  "type": "integer",
-                  "format": "int64"
-                }
-              }
-            }
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error details when the request failed, or `null` on success."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Per-request timing and correlation metadata."
-          }
-        }
-      },
-      "ApiResponse_Vec_TenantUserItem": {
-        "type": "object",
-        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "description": "User of a tenant, listed to pick whom to impersonate.",
-              "required": [
-                "id",
-                "display_name",
-                "email",
-                "role",
-                "is_active"
-              ],
-              "properties": {
-                "display_name": {
-                  "type": "string"
-                },
-                "email": {
-                  "type": "string"
-                },
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "is_active": {
-                  "type": "boolean"
-                },
-                "role": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error details when the request failed, or `null` on success."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Per-request timing and correlation metadata."
-          }
-        }
-      },
-      "ApiResponse_Vec_TicketQueueResponse": {
-        "type": "object",
-        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "description": "Ticket queue record returned by admin queue endpoints.",
-              "required": [
-                "id",
-                "name",
-                "description",
-                "filter_definition",
-                "display_order",
-                "is_active",
-                "created_at",
-                "updated_at"
-              ],
-              "properties": {
-                "created_at": {
-                  "type": "string",
-                  "format": "date-time",
-                  "description": "Creation timestamp."
-                },
-                "description": {
-                  "type": "string",
-                  "description": "Free-form description."
-                },
-                "display_order": {
-                  "type": "integer",
-                  "format": "int32",
-                  "description": "Ascending sidebar position; ties are ordered by name."
-                },
-                "filter_definition": {
-                  "type": "object",
-                  "description": "Saved list filters: any of `ticketType`, `status`, `priority`, `assigneeId`,\n`assigneeGroupId`, each a string (`assigneeId`/`assigneeGroupId` accept `unassigned`)."
-                },
-                "group_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "uuid",
-                  "description": "User group whose members see the queue; `null` shows it to every operator."
-                },
-                "id": {
-                  "type": "string",
-                  "format": "uuid",
-                  "description": "Queue UUID."
-                },
-                "is_active": {
-                  "type": "boolean",
-                  "description": "Whether the queue is shown in the sidebar."
-                },
-                "name": {
-                  "type": "string",
-                  "description": "Display name."
-                },
-                "updated_at": {
-                  "type": "string",
-                  "format": "date-time",
-                  "description": "Last update timestamp."
-                }
-              }
-            }
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error details when the request failed, or `null` on success."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Per-request timing and correlation metadata."
-          }
-        }
-      },
-      "ApiResponse_Vec_UserGroupResponse": {
-        "type": "object",
-        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "description": "User group record returned by admin group endpoints.",
-              "required": [
-                "id",
-                "name",
-                "slug",
-                "description",
-                "is_active",
-                "member_ids",
-                "created_at",
-                "updated_at"
-              ],
-              "properties": {
-                "created_at": {
-                  "type": "string",
-                  "format": "date-time",
-                  "description": "Creation timestamp."
-                },
-                "description": {
-                  "type": "string",
-                  "description": "Free-form description."
-                },
-                "id": {
-                  "type": "string",
-                  "format": "uuid",
-                  "description": "Group UUID."
-                },
-                "is_active": {
-                  "type": "boolean",
-                  "description": "Whether the group can receive new ticket assignments."
-                },
-                "member_ids": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "description": "Member user UUIDs in the order they were added."
-                },
-                "name": {
-                  "type": "string",
-                  "description": "Display name."
-                },
-                "slug": {
-                  "type": "string",
-                  "description": "Unique lowercase kebab-case identifier."
-                },
-                "updated_at": {
-                  "type": "string",
-                  "format": "date-time",
-                  "description": "Last update timestamp."
                 }
               }
             }
@@ -11208,21 +11845,6 @@
           }
         }
       },
-      "PortalParticipantListResponse": {
-        "type": "object",
-        "description": "List response returned by `GET /api/v1/portal/tickets/{id}/participants`.",
-        "required": [
-          "items"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PortalParticipant"
-            }
-          }
-        }
-      },
       "PortalTicketDetailResponse": {
         "type": "object",
         "description": "Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.",
@@ -11247,21 +11869,6 @@
           },
           "ticket": {
             "$ref": "#/components/schemas/TicketRecord"
-          }
-        }
-      },
-      "PortalTicketListResponse": {
-        "type": "object",
-        "description": "List response returned by `GET /api/v1/portal/tickets`.",
-        "required": [
-          "items"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TicketRecord"
-            }
           }
         }
       },

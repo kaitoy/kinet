@@ -350,7 +350,7 @@ async fn impersonation_acts_as_the_user_and_is_recorded(pool: PgPool) {
     assert_eq!(root.body["impersonated_by"], Value::Null);
     let uri = "/api/v1/platform/impersonations";
     let (_, events) = root.call(&app, Method::GET, uri, None).await;
-    let events = events.as_array().unwrap();
+    let events = events["items"].as_array().unwrap();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0]["tenant_name"], "Acme Inc.");
     assert_eq!(events[1]["target_user_id"], json!(requester));
@@ -435,4 +435,107 @@ async fn a_forced_sign_out_ends_the_impersonation(pool: PgPool) {
         .await
         .unwrap();
     assert!(ended);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn platform_lists_are_paged_filtered_and_sorted(pool: PgPool) {
+    let (app, _, mut root) = setup(&pool).await;
+    let acme = create_acme(&app, &root).await;
+    let acme_admin = user_id(&pool, acme, "admin@example.com").await;
+    let requester = user_id(&pool, DEFAULT_TENANT_ID, "requester@example.com").await;
+    let root_id = root.body["user"]["id"].clone();
+
+    // Three impersonations: one ended, one whose session expired, and one in progress.
+    let start = |id: Uuid| Some(json!({ "user_id": id }));
+    assert_eq!(
+        root.change(&app, "impersonate", start(requester)).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        root.change(&app, "impersonate/stop", None).await,
+        StatusCode::OK
+    );
+    assert_eq!(root.body["user"]["id"], root_id);
+    sqlx::query(
+        "INSERT INTO impersonation_events (id, impersonator_id, target_user_id, started_at)
+         VALUES ($1, $2, $3, NOW() - INTERVAL '1 day')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(Uuid::parse_str(root_id.as_str().unwrap()).unwrap())
+    .bind(requester)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut other = Session::login(&app, "", "root@example.com").await;
+    assert_eq!(
+        other.change(&app, "impersonate", start(acme_admin)).await,
+        StatusCode::OK
+    );
+
+    let users = format!("tenants/{acme}/users");
+    for (path, total, first) in [
+        ("tenants?q=slug:eq:acme".to_string(), 1, json!("acme")),
+        ("tenants?s=-user_count&limit=1".into(), 2, json!("default")),
+        ("tenants?q=user_count:eq:1".into(), 1, json!("acme")),
+        (
+            format!("{users}?q=name_or_email:like:ADMIN@"),
+            1,
+            json!("admin@example.com"),
+        ),
+        (format!("{users}?q=role:eq:requester"), 0, Value::Null),
+        (
+            "impersonations?q=state:eq:in_progress".into(),
+            1,
+            json!("Acme Inc."),
+        ),
+        (
+            "impersonations?q=state:in:ended,expired".into(),
+            2,
+            Value::Null,
+        ),
+        ("impersonations?q=state:eq:expired".into(), 1, Value::Null),
+        (
+            "impersonations?q=target:like:acme+admin".into(),
+            1,
+            json!("Acme Inc."),
+        ),
+        ("impersonations?s=ended_at&limit=1".into(), 3, Value::Null),
+    ] {
+        let uri = format!("/api/v1/platform/{path}");
+        let (status, page) = root.call(&app, Method::GET, &uri, None).await;
+        assert_eq!(
+            (status, &page["total"]),
+            (StatusCode::OK, &json!(total)),
+            "{path}: {page}"
+        );
+        if first != Value::Null {
+            let item = &page["items"][0];
+            assert!(
+                [&item["slug"], &item["email"], &item["tenant_name"]].contains(&&first),
+                "{path}: {page}"
+            );
+        }
+        if path.contains("s=ended_at") {
+            assert!(page["items"][0]["ended_at"].is_string(), "{page}");
+        }
+    }
+    for (path, expected) in [
+        (
+            "tenants?q=password:eq:x".to_string(),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "impersonations?q=state:eq:done".into(),
+            StatusCode::BAD_REQUEST,
+        ),
+        (format!("{users}?q=admin"), StatusCode::BAD_REQUEST),
+        (
+            format!("tenants/{}/users", Uuid::now_v7()),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let uri = format!("/api/v1/platform/{path}");
+        let (status, _) = root.call(&app, Method::GET, &uri, None).await;
+        assert_eq!(status, expected, "{path}");
+    }
 }

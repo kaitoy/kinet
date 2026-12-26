@@ -566,6 +566,328 @@ export type ApiResponseNotificationRecord = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponsePageImpersonationItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * `None` while in progress, and when the session expired without being stopped.
+             */
+            ended_at?: string | null;
+            id: string;
+            impersonator_name: string;
+            /**
+             * Whether a live session still acts through this impersonation.
+             */
+            in_progress: boolean;
+            started_at: string;
+            target_email: string;
+            target_name: string;
+            target_user_id: string;
+            tenant_name: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePagePortalParticipant = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            created_at: string;
+            /**
+             * Normalized (trimmed, lowercase) email address.
+             */
+            email: string;
+            /**
+             * Participant ID, used to stop sharing.
+             */
+            id: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageTenantResponse = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            created_at: string;
+            display_name: string;
+            id: string;
+            /**
+             * Users of an inactive tenant cannot sign in or refresh their session.
+             */
+            is_active: boolean;
+            /**
+             * Name typed at sign-in; fixed after creation.
+             */
+            slug: string;
+            updated_at: string;
+            user_count: number;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageTenantUserItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            display_name: string;
+            email: string;
+            id: string;
+            is_active: boolean;
+            role: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageTicketQueueResponse = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * Creation timestamp.
+             */
+            created_at: string;
+            /**
+             * Free-form description.
+             */
+            description: string;
+            /**
+             * Ascending sidebar position; ties are ordered by name.
+             */
+            display_order: number;
+            /**
+             * Saved list filters: any of `ticketType`, `status`, `priority`, `assigneeId`,
+             * `assigneeGroupId`, each a string (`assigneeId`/`assigneeGroupId` accept `unassigned`).
+             */
+            filter_definition: {
+                [key: string]: unknown;
+            };
+            /**
+             * User group whose members see the queue; `null` shows it to every operator.
+             */
+            group_id?: string | null;
+            /**
+             * Queue UUID.
+             */
+            id: string;
+            /**
+             * Whether the queue is shown in the sidebar.
+             */
+            is_active: boolean;
+            /**
+             * Display name.
+             */
+            name: string;
+            /**
+             * Last update timestamp.
+             */
+            updated_at: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageTicketRecord = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            assignee_group_id?: string | null;
+            assignee_id?: string | null;
+            closed_at?: string | null;
+            created_at: string;
+            description: string;
+            details: {
+                [key: string]: unknown;
+            };
+            id: string;
+            is_archived: boolean;
+            priority: string;
+            requester_email?: string | null;
+            requester_id?: string | null;
+            requester_name?: string | null;
+            status: string;
+            ticket_key: string;
+            ticket_type: string;
+            title: string;
+            updated_at: string;
+            version: number;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageUserGroupResponse = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * Creation timestamp.
+             */
+            created_at: string;
+            /**
+             * Free-form description.
+             */
+            description: string;
+            /**
+             * Group UUID.
+             */
+            id: string;
+            /**
+             * Whether the group can receive new ticket assignments.
+             */
+            is_active: boolean;
+            /**
+             * Member user UUIDs in the order they were added.
+             */
+            member_ids: Array<string>;
+            /**
+             * Display name.
+             */
+            name: string;
+            /**
+             * Unique lowercase kebab-case identifier.
+             */
+            slug: string;
+            /**
+             * Last update timestamp.
+             */
+            updated_at: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponsePortalCommentResponse = {
     /**
      * Response returned by `POST /api/v1/portal/tickets/{id}/comments`.
@@ -616,26 +938,6 @@ export type ApiResponsePortalParticipant = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
-export type ApiResponsePortalParticipantListResponse = {
-    /**
-     * List response returned by `GET /api/v1/portal/tickets/{id}/participants`.
-     */
-    data?: {
-        items: Array<PortalParticipant>;
-    };
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
 export type ApiResponsePortalTicketDetailResponse = {
     /**
      * Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
@@ -647,26 +949,6 @@ export type ApiResponsePortalTicketDetailResponse = {
         attachments: Array<TicketAttachmentRecord>;
         comments: Array<TicketCommentItem>;
         ticket: TicketRecord;
-    };
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
-export type ApiResponsePortalTicketListResponse = {
-    /**
-     * List response returned by `GET /api/v1/portal/tickets`.
-     */
-    data?: {
-        items: Array<TicketRecord>;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -1258,37 +1540,6 @@ export type ApiResponseVecAuditLogItem = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
-export type ApiResponseVecImpersonationItem = {
-    data?: Array<{
-        /**
-         * `None` while in progress, and when the session expired without being stopped.
-         */
-        ended_at?: string | null;
-        id: string;
-        impersonator_name: string;
-        /**
-         * Whether a live session still acts through this impersonation.
-         */
-        in_progress: boolean;
-        started_at: string;
-        target_email: string;
-        target_name: string;
-        target_user_id: string;
-        tenant_name: string;
-    }>;
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
 export type ApiResponseVecResolvedTicketName = {
     data?: Array<{
         /**
@@ -1335,159 +1586,6 @@ export type ApiResponseVecResolvedUserName = {
          * User UUID.
          */
         id: string;
-    }>;
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
-export type ApiResponseVecTenantResponse = {
-    data?: Array<{
-        created_at: string;
-        display_name: string;
-        id: string;
-        /**
-         * Users of an inactive tenant cannot sign in or refresh their session.
-         */
-        is_active: boolean;
-        /**
-         * Name typed at sign-in; fixed after creation.
-         */
-        slug: string;
-        updated_at: string;
-        user_count: number;
-    }>;
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
-export type ApiResponseVecTenantUserItem = {
-    data?: Array<{
-        display_name: string;
-        email: string;
-        id: string;
-        is_active: boolean;
-        role: string;
-    }>;
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
-export type ApiResponseVecTicketQueueResponse = {
-    data?: Array<{
-        /**
-         * Creation timestamp.
-         */
-        created_at: string;
-        /**
-         * Free-form description.
-         */
-        description: string;
-        /**
-         * Ascending sidebar position; ties are ordered by name.
-         */
-        display_order: number;
-        /**
-         * Saved list filters: any of `ticketType`, `status`, `priority`, `assigneeId`,
-         * `assigneeGroupId`, each a string (`assigneeId`/`assigneeGroupId` accept `unassigned`).
-         */
-        filter_definition: {
-            [key: string]: unknown;
-        };
-        /**
-         * User group whose members see the queue; `null` shows it to every operator.
-         */
-        group_id?: string | null;
-        /**
-         * Queue UUID.
-         */
-        id: string;
-        /**
-         * Whether the queue is shown in the sidebar.
-         */
-        is_active: boolean;
-        /**
-         * Display name.
-         */
-        name: string;
-        /**
-         * Last update timestamp.
-         */
-        updated_at: string;
-    }>;
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
-export type ApiResponseVecUserGroupResponse = {
-    data?: Array<{
-        /**
-         * Creation timestamp.
-         */
-        created_at: string;
-        /**
-         * Free-form description.
-         */
-        description: string;
-        /**
-         * Group UUID.
-         */
-        id: string;
-        /**
-         * Whether the group can receive new ticket assignments.
-         */
-        is_active: boolean;
-        /**
-         * Member user UUIDs in the order they were added.
-         */
-        member_ids: Array<string>;
-        /**
-         * Display name.
-         */
-        name: string;
-        /**
-         * Unique lowercase kebab-case identifier.
-         */
-        slug: string;
-        /**
-         * Last update timestamp.
-         */
-        updated_at: string;
     }>;
     error?: null | ApiEnvelopeError;
     /**
@@ -2471,13 +2569,6 @@ export type PortalParticipant = {
 };
 
 /**
- * List response returned by `GET /api/v1/portal/tickets/{id}/participants`.
- */
-export type PortalParticipantListResponse = {
-    items: Array<PortalParticipant>;
-};
-
-/**
  * Detail response returned by `GET /api/v1/portal/tickets/{id}` with public comments and attachments only.
  */
 export type PortalTicketDetailResponse = {
@@ -2487,13 +2578,6 @@ export type PortalTicketDetailResponse = {
     attachments: Array<TicketAttachmentRecord>;
     comments: Array<TicketCommentItem>;
     ticket: TicketRecord;
-};
-
-/**
- * List response returned by `GET /api/v1/portal/tickets`.
- */
-export type PortalTicketListResponse = {
-    items: Array<TicketRecord>;
 };
 
 /**
@@ -4479,11 +4563,33 @@ export type NotificationsUpdateResponse = NotificationsUpdateResponses[keyof Not
 export type PlatformListImpersonationsData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
     url: '/api/v1/platform/impersonations';
 };
 
 export type PlatformListImpersonationsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -4498,9 +4604,9 @@ export type PlatformListImpersonationsError = PlatformListImpersonationsErrors[k
 
 export type PlatformListImpersonationsResponses = {
     /**
-     * The 200 most recent impersonations
+     * One page of the list
      */
-    200: ApiResponseVecImpersonationItem;
+    200: ApiResponsePageImpersonationItem;
 };
 
 export type PlatformListImpersonationsResponse = PlatformListImpersonationsResponses[keyof PlatformListImpersonationsResponses];
@@ -4508,11 +4614,33 @@ export type PlatformListImpersonationsResponse = PlatformListImpersonationsRespo
 export type PlatformListTenantsData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
     url: '/api/v1/platform/tenants';
 };
 
 export type PlatformListTenantsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -4527,9 +4655,9 @@ export type PlatformListTenantsError = PlatformListTenantsErrors[keyof PlatformL
 
 export type PlatformListTenantsResponses = {
     /**
-     * All tenants
+     * One page of the list
      */
-    200: ApiResponseVecTenantResponse;
+    200: ApiResponsePageTenantResponse;
 };
 
 export type PlatformListTenantsResponse = PlatformListTenantsResponses[keyof PlatformListTenantsResponses];
@@ -4661,14 +4789,31 @@ export type PlatformListTenantUsersData = {
     };
     query?: {
         /**
-         * Case-insensitive substring of the display name or email.
+         * Page size (`1..=1000`, defaults to `20`).
          */
-        q?: string;
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
     };
     url: '/api/v1/platform/tenants/{id}/users';
 };
 
 export type PlatformListTenantUsersErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -4687,9 +4832,9 @@ export type PlatformListTenantUsersError = PlatformListTenantUsersErrors[keyof P
 
 export type PlatformListTenantUsersResponses = {
     /**
-     * Up to 200 matching users
+     * One page of the list
      */
-    200: ApiResponseVecTenantUserItem;
+    200: ApiResponsePageTenantUserItem;
 };
 
 export type PlatformListTenantUsersResponse = PlatformListTenantUsersResponses[keyof PlatformListTenantUsersResponses];
@@ -4917,11 +5062,33 @@ export type PortalGetSchemaResponse = PortalGetSchemaResponses[keyof PortalGetSc
 export type PortalListTicketsData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
     url: '/api/v1/portal/tickets';
 };
 
 export type PortalListTicketsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -4938,7 +5105,7 @@ export type PortalListTicketsResponses = {
     /**
      * Inquiry and request tickets the requester owns or participates in
      */
-    200: ApiResponsePortalTicketListResponse;
+    200: ApiResponsePageTicketRecord;
 };
 
 export type PortalListTicketsResponse = PortalListTicketsResponses[keyof PortalListTicketsResponses];
@@ -5298,11 +5465,33 @@ export type PortalListParticipantsData = {
          */
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
     url: '/api/v1/portal/tickets/{id}/participants';
 };
 
 export type PortalListParticipantsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -5323,7 +5512,7 @@ export type PortalListParticipantsResponses = {
     /**
      * Participants of the ticket
      */
-    200: ApiResponsePortalParticipantListResponse;
+    200: ApiResponsePagePortalParticipant;
 };
 
 export type PortalListParticipantsResponse = PortalListParticipantsResponses[keyof PortalListParticipantsResponses];
@@ -5889,11 +6078,33 @@ export type SyncUploadResponse2 = SyncUploadResponses[keyof SyncUploadResponses]
 export type TicketQueuesListData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
     url: '/api/v1/ticket-queues';
 };
 
 export type TicketQueuesListErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -5908,9 +6119,9 @@ export type TicketQueuesListError = TicketQueuesListErrors[keyof TicketQueuesLis
 
 export type TicketQueuesListResponses = {
     /**
-     * All ticket queues
+     * One page of the list
      */
-    200: ApiResponseVecTicketQueueResponse;
+    200: ApiResponsePageTicketQueueResponse;
 };
 
 export type TicketQueuesListResponse = TicketQueuesListResponses[keyof TicketQueuesListResponses];
@@ -6447,11 +6658,33 @@ export type TicketsSuggestResponse = TicketsSuggestResponses[keyof TicketsSugges
 export type UserGroupsListData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
     url: '/api/v1/user-groups';
 };
 
 export type UserGroupsListErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
     /**
      * Unauthorized
      */
@@ -6466,9 +6699,9 @@ export type UserGroupsListError = UserGroupsListErrors[keyof UserGroupsListError
 
 export type UserGroupsListResponses = {
     /**
-     * All user groups
+     * One page of the list
      */
-    200: ApiResponseVecUserGroupResponse;
+    200: ApiResponsePageUserGroupResponse;
 };
 
 export type UserGroupsListResponse = UserGroupsListResponses[keyof UserGroupsListResponses];

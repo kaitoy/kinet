@@ -333,7 +333,10 @@ export const notificationsUpdate = <ThrowOnError extends boolean = false>(option
 });
 
 /**
- * List the most recent impersonations.
+ * List impersonations, newest first by default.
+ *
+ * Fields: `id`, `impersonator_name`, `target` (name and email), `tenant_name`, `started_at`,
+ * `ended_at`, `state` (`ended`, `in_progress` or `expired`).
  */
 export const platformListImpersonations = <ThrowOnError extends boolean = false>(options?: Options<PlatformListImpersonationsData, ThrowOnError>): RequestResult<PlatformListImpersonationsResponses, PlatformListImpersonationsErrors, ThrowOnError> => (options?.client ?? client).get<PlatformListImpersonationsResponses, PlatformListImpersonationsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -342,7 +345,7 @@ export const platformListImpersonations = <ThrowOnError extends boolean = false>
 });
 
 /**
- * List every tenant ordered by display name.
+ * List tenants. Fields: `id`, `slug`, `display_name`, `is_active`, `user_count`, `created_at`.
  */
 export const platformListTenants = <ThrowOnError extends boolean = false>(options?: Options<PlatformListTenantsData, ThrowOnError>): RequestResult<PlatformListTenantsResponses, PlatformListTenantsErrors, ThrowOnError> => (options?.client ?? client).get<PlatformListTenantsResponses, PlatformListTenantsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -387,6 +390,8 @@ export const platformUpdateTenant = <ThrowOnError extends boolean = false>(optio
 
 /**
  * List a tenant's users, to choose whom to impersonate.
+ *
+ * Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`.
  */
 export const platformListTenantUsers = <ThrowOnError extends boolean = false>(options: Options<PlatformListTenantUsersData, ThrowOnError>): RequestResult<PlatformListTenantUsersResponses, PlatformListTenantUsersErrors, ThrowOnError> => (options.client ?? client).get<PlatformListTenantUsersResponses, PlatformListTenantUsersErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -445,7 +450,10 @@ export const portalGetSchema = <ThrowOnError extends boolean = false>(options?: 
 });
 
 /**
- * List the `inquiry` and `request` tickets the requester owns or participates in, newest-first.
+ * List the `inquiry` and `request` tickets the requester owns or participates in.
+ *
+ * Fields: `id`, `ticket_key`, `title`, `ticket_type`, `status`, `priority`, `created_at`,
+ * `updated_at`. Newest first by default.
  */
 export const portalListTickets = <ThrowOnError extends boolean = false>(options?: Options<PortalListTicketsData, ThrowOnError>): RequestResult<PortalListTicketsResponses, PortalListTicketsErrors, ThrowOnError> => (options?.client ?? client).get<PortalListTicketsResponses, PortalListTicketsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -543,7 +551,9 @@ export const portalAddComment = <ThrowOnError extends boolean = false>(options: 
 });
 
 /**
- * List the participants of one of the requester's own portal tickets.
+ * List the participants of one of the requester's own portal tickets, oldest first by default.
+ *
+ * Fields: `id`, `email`, `created_at`.
  */
 export const portalListParticipants = <ThrowOnError extends boolean = false>(options: Options<PortalListParticipantsData, ThrowOnError>): RequestResult<PortalListParticipantsResponses, PortalListParticipantsErrors, ThrowOnError> => (options.client ?? client).get<PortalListParticipantsResponses, PortalListParticipantsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -703,7 +713,7 @@ export const syncUpload = <ThrowOnError extends boolean = false>(options: Option
 });
 
 /**
- * List all ticket queues in sidebar order.
+ * List ticket queues, in sidebar order by default. Fields: `id`, `name`, `group_id`, `display_order`, `is_active`.
  */
 export const ticketQueuesList = <ThrowOnError extends boolean = false>(options?: Options<TicketQueuesListData, ThrowOnError>): RequestResult<TicketQueuesListResponses, TicketQueuesListErrors, ThrowOnError> => (options?.client ?? client).get<TicketQueuesListResponses, TicketQueuesListErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -839,7 +849,7 @@ export const ticketsSuggest = <ThrowOnError extends boolean = false>(options: Op
 });
 
 /**
- * List all user groups with their member IDs, ordered by name.
+ * List user groups. Fields: `id`, `name`, `slug`, `is_active`.
  */
 export const userGroupsList = <ThrowOnError extends boolean = false>(options?: Options<UserGroupsListData, ThrowOnError>): RequestResult<UserGroupsListResponses, UserGroupsListErrors, ThrowOnError> => (options?.client ?? client).get<UserGroupsListResponses, UserGroupsListErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
