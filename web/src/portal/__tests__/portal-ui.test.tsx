@@ -10,7 +10,7 @@ import PortalApp from '../PortalApp';
 import { PortalCreateTicket } from '../PortalCreateTicket';
 import { PortalTicketDetail } from '../PortalTicketDetail';
 import { PortalTicketList } from '../PortalTicketList';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
 import { selectRadixOption } from '@/test-utils/radix';
 
 
@@ -332,7 +332,8 @@ describe('Requester Portal UI', () => {
 
     render(
       <PortalTicketList currentUserId={REQUESTER_ID}
-        tickets={tickets}
+        page={pageOf(tickets)}
+        onOffsetChange={vi.fn()}
         loading={false}
         error={null}
         onSelectTicket={onSelectTicket}
@@ -388,8 +389,8 @@ describe('Requester Portal UI', () => {
           },
         });
       }
-      if (url === '/api/v1/portal/tickets' && (!init?.method || init.method === 'GET')) {
-        return jsonResponse({ items: [existing] });
+      if (url.startsWith('/api/v1/portal/tickets?')) {
+        return jsonResponse(pageOf([existing]));
       }
       if (url === '/api/v1/portal/tickets' && init?.method === 'POST') {
         return jsonResponse(created, 201);
@@ -430,6 +431,112 @@ describe('Requester Portal UI', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /back to my tickets/i }));
     expect(await screen.findByText('INQ-12')).toBeTruthy();
+  });
+
+  describe('paging', () => {
+    /** Serves `total()` tickets page by page, delaying pages through `hold`, and renders the portal. */
+    function renderPaged(total: () => number, hold?: (offset: number) => Promise<void> | undefined) {
+      const offsets: number[] = [];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost');
+        if (url.pathname === '/api/v1/auth/refresh') {
+          return jsonResponse({
+            access_token: 'portal-test-token',
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: {
+              id: REQUESTER_ID,
+              display_name: 'Alice Requester',
+              email: 'alice@kinet.local',
+              role: 'requester',
+              avatar_style: 'emblem',
+            },
+          });
+        }
+        if (url.pathname === '/api/v1/portal/tickets') {
+          const offset = Number(url.searchParams.get('offset'));
+          expect(url.searchParams.get('limit')).toBe('25');
+          offsets.push(offset);
+          const items = Array.from({ length: Math.max(0, Math.min(25, total() - offset)) }, (_, i) =>
+            makeInquiryTicket({ id: `t${offset + i + 1}`, ticket_key: `INQ-${offset + i + 1}` }),
+          );
+          const response = jsonResponse(pageOf(items, total(), offset));
+          await hold?.(offset);
+          return response;
+        }
+        if (url.pathname === '/api/v1/portal/tickets/t26') {
+          const ticket = makeInquiryTicket({ id: 't26', ticket_key: 'INQ-26' });
+          return jsonResponse({ ticket, comments: [] });
+        }
+        return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+      }) as typeof fetch;
+      render(
+        <MemoryRouter initialEntries={['/portal']}>
+          <AuthProvider>
+            <Routes>
+              <Route path="/portal/*" element={<PortalApp />} />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+      return offsets;
+    }
+
+    it('pages through tickets and keeps the page after returning from one', async () => {
+      const offsets = renderPaged(() => 30);
+      expect(await screen.findByText('Showing 1–25 of 30')).toBeTruthy();
+      expect(screen.getByText('30 tickets')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+      expect(await screen.findByText('Showing 26–30 of 30')).toBeTruthy();
+      // The list starts above the pager, so the reader is taken back to its heading.
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'My Tickets' }));
+
+      fireEvent.click(screen.getByText('INQ-26'));
+      await screen.findByLabelText('Email address');
+      fireEvent.click(await screen.findByRole('button', { name: /back to my tickets/i }));
+      expect(await screen.findByText('Showing 26–30 of 30')).toBeTruthy();
+      await waitFor(() => expect(offsets).toEqual([0, 25, 25]));
+    });
+
+    it('steps back when the page no longer exists', async () => {
+      let total = 26;
+      const offsets = renderPaged(() => total);
+      const next = await screen.findByRole('button', { name: 'Next' });
+      total = 25;
+      fireEvent.click(next);
+      expect(await screen.findByText('Showing 1–25 of 25')).toBeTruthy();
+      expect(offsets).toEqual([0, 25, 0]);
+    });
+
+    it('ignores a stale page', async () => {
+      let releaseFirst!: () => void;
+      let calls = 0;
+      renderPaged(
+        () => 30,
+        (offset) =>
+          // Hold the reload of page 1 that opening the list again starts.
+          offset === 0 && ++calls === 2
+            ? new Promise<void>((resolve) => {
+                releaseFirst = resolve;
+              })
+            : undefined,
+      );
+      const next = await screen.findByRole('button', { name: 'Next' });
+      fireEvent.click(next);
+      await screen.findByText('Showing 26–30 of 30');
+      fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+      await waitFor(() => expect(calls).toBe(2));
+      // Leaving and returning asks for page 1 again; the held response arrives last.
+      fireEvent.click(screen.getByText('INQ-26'));
+      await screen.findByLabelText('Email address');
+      fireEvent.click(await screen.findByRole('button', { name: /back to my tickets/i }));
+      expect(await screen.findByText('Showing 1–25 of 30')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+      await screen.findByText('Showing 26–30 of 30');
+      await act(async () => releaseFirst());
+      expect(screen.getByText('Showing 26–30 of 30')).toBeTruthy();
+    });
   });
 
   it('resets reply and cancel disabled state when switching ticketId while a reply is in flight', async () => {
@@ -541,7 +648,7 @@ describe('Requester Portal UI', () => {
       if (url === `/api/v1/portal/tickets/${encodedId}/cancel` && init?.method === 'POST') {
         return jsonResponse({ ...specialTicket, status: 'cancelled' });
       }
-      if (url === `/api/v1/portal/tickets/${encodedId}/participants`) {
+      if (url === `/api/v1/portal/tickets/${encodedId}/participants?limit=1000&offset=0`) {
         return jsonResponse({ items: [] });
       }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
@@ -562,7 +669,7 @@ describe('Requester Portal UI', () => {
 
     expect(requestedUrls).toEqual([
       `GET /api/v1/portal/tickets/${encodedId}`,
-      `GET /api/v1/portal/tickets/${encodedId}/participants`,
+      `GET /api/v1/portal/tickets/${encodedId}/participants?limit=1000&offset=0`,
       `POST /api/v1/portal/tickets/${encodedId}/comments`,
       `POST /api/v1/portal/tickets/${encodedId}/cancel`,
     ]);
@@ -869,8 +976,8 @@ describe('Requester Portal UI', () => {
           },
         });
       }
-      if (url === '/api/v1/portal/tickets') {
-        return jsonResponse({ items: [waitingTicket] });
+      if (url.startsWith('/api/v1/portal/tickets?')) {
+        return jsonResponse(pageOf([waitingTicket]));
       }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
     }) as typeof fetch;
@@ -916,7 +1023,8 @@ describe('Requester Portal UI', () => {
     const onRetry = vi.fn();
     render(
       <PortalTicketList currentUserId={REQUESTER_ID}
-        tickets={[]}
+        page={null}
+        onOffsetChange={vi.fn()}
         loading={false}
         error="Temporary portal outage"
         onSelectTicket={vi.fn()}
@@ -1104,7 +1212,8 @@ describe('Requester Portal UI', () => {
 
     const { unmount } = render(
       <PortalTicketList currentUserId={REQUESTER_ID}
-        tickets={[]}
+        page={null}
+        onOffsetChange={vi.fn()}
         loading={true}
         error={null}
         onSelectTicket={vi.fn()}
@@ -1158,7 +1267,7 @@ describe('Requester Portal UI', () => {
     });
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
-      String(input).endsWith('/participants')
+      String(input).includes('/participants?')
         ? jsonResponse({ items: [] })
         : jsonResponse({ ticket: closedTicket, comments: [publicComment, internalComment] }),
     ) as typeof fetch;

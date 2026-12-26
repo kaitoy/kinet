@@ -1,8 +1,10 @@
+import { useEffect, useRef } from 'react';
 import { AlertCircle, Inbox, Plus, RotateCcw } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { ListPager } from '@/components/ui/list-pager';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   PriorityBadge,
@@ -11,16 +13,16 @@ import {
   useDelayedPending,
 } from '@/shared/DesignPrimitives';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
-import type { TicketRecord, TicketSchemaBundle } from '@/shared/types';
+import type { Page, TicketRecord, TicketSchemaBundle } from '@/shared/types';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 
 /** Props for {@link PortalTicketList}. */
 export interface PortalTicketListProps {
-  /** Requester tickets returned by `/api/v1/portal/tickets`. */
-  tickets: TicketRecord[];
+  /** Page of requester tickets returned by `/api/v1/portal/tickets`, or `null` before the first. */
+  page: Page<TicketRecord> | null;
   /** Active portal ticket schema (defaults to {@link DEFAULT_TICKET_SCHEMA}). */
   schema?: TicketSchemaBundle;
-  /** Whether the initial or retry ticket list request is in flight. */
+  /** Whether a ticket list request is in flight. */
   loading: boolean;
   /** Error message to show when loading fails, or `null`. */
   error: string | null;
@@ -28,6 +30,8 @@ export interface PortalTicketListProps {
   onSelectTicket: (ticketId: string) => void;
   /** Callback invoked when the requester starts a new ticket. */
   onNewTicket: () => void;
+  /** Callback invoked with the offset of the page the requester moves to. */
+  onOffsetChange: (offset: number) => void;
   /** Optional retry handler rendered inside the error alert. */
   onRetry?: () => void;
   /** Signed-in requester ID; tickets requested by someone else get a "Shared with me" badge. */
@@ -39,15 +43,27 @@ export interface PortalTicketListProps {
  * as tactile cards with semantic status, type, and priority pills.
  */
 export function PortalTicketList({
-  tickets,
+  page,
   schema = DEFAULT_TICKET_SCHEMA,
   loading,
   error,
   onSelectTicket,
   onNewTicket,
+  onOffsetChange,
   onRetry,
   currentUserId,
 }: PortalTicketListProps) {
+  const tickets = page?.items ?? [];
+  const total = page?.total ?? 0;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const shownOffset = useRef(page?.offset);
+  useEffect(() => {
+    // The pager is below the cards: return to the top once another page replaced them.
+    if (shownOffset.current !== undefined && shownOffset.current !== page?.offset) {
+      headingRef.current?.focus();
+    }
+    shownOffset.current = page?.offset;
+  }, [page?.offset]);
   const showLoading = useDelayedPending(loading && tickets.length === 0);
 
   return (
@@ -57,13 +73,15 @@ export function PortalTicketList({
           <CardTitle>
             <h2
               id="portal-list-heading"
-              className="text-xl leading-[1.3] font-bold tracking-tight text-foreground"
+              ref={headingRef}
+              tabIndex={-1}
+              className="outline-none text-xl leading-[1.3] font-bold tracking-tight text-foreground"
             >
               My Tickets
             </h2>
           </CardTitle>
           <span className="font-mono text-[0.8125rem] font-medium tabular-nums text-muted-foreground">
-            {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
+            {total} {total === 1 ? 'ticket' : 'tickets'}
           </span>
         </div>
         <Button type="button" onClick={onNewTicket}>
@@ -169,6 +187,14 @@ export function PortalTicketList({
           </ul>
         ) : null}
       </CardContent>
+      {page ? (
+        <ListPager
+          page={page}
+          size="default"
+          disabled={loading}
+          onOffsetChange={onOffsetChange}
+        />
+      ) : null}
     </Card>
   );
 }

@@ -332,7 +332,7 @@ describe('PortalTicketDetail attachments', () => {
           finishUpload = resolve;
         });
       }
-      if (url.endsWith('/participants')) {
+      if (url.includes('/participants?')) {
         return Promise.resolve(jsonResponse({ items: [] }));
       }
       const id = url.split('/').at(-1)!;
@@ -464,7 +464,7 @@ describe('PortalTicketDetail attachments', () => {
       if (method === 'GET' && url === '/api/v1/portal/tickets/t1') {
         return jsonResponse({ ticket, comments: [], attachments: [] });
       }
-      if (method === 'GET' && url === '/api/v1/portal/tickets/t1/participants') {
+      if (method === 'GET' && url === '/api/v1/portal/tickets/t1/participants?limit=1000&offset=0') {
         return jsonResponse({ items: [] });
       }
       if (method === 'POST' && url === '/api/v1/portal/tickets/t1/attachments/uploads') {
@@ -560,7 +560,7 @@ describe('PortalTicketDetail attachments', () => {
     expect(screen.queryByRole('list', { name: 'Attachment uploads' })).toBeNull();
     expect(calls).toEqual([
       'GET /api/v1/portal/tickets/t1',
-      'GET /api/v1/portal/tickets/t1/participants',
+      'GET /api/v1/portal/tickets/t1/participants?limit=1000&offset=0',
       'POST /api/v1/portal/tickets/t1/attachments/uploads',
       'PUT /api/v1/portal/attachments/uploads/portal-upload-1/parts/1',
       'PUT /api/v1/portal/attachments/uploads/portal-upload-1/parts/2',

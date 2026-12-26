@@ -12,6 +12,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { apiFetch } from '@/shared/api';
+import type { Page } from '@/shared/types';
 import { getPortalErrorMessage, isAbortError } from './portalFormat';
 
 /**
@@ -46,7 +47,8 @@ export function PortalParticipants({ ticketId }: PortalParticipantsProps) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void apiFetch<{ items: PortalParticipant[] }>(base, { signal: controller.signal })
+    // ponytail: first 1000 participants; page the card if tickets are ever shared that widely.
+    void apiFetch<Page<PortalParticipant>>(`${base}?limit=1000&offset=0`, { signal: controller.signal })
       .then((data) => setParticipants(data.items))
       .catch((err) => {
         if (!isAbortError(err)) {

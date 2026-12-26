@@ -7,12 +7,19 @@ export interface ListPagerProps {
   page: { items: readonly unknown[]; total: number; limit: number; offset: number };
   /** Blocks both buttons, for example while another page loads. */
   disabled?: boolean;
+  /** Button size: `compact` in dense workspaces (default), `default` in the Requester Portal. */
+  size?: 'compact' | 'default';
   /** Called with the offset of the page to load. */
   onOffsetChange: (offset: number) => void;
 }
 
 /** Position within a paged list, with Previous and Next buttons. Renders nothing for an empty list. */
-export function ListPager({ page, disabled = false, onOffsetChange }: ListPagerProps) {
+export function ListPager({
+  page,
+  disabled = false,
+  size = 'compact',
+  onOffsetChange,
+}: ListPagerProps) {
   const { items, total, limit, offset } = page;
   if (total === 0) {
     return null;
@@ -27,7 +34,7 @@ export function ListPager({ page, disabled = false, onOffsetChange }: ListPagerP
         <Button
           type="button"
           variant="outline"
-          size="compact"
+          size={size}
           disabled={disabled || offset === 0}
           onClick={() => onOffsetChange(Math.max(0, offset - limit))}
         >
@@ -37,7 +44,7 @@ export function ListPager({ page, disabled = false, onOffsetChange }: ListPagerP
         <Button
           type="button"
           variant="outline"
-          size="compact"
+          size={size}
           disabled={disabled || offset + limit >= total}
           onClick={() => onOffsetChange(offset + limit)}
         >

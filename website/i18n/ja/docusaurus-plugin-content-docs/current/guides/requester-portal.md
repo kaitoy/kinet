@@ -21,6 +21,8 @@ description: Requester Portal での問い合わせ・申請の起票、進捗�
 - タイトルと最終更新日
 - ほかのリクエスターから共有されたチケットには **Shared with me** バッジ
 
+一覧は 1 ページに 25 件ずつ表示されます。ページは、一覧の下の **Previous** と **Next** で切り替えます。見出しの横の数字は、全ページを合わせたチケットの件数です。
+
 アカウント作成前に IT 部門へ連絡し、オペレーターがあなたのメールアドレスで代理起票していた場合、アカウント作成またはサインインと同時に該当の Inquiry と Request がここへ自動的に表示されます（[シャドウリクエスターの自動紐づけ](../concepts/roles-and-permissions.md#shadow-requester-linking) を参照）。
 
 ## 新しい申請・問い合わせを作成する {#submitting-a-new-request-or-inquiry}
