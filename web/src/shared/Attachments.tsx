@@ -3,6 +3,7 @@ import {
   type ClipboardEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -619,13 +620,34 @@ export function useAttachmentUploadQueue({
     });
   }, [runMultipartTask, runSingleTask]);
 
+  // When a ticket finishes loading (null -> ticketId), sync refs synchronously on DOM commit so
+  // uploads triggered as soon as the dropzone appears never see a stale null ticketId. Switching
+  // between two tickets stays on passive useEffect so an in-flight upload completing during render
+  // still delivers to the departing ticket's callback before cleanup runs.
+  useLayoutEffect(() => {
+    if (currentTicketIdRef.current === null && ticketId !== null) {
+      currentTicketIdRef.current = ticketId;
+      currentWorkspaceRef.current = workspace;
+      onUploadedRef.current = onUploaded;
+    }
+  }, [ticketId, workspace, onUploaded]);
+
   useEffect(() => {
     currentTicketIdRef.current = ticketId;
     currentWorkspaceRef.current = workspace;
     return () => {
-      const departing = tasksRef.current;
-      tasksRef.current = [];
-      activeTaskIdRef.current = null;
+      if (ticketId === null) {
+        return;
+      }
+      const departing = tasksRef.current.filter((task) => task.ticketId === ticketId);
+      if (departing.length === 0) {
+        return;
+      }
+      const remaining = tasksRef.current.filter((task) => task.ticketId !== ticketId);
+      tasksRef.current = remaining;
+      if (departing.some((task) => task.id === activeTaskIdRef.current)) {
+        activeTaskIdRef.current = null;
+      }
       for (const task of departing) {
         task.cancelled = true;
         task.controller?.abort();
@@ -633,7 +655,7 @@ export function useAttachmentUploadQueue({
           deleteUploadSessionBestEffort(task.workspace, task.uploadId);
         }
       }
-      setTasks([]);
+      setTasks(remaining.map(toPublicTask));
     };
   }, [ticketId, workspace]);
 
