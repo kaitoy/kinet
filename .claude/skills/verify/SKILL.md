@@ -45,7 +45,7 @@ Result: 12 tickets (`INC-1..3`, `CHG-1..2`, `INQ-1`, `PRB-1..2`, `REL-1..2`, `RE
 
 ```bash
 KINET_WEB_URL=$B KINET_API_URL=http://localhost:18080 KINET_ADMIN_PASSWORD=kinet-e2e-admin-pw \
-  node scripts/e2e-verify.mjs        # expect "ALL 8 E2E CHECKS PASSED" (~3 s)
+  node scripts/e2e-verify.mjs        # expect "ALL 10 E2E CHECKS PASSED" (~3 s)
 ```
 
 It adds `E2E …` tickets (e.g. `INC-4`, `INQ-2`) to the dataset; that is normal. Its source is the reference for request shapes (sync upload ops, attachments, PowerSync stream reads).
@@ -56,7 +56,7 @@ All responses use the `{ meta, data, error }` envelope.
 
 ```bash
 tok() { curl -s -X POST $B/api/v1/auth/login -H 'content-type: application/json' \
-  -d "{\"tenant\":\"default\",\"email\":\"$1\",\"password\":\"$2\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).data.access_token'; }
+  -d "{\"tenant\":\"default\",\"email\":\"${1}\",\"password\":\"${2}\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).data.access_token'; }
 OT=$(tok operator@kinet.local kinet-operator-pw); RT=$(tok requester@kinet.local kinet-requester-pw)
 call() { curl -s -w ' HTTP %{http_code}\n' "$@"; }
 
