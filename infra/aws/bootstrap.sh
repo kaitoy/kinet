@@ -229,9 +229,9 @@ systemctl daemon-reload
 systemctl enable --now kinet-demo-reset.timer
 
 echo "[kinet-bootstrap] Pulling images and starting Docker Compose stack..."
-rm -f /opt/kinet/demo.json
 docker compose pull -q
 docker compose up -d --remove-orphans
+rm -f /opt/kinet/demo.json
 
 echo "[kinet-bootstrap] Waiting for local http://127.0.0.1/readyz..."
 READY=0
