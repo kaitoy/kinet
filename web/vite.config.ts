@@ -51,6 +51,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
+    // The larger UI tests take seconds when all files run at once; the default of 5 s is too tight.
+    testTimeout: 30_000,
     poolOptions: {
       forks: {
         execArgv: nodeTestExecArgv,

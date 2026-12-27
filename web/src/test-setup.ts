@@ -1,3 +1,9 @@
+import { configure } from '@testing-library/react';
+
+// `findBy*` and `waitFor` give up after 1 s by default, too soon on a busy machine. Keep this below
+// `testTimeout` in vite.config.ts, so a missing element is reported rather than a test timeout.
+configure({ asyncUtilTimeout: 10_000 });
+
 if (typeof globalThis.ResizeObserver === 'undefined') {
   class ResizeObserverStub implements ResizeObserver {
     observe(): void {}
