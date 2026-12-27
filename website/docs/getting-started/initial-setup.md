@@ -1,6 +1,6 @@
 ---
 title: Initial setup & seeding
-description: Seed administrator and operator accounts with the CLI, sign in, and configure demo logins.
+description: Seed administrator, operator, and super admin accounts with the CLI, sign in, and enable self-service sign-up.
 ---
 
 # Initial setup & seeding
@@ -76,7 +76,3 @@ To let visitors create their own tenant instead of adding each one yourself:
 2. [Configure outbound email](../guides/platform-administration.md), which delivers the confirmation links.
 
 kinet limits confirmation emails to one per address per minute, and to 10 unused links per address in 24 hours, but not requests per client. On a public deployment, add a rate limit for `/api/v1/auth/` at your reverse proxy. See [Creating a tenant by signing up](../concepts/tenants.md#sign-up) for what visitors see.
-
-## Optional demo login hints
-
-If you deploy a public sandbox or evaluation instance, you can serve a static `/demo.json` file from `kinet-web`. When `/demo.json` is present, the `/login` screen displays quick-fill **Use** buttons for each listed demo account. When absent (the default), `/demo.json` returns `404` and the login page shows a standard sign-in form.

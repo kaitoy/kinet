@@ -16,7 +16,7 @@ Origin ENI with a stable IPv6 address (auto-attached by EC2 UserData on every Sp
    ▼
 Auto Scaling Group (Desired=1, single AZ, MixedInstancesPolicy: t3.micro / t3a.micro / t2.micro Spot)
    └── Amazon EC2 (AL2023, 1 GB RAM + 2 GB swap, Docker Compose, self-bootstraps from deploy S3 bucket)
-       ├── kinet-web   (Nginx reverse proxy + React SPA + /demo.json, 64m limit)
+       ├── kinet-web   (Nginx reverse proxy + React SPA, 64m limit)
        ├── kinet-api   (Rust / Axum API + migrations, persistent RS256 key, 192m limit)
        │      └── Amazon S3 (private encrypted attachment bucket, IMDSv2 via EC2 role, 1 GiB max upload, 2-day lifecycle)
        ├── powersync   (PowerSync sync service, Node heap capped, 384m limit)
@@ -131,13 +131,13 @@ aws ssm get-parameter --name /kinet-demo/admin/password --with-decryption --quer
 bash infra/aws/verify.sh
 ```
 
-This checks `/healthz`, `/readyz`, `/.well-known/jwks.json`, and `/demo.json` through CloudFront; when a custom domain is configured, it also verifies `/api/v1/auth/login-options` on both the apex host and `https://default.<CUSTOM_DOMAIN>` and confirms password sign-in on `https://default.<CUSTOM_DOMAIN>` without sending a `tenant` field. It then runs `scripts/e2e-verify.mjs` against the live URL (covering auth, RBAC, live PowerSync sync streaming, conflict merge, requester portal isolation, S3 attachment upload/download and chunked multipart uploads, archive search/reopen, and zero-WASM bundle isolation).
+This checks `/healthz`, `/readyz`, and `/.well-known/jwks.json` through CloudFront; when a custom domain is configured, it also verifies `/api/v1/auth/login-options` on both the apex host and `https://default.<CUSTOM_DOMAIN>` and confirms password sign-in on `https://default.<CUSTOM_DOMAIN>` without sending a `tenant` field. It then runs `scripts/e2e-verify.mjs` against the live URL (covering auth, RBAC, live PowerSync sync streaming, conflict merge, requester portal isolation, S3 attachment upload/download and chunked multipart uploads, archive search/reopen, and zero-WASM bundle isolation).
 
 > **Note:** `scripts/e2e-verify.mjs` creates temporary test users and tickets. After running `verify.sh` on a public demo, trigger a manual demo reset (below) to restore the clean 12-ticket dataset.
 
-## Public Demo Accounts & Daily Reset
+## Seeded Demo Accounts & Daily Reset
 
-- The login page (`/login`) fetches `/demo.json` and displays one-click **Use** buttons for the **Operator** (`operator@demo.kinet.invalid`) and **Requester** (`requester@demo.kinet.invalid`) accounts. Neither account has `admin` privileges (user management and schema customization remain restricted to the secret admin account).
+- When `AUTO_SEED_DEMO=true` (the default), `bootstrap.sh` and `seed.sh --demo-data` seed the **Operator** (`operator@demo.kinet.invalid`) and **Requester** (`requester@demo.kinet.invalid`) accounts in the `default` tenant along with 12 sample tickets. Their generated passwords are stored only in SSM Parameter Store (`/<PROJECT_NAME>/demo/operator-password` and `/<PROJECT_NAME>/demo/requester-password`) and are not exposed on `/login`. Neither account has `admin` privileges (user management and schema customization remain restricted to the administrator account).
 - A systemd timer (`kinet-demo-reset.timer`) on EC2 runs `/opt/kinet/demo-reset.sh` daily (default: `03:00 Asia/Tokyo`). It deletes visitor-created tickets, upload sessions, attachment metadata, non-demo users (except super admins), pending sign-ups, and every tenant except `default` using `DELETE` (so PowerSync replicates the removals cleanly), purges S3 attachment objects and incomplete multipart uploads in the bucket, resets ticket sequences, and re-runs `seed-demo.mjs`.
 - To trigger a manual reset immediately via SSM:
 

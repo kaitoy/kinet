@@ -103,7 +103,7 @@ node $PW/shot.mjs operator@kinet.local kinet-operator-pw /ops /tmp/ops.png $B   
 node $PW/shot.mjs requester@kinet.local kinet-requester-pw /portal /tmp/portal.png $B  # ~5 s
 ```
 
-Then **open the PNG with the Read tool and describe what it shows** — a script exit code is not evidence. The script prints console errors and every `>=400` response. On the login page `401 POST /api/v1/auth/refresh` and `404 /demo.json` are expected noise; anything else is a finding. For a deeper flow (click a ticket, open a dialog), copy `shot.mjs` and add steps before `page.screenshot`; `/ops` lists 14+ rows once the first PowerSync checkpoint lands.
+Then **open the PNG with the Read tool and describe what it shows** — a script exit code is not evidence. The script prints console errors and every `>=400` response. On the login page `401 POST /api/v1/auth/refresh` is expected noise; anything else is a finding. For a deeper flow (click a ticket, open a dialog), copy `shot.mjs` and add steps before `page.screenshot`; `/ops` lists 14+ rows once the first PowerSync checkpoint lands.
 
 ## 6. Report
 

@@ -33,7 +33,6 @@ Serving everything through one origin keeps cookie authentication (`SameSite=Lax
 | `/.well-known/` | `kinet-api:8080` | Public RFC 7517 JWKS endpoint (`/.well-known/jwks.json`). |
 | `/api/` | `kinet-api:8080` | REST endpoints (auth, sync upload, archive search, portal, admin, suggestions, attachments; request bodies up to `30m`). |
 | `/powersync/` | `powersync:8080/` | Streaming NDJSON/WebSocket proxy with buffering disabled and `3600s` read/send timeouts. |
-| `/demo.json` | Static file | Optional demo account hints (`Cache-Control: no-store`; `404` when absent). |
 | `/` | Static SPA fallback | Serves `/index.html` for client-side routes (`/login`, `/ops/*`, `/portal/*`). |
 
 ## Zero-WASM Requester Portal boundary

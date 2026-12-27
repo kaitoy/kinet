@@ -11,19 +11,12 @@
 
 ## Live demo
 
-A public demo environment is running at **<https://kinet-demo.kaitoy.xyz>** (or directly on the `default` tenant subdomain at **<https://default.kinet-demo.kaitoy.xyz/login>**).
+A public demo environment is running at **<https://kinet-demo.kaitoy.xyz>**.
 
-Open the sign-in page and click **Use** next to either pre-configured account in the demo accounts panel to fill its credentials automatically:
+Open the sign-in page and click **Create an account** to create your own temporary tenant with full administrator access—from there you can try the **Operator Workbench (`/ops`)**, add requester accounts to test the zero-WASM **Requester Portal (`/portal`)**, and customize ticket fields and queues.
 
-| Account | Email | Workspace |
-|---|---|---|
-| **Operator** | `operator@demo.kinet.invalid` | **Operator Workbench (`/ops`)** — local-first OPFS SQLite + PowerSync real-time sync, all 6 ITSM ticket types, comments, cross-ticket links, and archive search |
-| **Requester** | `requester@demo.kinet.invalid` | **Requester Portal (`/portal`)** — zero-WASM REST portal scoped to the requester's own `Inquiry` and `Request` tickets and public comments |
-
-- **Pre-seeded dataset:** Starts with 12 sample tickets spanning all 6 ITSM ticket types, including comments and traceability links.
-- **Daily reset:** Data is shared across visitors and automatically resets every day at **03:00 JST** (`18:00 UTC`). Please do not enter sensitive or personal information.
-- **Permissions:** Neither demo account has `admin` privileges (user management and schema customization are restricted to the administrator account).
-- **Tenant subdomains:** Wildcard DNS and TLS are enabled so any tenant can also be accessed at `https://<tenant>.kinet-demo.kaitoy.xyz/login` without typing a tenant name.
+- **Daily reset:** Temporary tenants and visitor data automatically reset every day at **03:00 JST** (`18:00 UTC`). Please do not enter sensitive or personal information.
+- **Tenant subdomains:** Wildcard DNS and TLS are enabled so your tenant can also be accessed directly at `https://<tenant>.kinet-demo.kaitoy.xyz/login` without typing a tenant name.
 - **Deploy your own:** The demo runs on AWS Free Tier (single EC2 instance with Docker Compose + CloudFront) using the CloudFormation stack in [infra/aws/README.md](infra/aws/README.md).
 
 ## Features

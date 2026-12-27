@@ -33,7 +33,6 @@ kinet は、IT オペレーター向けのローカルファースト **CQRS（�
 | `/.well-known/` | `kinet-api:8080` | 公開 RFC 7517 JWKS エンドポイント（`/.well-known/jwks.json`）。 |
 | `/api/` | `kinet-api:8080` | REST エンドポイント（認証、同期アップロード、アーカイブ検索、ポータル、管理、AI 提案、添付ファイル。リクエストボディは最大 `30m`）。 |
 | `/powersync/` | `powersync:8080/` | バッファリング無効・タイムアウト `3600s` のストリーミング NDJSON / WebSocket プロキシ。 |
-| `/demo.json` | 静的ファイル | 任意のデモアカウント情報（`Cache-Control: no-store`、未配置時は `404`）。 |
 | `/` | 静的 SPA フォールバック | クライアントサイドルート（`/login`、`/ops/*`、`/portal/*`）向けに `/index.html` を配信。 |
 
 ## ゼロ WASM リクエスターポータル境界 {#zero-wasm-requester-portal-boundary}
