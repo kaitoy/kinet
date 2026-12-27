@@ -57,7 +57,7 @@ docker compose exec kinet-api kinet-api seed-super-admin \
 
 | 項目 | 要件 |
 |---|---|
-| `--email` | `@` を含む有効なメールアドレス（小文字に正規化されます）。 |
+| `--email` | 有効なメールアドレス（小文字に正規化されます）。 |
 | `--name` | 空でない表示名（1〜200 文字）。 |
 | `--password` | 8 文字以上、UTF-8 で 8〜1024 バイト。 |
 
@@ -67,6 +67,15 @@ docker compose exec kinet-api kinet-api seed-super-admin \
 
 - Operator Workbench 左サイドバーの **Administration → Users** を開き、`Admin`、`Operator`、`Requester` アカウントの作成、ロール変更、無効化、パスワードリセットを行います。詳細は [管理機能](../guides/administration.md#user-management) を参照してください。
 - 自動プロビジョニングスクリプトからは、管理者権限で `/api/v1/users` REST エンドポイント（`GET`、`POST`、`PATCH /api/v1/users/{id}`、`POST /api/v1/users/{id}/reset-password`）を呼び出すこともできます。
+
+## 組織によるサインアップを受け付ける {#sign-up}
+
+テナントを 1 つずつ追加する代わりに、訪問者自身に作成してもらうには、次のように設定します。
+
+1. `APP_BASE_URL` にメインの公開アドレス、`SIGNUP_ENABLED` に `true` を設定します。一般公開する環境では `MAX_TENANTS` で上限も設定します。設定後、`kinet-api` を再起動します。
+2. 確認リンクを届けるため、[送信メールを設定](../guides/platform-administration.md)します。
+
+確認メールの送信は 1 つのアドレスにつき 1 分に 1 通まで、未使用のリンクは 24 時間で 10 件までですが、接続元ごとの制限はありません。一般公開する環境では、リバースプロキシで `/api/v1/auth/` にレート制限を設定してください。訪問者側の手順は[サインアップでテナントを作成する](../concepts/tenants.md#sign-up)を参照してください。
 
 ## デモログインヒント（任意） {#optional-demo-login-hints}
 

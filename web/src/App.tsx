@@ -11,6 +11,8 @@ import {
 } from '@/shared/types';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import LoginPage from './auth/LoginPage';
+import SignupPage from './auth/SignupPage';
+import SignupVerifyPage from './auth/SignupVerifyPage';
 
 const OpsApp = lazy(() => import('./ops/OpsApp'));
 const PlatformApp = lazy(() => import('./platform/PlatformApp'));
@@ -155,7 +157,8 @@ function RequireRole({
   return <Suspense fallback={<SessionLoading label="Loading workspace" />}>{children}</Suspense>;
 }
 
-function PublicLoginRoute() {
+/** Shows a page for visitors, sending signed-in users to where they were heading. */
+function PublicRoute({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
 
@@ -168,7 +171,7 @@ function PublicLoginRoute() {
     return <Navigate to={resolveSafePostLoginRoute(from, user.role)} replace />;
   }
 
-  return <LoginPage />;
+  return children;
 }
 
 function HomeRedirect() {
@@ -193,7 +196,17 @@ function HomeRedirect() {
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/login" element={<PublicLoginRoute />} />
+      <Route
+        path="/login"
+        element={
+          <PublicRoute>
+            <LoginPage />
+          </PublicRoute>
+        }
+      />
+      {/* Open to signed-in users too: a sign-up link's page sends them here to start over. */}
+      <Route path="/signup" element={<SignupPage />} />
+      <Route path="/signup/verify" element={<SignupVerifyPage />} />
       <Route
         path="/ops/*"
         element={

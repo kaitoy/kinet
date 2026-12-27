@@ -9,8 +9,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::routes::{
-    extract_cookie, generate_refresh_token, hash_refresh_token, issue_session_response,
-    revoke_all_active_tokens, AuthTokenResponse, AuthUserSummary, UserRow, REFRESH_COOKIE_NAME,
+    extract_cookie, generate_token, hash_token, issue_session_response, revoke_all_active_tokens,
+    AuthTokenResponse, AuthUserSummary, UserRow, REFRESH_COOKIE_NAME,
 };
 use crate::auth::{AvatarStyle, Role};
 use crate::error::{ApiError, ErrorResponse};
@@ -205,7 +205,7 @@ pub(crate) async fn insert_refresh_token(
     selected_tenant_id: Option<Uuid>,
     impersonation_event_id: Option<Uuid>,
 ) -> Result<String, sqlx::Error> {
-    let raw = generate_refresh_token();
+    let raw = generate_token();
     sqlx::query(
         "INSERT INTO refresh_tokens (
              id, user_id, token_hash, expires_at, selected_tenant_id, impersonation_event_id
@@ -214,7 +214,7 @@ pub(crate) async fn insert_refresh_token(
     )
     .bind(Uuid::now_v7())
     .bind(user_id)
-    .bind(hash_refresh_token(&raw))
+    .bind(hash_token(&raw))
     .bind(Utc::now() + Duration::days(ttl_days))
     .bind(selected_tenant_id)
     .bind(impersonation_event_id)
@@ -237,7 +237,7 @@ async fn rotate_session(
          WHERE token_hash = $1
          FOR UPDATE",
     )
-    .bind(hash_refresh_token(&raw_cookie))
+    .bind(hash_token(&raw_cookie))
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::Unauthorized)?;

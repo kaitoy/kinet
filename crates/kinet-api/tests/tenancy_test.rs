@@ -592,13 +592,7 @@ async fn outgoing_emails_stay_inside_the_tenant(pool: PgPool) {
     let (app, state) = common::test_app(pool.clone());
     let a = tenant(&pool, &state, "default").await;
     let b = tenant(&pool, &state, "acme").await;
-    sqlx::query(
-        "UPDATE smtp_settings
-         SET enabled = TRUE, host = 'smtp.example.com', from_email = 'noreply@example.com'",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    common::enable_smtp(&pool).await;
 
     // Creating a ticket queues an email to the tenant's other workbench user, its admin.
     let ticket = Uuid::now_v7();

@@ -16,6 +16,20 @@ A **tenant** is one organization using a kinet deployment. Tickets, users, group
 
 Enter the tenant name together with your email and password. The browser remembers the last tenant name you signed in to. The sign-in page never lists tenants, and an unknown name gives the same error as a wrong password.
 
+## Creating a tenant by signing up {#sign-up}
+
+If your operator has turned on sign-up, the sign-in page at the main address shows **Create an account**:
+
+1. Enter your organization name, your name, and your email address.
+2. Open the link in the confirmation email within 24 hours, choose a password, and select **Complete sign-up**. Nothing is created before that.
+3. kinet creates the tenant, signs you in as its admin, and shows the tenant name.
+
+The tenant name is made from the organization name and a random ending, such as `acme-3fa9c1`. A name without Latin letters or digits gives `tenant-3fa9c1`. You need it each time you sign in, so keep the confirmation email, which also contains it.
+
+If no email arrives, check the address and your spam folder, then try again after a minute. An address can have at most 10 unused links at a time; each expires after 24 hours.
+
+If you are already signed in when you complete a sign-up, that browser is signed out of the earlier account.
+
 ## A tenant's own address {#subdomains}
 
 If your operator has set up subdomains, each tenant also has its own address, such as `https://acme.kinet.example.com` for the tenant `acme`. The sign-in page there asks only for email and password. Sessions are separate per address, so you can be signed in to two tenants in one browser. Links in notification emails always use the main address. See [Tenant subdomains](../operations/deployment.md#tenant-subdomains).

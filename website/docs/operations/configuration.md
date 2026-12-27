@@ -24,6 +24,8 @@ This page collects every environment variable and configuration file setting acr
 | `JWT_PUBLIC_KEY_PEM` | *(unset — derived from private key)* | SPKI or PKCS#1 PEM | Optional public key verified against `JWT_PRIVATE_KEY_PEM` at startup. |
 | `JWT_SECONDARY_PUBLIC_KEY_PEM` | *(unset)* | SPKI or PKCS#1 PEM | Previous public key published alongside the active key in `/.well-known/jwks.json` during zero-downtime key rotation. |
 | `APP_BASE_URL` | *(unset)* | `http://` or `https://` origin only (no path, query, fragment, or userinfo; single trailing `/` stripped) | Main public address. Tenants' own addresses are [subdomains](./deployment.md#tenant-subdomains) of it. Also used for clickable ticket deep links (`/ops/tickets/{id}`, `/portal/tickets/{id}`) and email threading header domains. Invalid values fail startup. When unset, emails omit links. |
+| `SIGNUP_ENABLED` | `false` | `true` or `false` | Lets visitors [create their own tenant](../concepts/tenants.md#sign-up). Also needs `APP_BASE_URL` and working SMTP settings; until all three are in place, the sign-in page does not offer it. |
+| `MAX_TENANTS` | *(unset)* | Integer of at least `1` | Most tenants the deployment may hold, counting `default` and inactive ones. At the limit, sign-up is no longer offered and super admins cannot add tenants. Existing tenants are unaffected. Unset means no limit. Set it when you open sign-up to the public. |
 | `RUST_LOG` | `kinet_api=info,tower_http=info` | Tracing filter syntax | Controls structured log verbosity. |
 
 ## Secret encryption
@@ -127,6 +129,7 @@ When someone clicks a download icon, the browser receives a link that is valid f
 | `KINET_DATABASE_URL` | `postgres://kinet:kinet@postgres:5432/kinet` | Overrides `DATABASE_URL` passed to `kinet-api` in Compose. |
 | `STORAGE_*`, `ATTACHMENT_MAX_BYTES`, `ATTACHMENT_UPLOAD_CONCURRENCY` | Bundled `object-storage` service | Override to point the local stack at another bucket; set `STORAGE_BUCKET=` (empty) to disable attachments. |
 | `APP_BASE_URL` | *(empty)* | Passed through to `kinet-api` for email deep links (defaults to `${APP_URL}` in `infra/aws/docker-compose.yml`). |
+| `SIGNUP_ENABLED`, `MAX_TENANTS` | *(empty)* | Passed through to `kinet-api` for self-service sign-up and the tenant limit. |
 | `SECRET_ENCRYPTION_KEY`, `SECRET_KEY_FILE`, `SECRET_ENCRYPTION_KEY_FALLBACKS` | *(empty)* | Passed through to `kinet-api` for secret encryption and key rotation. |
 | `SMTP_*` | *(empty — disabled)* | Optional startup overrides for outbound SMTP email settings. |
 | `EMAIL_*` | *(empty — built-in defaults)* | Optional tuning variables for the outbound email delivery worker. |

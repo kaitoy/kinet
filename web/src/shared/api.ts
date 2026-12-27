@@ -274,14 +274,18 @@ export async function refreshSession(): Promise<AuthSessionResponse | null> {
 }
 
 /**
- * Posts to an endpoint that rotates the refresh cookie into a different session (tenant
- * selection or impersonation) and switches to the returned session.
+ * Posts to an endpoint that replaces the refresh cookie with a different session (tenant
+ * selection, impersonation, or a completed sign-up) and switches to the returned session.
  *
  * It takes the refresh slot, so no refresh can present the cookie it is replacing: the server
  * treats a reused refresh token as stolen and ends every session of the user.
  */
 export async function changeSession(
-  path: '/api/v1/auth/tenant' | '/api/v1/auth/impersonate' | '/api/v1/auth/impersonate/stop',
+  path:
+    | '/api/v1/auth/tenant'
+    | '/api/v1/auth/impersonate'
+    | '/api/v1/auth/impersonate/stop'
+    | '/api/v1/auth/signup/complete',
   body?: unknown,
 ): Promise<void> {
   while (refreshInFlight) {

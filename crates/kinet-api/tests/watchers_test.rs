@@ -179,7 +179,12 @@ async fn requesters_share_portal_tickets_with_participants(pool: sqlx::PgPool) {
     assert_eq!(status, StatusCode::OK);
 
     // Invalid emails and the owner's own email are rejected.
-    for email in ["alice@example.com", "  ", "not-an-email"] {
+    for email in [
+        "alice@example.com",
+        "  ",
+        "not-an-email",
+        "a<bob@example.com>",
+    ] {
         let (status, body) = call(
             &app,
             Method::POST,

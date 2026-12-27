@@ -533,6 +533,17 @@ export interface ImpersonatorSummary {
 export interface LoginOptionsResponse {
   /** Tenant named by the subdomain, whether or not it exists; `null` on the main address. */
   tenant: string | null;
+  /** Whether the page may offer to create a tenant. */
+  signup: boolean;
+}
+
+/** Form submitted by a visitor who wants a tenant of their own. */
+export interface SignupRequest {
+  /** Display name of the new tenant; its sign-in name is derived from this. */
+  organization_name: string;
+  /** Name of the tenant's first admin, who chooses a password from the emailed link. */
+  display_name: string;
+  email: string;
 }
 
 export interface AuthSessionResponse {

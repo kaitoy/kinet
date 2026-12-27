@@ -111,6 +111,9 @@ Defaults in [docker-compose.yml](docker-compose.yml) are intended for local deve
 | `REFRESH_TTL_DAYS` | `30` | Refresh cookie lifetime in days (`>= 1`) |
 | `ARCHIVE_AFTER_DAYS` | `90` | Days after closing before a ticket and its comments/links are archived out of active sync (`>= 1`) |
 | `COOKIE_SECURE` | `false` | Set `true` when serving behind HTTPS |
+| `APP_BASE_URL` | *(unset)* | Main public address; tenants are its subdomains, and links in emails point to it |
+| `SIGNUP_ENABLED` | `false` | Let visitors [create their own tenant](https://kaitoy.github.io/kinet/docs/concepts/tenants#sign-up); also needs `APP_BASE_URL` and SMTP settings |
+| `MAX_TENANTS` | *(unset — no limit)* | Most tenants the deployment may hold, including `default` |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Comma-separated allowed origins (wildcard `*` is rejected because credentials are enabled) |
 | `STORAGE_BUCKET` / `STORAGE_ENDPOINT` / `STORAGE_REGION` / `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` | Bundled local `object-storage` service in Compose; *(unset — attachments disabled)* in `kinet-api` | S3-compatible attachment storage; see the [configuration reference](https://kaitoy.github.io/kinet/docs/operations/configuration#attachment-storage-optional) |
 | `ATTACHMENT_MAX_BYTES` | `26214400` (25 MiB) | Maximum attachment size |

@@ -72,6 +72,10 @@ if [ -n "${STORAGE_SECRET_ACCESS_KEY:-}" ]; then
   upsert_ssm_secret "${SSM_PREFIX}/storage/secret-access-key" "$STORAGE_SECRET_ACCESS_KEY" "Optional S3 secret access key for kinet-api attachment storage"
 fi
 
+if [ -n "${SMTP_PASSWORD:-}" ]; then
+  upsert_ssm_secret "${SSM_PREFIX}/smtp/password" "$SMTP_PASSWORD" "Optional SMTP relay password for kinet-api outbound email"
+fi
+
 log "=== Phase 3/6: Resolving regional AWS parameters ==="
 case "$USE_SPOT" in
   true|false) ;;
@@ -184,6 +188,15 @@ STORAGE_BUCKET="$EFFECTIVE_STORAGE_BUCKET" \
 STORAGE_REGION="$EFFECTIVE_STORAGE_REGION" \
 ATTACHMENT_MAX_BYTES="$ATTACHMENT_MAX_BYTES" \
 ATTACHMENT_UPLOAD_CONCURRENCY="$ATTACHMENT_UPLOAD_CONCURRENCY" \
+SIGNUP_ENABLED="$SIGNUP_ENABLED" \
+MAX_TENANTS="$MAX_TENANTS" \
+SMTP_ENABLED="$SMTP_ENABLED" \
+SMTP_HOST="$SMTP_HOST" \
+SMTP_PORT="$SMTP_PORT" \
+SMTP_SECURITY="$SMTP_SECURITY" \
+SMTP_USERNAME="$SMTP_USERNAME" \
+SMTP_FROM_EMAIL="$SMTP_FROM_EMAIL" \
+SMTP_FROM_NAME="$SMTP_FROM_NAME" \
 AUTO_SEED_DEMO="$AUTO_SEED_DEMO" \
   node -e '
     const fs = require("node:fs");
@@ -213,6 +226,15 @@ AUTO_SEED_DEMO="$AUTO_SEED_DEMO" \
       "STORAGE_REGION",
       "ATTACHMENT_MAX_BYTES",
       "ATTACHMENT_UPLOAD_CONCURRENCY",
+      "SIGNUP_ENABLED",
+      "MAX_TENANTS",
+      "SMTP_ENABLED",
+      "SMTP_HOST",
+      "SMTP_PORT",
+      "SMTP_SECURITY",
+      "SMTP_USERNAME",
+      "SMTP_FROM_EMAIL",
+      "SMTP_FROM_NAME",
       "AUTO_SEED_DEMO",
     ];
     const shellQuote = (v) => "\x27" + String(v ?? "").replace(/\x27/g, "\x27\"\x27\"\x27") + "\x27";

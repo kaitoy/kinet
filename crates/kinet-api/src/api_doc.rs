@@ -11,7 +11,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use uuid::Uuid;
 
-use crate::auth::routes::{extract_cookie, hash_refresh_token, REFRESH_COOKIE_NAME};
+use crate::auth::routes::{extract_cookie, hash_token, REFRESH_COOKIE_NAME};
 use crate::auth::{AuthUser, Role};
 use crate::error::ApiError;
 use crate::openapi::openapi_json_pretty;
@@ -66,7 +66,7 @@ impl FromRequestParts<AppState> for OperatorDocAuth {
         }
 
         if let Some(raw_cookie) = extract_cookie(&parts.headers, REFRESH_COOKIE_NAME) {
-            let token_hash = hash_refresh_token(&raw_cookie);
+            let token_hash = hash_token(&raw_cookie);
             let row: Option<RefreshSessionUserRow> = sqlx::query_as(
                 "SELECT u.id, u.tenant_id, u.role,
                         u.is_active AND COALESCE(t.is_active, TRUE) AS is_active

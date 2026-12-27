@@ -48,6 +48,9 @@ pub enum ApiError {
     /// Conflict arising from a domain or business-rule invariant violation.
     #[error("conflict: {0}")]
     BusinessConflict(String),
+    /// The caller must wait before repeating the request.
+    #[error("too many requests: {0}")]
+    TooManyRequests(String),
     /// Upstream dependency returned an invalid or failed HTTP response.
     #[error("bad gateway: {0}")]
     BadGateway(String),
@@ -96,6 +99,12 @@ impl ApiError {
                 Some(json!({ "conflicts": fields })),
             ),
             Self::BusinessConflict(msg) => (StatusCode::CONFLICT, "conflict", msg, None),
+            Self::TooManyRequests(msg) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_requests",
+                msg,
+                None,
+            ),
             Self::BadGateway(msg) => (StatusCode::BAD_GATEWAY, "bad_gateway", msg, None),
             Self::GatewayTimeout(msg) => {
                 (StatusCode::GATEWAY_TIMEOUT, "gateway_timeout", msg, None)

@@ -9,7 +9,7 @@ use sqlx::{PgExecutor, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{normalize_email, RequesterUser};
+use crate::auth::{validate_and_normalize_email, RequesterUser};
 use crate::domain::{CommentVisibility, TicketType};
 use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::emit::{
@@ -766,12 +766,7 @@ pub async fn add_participant(
     headers: HeaderMap,
     Json(req): Json<AddPortalParticipantRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let email = normalize_email(&req.email);
-    if !email.contains('@') {
-        return Err(ApiError::Validation(
-            "'email' must be a valid email address".to_string(),
-        ));
-    }
+    let email = validate_and_normalize_email(&req.email)?;
     let request_id = extract_request_id(&headers);
 
     let mut tx = state.pool.begin().await?;

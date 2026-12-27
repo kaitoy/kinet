@@ -23,6 +23,8 @@ pub mod queues;
 pub mod response;
 /// Runtime-customizable ticket field and selectable option metadata, validation, and admin routes.
 pub mod schema;
+/// Self-service sign-up, which creates a tenant and its first admin.
+pub mod signup;
 pub mod sync;
 /// Platform administration of tenants and their impersonation history (super admins only).
 pub mod tenants;
@@ -93,6 +95,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(portal::router())
         .merge(queues::router())
         .merge(schema::router())
+        .merge(signup::router())
         .merge(sync::router())
         .merge(tenants::router())
         .merge(tickets::router())

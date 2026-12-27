@@ -57,7 +57,7 @@ All three commands accept `--flag value` or `--flag=value` syntax.
 
 | Field | Requirement |
 |---|---|
-| `--email` | Must be a valid email address containing `@` (normalized to lowercase). |
+| `--email` | Must be a valid email address (normalized to lowercase). |
 | `--name` | Non-empty display name (1–200 characters). |
 | `--password` | Minimum 8 characters, between 8 and 1024 UTF-8 bytes. |
 
@@ -67,6 +67,15 @@ Once your first administrator is signed in:
 
 - Open **Administration → Users** in the Operator Workbench sidebar to create `Admin`, `Operator`, and `Requester` accounts, edit roles, deactivate users, or reset passwords. See [Administration](../guides/administration.md#user-management) for full details.
 - For automated provisioning scripts, administrators can also call the `/api/v1/users` REST endpoints (`GET`, `POST`, `PATCH /api/v1/users/{id}`, and `POST /api/v1/users/{id}/reset-password`).
+
+## Letting organizations sign up {#sign-up}
+
+To let visitors create their own tenant instead of adding each one yourself:
+
+1. Set `APP_BASE_URL` to the main public address, `SIGNUP_ENABLED=true`, and, on a public deployment, a limit in `MAX_TENANTS`. Then restart `kinet-api`.
+2. [Configure outbound email](../guides/platform-administration.md), which delivers the confirmation links.
+
+kinet limits confirmation emails to one per address per minute, and to 10 unused links per address in 24 hours, but not requests per client. On a public deployment, add a rate limit for `/api/v1/auth/` at your reverse proxy. See [Creating a tenant by signing up](../concepts/tenants.md#sign-up) for what visitors see.
 
 ## Optional demo login hints
 

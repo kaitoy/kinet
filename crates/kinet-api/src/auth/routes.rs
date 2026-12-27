@@ -11,6 +11,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -75,6 +76,8 @@ pub struct LoginRequest {
 pub struct LoginOptionsResponse {
     /// Tenant named by the subdomain, whether or not it exists; `None` on the main address.
     pub tenant: Option<String>,
+    /// Whether the page may offer to create a tenant (`POST /api/v1/auth/signup`).
+    pub signup: bool,
 }
 
 /// Authenticated user summary embedded in login and refresh responses.
@@ -170,13 +173,17 @@ pub async fn jwks(State(state): State<AppState>) -> impl IntoResponse {
         (status = 200, description = "Sign-in options of this address", body = ApiResponse<LoginOptionsResponse>),
     )
 )]
-pub async fn login_options(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    ApiOk(LoginOptionsResponse {
+pub async fn login_options(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(ApiOk(LoginOptionsResponse {
         tenant: tenant_of_host(&state, &headers),
-    })
+        signup: crate::signup::is_available(&state, &headers).await?,
+    }))
 }
 
-fn tenant_of_host(state: &AppState, headers: &HeaderMap) -> Option<String> {
+pub(crate) fn tenant_of_host(state: &AppState, headers: &HeaderMap) -> Option<String> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
     state.config.tenant_from_host(host)
 }
@@ -233,7 +240,16 @@ pub async fn login(
         return Err(ApiError::Unauthorized);
     };
 
-    let mut tx = state.pool.begin().await?;
+    let tx = state.pool.begin().await?;
+    open_session(&state, tx, user_id).await
+}
+
+/// Sign `user_id` in, commit `tx`, and return the session response with its refresh cookie.
+pub(crate) async fn open_session(
+    state: &AppState,
+    mut tx: Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<Response, ApiError> {
     let user: Option<UserRow> = sqlx::query_as(
         "SELECT u.id, u.display_name, u.email, u.role, u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
                 u.avatar_style, u.avatar_updated_at, u.tenant_id
@@ -254,7 +270,7 @@ pub async fn login(
         return Err(ApiError::Forbidden);
     }
 
-    link_shadow_tickets_tx(&mut tx, user.id, &email).await?;
+    link_shadow_tickets_tx(&mut tx, user.id, &normalize_email(&user.email)).await?;
     let raw_refresh =
         session::insert_refresh_token(&mut tx, user.id, state.config.refresh_ttl_days, None, None)
             .await?;
@@ -262,7 +278,7 @@ pub async fn login(
     let session = session::SessionIdentity::new(user, tenant, None, None)?;
     tx.commit().await?;
 
-    issue_session_response(&state, session, &raw_refresh)
+    issue_session_response(state, session, &raw_refresh)
 }
 
 /// Revoke the current refresh token (if present) and clear the HttpOnly refresh cookie.
@@ -280,11 +296,7 @@ pub async fn logout(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
     if let Some(raw_cookie) = extract_cookie(&headers, REFRESH_COOKIE_NAME) {
-        let token_hash = hash_refresh_token(&raw_cookie);
-        sqlx::query(&revoke_tokens_sql("token_hash = $1"))
-            .bind(&token_hash)
-            .execute(&state.pool)
-            .await?;
+        revoke_token(&state.pool, &raw_cookie).await?;
     }
 
     let cleared = build_refresh_cookie_header("", 0, state.config.cookie_secure)?;
@@ -438,6 +450,18 @@ fn revoke_tokens_sql(condition: &'static str) -> String {
     )
 }
 
+/// Revoke the session of one raw refresh token, ending any impersonation it was carrying out.
+pub(crate) async fn revoke_token<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    raw: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&revoke_tokens_sql("token_hash = $1"))
+        .bind(hash_token(raw))
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
 /// Revoke every active session of a user, ending any impersonation they were carrying out.
 pub(crate) async fn revoke_all_active_tokens(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -467,13 +491,15 @@ pub(crate) fn is_unique_violation(err: &sqlx::Error) -> bool {
     )
 }
 
-pub(crate) fn generate_refresh_token() -> String {
+/// Generate an opaque secret, for a refresh cookie or an emailed link.
+pub(crate) fn generate_token() -> String {
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-pub(crate) fn hash_refresh_token(raw: &str) -> String {
+/// Hash a token from [`generate_token`] into the form the database stores.
+pub(crate) fn hash_token(raw: &str) -> String {
     hex::encode(Sha256::digest(raw.as_bytes()))
 }
 

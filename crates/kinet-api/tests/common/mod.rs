@@ -24,6 +24,24 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+/// Turn on outgoing email, with a relay that needs no password.
+pub async fn enable_smtp(pool: &PgPool) {
+    sqlx::query(
+        "UPDATE smtp_settings
+         SET enabled = TRUE,
+             host = 'smtp.example.com',
+             port = 587,
+             security = 'starttls',
+             from_email = 'noreply@kinet.example.com',
+             from_name = 'kinet'
+         WHERE id = $1",
+    )
+    .bind(kinet_api::notifications::smtp::SMTP_SETTINGS_SINGLETON_ID)
+    .execute(pool)
+    .await
+    .expect("enable smtp settings");
+}
+
 /// Recorded outbound email captured by [`MockEmailSender`].
 #[derive(Debug, Clone)]
 pub struct SentEmailRecord {
