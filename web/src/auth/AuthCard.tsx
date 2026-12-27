@@ -19,15 +19,12 @@ export function AuthCard({
   description,
   error,
   children,
-  footer,
 }: {
   title: string;
   description: ReactNode;
   /** Why the last submit failed, shown above the content. */
   error?: string | null;
   children: ReactNode;
-  /** Rendered below the content, inside the card. */
-  footer?: ReactNode;
 }) {
   return (
     <main
@@ -59,7 +56,6 @@ export function AuthCard({
           {error && <RetryAlert message={error} />}
           {children}
         </CardContent>
-        {footer}
       </Card>
     </main>
   );

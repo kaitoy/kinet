@@ -1,65 +1,14 @@
 import { Eye, EyeOff } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { CardFooter } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Separator } from '@/components/ui/separator';
 import { ApiClientError } from '@/shared/api';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { AuthCard, AuthLink } from './AuthCard';
 import { useAuth } from './AuthContext';
 import { readLastTenant } from './lastTenant';
 import { useLoginOptions } from './useLoginOptions';
-
-/** Public demo account credentials exposed by an opt-in `/demo.json` file. */
-interface DemoAccount {
-  label: string;
-  email: string;
-  password: string;
-}
-
-/** Validated payload returned by `/demo.json` in public demo deployments. */
-interface DemoConfig {
-  notice: string | null;
-  accounts: DemoAccount[];
-}
-
-function parseDemoConfig(raw: unknown): DemoConfig | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return null;
-  }
-  const obj = raw as Record<string, unknown>;
-  if (!Array.isArray(obj.accounts) || obj.accounts.length === 0) {
-    return null;
-  }
-
-  const accounts: DemoAccount[] = [];
-  for (const item of obj.accounts) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      return null;
-    }
-    const entry = item as Record<string, unknown>;
-    if (
-      typeof entry.label !== 'string' ||
-      typeof entry.email !== 'string' ||
-      typeof entry.password !== 'string'
-    ) {
-      return null;
-    }
-    const label = entry.label.trim();
-    const email = entry.email.trim();
-    const password = entry.password;
-    if (!label || !email || !password) {
-      return null;
-    }
-    accounts.push({ label, email, password });
-  }
-
-  const notice =
-    typeof obj.notice === 'string' && obj.notice.trim().length > 0 ? obj.notice.trim() : null;
-  return { notice, accounts };
-}
 
 /**
  * Unauthenticated sign-in view adopting the calm `portal` workspace sub-theme.
@@ -79,7 +28,6 @@ export default function LoginPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [demoConfig, setDemoConfig] = useState<DemoConfig | null>(null);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -87,39 +35,6 @@ export default function LoginPage() {
   useEffect(() => {
     document.title = 'Sign In | kinet';
   }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch('/demo.json', { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) {
-          return null;
-        }
-        const contentType = res.headers.get('content-type') ?? '';
-        if (contentType && !contentType.includes('json')) {
-          return null;
-        }
-        return parseDemoConfig(await res.json());
-      })
-      .then((parsed) => {
-        if (parsed) {
-          setDemoConfig(parsed);
-        }
-      })
-      .catch(() => {
-        // Ignore 404, abort, network, or JSON parse errors when not running in demo mode.
-      });
-    return () => controller.abort();
-  }, []);
-
-  function applyDemoAccount(account: DemoAccount) {
-    setTenant('default');
-    setEmail(account.email);
-    setPassword(account.password);
-    setEmailError(null);
-    setPasswordError(null);
-    setSubmitError(null);
-  }
 
   function validateEmailField(value: string): string | null {
     const trimmed = value.trim();
@@ -194,48 +109,6 @@ export default function LoginPage() {
         )
       }
       error={submitError}
-      footer={
-        demoConfig && loginOptions && (!hostTenant || hostTenant === 'default') && (
-          <>
-            <Separator />
-            <CardFooter className="block px-7 pt-0">
-              <aside
-                aria-label="Demo accounts"
-                className="space-y-3 rounded-[var(--radius-control)] border border-border bg-muted p-3.5"
-              >
-                {demoConfig.notice && (
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {demoConfig.notice}
-                  </p>
-                )}
-                <ul className="flex flex-col gap-2">
-                  {demoConfig.accounts.map((account) => (
-                    <li key={account.email} className="flex items-center justify-between gap-3">
-                      <div className="flex min-w-0 flex-col">
-                        <span className="text-sm font-semibold text-foreground">
-                          {account.label}
-                        </span>
-                        <span className="break-all font-mono text-xs text-muted-foreground">
-                          {account.email}
-                        </span>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        aria-label={`Use ${account.label} demo account`}
-                        onClick={() => applyDemoAccount(account)}
-                      >
-                        Use
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              </aside>
-            </CardFooter>
-          </>
-        )
-      }
     >
       <form
         method="post"
