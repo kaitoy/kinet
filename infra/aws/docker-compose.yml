@@ -194,8 +194,6 @@ services:
     mem_limit: 64m
     ports:
       - "80:80"
-    volumes:
-      - ./demo.json:/usr/share/nginx/html/demo.json:ro
     depends_on:
       kinet-api:
         condition: service_healthy

@@ -59,7 +59,6 @@ load_demo_env() {
   export DEMO_REQUESTER_EMAIL="${DEMO_REQUESTER_EMAIL:-requester@demo.kinet.invalid}"
   export DEMO_REQUESTER_NAME="${DEMO_REQUESTER_NAME:-Demo Requester}"
   export DEMO_RESET_ONCALENDAR="${DEMO_RESET_ONCALENDAR:-*-*-* 03:00:00 Asia/Tokyo}"
-  export DEMO_NOTICE="${DEMO_NOTICE:-Public demo — data resets daily at 03:00 JST.}"
   export BUDGET_EMAIL="${BUDGET_EMAIL:-}"
   export BUDGET_LIMIT_USD="${BUDGET_LIMIT_USD:-3}"
   export CUSTOM_DOMAIN="${CUSTOM_DOMAIN:-}"

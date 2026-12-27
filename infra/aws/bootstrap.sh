@@ -77,7 +77,6 @@ export AUTO_SEED_DEMO="${AUTO_SEED_DEMO:-true}"
 
 echo "[kinet-bootstrap] Rendering runtime env files from SSM Parameter Store (${SSM_PREFIX})..."
 python3 - <<'PY'
-import json
 import os
 import subprocess
 
@@ -193,26 +192,6 @@ with open("/opt/kinet/smtp.env", "w", encoding="utf-8") as f:
     f.write(f"SMTP_PASSWORD={clean_smtp_password}\n")
 os.chmod("/opt/kinet/smtp.env", 0o600)
 
-demo_payload = {
-    "notice": os.environ["DEMO_NOTICE"],
-    "accounts": [
-        {
-            "label": "Operator",
-            "email": os.environ["DEMO_OPERATOR_EMAIL"],
-            "password": demo_op_pw,
-        },
-        {
-            "label": "Requester",
-            "email": os.environ["DEMO_REQUESTER_EMAIL"],
-            "password": demo_req_pw,
-        },
-    ],
-}
-with open("/opt/kinet/demo.json", "w", encoding="utf-8") as f:
-    json.dump(demo_payload, f, indent=2)
-    f.write("\n")
-os.chmod("/opt/kinet/demo.json", 0o644)
-
 if dockerhub_token:
     subprocess.run(
         ["docker", "login", "-u", os.environ["DOCKERHUB_NAMESPACE"], "--password-stdin"],
@@ -250,6 +229,7 @@ systemctl daemon-reload
 systemctl enable --now kinet-demo-reset.timer
 
 echo "[kinet-bootstrap] Pulling images and starting Docker Compose stack..."
+rm -f /opt/kinet/demo.json
 docker compose pull -q
 docker compose up -d --remove-orphans
 

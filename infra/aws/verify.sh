@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verify the live AWS deployment end-to-end through CloudFront:
-#   1. /healthz, /readyz, /.well-known/jwks.json, and /demo.json HTTP checks
+#   1. /healthz, /readyz, and /.well-known/jwks.json HTTP checks
 #   2. Full scripts/e2e-verify.mjs suite (auth, RBAC, PowerSync streaming,
 #      conflict merge, portal isolation, archive search/reopen, bundle isolation)
 #
@@ -20,11 +20,10 @@ APP_HOST="$(node -e 'console.log(new URL(process.argv[1]).hostname)' "$APP_URL")
 APP_HOST="${APP_HOST%$'\r'}"
 log "Verifying live deployment at ${APP_URL}"
 
-log "1. Checking /healthz, /readyz, /.well-known/jwks.json, and /demo.json..."
+log "1. Checking /healthz, /readyz, and /.well-known/jwks.json..."
 curl -fsS "${APP_URL}/healthz" | grep -q '"ok"' || die "/healthz check failed"
 curl -fsS "${APP_URL}/readyz" | grep -q '"ready"' || die "/readyz check failed"
 curl -fsS "${APP_URL}/.well-known/jwks.json" | grep -q '"RS256"' || die "JWKS check failed"
-curl -fsS "${APP_URL}/demo.json" | grep -q '"accounts"' || die "/demo.json check failed"
 log "HTTP probe checks passed."
 
 ADMIN_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/admin/password")"
@@ -77,10 +76,10 @@ KINET_OPERATOR_PASSWORD="$DEMO_OPERATOR_PASSWORD" \
 log "Verification passed!"
 log ""
 log "Manual browser checklist:"
-log "  - Open ${APP_URL}/login and confirm the Demo Accounts panel appears."
+log "  - Open ${APP_URL}/login and confirm the sign-in form loads without any Demo Accounts panel."
 if [[ "$APP_HOST" != *.cloudfront.net ]]; then
   log "  - Open https://default.${APP_HOST}/login and confirm the Tenant input is hidden and sign-in targets 'default'."
 fi
-log "  - Click 'Use' on Operator, sign in, and confirm /ops loads and syncs tickets via OPFS + PowerSync."
-log "  - Sign out, click 'Use' on Requester, sign in, and confirm /portal shows the seeded requests/inquiries."
+log "  - Sign in as ${DEMO_OPERATOR_EMAIL} (password from SSM ${SSM_PREFIX}/demo/operator-password) and confirm /ops loads and syncs tickets via OPFS + PowerSync."
+log "  - Sign out, sign in as ${DEMO_REQUESTER_EMAIL} (password from SSM ${SSM_PREFIX}/demo/requester-password), and confirm /portal shows the seeded requests/inquiries."
 log "  - Note: e2e-verify.mjs creates test users/tickets; run a demo reset to restore a clean public demo."
