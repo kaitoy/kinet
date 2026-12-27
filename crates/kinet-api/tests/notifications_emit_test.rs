@@ -1254,23 +1254,6 @@ struct OutboxRow {
     max_attempts: i32,
 }
 
-async fn enable_smtp(pool: &PgPool) {
-    sqlx::query(
-        "UPDATE smtp_settings
-         SET enabled = TRUE,
-             host = 'smtp.example.com',
-             port = 587,
-             security = 'starttls',
-             from_email = 'noreply@kinet.example.com',
-             from_name = 'kinet'
-         WHERE id = $1",
-    )
-    .bind(kinet_api::notifications::smtp::SMTP_SETTINGS_SINGLETON_ID)
-    .execute(pool)
-    .await
-    .expect("enable smtp settings");
-}
-
 async fn fetch_ticket_outbox(pool: &PgPool, ticket_id: Uuid) -> Vec<OutboxRow> {
     sqlx::query_as(
         "SELECT id, channel, notification_id, ticket_id, recipient_user_id,
@@ -1295,7 +1278,7 @@ fn test_app_with_base_url(pool: PgPool, base_url: &str) -> (axum::Router, kinet_
 
 #[sqlx::test(migrations = "./migrations")]
 async fn emits_ticket_created_and_enqueues_email_for_unassigned_vs_assigned_tickets(pool: PgPool) {
-    enable_smtp(&pool).await;
+    common::enable_smtp(&pool).await;
     let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
 
     let actor_id = common::create_local_user(
@@ -1494,7 +1477,7 @@ async fn emits_ticket_created_and_enqueues_email_for_unassigned_vs_assigned_tick
 
 #[sqlx::test(migrations = "./migrations")]
 async fn emits_public_and_internal_comments_with_strict_requester_isolation(pool: PgPool) {
-    enable_smtp(&pool).await;
+    common::enable_smtp(&pool).await;
     let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
 
     let actor_id = common::create_local_user(
@@ -1703,7 +1686,7 @@ async fn emits_public_and_internal_comments_with_strict_requester_isolation(pool
 
 #[sqlx::test(migrations = "./migrations")]
 async fn portal_comment_auto_resume_deduplicates_to_single_comment_notification(pool: PgPool) {
-    enable_smtp(&pool).await;
+    common::enable_smtp(&pool).await;
     let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
 
     let actor_id = common::create_local_user(
@@ -1836,7 +1819,7 @@ async fn portal_comment_auto_resume_deduplicates_to_single_comment_notification(
 async fn emits_priority_escalated_only_when_display_order_decreases_and_never_to_requesters(
     pool: PgPool,
 ) {
-    enable_smtp(&pool).await;
+    common::enable_smtp(&pool).await;
     let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
 
     let actor_id = common::create_local_user(
@@ -2110,7 +2093,7 @@ async fn skips_outbox_when_smtp_disabled_or_user_opted_out(pool: PgPool) {
     assert!(fetch_ticket_outbox(&pool, ticket_disabled).await.is_empty());
 
     // 2. SMTP enabled, opted_out_id opts out of ticket_group_assigned -> gets in-app only; default_on_id gets both.
-    enable_smtp(&pool).await;
+    common::enable_smtp(&pool).await;
     sqlx::query(
         "INSERT INTO user_notification_preferences (user_id, notification_type, email_enabled)
          VALUES ($1, 'ticket_group_assigned', FALSE)",

@@ -1,7 +1,7 @@
 -- Idempotent daily demo reset for kinet.
 -- Uses DELETE (never TRUNCATE) so logical replication propagates removals cleanly
--- to PowerSync buckets. Preserves schema definitions/options, the admin +
--- two public demo accounts, and any super admins.
+-- to PowerSync buckets. Preserves the default tenant with its schema definitions/options, the
+-- admin + two public demo accounts, and any super admins. Every other tenant is deleted.
 --
 -- Required psql variables:
 --   -v admin_email=...
@@ -35,7 +35,18 @@ DELETE FROM ticket_counters;
 DELETE FROM refresh_tokens;
 DELETE FROM impersonation_events;
 
--- 4. Remove visitor-created users while keeping admin, the two demo accounts, and super admins
+-- 4. Remove sign-ups and every tenant but the default one, so they stop counting toward MAX_TENANTS.
+-- Their users go by tenant, since one may share an email with an account kept below.
+DELETE FROM pending_signups;
+DELETE FROM schema_audit_logs
+WHERE tenant_id IN (SELECT id FROM tenants WHERE slug <> 'default');
+DELETE FROM ticket_field_definitions
+WHERE tenant_id IN (SELECT id FROM tenants WHERE slug <> 'default');
+DELETE FROM users
+WHERE tenant_id IN (SELECT id FROM tenants WHERE slug <> 'default');
+DELETE FROM tenants WHERE slug <> 'default';
+
+-- 5. Remove visitor-created users while keeping admin, the two demo accounts, and super admins
 -- (only the CLI creates those, so none is visitor-created)
 DELETE FROM user_identities
 WHERE user_id NOT IN (

@@ -152,6 +152,22 @@ pub fn normalize_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
+/// Longest address allowed by RFC 5321.
+const MAX_EMAIL_CHARS: usize = 254;
+
+/// Normalize an email address with [`normalize_email`], rejecting one that mail cannot be sent to.
+///
+/// Strict, because `a<victim@example.com>` would pass a looser check and reach the victim.
+pub(crate) fn validate_and_normalize_email(raw: &str) -> Result<String, ApiError> {
+    let email = normalize_email(raw);
+    if email.len() > MAX_EMAIL_CHARS || email.parse::<lettre::Address>().is_err() {
+        return Err(ApiError::Validation(
+            "a valid email address is required".to_string(),
+        ));
+    }
+    Ok(email)
+}
+
 /// Atomically link any shadow-requester tickets of the user's tenant whose normalized email matches the user.
 pub async fn link_shadow_tickets_tx(
     tx: &mut Transaction<'_, Postgres>,
@@ -203,11 +219,8 @@ pub async fn seed_user_with_role(
     role: Role,
 ) -> anyhow::Result<Uuid> {
     let tenant_id = (role != Role::SuperAdmin).then_some(DEFAULT_TENANT_ID);
-    let normalized_email = normalize_email(email);
+    let normalized_email = validate_and_normalize_email(email)?;
     let trimmed_name = display_name.trim();
-    if normalized_email.is_empty() || !normalized_email.contains('@') {
-        anyhow::bail!("valid email is required");
-    }
     if trimmed_name.is_empty() {
         anyhow::bail!("display name must not be empty");
     }

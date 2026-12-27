@@ -93,6 +93,8 @@ services:
       - ./jwt.env
       - ./decision.env
       - ./storage.env
+      - path: ./smtp.env
+        format: raw
     environment:
       DATABASE_URL: "postgres://kinet_app:${DB_APP_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/kinet"
       HOST: "0.0.0.0"
@@ -119,8 +121,12 @@ services:
       STORAGE_REGION: "${STORAGE_REGION:-}"
       ATTACHMENT_MAX_BYTES: "${ATTACHMENT_MAX_BYTES:-1073741824}"
       ATTACHMENT_UPLOAD_CONCURRENCY: "${ATTACHMENT_UPLOAD_CONCURRENCY:-2}"
-      # Outbound email notifications and secret encryption (leave SMTP_ENABLED empty/false to disable)
+      # Outbound email notifications and secret encryption (leave SMTP_ENABLED empty/false to disable).
+      # SMTP_PASSWORD is loaded from ./smtp.env.
       APP_BASE_URL: "${APP_BASE_URL:-${APP_URL}}"
+      # Self-service sign-up (also needs APP_BASE_URL and SMTP); empty MAX_TENANTS is no limit
+      SIGNUP_ENABLED: "${SIGNUP_ENABLED:-}"
+      MAX_TENANTS: "${MAX_TENANTS:-}"
       SECRET_ENCRYPTION_KEY: "${SECRET_ENCRYPTION_KEY:-}"
       SECRET_KEY_FILE: "${SECRET_KEY_FILE:-}"
       SECRET_ENCRYPTION_KEY_FALLBACKS: "${SECRET_ENCRYPTION_KEY_FALLBACKS:-}"
@@ -129,7 +135,6 @@ services:
       SMTP_PORT: "${SMTP_PORT:-}"
       SMTP_SECURITY: "${SMTP_SECURITY:-}"
       SMTP_USERNAME: "${SMTP_USERNAME:-}"
-      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
       SMTP_FROM_EMAIL: "${SMTP_FROM_EMAIL:-}"
       SMTP_FROM_NAME: "${SMTP_FROM_NAME:-}"
       EMAIL_WORKER_IN_PROCESS: "${EMAIL_WORKER_IN_PROCESS:-}"

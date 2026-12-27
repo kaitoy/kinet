@@ -103,6 +103,9 @@ services:
       ATTACHMENT_UPLOAD_CONCURRENCY: "${ATTACHMENT_UPLOAD_CONCURRENCY:-4}"
       # Outbound email notifications and secret encryption (leave SMTP_ENABLED empty/false to disable)
       APP_BASE_URL: "${APP_BASE_URL:-}"
+      # Self-service sign-up (also needs APP_BASE_URL and SMTP); empty MAX_TENANTS is no limit
+      SIGNUP_ENABLED: "${SIGNUP_ENABLED:-}"
+      MAX_TENANTS: "${MAX_TENANTS:-}"
       SECRET_ENCRYPTION_KEY: "${SECRET_ENCRYPTION_KEY:-}"
       SECRET_KEY_FILE: "${SECRET_KEY_FILE:-}"
       SECRET_ENCRYPTION_KEY_FALLBACKS: "${SECRET_ENCRYPTION_KEY_FALLBACKS:-}"

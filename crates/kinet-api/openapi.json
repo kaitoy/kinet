@@ -1623,6 +1623,142 @@
         }
       }
     },
+    "/api/v1/auth/signup": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Store a sign-up form and mail its confirmation link. Nothing else is created yet.",
+        "operationId": "auth_signup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Confirmation email sent"
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sign-up is not available at this address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant limit is reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "A confirmation was just sent to this address, or too many were",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The confirmation email could not be sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/signup/complete": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Create the tenant and admin a confirmation link stands for, and sign the admin in.",
+        "description": "Ends the session the request's refresh cookie stands for, as the new one replaces it.",
+        "operationId": "auth_complete_signup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteSignupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Session of the new tenant's admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AuthTokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The link is unknown, used, or expired, or the password is not acceptable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sign-up is not available at this address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant limit is reached; the link stays valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/tenant": {
       "post": {
         "tags": [
@@ -2283,7 +2419,7 @@
             }
           },
           "409": {
-            "description": "The slug is taken",
+            "description": "The slug is taken, or the tenant limit is reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -8029,7 +8165,14 @@
           "data": {
             "type": "object",
             "description": "What the sign-in page needs to know about the address it was opened at.",
+            "required": [
+              "signup"
+            ],
             "properties": {
+              "signup": {
+                "type": "boolean",
+                "description": "Whether the page may offer to create a tenant (`POST /api/v1/auth/signup`)."
+              },
               "tenant": {
                 "type": [
                   "string",
@@ -11493,6 +11636,24 @@
           "internal"
         ]
       },
+      "CompleteSignupRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/auth/signup/complete`.",
+        "required": [
+          "token",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Password of the new tenant's admin."
+          },
+          "token": {
+            "type": "string",
+            "description": "Token from the confirmation link."
+          }
+        }
+      },
       "CreateFieldRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/schema/fields`.",
@@ -12314,7 +12475,14 @@
       "LoginOptionsResponse": {
         "type": "object",
         "description": "What the sign-in page needs to know about the address it was opened at.",
+        "required": [
+          "signup"
+        ],
         "properties": {
+          "signup": {
+            "type": "boolean",
+            "description": "Whether the page may offer to create a tenant (`POST /api/v1/auth/signup`)."
+          },
           "tenant": {
             "type": [
               "string",
@@ -13059,6 +13227,28 @@
           "sent_to": {
             "type": "string",
             "description": "Email address of the signed-in administrator that received the test message."
+          }
+        }
+      },
+      "SignupRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/auth/signup`.",
+        "required": [
+          "organization_name",
+          "display_name",
+          "email"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Name of the person signing up, who becomes the tenant's admin."
+          },
+          "email": {
+            "type": "string"
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Display name of the new tenant; its sign-in name is derived from this."
           }
         }
       },

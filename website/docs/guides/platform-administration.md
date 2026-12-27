@@ -11,7 +11,8 @@ A **super admin** (`super_admin` role) runs the deployment as a whole. The accou
 
 **Tenants** lists every tenant with its user count and status. Select a column header to sort or filter the list. Sorting and filtering cover all tenants, and the list shows 25 of them per page. The user list of a tenant and **Impersonation History** work the same way.
 
-- **New Tenant** creates a tenant with the built-in ticket fields and its first admin, who then adds the other accounts. The tenant name is typed at sign-in and cannot be changed later. The display name can.
+- **New Tenant** creates a tenant with the built-in ticket fields and its first admin, who then adds the other accounts. The tenant name is typed at sign-in and cannot be changed later. The display name can. If the deployment sets a [tenant limit](../operations/configuration.md), creating a tenant fails once it is reached.
+- Organizations can also create their own tenant when [sign-up](../getting-started/initial-setup.md#sign-up) is turned on. Such tenants appear in the same list.
 - Open a tenant to rename it, to disable or enable it, and to find its users. **Find a user** searches names and email addresses together.
 - **Disable Tenant** blocks sign-in for all of the tenant's users. Those already signed in lose access within 15 minutes. No data is deleted.
 

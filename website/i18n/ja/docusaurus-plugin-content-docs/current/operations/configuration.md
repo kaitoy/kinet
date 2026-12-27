@@ -24,6 +24,8 @@ description: kinet-api、シークレット暗号化、送信メール通知、�
 | `JWT_PUBLIC_KEY_PEM` | *(未設定 — 秘密鍵から導出)* | SPKI または PKCS#1 PEM | 起動時に `JWT_PRIVATE_KEY_PEM` との整合を検証する任意の公開鍵。 |
 | `JWT_SECONDARY_PUBLIC_KEY_PEM` | *(未設定)* | SPKI または PKCS#1 PEM | 無停止鍵ローテーション時に `/.well-known/jwks.json` へ併記する旧公開鍵。 |
 | `APP_BASE_URL` | *(未設定)* | `http://` または `https://` のオリジンのみ（パス・クエリ・フラグメント・認証情報不可、末尾の `/` 1 つは除去） | メインの公開アドレス。テナント専用のアドレスはこの[サブドメイン](./deployment.md#tenant-subdomains)になります。メール内のチケット直接リンク（`/ops/tickets/{id}`、`/portal/tickets/{id}`）およびスレッドヘッダーのドメイン生成に使う公開オリジン。不正な値は起動エラーになります。未設定時はリンクを省略して送信します。 |
+| `SIGNUP_ENABLED` | `false` | `true` または `false` | 訪問者が[自分のテナントを作成](../concepts/tenants.md#sign-up)できるようにします。`APP_BASE_URL` と有効な SMTP 設定も必要です。3 つが揃うまで、サインイン画面に入口は表示されません。 |
+| `MAX_TENANTS` | *(未設定)* | `1` 以上の整数 | 作成できるテナント数の上限。`default` と無効化したテナントも数えます。上限に達すると、サインアップの入口が消え、スーパー管理者もテナントを追加できなくなります。既存のテナントには影響しません。未設定の場合は無制限です。サインアップを一般公開するときは設定してください。 |
 | `RUST_LOG` | `kinet_api=info,tower_http=info` | Tracing フィルタ構文 | 構造化ログの出力レベルを制御。 |
 
 ## シークレット暗号化 {#secret-encryption}
@@ -127,6 +129,7 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `KINET_DATABASE_URL` | `postgres://kinet:kinet@postgres:5432/kinet` | Compose 内で `kinet-api` に渡す `DATABASE_URL` を上書き。 |
 | `STORAGE_*`、`ATTACHMENT_MAX_BYTES`、`ATTACHMENT_UPLOAD_CONCURRENCY` | 同梱の `object-storage` サービス | ローカル環境で別のバケットを使う場合に上書き。`STORAGE_BUCKET=`（空）で添付ファイルを無効化。 |
 | `APP_BASE_URL` | *(空)* | メール内ディープリンク用に `kinet-api` へ渡す公開オリジン（`infra/aws/docker-compose.yml` では `${APP_URL}` が既定値）。 |
+| `SIGNUP_ENABLED`、`MAX_TENANTS` | *(空)* | セルフサインアップとテナント数の上限の設定として `kinet-api` へ渡します。 |
 | `SECRET_ENCRYPTION_KEY`、`SECRET_KEY_FILE`、`SECRET_ENCRYPTION_KEY_FALLBACKS` | *(空)* | シークレット暗号化および鍵ローテーション用に `kinet-api` へ渡す変数。 |
 | `SMTP_*` | *(空 — 無効)* | 送信メール（SMTP）設定の起動時上書き（任意）。 |
 | `EMAIL_*` | *(空 — 組み込み既定値)* | 送信メール配信ワーカーの調整パラメータ（任意）。 |

@@ -230,7 +230,7 @@ pub async fn get_tenant(
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Super admin role required", body = ErrorResponse),
-        (status = 409, description = "The slug is taken", body = ErrorResponse),
+        (status = 409, description = "The slug is taken, or the tenant limit is reached", body = ErrorResponse),
     )
 )]
 pub async fn create_tenant(
@@ -241,39 +241,110 @@ pub async fn create_tenant(
     let slug = validate_tenant_slug(&req.slug)?;
     let display_name = validate_name(&req.display_name)?;
     let password_hash = crate::auth::password::hash_password_async(req.admin_password).await?;
-    let id = Uuid::now_v7();
 
     let mut tx = state.pool.begin().await?;
+    let created = create_tenant_tx(
+        &mut tx,
+        state.config.max_tenants,
+        NewTenant {
+            slug,
+            display_name,
+            admin_email: req.admin_email,
+            admin_display_name: req.admin_display_name,
+            admin_password_hash: password_hash,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok((
+        StatusCode::CREATED,
+        ApiOk(fetch_tenant(&state, created.id).await?),
+    ))
+}
+
+/// Whether the deployment holds as many tenants as `max_tenants` allows.
+pub(crate) async fn tenant_limit_reached<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    max_tenants: Option<i64>,
+) -> Result<bool, sqlx::Error> {
+    let Some(max_tenants) = max_tenants else {
+        return Ok(false);
+    };
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenants")
+        .fetch_one(executor)
+        .await?;
+    Ok(count >= max_tenants)
+}
+
+/// The conflict reported when `MAX_TENANTS` leaves no room for another tenant.
+pub(crate) fn tenant_limit_error() -> ApiError {
+    ApiError::BusinessConflict("the limit on the number of tenants is reached".to_string())
+}
+
+/// A validated tenant to create, with its first admin.
+#[derive(sqlx::FromRow)]
+pub(crate) struct NewTenant {
+    pub(crate) slug: String,
+    pub(crate) display_name: String,
+    pub(crate) admin_email: String,
+    pub(crate) admin_display_name: String,
+    pub(crate) admin_password_hash: String,
+}
+
+/// IDs of what [`create_tenant_tx`] created.
+pub(crate) struct CreatedTenant {
+    pub(crate) id: Uuid,
+    pub(crate) admin_id: Uuid,
+}
+
+/// Create a tenant with the built-in ticket fields and its first admin, inside a transaction.
+pub(crate) async fn create_tenant_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    max_tenants: Option<i64>,
+    new: NewTenant,
+) -> Result<CreatedTenant, ApiError> {
+    if max_tenants.is_some() {
+        // Creations take turns, so parallel ones cannot exceed the limit together.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('tenants:create', 0))")
+            .execute(&mut **tx)
+            .await?;
+        if tenant_limit_reached(&mut **tx, max_tenants).await? {
+            return Err(tenant_limit_error());
+        }
+    }
+    let id = Uuid::now_v7();
     sqlx::query("INSERT INTO tenants (id, slug, display_name) VALUES ($1, $2, $3)")
         .bind(id)
-        .bind(&slug)
-        .bind(&display_name)
-        .execute(&mut *tx)
+        .bind(&new.slug)
+        .bind(&new.display_name)
+        .execute(&mut **tx)
         .await
         .map_err(|err| {
             if is_unique_violation(&err) {
-                ApiError::BusinessConflict(format!("a tenant named '{slug}' already exists"))
+                ApiError::BusinessConflict(format!("a tenant named '{}' already exists", new.slug))
             } else {
                 err.into()
             }
         })?;
     sqlx::query("SELECT seed_tenant_ticket_fields($1)")
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    insert_managed_user_tx(
-        &mut tx,
+    let admin = insert_managed_user_tx(
+        tx,
         id,
-        &req.admin_display_name,
-        &req.admin_email,
+        &new.admin_display_name,
+        &new.admin_email,
         Role::Admin,
-        &password_hash,
+        &new.admin_password_hash,
         Default::default(),
     )
     .await?;
-    tx.commit().await?;
-
-    Ok((StatusCode::CREATED, ApiOk(fetch_tenant(&state, id).await?)))
+    Ok(CreatedTenant {
+        id,
+        admin_id: admin.id,
+    })
 }
 
 /// Rename, disable, or re-enable a tenant.

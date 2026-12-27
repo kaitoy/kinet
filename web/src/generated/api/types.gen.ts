@@ -169,6 +169,10 @@ export type ApiResponseLoginOptionsResponse = {
      */
     data?: {
         /**
+         * Whether the page may offer to create a tenant (`POST /api/v1/auth/signup`).
+         */
+        signup: boolean;
+        /**
          * Tenant named by the subdomain, whether or not it exists; `None` on the main address.
          */
         tenant?: string | null;
@@ -1925,6 +1929,20 @@ export const CommentVisibility = { PUBLIC: 'public', INTERNAL: 'internal' } as c
 export type CommentVisibility = typeof CommentVisibility[keyof typeof CommentVisibility];
 
 /**
+ * Request payload for `POST /api/v1/auth/signup/complete`.
+ */
+export type CompleteSignupRequest = {
+    /**
+     * Password of the new tenant's admin.
+     */
+    password: string;
+    /**
+     * Token from the confirmation link.
+     */
+    token: string;
+};
+
+/**
  * Request payload for `POST /api/v1/schema/fields`.
  */
 export type CreateFieldRequest = {
@@ -2373,6 +2391,10 @@ export type LinkedTicketSuggestion = {
  * What the sign-in page needs to know about the address it was opened at.
  */
 export type LoginOptionsResponse = {
+    /**
+     * Whether the page may offer to create a tenant (`POST /api/v1/auth/signup`).
+     */
+    signup: boolean;
     /**
      * Tenant named by the subdomain, whether or not it exists; `None` on the main address.
      */
@@ -2882,6 +2904,21 @@ export type SendTestEmailResponse = {
      * Email address of the signed-in administrator that received the test message.
      */
     sent_to: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/auth/signup`.
+ */
+export type SignupRequest = {
+    /**
+     * Name of the person signing up, who becomes the tenant's admin.
+     */
+    display_name: string;
+    email: string;
+    /**
+     * Display name of the new tenant; its sign-in name is derived from this.
+     */
+    organization_name: string;
 };
 
 /**
@@ -4463,6 +4500,80 @@ export type AuthRefreshResponses = {
 
 export type AuthRefreshResponse = AuthRefreshResponses[keyof AuthRefreshResponses];
 
+export type AuthSignupData = {
+    body: SignupRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/signup';
+};
+
+export type AuthSignupErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Sign-up is not available at this address
+     */
+    403: ErrorResponse;
+    /**
+     * The tenant limit is reached
+     */
+    409: ErrorResponse;
+    /**
+     * A confirmation was just sent to this address, or too many were
+     */
+    429: ErrorResponse;
+    /**
+     * The confirmation email could not be sent
+     */
+    502: ErrorResponse;
+};
+
+export type AuthSignupError = AuthSignupErrors[keyof AuthSignupErrors];
+
+export type AuthSignupResponses = {
+    /**
+     * Confirmation email sent
+     */
+    204: void;
+};
+
+export type AuthSignupResponse = AuthSignupResponses[keyof AuthSignupResponses];
+
+export type AuthCompleteSignupData = {
+    body: CompleteSignupRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/signup/complete';
+};
+
+export type AuthCompleteSignupErrors = {
+    /**
+     * The link is unknown, used, or expired, or the password is not acceptable
+     */
+    400: ErrorResponse;
+    /**
+     * Sign-up is not available at this address
+     */
+    403: ErrorResponse;
+    /**
+     * The tenant limit is reached; the link stays valid
+     */
+    409: ErrorResponse;
+};
+
+export type AuthCompleteSignupError = AuthCompleteSignupErrors[keyof AuthCompleteSignupErrors];
+
+export type AuthCompleteSignupResponses = {
+    /**
+     * Session of the new tenant's admin
+     */
+    200: ApiResponseAuthTokenResponse;
+};
+
+export type AuthCompleteSignupResponse = AuthCompleteSignupResponses[keyof AuthCompleteSignupResponses];
+
 export type AuthSelectTenantData = {
     body: SelectTenantRequest;
     path?: never;
@@ -4816,7 +4927,7 @@ export type PlatformCreateTenantErrors = {
      */
     403: ErrorResponse;
     /**
-     * The slug is taken
+     * The slug is taken, or the tenant limit is reached
      */
     409: ErrorResponse;
 };

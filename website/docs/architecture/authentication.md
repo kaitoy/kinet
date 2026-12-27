@@ -16,6 +16,10 @@ kinet uses asymmetric **RS256** JWTs published through a standard RFC 7517 JWKS 
 
 Passwords for local accounts are hashed with **Argon2id**.
 
+## Self-service sign-up {#sign-up}
+
+When [sign-up](../concepts/tenants.md#sign-up) is enabled, the submitted form is stored until its email address is confirmed. It holds no password: only someone who opens the confirmation link can choose one, so nobody can prepare an account for another person's address and keep access to it. The confirmation link holds a random token that works once, within 24 hours, and is stored only as a SHA-256 hash. It sits in the part of the link after `#`, which browsers do not send to servers, so it does not appear in access logs. Completing the sign-up creates the tenant and its admin together and starts a normal session. A session already open in that browser is revoked, and an impersonation it carried ends.
+
 ## Refresh token rotation & reuse detection
 
 Every call to refresh a session issues a new refresh token and revokes the previous one. If a previously revoked refresh token is presented again—indicating possible token theft—kinet immediately revokes **all** active refresh tokens for that user, forcing a clean sign-in.

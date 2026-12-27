@@ -625,6 +625,12 @@ async fn create_user_hashes_password_links_shadow_tickets_and_enforces_validatio
             "password": "ValidPassword123!"
         }),
         json!({
+            "display_name": "Bad Email 6",
+            "email": "a<victim@example.com>",
+            "role": "requester",
+            "password": "ValidPassword123!"
+        }),
+        json!({
             "display_name": "   ",
             "email": "emptyname@example.com",
             "role": "requester",

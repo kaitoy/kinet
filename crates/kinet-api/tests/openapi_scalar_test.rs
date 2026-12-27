@@ -77,6 +77,8 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
     }
     for required_op in [
         "auth_update_me",
+        "auth_signup",
+        "auth_complete_signup",
         "auth_upload_my_avatar",
         "auth_delete_my_avatar",
         "users_get_avatar",
@@ -96,8 +98,8 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         );
     }
     assert_eq!(
-        op_count, 98,
-        "expected all 98 REST operations in OpenAPI spec"
+        op_count, 100,
+        "expected all 100 REST operations in OpenAPI spec"
     );
 
     // Sanity check ApiDoc::openapi() directly too.

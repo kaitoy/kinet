@@ -40,6 +40,12 @@ pub struct Config {
     /// Optional application origin used to build deep links and `Message-ID` domains, and whose
     /// subdomains are the tenants' own addresses (`APP_BASE_URL`).
     pub app_base_url: Option<String>,
+    /// Whether visitors may create their own tenant (`SIGNUP_ENABLED`, default `false`). Also
+    /// needs `app_base_url` and working SMTP settings.
+    pub signup_enabled: bool,
+    /// Most tenants the deployment may hold, counting inactive ones and the default one
+    /// (`MAX_TENANTS`, `None` is no limit).
+    pub max_tenants: Option<i64>,
     /// Optional primary AES-256-GCM key from `SECRET_ENCRYPTION_KEY` (redacted in `Debug` output).
     pub secret_encryption_key: Option<String>,
     /// Path to the persistent master key file (`SECRET_KEY_FILE`, default `.secret_key`).
@@ -79,6 +85,8 @@ impl fmt::Debug for Config {
                 &self.attachment_upload_concurrency,
             )
             .field("app_base_url", &self.app_base_url)
+            .field("signup_enabled", &self.signup_enabled)
+            .field("max_tenants", &self.max_tenants)
             .field(
                 "secret_encryption_key",
                 &self.secret_encryption_key.as_ref().map(|_| "[REDACTED]"),
@@ -407,6 +415,14 @@ impl Config {
         }
 
         let app_base_url = parse_app_base_url(&lookup)?;
+        let signup_enabled = parse_or_default(&lookup, "SIGNUP_ENABLED", false)?;
+        let max_tenants: Option<i64> = parse_optional(&lookup, "MAX_TENANTS")?;
+        if max_tenants.is_some_and(|limit| limit < 1) {
+            return Err(ConfigError::InvalidValue {
+                name: "MAX_TENANTS",
+                reason: "must be at least 1".to_string(),
+            });
+        }
         let secret_encryption_key = optional_non_empty(&lookup, "SECRET_ENCRYPTION_KEY");
         let secret_key_file = optional_non_empty(&lookup, "SECRET_KEY_FILE")
             .map(PathBuf::from)
@@ -455,6 +471,8 @@ impl Config {
             attachment_part_bytes,
             attachment_upload_concurrency,
             app_base_url,
+            signup_enabled,
+            max_tenants,
             secret_encryption_key,
             secret_key_file,
             secret_encryption_key_fallbacks,
@@ -484,6 +502,8 @@ impl Config {
             attachment_part_bytes: ATTACHMENT_PART_BYTES,
             attachment_upload_concurrency: DEFAULT_ATTACHMENT_UPLOAD_CONCURRENCY,
             app_base_url: None,
+            signup_enabled: false,
+            max_tenants: None,
             secret_encryption_key: None,
             secret_key_file: PathBuf::from(DEFAULT_SECRET_KEY_FILE),
             secret_encryption_key_fallbacks: Vec::new(),
@@ -521,19 +541,29 @@ where
     lookup(name).filter(|val| !val.trim().is_empty())
 }
 
+fn parse_optional<F, T>(lookup: &F, name: &'static str) -> Result<Option<T>, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+    T: FromStr,
+    T::Err: std::fmt::Display,
+{
+    optional_non_empty(lookup, name)
+        .map(|raw| {
+            raw.parse::<T>().map_err(|err| ConfigError::InvalidValue {
+                name,
+                reason: err.to_string(),
+            })
+        })
+        .transpose()
+}
+
 fn parse_or_default<F, T>(lookup: &F, name: &'static str, default: T) -> Result<T, ConfigError>
 where
     F: Fn(&str) -> Option<String>,
     T: FromStr,
     T::Err: std::fmt::Display,
 {
-    match optional_non_empty(lookup, name) {
-        Some(raw) => raw.parse::<T>().map_err(|err| ConfigError::InvalidValue {
-            name,
-            reason: err.to_string(),
-        }),
-        None => Ok(default),
-    }
+    Ok(parse_optional(lookup, name)?.unwrap_or(default))
 }
 
 fn parse_cors_origins<F>(lookup: &F) -> Result<Vec<String>, ConfigError>
@@ -1292,6 +1322,22 @@ mod tests {
         );
         let unset = Config::for_test("postgres://localhost/kinet");
         assert_eq!(unset.tenant_from_host("acme.localhost"), None);
+    }
+
+    #[test]
+    fn signup_is_off_and_tenants_unlimited_by_default() {
+        let load = |vars: &[(&str, &str)]| Config::from_lookup(lookup_from(vars));
+        let config = load(&[("SIGNUP_ENABLED", ""), ("MAX_TENANTS", "")]).unwrap();
+        assert!(!config.signup_enabled);
+        assert_eq!(config.max_tenants, None);
+
+        let config = load(&[("SIGNUP_ENABLED", "true"), ("MAX_TENANTS", "50")]).unwrap();
+        assert!(config.signup_enabled);
+        assert_eq!(config.max_tenants, Some(50));
+
+        for bad in ["0", "-1", "many"] {
+            assert!(load(&[("MAX_TENANTS", bad)]).is_err(), "{bad}");
+        }
     }
 
     #[test]

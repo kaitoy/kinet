@@ -13,8 +13,8 @@ use crate::auth::routes::{
     duplicate_email_conflict, is_unique_violation, revoke_all_active_tokens,
 };
 use crate::auth::{
-    link_shadow_tickets_tx, normalize_email, password, AdminUser, AvatarStyle, OperatorReader,
-    Role, TENANT_ROLES,
+    link_shadow_tickets_tx, password, validate_and_normalize_email, AdminUser, AvatarStyle,
+    OperatorReader, Role, TENANT_ROLES,
 };
 use crate::error::{ApiError, ErrorResponse};
 use crate::query::{
@@ -583,26 +583,7 @@ pub(crate) async fn insert_managed_user_tx(
     user_row.into_response()
 }
 
-fn validate_and_normalize_email(raw: &str) -> Result<String, ApiError> {
-    let email = normalize_email(raw);
-    if email.is_empty() || email.chars().any(char::is_whitespace) {
-        return Err(ApiError::Validation(
-            "a valid email address is required".to_string(),
-        ));
-    }
-    match email.split_once('@') {
-        Some((local, domain))
-            if !local.is_empty() && !domain.is_empty() && !domain.contains('@') =>
-        {
-            Ok(email)
-        }
-        _ => Err(ApiError::Validation(
-            "a valid email address is required".to_string(),
-        )),
-    }
-}
-
-fn validate_and_trim_display_name(raw: &str) -> Result<String, ApiError> {
+pub(crate) fn validate_and_trim_display_name(raw: &str) -> Result<String, ApiError> {
     let trimmed = raw.trim();
     let char_count = trimmed.chars().count();
     if char_count == 0 {

@@ -14,6 +14,7 @@ import {
   clearAuthSession,
   ensureFreshToken,
   getAuthSession,
+  getCurrentTenant,
   getSessionEpoch,
   refreshSession,
   subscribeAuthSession,
@@ -26,6 +27,7 @@ import type {
   ImpersonatorSummary,
   TenantSummary,
 } from '../shared/types';
+import { rememberTenant } from './lastTenant';
 
 export interface AuthContextValue {
   user: CurrentUser | null;
@@ -37,6 +39,8 @@ export interface AuthContextValue {
   loading: boolean;
   /** Sign in to the tenant with the given name. */
   login: (tenant: string, email: string, password: string) => Promise<CurrentUser>;
+  /** Create the tenant a sign-up link stands for and sign in as its admin, with `password`. */
+  completeSignup: (token: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   /** Persist a new seed-avatar style for the signed-in user via `PATCH /api/v1/auth/me`. */
   updateAvatarStyle: (style: AvatarStyle) => Promise<CurrentUser>;
@@ -89,7 +93,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({ tenant, email, password }),
     });
     applyAuthSession(session);
+    rememberTenant(tenant);
     return session.user;
+  }, []);
+
+  const completeSignup = useCallback(async (token: string, password: string): Promise<void> => {
+    await changeSession('/api/v1/auth/signup/complete', { token, password });
+    const tenant = getCurrentTenant();
+    if (tenant) {
+      rememberTenant(tenant.slug);
+    }
   }, []);
 
   const logout = useCallback(async (): Promise<void> => {
@@ -161,6 +174,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accessToken,
       loading,
       login,
+      completeSignup,
       logout,
       updateAvatarStyle,
       uploadAvatar,
@@ -177,6 +191,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accessToken,
       loading,
       login,
+      completeSignup,
       logout,
       updateAvatarStyle,
       uploadAvatar,

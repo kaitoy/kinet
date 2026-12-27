@@ -138,7 +138,7 @@ This checks `/healthz`, `/readyz`, `/.well-known/jwks.json`, and `/demo.json` th
 ## Public Demo Accounts & Daily Reset
 
 - The login page (`/login`) fetches `/demo.json` and displays one-click **Use** buttons for the **Operator** (`operator@demo.kinet.invalid`) and **Requester** (`requester@demo.kinet.invalid`) accounts. Neither account has `admin` privileges (user management and schema customization remain restricted to the secret admin account).
-- A systemd timer (`kinet-demo-reset.timer`) on EC2 runs `/opt/kinet/demo-reset.sh` daily (default: `03:00 Asia/Tokyo`). It deletes visitor-created tickets, upload sessions, attachment metadata, and non-demo users (except super admins) using `DELETE` (so PowerSync replicates the removals cleanly), purges S3 attachment objects and incomplete multipart uploads in the bucket, resets ticket sequences, and re-runs `seed-demo.mjs`.
+- A systemd timer (`kinet-demo-reset.timer`) on EC2 runs `/opt/kinet/demo-reset.sh` daily (default: `03:00 Asia/Tokyo`). It deletes visitor-created tickets, upload sessions, attachment metadata, non-demo users (except super admins), pending sign-ups, and every tenant except `default` using `DELETE` (so PowerSync replicates the removals cleanly), purges S3 attachment objects and incomplete multipart uploads in the bucket, resets ticket sequences, and re-runs `seed-demo.mjs`.
 - To trigger a manual reset immediately via SSM:
 
 ```bash
@@ -166,6 +166,7 @@ aws ssm send-command --region us-east-1 --instance-ids "$INSTANCE_ID" \
 - **Out-of-memory (OOM) on 1 GB RAM:** Confirm the 2 GB `/swapfile` is active (`swapon --show`) and container memory limits are applied (`docker stats --no-stream`). If traffic outgrows `t3.micro`, set `INSTANCE_TYPE=t3.small` in `demo.env` for 2 GB RAM.
 - **Docker Hub rate limits or private repos:** Create `/<PROJECT_NAME>/dockerhub/token` as an SSM SecureString containing a Docker Hub access token; `deploy.sh` will automatically run `docker login` on EC2.
 - **AI field & link suggestions (Decision API / Jev):** Set `DECISION_API_PROVIDER` (e.g. `jev`, `microsoft`, or `gemini`) and any optional `DECISION_API_*` overrides in `infra/aws/demo.env`, then store the API key in SSM Parameter Store at `/<PROJECT_NAME>/decision-api/key` (or run `DECISION_API_KEY=<key> bash infra/aws/deploy.sh` once to upsert it into SSM). `deploy.sh` reads the key directly on EC2 into `/opt/kinet/decision.env` (`0600`).
+- **Outbound email and self-service sign-up:** Set the `SMTP_*` values in `infra/aws/demo.env` and store the relay password in SSM Parameter Store at `/<PROJECT_NAME>/smtp/password` (or run `SMTP_PASSWORD=<password> bash infra/aws/deploy.sh` once to upsert it into SSM). The relay must be reachable over IPv6. To also let visitors create tenants, set `SIGNUP_ENABLED=true` and a `MAX_TENANTS` limit. Tenants other than `default` last only until the daily reset.
 
 ## Teardown
 
