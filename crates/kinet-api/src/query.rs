@@ -20,6 +20,18 @@ pub const DEFAULT_LIST_LIMIT: i64 = 20;
 /// Maximum page size allowed for list endpoints (`1..=1000`).
 pub const MAX_LIST_LIMIT: i64 = 1000;
 
+/// Maximum page size allowed for endpoints returning free-text ticket, comment, or audit log rows (`1..=100`).
+pub const MAX_TEXT_LIST_LIMIT: i64 = 100;
+
+/// Maximum number of `q` filter terms allowed per list request.
+pub const MAX_QUERY_FILTERS: usize = 20;
+
+/// Maximum number of `s` sort fields allowed per list request.
+pub const MAX_SORT_TERMS: usize = 10;
+
+/// Maximum length in Unicode scalar values allowed for a `like` filter pattern value.
+pub const MAX_LIKE_PATTERN_CHARS: usize = 200;
+
 /// Maximum number of distinct `field` JSONB key filters allowed per request.
 pub const MAX_FIELD_FILTERS: usize = 20;
 
@@ -121,8 +133,17 @@ pub struct ListQuery {
     pub fields: Vec<String>,
 }
 
-/// Parse a raw HTTP query string into a validated [`ListQuery`].
+/// Parse a raw HTTP query string into a validated [`ListQuery`] with the standard [`MAX_LIST_LIMIT`] cap.
 pub fn parse_list_query(raw_query: Option<&str>) -> Result<ListQuery, ApiError> {
+    parse_list_query_with_max_limit(raw_query, MAX_LIST_LIMIT)
+}
+
+/// Parse a raw HTTP query string into a validated [`ListQuery`], capping `limit` at `max_limit`.
+pub fn parse_list_query_with_max_limit(
+    raw_query: Option<&str>,
+    max_limit: i64,
+) -> Result<ListQuery, ApiError> {
+    let effective_max_limit = max_limit.clamp(1, MAX_LIST_LIMIT);
     let mut limit: Option<i64> = None;
     let mut offset: Option<i64> = None;
     let mut sort = Vec::new();
@@ -148,9 +169,9 @@ pub fn parse_list_query(raw_query: Option<&str>) -> Result<ListQuery, ApiError> 
                         let parsed = trimmed.parse::<i64>().map_err(|_| {
                             ApiError::Validation("limit must be an integer".to_string())
                         })?;
-                        if !(1..=MAX_LIST_LIMIT).contains(&parsed) {
+                        if !(1..=effective_max_limit).contains(&parsed) {
                             return Err(ApiError::Validation(format!(
-                                "limit must be between 1 and {MAX_LIST_LIMIT}"
+                                "limit must be between 1 and {effective_max_limit}"
                             )));
                         }
                         limit = Some(parsed);
@@ -172,11 +193,21 @@ pub fn parse_list_query(raw_query: Option<&str>) -> Result<ListQuery, ApiError> 
                 }
                 "s" => {
                     sort.extend(parse_sort(&val)?);
+                    if sort.len() > MAX_SORT_TERMS {
+                        return Err(ApiError::Validation(format!(
+                            "at most {MAX_SORT_TERMS} sort fields are allowed"
+                        )));
+                    }
                 }
                 "q" => {
                     let trimmed = val.trim();
                     if trimmed.is_empty() {
                         continue;
+                    }
+                    if filters.len() >= MAX_QUERY_FILTERS {
+                        return Err(ApiError::Validation(format!(
+                            "at most {MAX_QUERY_FILTERS} query filters are allowed"
+                        )));
                     }
                     filters.push(parse_filter_term(trimmed)?);
                 }
@@ -204,7 +235,7 @@ pub fn parse_list_query(raw_query: Option<&str>) -> Result<ListQuery, ApiError> 
     }
 
     Ok(ListQuery {
-        limit: limit.unwrap_or(DEFAULT_LIST_LIMIT),
+        limit: limit.unwrap_or(DEFAULT_LIST_LIMIT.min(effective_max_limit)),
         offset: offset.unwrap_or(0),
         sort,
         filters,
@@ -476,7 +507,32 @@ pub async fn fetch_page<T>(
 where
     T: for<'r> FromRow<'r, PgRow> + Send + Unpin,
 {
-    let query = parse_list_query(raw_query)?;
+    fetch_page_with_max_limit(
+        pool,
+        raw_query,
+        MAX_LIST_LIMIT,
+        columns,
+        default_sort,
+        select,
+        push_from,
+    )
+    .await
+}
+
+/// Like [`fetch_page`], capping the caller's `limit` parameter at `max_limit`.
+pub async fn fetch_page_with_max_limit<T>(
+    pool: &PgPool,
+    raw_query: Option<&str>,
+    max_limit: i64,
+    columns: &[ListColumn],
+    default_sort: &str,
+    select: &str,
+    push_from: impl Fn(&mut QueryBuilder<'_, Postgres>),
+) -> Result<Page<T>, ApiError>
+where
+    T: for<'r> FromRow<'r, PgRow> + Send + Unpin,
+{
+    let query = parse_list_query_with_max_limit(raw_query, max_limit)?;
     reject_fields(&query)?;
     let sort = if query.sort.is_empty() {
         parse_sort(default_sort)?
@@ -544,6 +600,12 @@ fn parse_filter_term(term: &str) -> Result<FilterSpec, ApiError> {
             )));
         }
     };
+
+    if op == FilterOp::Like && val.chars().count() > MAX_LIKE_PATTERN_CHARS {
+        return Err(ApiError::Validation(format!(
+            "'like' filter value for field '{field}' must be at most {MAX_LIKE_PATTERN_CHARS} characters"
+        )));
+    }
 
     Ok(FilterSpec {
         field: field.to_string(),
@@ -693,6 +755,58 @@ mod tests {
             parse_list_query(Some(&too_many_fields)),
             Err(ApiError::Validation(_))
         ));
+
+        let too_many_q = (0..=MAX_QUERY_FILTERS)
+            .map(|i| format!("q=title:like:term{i}"))
+            .collect::<Vec<_>>()
+            .join("&");
+        assert!(matches!(
+            parse_list_query(Some(&too_many_q)),
+            Err(ApiError::Validation(_))
+        ));
+
+        let max_q = (0..MAX_QUERY_FILTERS)
+            .map(|i| format!("q=title:like:term{i}"))
+            .collect::<Vec<_>>()
+            .join("&");
+        assert_eq!(
+            parse_list_query(Some(&max_q)).unwrap().filters.len(),
+            MAX_QUERY_FILTERS
+        );
+
+        let too_many_s = format!(
+            "s={}",
+            (0..=MAX_SORT_TERMS)
+                .map(|i| format!("f{i}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert!(matches!(
+            parse_list_query(Some(&too_many_s)),
+            Err(ApiError::Validation(_))
+        ));
+
+        let long_like = format!("q=title:like:{}", "a".repeat(MAX_LIKE_PATTERN_CHARS + 1));
+        assert!(matches!(
+            parse_list_query(Some(&long_like)),
+            Err(ApiError::Validation(_))
+        ));
+        let exact_like = format!("q=title:like:{}", "あ".repeat(MAX_LIKE_PATTERN_CHARS));
+        assert_eq!(
+            parse_list_query(Some(&exact_like)).unwrap().filters.len(),
+            1
+        );
+
+        assert!(matches!(
+            parse_list_query_with_max_limit(Some("limit=101"), MAX_TEXT_LIST_LIMIT),
+            Err(ApiError::Validation(_))
+        ));
+        assert_eq!(
+            parse_list_query_with_max_limit(Some("limit=100"), MAX_TEXT_LIST_LIMIT)
+                .unwrap()
+                .limit,
+            100
+        );
     }
 
     const COLUMNS: &[ListColumn] = &[

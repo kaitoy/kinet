@@ -2,10 +2,72 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use utoipa::ToSchema;
 
 use crate::domain::DomainError;
+use crate::error::ApiError;
+
+/// Maximum permitted length of a trimmed ticket title in Unicode scalar values.
+pub const MAX_TICKET_TITLE_CHARS: usize = 500;
+
+/// Maximum permitted length of a ticket description in Unicode scalar values.
+pub const MAX_TICKET_DESCRIPTION_CHARS: usize = 50_000;
+
+/// Maximum permitted length of a trimmed comment body in Unicode scalar values.
+pub const MAX_COMMENT_BODY_CHARS: usize = 20_000;
+
+/// Maximum permitted length of a single-line custom `text` detail field value in Unicode scalar values.
+pub const MAX_DETAIL_TEXT_CHARS: usize = 500;
+
+/// Maximum permitted length of a multi-line custom `textarea` detail field value in Unicode scalar values.
+pub const MAX_DETAIL_TEXTAREA_CHARS: usize = 4_000;
+
+/// Maximum permitted serialized JSON byte size for a ticket's `details` object (64 KiB).
+pub const MAX_DETAILS_JSON_BYTES: usize = 65_536;
+
+/// Validate that a trimmed ticket title does not exceed [`MAX_TICKET_TITLE_CHARS`].
+pub fn validate_ticket_title(title: &str) -> Result<(), ApiError> {
+    if title.chars().count() > MAX_TICKET_TITLE_CHARS {
+        return Err(ApiError::Validation(format!(
+            "'title' must be at most {MAX_TICKET_TITLE_CHARS} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate that a ticket description does not exceed [`MAX_TICKET_DESCRIPTION_CHARS`].
+pub fn validate_ticket_description(description: &str) -> Result<(), ApiError> {
+    if description.chars().count() > MAX_TICKET_DESCRIPTION_CHARS {
+        return Err(ApiError::Validation(format!(
+            "'description' must be at most {MAX_TICKET_DESCRIPTION_CHARS} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate that a trimmed comment body does not exceed [`MAX_COMMENT_BODY_CHARS`].
+pub fn validate_comment_body(body: &str) -> Result<(), ApiError> {
+    if body.chars().count() > MAX_COMMENT_BODY_CHARS {
+        return Err(ApiError::Validation(format!(
+            "'body' must be at most {MAX_COMMENT_BODY_CHARS} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate that a serialized `details` JSON object does not exceed [`MAX_DETAILS_JSON_BYTES`].
+pub fn validate_details_json_size(details: &Map<String, Value>) -> Result<(), ApiError> {
+    let serialized_len = serde_json::to_vec(details)
+        .map(|bytes| bytes.len())
+        .map_err(|err| ApiError::Validation(format!("invalid details JSON: {err}")))?;
+    if serialized_len > MAX_DETAILS_JSON_BYTES {
+        return Err(ApiError::Validation(format!(
+            "'details' JSON must be at most {MAX_DETAILS_JSON_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
 
 /// The six supported ITSM ticket classifications in kinet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]

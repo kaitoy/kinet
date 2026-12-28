@@ -133,6 +133,7 @@ pub async fn handle_reopen(
             current_requester_id: updated_ticket.requester_id,
             app_base_url: state.config.app_base_url.as_deref(),
             email_max_attempts: state.config.email_worker.max_attempts,
+            max_recipients_per_event: state.config.notification_max_recipients_per_event,
         },
         &TicketNotificationChange {
             ticket_created: false,

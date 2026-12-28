@@ -229,6 +229,7 @@ pub async fn create_user(
     let created = create_managed_user_tx(
         &state,
         admin.tenant_id,
+        state.config.tenant_max_users,
         &req.display_name,
         &req.email,
         &req.role,
@@ -492,9 +493,11 @@ pub async fn reset_user_password(
 
 /// Validate inputs, hash the initial password, and atomically create a local user account
 /// with credentials and shadow-ticket linking.
+#[allow(clippy::too_many_arguments)]
 async fn create_managed_user_tx(
     state: &AppState,
     tenant_id: Uuid,
+    max_users: i64,
     display_name: &str,
     email: &str,
     role: &str,
@@ -513,6 +516,19 @@ async fn create_managed_user_tx(
         password::hash_password_async_with_limiter(password_plain, &state.password_limiter).await?;
 
     let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('users:quota:' || $1::text, 0))")
+        .bind(tenant_id)
+        .execute(&mut *tx)
+        .await?;
+    let user_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE tenant_id = $1")
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if user_count >= max_users {
+        return Err(ApiError::BusinessConflict(format!(
+            "tenant user limit ({max_users}) reached"
+        )));
+    }
     let user = insert_managed_user_tx(
         &mut tx,
         tenant_id,

@@ -22,6 +22,7 @@ use crate::AppState;
 const MIN_FIELD_CONFIDENCE: f64 = 0.50;
 const MIN_LINK_CONFIDENCE: f64 = 0.55;
 const MAX_CANDIDATE_TICKETS: i64 = 8;
+const MAX_CANDIDATE_SCAN_TICKETS: i64 = 500;
 const MAX_LINKED_SUGGESTIONS: usize = 5;
 const MAX_EXISTING_LINKED_IDS: usize = 200;
 const MAX_TITLE_CHARS: usize = 500;
@@ -577,38 +578,53 @@ pub async fn suggest_ticket_fields(
     let similarity_query = truncate_chars(&raw_query, MAX_PG_TRGM_QUERY_CHARS);
 
     let candidates: Vec<CandidateTicket> = sqlx::query_as(
-        "SELECT
-             t.id,
-             t.ticket_key,
-             t.ticket_type,
-             t.title,
-             t.description,
-             t.status,
-             t.priority,
-             t.details->>'affected_service' AS affected_service,
-             t.updated_at
-         FROM tickets t
-         WHERE t.tenant_id = $6
-           AND t.is_archived = FALSE
-           AND t.id <> $1
-           AND NOT EXISTS (
-               SELECT 1
-               FROM ticket_links l
-               WHERE (l.source_ticket_id = $1 AND l.target_ticket_id = t.id)
-                  OR (l.target_ticket_id = $1 AND l.source_ticket_id = t.id)
-           )
-           AND NOT (t.id = ANY($2))
+        "WITH recent_candidates AS (
+             SELECT
+                 t.id,
+                 t.ticket_key,
+                 t.ticket_type,
+                 t.title,
+                 left(t.description, 2000) AS description_prefix,
+                 t.status,
+                 t.priority,
+                 t.details->>'affected_service' AS affected_service,
+                 t.updated_at
+             FROM tickets t
+             WHERE t.tenant_id = $6
+               AND t.is_archived = FALSE
+               AND t.id <> $1
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM ticket_links l
+                   WHERE (l.source_ticket_id = $1 AND l.target_ticket_id = t.id)
+                      OR (l.target_ticket_id = $1 AND l.source_ticket_id = t.id)
+               )
+               AND NOT (t.id = ANY($2))
+             ORDER BY t.updated_at DESC, t.id DESC
+             LIMIT $7
+         )
+         SELECT
+             c.id,
+             c.ticket_key,
+             c.ticket_type,
+             c.title,
+             left(c.description_prefix, 300) AS description,
+             c.status,
+             c.priority,
+             c.affected_service,
+             c.updated_at
+         FROM recent_candidates c
          ORDER BY (
              CASE
                  WHEN $3::text IS NOT NULL
-                      AND lower(trim(COALESCE(t.details->>'affected_service', ''))) = $3
+                      AND lower(trim(COALESCE(c.affected_service, ''))) = $3
                  THEN 1.0::double precision
                  ELSE 0.0::double precision
              END
-             + GREATEST(similarity(t.title, $4), similarity(t.description, $4))::double precision
+             + GREATEST(similarity(c.title, $4), similarity(c.description_prefix, $4))::double precision
          ) DESC,
-         t.updated_at DESC,
-         t.id DESC
+         c.updated_at DESC,
+         c.id DESC
          LIMIT $5",
     )
     .bind(ticket_id)
@@ -617,6 +633,7 @@ pub async fn suggest_ticket_fields(
     .bind(&similarity_query)
     .bind(MAX_CANDIDATE_TICKETS)
     .bind(operator.tenant_id)
+    .bind(MAX_CANDIDATE_SCAN_TICKETS)
     .fetch_all(&state.pool)
     .await?;
 

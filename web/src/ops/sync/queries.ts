@@ -110,7 +110,7 @@ export interface SqliteTicketRow {
   ticket_key: string;
   ticket_type: string;
   title: string;
-  description: string | null;
+  description?: string | null;
   status: string;
   priority: string;
   requester_id: string | null;
@@ -306,12 +306,20 @@ export function mapUserRow(row: SqliteUserRow): UserRecord {
   };
 }
 
-const QUALIFIED_TICKET_SELECT_COLUMNS = `
+/** Default maximum number of active tickets projected by {@link buildActiveTicketsQuery}. */
+export const DEFAULT_ACTIVE_TICKETS_LIMIT = 1000;
+
+const MAX_ACTIVE_TICKETS_LIMIT = 5000;
+
+/**
+ * Columns projected for the workbench ticket list. Intentionally omits `t.description` so large
+ * descriptions are only loaded when opening a ticket detail view.
+ */
+const QUALIFIED_TICKET_LIST_COLUMNS = `
   t.id,
   t.ticket_key,
   t.ticket_type,
   t.title,
-  t.description,
   t.status,
   t.priority,
   t.requester_id,
@@ -375,12 +383,15 @@ function buildOrderedCaseExpr(
 /**
  * Builds a parameterized local SQLite query for active synced tickets supporting
  * global search, built-in and dynamic custom-field column filters, and sorting.
- * With `countOnly`, the query instead returns the matching row count (sort is ignored).
+ * With `countOnly`, the query instead returns the matching row count (sort and limit are ignored).
  */
 export function buildActiveTicketsQuery(
   filters: TicketListFilters = {},
   schema: TicketSchemaBundle = DEFAULT_TICKET_SCHEMA,
-  { countOnly = false }: { countOnly?: boolean } = {},
+  {
+    countOnly = false,
+    limit = DEFAULT_ACTIVE_TICKETS_LIMIT,
+  }: { countOnly?: boolean; limit?: number } = {},
 ): {
   sql: string;
   params: string[];
@@ -620,8 +631,13 @@ export function buildActiveTicketsQuery(
     }
   }
 
+  const effectiveLimit = Math.max(
+    1,
+    Math.min(Math.trunc(limit) || DEFAULT_ACTIVE_TICKETS_LIMIT, MAX_ACTIVE_TICKETS_LIMIT),
+  );
+
   return {
-    sql: `SELECT ${QUALIFIED_TICKET_SELECT_COLUMNS} FROM tickets t${joinClause}${whereClause} ORDER BY ${orderExpr}`,
+    sql: `SELECT ${QUALIFIED_TICKET_LIST_COLUMNS} FROM tickets t${joinClause}${whereClause} ORDER BY ${orderExpr} LIMIT ${effectiveLimit}`,
     params,
   };
 }

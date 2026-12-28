@@ -14,7 +14,9 @@ use serde_json::{Map, Value};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::domain::ticket::is_valid_iso8601;
+use crate::domain::ticket::{
+    is_valid_iso8601, validate_details_json_size, MAX_DETAIL_TEXTAREA_CHARS, MAX_DETAIL_TEXT_CHARS,
+};
 use crate::domain::TicketType;
 use crate::error::ApiError;
 
@@ -331,6 +333,16 @@ fn validate_typed_value(
             if require_non_empty && s.trim().is_empty() {
                 return Err(ApiError::Validation(format!(
                     "required field '{field_key}' must not be empty"
+                )));
+            }
+            let max_chars = match kind {
+                FieldKind::Text => MAX_DETAIL_TEXT_CHARS,
+                FieldKind::Textarea => MAX_DETAIL_TEXTAREA_CHARS,
+                _ => unreachable!(),
+            };
+            if s.chars().count() > max_chars {
+                return Err(ApiError::Validation(format!(
+                    "field '{field_key}' must be at most {max_chars} characters"
                 )));
             }
             Ok(())
@@ -938,6 +950,7 @@ impl TicketSchemaSnapshot {
             }
         }
 
+        validate_details_json_size(&normalized)?;
         Ok(normalized)
     }
 
@@ -1023,6 +1036,10 @@ impl TicketSchemaSnapshot {
                 &grandfathered_multi,
                 field.definition.is_required,
             )?;
+        }
+
+        if !touched_keys.is_empty() {
+            validate_details_json_size(merged)?;
         }
 
         Ok(())

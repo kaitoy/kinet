@@ -18,6 +18,13 @@ This page collects every environment variable and configuration file setting acr
 | `JWT_ACCESS_TTL_SECS` | `900` | `1`–`900` | Access token lifetime in seconds (maximum 15 minutes). |
 | `REFRESH_TTL_DAYS` | `30` | `>= 1` | Refresh token and `kinet_refresh` cookie lifetime in days. |
 | `ARCHIVE_AFTER_DAYS` | `90` | `>= 1` | Days after `closed_at` before the daily archive job archives closed tickets, comments, and eligible links. |
+| `DB_STATEMENT_TIMEOUT_MS` | `15000` | `0`–`600000` | PostgreSQL `statement_timeout` in milliseconds applied to every API pool connection (`0` disables the timeout). |
+| `SYNC_MAX_OPS_PER_BATCH` | `500` | `1`–`10000` | Maximum number of CRUD operations accepted in a single sync upload request. |
+| `TENANT_MAX_TICKETS` | `50000` | `>= 1` | Maximum number of tickets (active and archived) a single tenant may store. |
+| `TENANT_MAX_COMMENTS_PER_TICKET` | `2000` | `>= 1` | Maximum number of comments allowed on a single ticket. |
+| `TENANT_MAX_USERS` | `1000` | `>= 1` | Maximum number of user accounts a single tenant may hold. |
+| `NOTIFICATION_MAX_RECIPIENTS_PER_EVENT` | `200` | `1`–`5000` | Maximum number of recipients notified by a single ticket event (directly assigned, requesting, and watching users are prioritized first). |
+| `NOTIFICATION_RETENTION_DAYS` | `90` | `1`–`3650` | Days to retain in-app notifications before the daily cleanup removes aged rows. |
 | `COOKIE_SECURE` | `false` | `true` or `false` | Adds the `Secure` attribute to the `kinet_refresh` cookie. Set `true` behind HTTPS. |
 | `CORS_ALLOWED_ORIGINS` | *(empty — disabled)* | Comma-separated origins (wildcard `*` rejected) | Allowed origins for credentialed CORS. Compose sets `http://localhost:3000,http://localhost:5173`. |
 | `JWT_PRIVATE_KEY_PEM` | *(unset — ephemeral 2048-bit RSA keypair)* | RSA >=2048-bit PKCS#8 or PKCS#1 PEM (`\n` escapes supported) | Active RS256 signing private key. Required in production and across multiple replicas. |
@@ -42,6 +49,14 @@ This page collects every environment variable and configuration file setting acr
 | `LOGIN_LOCKOUT_BASE_SECS` | `60` | `1`–`86400` | Initial lockout duration in seconds once a failure threshold is reached. Subsequent failures within the window double the duration up to `LOGIN_LOCKOUT_MAX_SECS`. |
 | `LOGIN_LOCKOUT_MAX_SECS` | `3600` | `LOGIN_LOCKOUT_BASE_SECS`–`86400` | Maximum progressive lockout duration in seconds (default 1 hour). |
 | `TRUSTED_PROXY_HOPS` | `0` | `0`–`10` | Number of trusted reverse proxies in front of `kinet-api`. `0` ignores `X-Forwarded-For` and `X-Real-IP` and uses the direct peer address. Set to `1` behind a single reverse proxy (such as the bundled Nginx) or `2` behind a CDN and reverse proxy so client IPs are read right-to-left without trusting client-spoofed headers. |
+
+## Input and query limits
+
+To protect shared deployments from oversized payloads and expensive queries, `kinet-api` enforces the following built-in bounds:
+
+- **Ticket text**: titles are limited to 500 characters, descriptions to 50,000 characters, and comments to 20,000 characters.
+- **Custom details**: single-line text detail fields are limited to 500 characters, multi-line textarea detail fields to 4,000 characters, and the serialized `details` payload to 64 KiB.
+- **List queries**: at most 20 `q` filters, 10 `s` sort fields, and 200 characters per `like` filter pattern. Text-heavy list endpoints (ticket lists, ticket search, comments, and audit logs) cap `limit` at 100 items per page, and ticket list responses return a 300-character description excerpt (open the ticket detail view for the full description).
 
 ## Secret encryption
 

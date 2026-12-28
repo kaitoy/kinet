@@ -14,17 +14,19 @@ use crate::auth::{OperatorReader, OperatorUser};
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
 use crate::query::{
-    fetch_page, parse_list_query, push_filters, reject_fields, unsupported_operator,
-    validate_resolve_ids, ColumnKind, FilterOp, FilterSpec, ListColumn, Page, PageParams,
-    ResolveIdsRequest, SortSpec,
+    fetch_page, fetch_page_with_max_limit, parse_list_query_with_max_limit, push_filters,
+    reject_fields, unsupported_operator, validate_resolve_ids, ColumnKind, FilterOp, FilterSpec,
+    ListColumn, Page, PageParams, ResolveIdsRequest, SortSpec, MAX_TEXT_LIST_LIMIT,
 };
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{FieldKind, TicketSchemaSnapshot};
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
 
-const QUALIFIED_TICKET_COLUMNS: &str = "
-    t.id, t.ticket_key, t.ticket_type, t.title, t.description, t.status, t.priority,
+const QUALIFIED_TICKET_LIST_COLUMNS: &str = "
+    t.id, t.ticket_key, t.ticket_type, t.title,
+    CASE WHEN char_length(t.description) > 300 THEN left(t.description, 300) || '…' ELSE t.description END AS description,
+    t.status, t.priority,
     t.requester_id, t.requester_email, t.requester_name, t.assignee_id,
     t.assignee_group_id, t.details, t.version, t.is_archived, t.created_at, t.updated_at, t.closed_at
 ";
@@ -244,7 +246,7 @@ pub async fn search_tickets(
     OperatorUser(operator): OperatorUser,
     RawQuery(raw_query): RawQuery,
 ) -> Result<ApiOk<Page<TicketRecord>>, ApiError> {
-    let query = parse_list_query(raw_query.as_deref())?;
+    let query = parse_list_query_with_max_limit(raw_query.as_deref(), MAX_TEXT_LIST_LIMIT)?;
     reject_fields(&query)?;
     let schema = TicketSchemaSnapshot::load(&state.pool, operator.tenant_id).await?;
     // A single wanted type decides which definition a detail field or status refers to.
@@ -266,7 +268,7 @@ pub async fn search_tickets(
     };
     let mut count = QueryBuilder::<Postgres>::new("SELECT COUNT(*)");
     push_from(&mut count)?;
-    let mut rows = QueryBuilder::<Postgres>::new(format!("SELECT {QUALIFIED_TICKET_COLUMNS}"));
+    let mut rows = QueryBuilder::<Postgres>::new(format!("SELECT {QUALIFIED_TICKET_LIST_COLUMNS}"));
     push_from(&mut rows)?;
     push_search_order(&mut rows, &query.sort, &schema, ticket_type)?;
     rows.push(" LIMIT ").push_bind(query.limit);
@@ -338,9 +340,10 @@ pub(crate) async fn fetch_ticket_comments(
     ticket_id: Uuid,
     public_only: bool,
 ) -> Result<Page<TicketCommentItem>, ApiError> {
-    fetch_page(
+    fetch_page_with_max_limit(
         pool,
         raw_query,
+        MAX_TEXT_LIST_LIMIT,
         COMMENT_LIST,
         "created_at",
         COMMENT_COLUMNS,
@@ -601,7 +604,7 @@ async fn query_ticket_audit_logs(
     ticket_id: Uuid,
     raw_query: Option<&str>,
 ) -> Result<Page<AuditLogItem>, ApiError> {
-    let list_query = parse_list_query(raw_query)?;
+    let list_query = parse_list_query_with_max_limit(raw_query, MAX_TEXT_LIST_LIMIT)?;
 
     // Validate all filter and sort fields upfront so invalid queries always fail with 400.
     let parsed_filters: Vec<(AuditLogColumn, &FilterSpec)> = list_query
