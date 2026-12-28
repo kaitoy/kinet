@@ -148,6 +148,7 @@ async fn main() -> anyhow::Result<()> {
             let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
                 config.attachment_upload_concurrency,
             ));
+            let avatar_uploads = Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default());
             let app = build_router(AppState {
                 pool,
                 config,
@@ -155,6 +156,7 @@ async fn main() -> anyhow::Result<()> {
                 decision,
                 storage,
                 upload_semaphore,
+                avatar_uploads,
                 cipher,
                 email_sender,
             });

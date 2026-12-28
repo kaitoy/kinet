@@ -198,6 +198,7 @@ pub fn test_app_with_email_sender(
         decision,
         storage: Some(Arc::new(object_store::memory::InMemory::new())),
         upload_semaphore,
+        avatar_uploads: Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default()),
         cipher: Arc::new(SecretCipher::for_test_ephemeral()),
         email_sender,
     };

@@ -254,6 +254,7 @@ mod tests {
             decision: None,
             storage: None,
             upload_semaphore,
+            avatar_uploads: Arc::new(crate::users::avatar::AvatarUploadLimiter::default()),
             cipher: Arc::new(crate::crypto::SecretCipher::for_test_ephemeral()),
             email_sender: Arc::new(crate::notifications::smtp::LettreEmailSender),
         };

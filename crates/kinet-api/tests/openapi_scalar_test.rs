@@ -34,6 +34,7 @@ fn stateless_app() -> (axum::Router, AppState) {
         decision: None,
         storage: None,
         upload_semaphore,
+        avatar_uploads: Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default()),
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
         email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
     };
