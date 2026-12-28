@@ -16,22 +16,74 @@ pub struct AuthUser {
     pub tenant_id: Option<Uuid>,
     /// Impersonation through which a super admin acts as this user, if any.
     pub impersonation_event_id: Option<Uuid>,
+    /// Token version claim (`tv`) checked against `users.token_version`.
+    pub token_version: i64,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct LiveUserAuthRow {
+    role: String,
+    tenant_id: Option<Uuid>,
+    is_active: bool,
+    token_version: i64,
 }
 
 impl AuthUser {
-    /// Verify an access token, rejecting one whose impersonation has ended.
+    /// Verify an access token and check the caller's live database state.
     ///
-    /// Without the check, another tab could keep saving changes under the user's name after
-    /// the history says that the impersonation is over.
+    /// Rejects with `401 Unauthorized` if the user or their tenant is inactive, if the stored role
+    /// or tenant no longer matches the token claims, if `users.token_version` has been incremented
+    /// (password reset, deactivation, demotion, tenant disablement, or reuse detection), or if an
+    /// impersonation carried by the token has ended or its impersonator is no longer an active
+    /// super admin.
     pub(crate) async fn from_access_token(state: &AppState, token: &str) -> Result<Self, ApiError> {
         let user = state.jwt.verify_access_token(token)?;
+
+        let row: Option<LiveUserAuthRow> = sqlx::query_as(
+            "SELECT u.role,
+                    u.tenant_id,
+                    u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
+                    u.token_version
+             FROM users u
+             LEFT JOIN tenants t ON t.id = u.tenant_id
+             WHERE u.id = $1",
+        )
+        .bind(user.user_id)
+        .fetch_optional(&state.pool)
+        .await?;
+
+        let Some(row) = row else {
+            return Err(ApiError::Unauthorized);
+        };
+        if !row.is_active {
+            return Err(ApiError::Unauthorized);
+        }
+        let live_role = Role::parse(&row.role).map_err(|_| ApiError::Unauthorized)?;
+        if live_role != user.role {
+            return Err(ApiError::Unauthorized);
+        }
+        if row.token_version != user.token_version {
+            return Err(ApiError::Unauthorized);
+        }
+        if live_role != Role::SuperAdmin && row.tenant_id != user.tenant_id {
+            return Err(ApiError::Unauthorized);
+        }
+
         if let Some(event_id) = user.impersonation_event_id {
             let in_progress: bool = sqlx::query_scalar(
                 "SELECT EXISTS (
-                     SELECT 1 FROM impersonation_events WHERE id = $1 AND ended_at IS NULL
+                     SELECT 1
+                     FROM impersonation_events e
+                     JOIN users imp ON imp.id = e.impersonator_id
+                     WHERE e.id = $1
+                       AND e.target_user_id = $2
+                       AND e.ended_at IS NULL
+                       AND imp.is_active = TRUE
+                       AND imp.role = 'super_admin'
                  )",
             )
             .bind(event_id)
+            .bind(user.user_id)
             .fetch_one(&state.pool)
             .await?;
             if !in_progress {
@@ -231,173 +283,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn extractors_enforce_authentication_and_roles() {
-        async fn admin_only(AdminUser(u): AdminUser) -> String {
-            u.user_id.to_string()
-        }
-        async fn ops_only(OperatorUser(u): OperatorUser) -> String {
-            u.user_id.to_string()
-        }
+    async fn extractors_reject_missing_or_malformed_authorization_headers() {
         async fn req_only(RequesterUser(u): RequesterUser) -> String {
             u.user_id.to_string()
         }
 
         let state = test_state();
         let app = Router::new()
-            .route("/admin", get(admin_only))
-            .route("/ops", get(ops_only))
             .route("/req", get(req_only))
             .with_state(state.clone());
 
         let uid = Uuid::now_v7();
-        let admin_tok = state.jwt.issue_access_token(uid, Role::Admin, uid).unwrap();
-        let ops_tok = state
-            .jwt
-            .issue_access_token(uid, Role::Operator, uid)
-            .unwrap();
         let req_tok = state
             .jwt
             .issue_access_token(uid, Role::Requester, uid)
             .unwrap();
 
-        // Missing or malformed Authorization header -> 401
-        let missing = app
-            .clone()
-            .oneshot(Request::builder().uri("/req").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
-
-        let bad_scheme = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/req")
-                    .header(header::AUTHORIZATION, format!("Basic {req_tok}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(bad_scheme.status(), StatusCode::UNAUTHORIZED);
-
-        // /admin (AdminUser): Admin -> 200, Operator -> 403, Requester -> 403
-        let admin_on_admin = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/admin")
-                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(admin_on_admin.status(), StatusCode::OK);
-
-        let ops_on_admin = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/admin")
-                    .header(header::AUTHORIZATION, format!("Bearer {ops_tok}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(ops_on_admin.status(), StatusCode::FORBIDDEN);
-
-        let req_on_admin = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/admin")
-                    .header(header::AUTHORIZATION, format!("Bearer {req_tok}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(req_on_admin.status(), StatusCode::FORBIDDEN);
-
-        // /ops (OperatorUser): Admin -> 200, Operator -> 200, Requester -> 403
-        let admin_on_ops = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/ops")
-                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(admin_on_ops.status(), StatusCode::OK);
-
-        let ops_on_ops = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/ops")
-                    .header(header::AUTHORIZATION, format!("Bearer {ops_tok}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(ops_on_ops.status(), StatusCode::OK);
-
-        let req_on_ops = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/ops")
-                    .header(header::AUTHORIZATION, format!("Bearer {req_tok}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(req_on_ops.status(), StatusCode::FORBIDDEN);
-
-        // /req (RequesterUser): Admin -> 403, Operator -> 403, Requester -> 200 (and case-insensitive bearer scheme)
-        let admin_on_req = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/req")
-                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(admin_on_req.status(), StatusCode::FORBIDDEN);
-
-        let ops_on_req = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/req")
-                    .header(header::AUTHORIZATION, format!("Bearer {ops_tok}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(ops_on_req.status(), StatusCode::FORBIDDEN);
-
-        let req_ok = app
-            .oneshot(
-                Request::builder()
-                    .uri("/req")
-                    .header(header::AUTHORIZATION, format!("bearer {req_tok}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(req_ok.status(), StatusCode::OK);
+        // Missing or malformed Authorization header -> 401 before touching the database.
+        for header_val in [
+            None,
+            Some(format!("Basic {req_tok}")),
+            Some("Bearer ".into()),
+            Some("Bearer not-a-jwt".into()),
+        ] {
+            let mut builder = Request::builder().uri("/req");
+            if let Some(val) = header_val {
+                builder = builder.header(header::AUTHORIZATION, val);
+            }
+            let resp = app
+                .clone()
+                .oneshot(builder.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
     }
 }

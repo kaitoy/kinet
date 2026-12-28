@@ -83,7 +83,11 @@ export default function PlatformApp() {
               <UserProfileMenu
                 compact
                 onOpenProfile={() => navigate('/platform/profile')}
-                onSignOut={() => void logout().catch(() => undefined)}
+                onSignOut={() =>
+                  void logout().catch(() => {
+                    // AuthContext keeps pendingLogout persisted and surfaces a retryable warning on /login.
+                  })
+                }
               />
             </div>
           </div>

@@ -11,12 +11,15 @@ import {
   apiFetch,
   applyAuthSession,
   changeSession,
-  clearAuthSession,
   ensureFreshToken,
   getAuthSession,
   getCurrentTenant,
   getSessionEpoch,
+  hasPendingLogout,
+  logoutSession,
   refreshSession,
+  retryPendingLogout,
+  setPendingLogout,
   subscribeAuthSession,
   updateCurrentUser,
 } from '../shared/api';
@@ -29,6 +32,10 @@ import type {
 } from '../shared/types';
 import { rememberTenant } from './lastTenant';
 
+/** User-facing warning displayed when server-side sign-out could not complete. */
+export const PENDING_LOGOUT_MESSAGE =
+  'Sign-out could not reach the server to revoke your session. Your local session was cleared and sign-out will be retried automatically. Retry now before leaving a shared browser.';
+
 export interface AuthContextValue {
   user: CurrentUser | null;
   /** The user's tenant, or the one a super admin is browsing read-only. */
@@ -37,11 +44,17 @@ export interface AuthContextValue {
   impersonatedBy: ImpersonatorSummary | null;
   accessToken: string | null;
   loading: boolean;
+  /** Whether a previous sign-out has not yet been confirmed by the server. */
+  pendingLogout: boolean;
+  /** Visible warning/error when the last sign-out attempt failed to reach the server. */
+  logoutError: string | null;
   /** Sign in to the tenant with the given name. */
   login: (tenant: string, email: string, password: string) => Promise<CurrentUser>;
   /** Create the tenant a sign-up link stands for and sign in as its admin, with `password`. */
   completeSignup: (token: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Retry a pending server-side sign-out after a prior failure. */
+  retryLogout: () => Promise<void>;
   /** Persist a new seed-avatar style for the signed-in user via `PATCH /api/v1/auth/me`. */
   updateAvatarStyle: (style: AvatarStyle) => Promise<CurrentUser>;
   /** Upload or replace the signed-in user's custom avatar image via `PUT /api/v1/auth/me/avatar`. */
@@ -66,6 +79,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const impersonatedBy = session?.impersonated_by ?? null;
   const accessToken = session?.access_token ?? null;
   const [loading, setLoading] = useState<boolean>(true);
+  const [pendingLogout, setPendingLogoutState] = useState<boolean>(() => hasPendingLogout());
+  const [logoutError, setLogoutError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -73,13 +88,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = subscribeAuthSession(setSession);
     setSession(getAuthSession());
 
-    void refreshSession()
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) {
-          setLoading(false);
-        }
-      });
+    if (hasPendingLogout()) {
+      // Never auto-sign back in via refreshSession while a previous logout is unconfirmed.
+      void retryPendingLogout()
+        .then(() => {
+          if (active) {
+            setPendingLogoutState(false);
+            setLogoutError(null);
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setPendingLogoutState(true);
+            setLogoutError(PENDING_LOGOUT_MESSAGE);
+          }
+        })
+        .finally(() => {
+          if (active) {
+            setLoading(false);
+          }
+        });
+    } else {
+      void refreshSession()
+        .catch(() => undefined)
+        .finally(() => {
+          if (active) {
+            setLoading(false);
+          }
+        });
+    }
 
     return () => {
       active = false;
@@ -88,6 +125,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(async (tenant: string, email: string, password: string): Promise<CurrentUser> => {
+    if (hasPendingLogout()) {
+      await retryPendingLogout();
+      setPendingLogoutState(false);
+      setLogoutError(null);
+    }
     const session = await apiFetch<AuthSessionResponse>('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({ tenant, email, password }),
@@ -99,6 +141,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const completeSignup = useCallback(async (token: string, password: string): Promise<void> => {
     await changeSession('/api/v1/auth/signup/complete', { token, password });
+    setPendingLogout(false);
+    setPendingLogoutState(false);
+    setLogoutError(null);
     const tenant = getCurrentTenant();
     if (tenant) {
       rememberTenant(tenant.slug);
@@ -106,8 +151,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async (): Promise<void> => {
-    clearAuthSession();
-    await apiFetch<void>('/api/v1/auth/logout', { method: 'POST' });
+    setPendingLogoutState(true);
+    setLogoutError(null);
+    try {
+      await logoutSession();
+      setPendingLogoutState(false);
+      setLogoutError(null);
+    } catch (err) {
+      setPendingLogoutState(true);
+      setLogoutError(PENDING_LOGOUT_MESSAGE);
+      throw err;
+    }
+  }, []);
+
+  const retryLogout = useCallback(async (): Promise<void> => {
+    setLogoutError(null);
+    try {
+      await retryPendingLogout();
+      setPendingLogoutState(false);
+      setLogoutError(null);
+    } catch (err) {
+      setPendingLogoutState(true);
+      setLogoutError(PENDING_LOGOUT_MESSAGE);
+      throw err;
+    }
   }, []);
 
   const updateAvatarStyle = useCallback(async (style: AvatarStyle): Promise<CurrentUser> => {
@@ -173,9 +240,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       impersonatedBy,
       accessToken,
       loading,
+      pendingLogout,
+      logoutError,
       login,
       completeSignup,
       logout,
+      retryLogout,
       updateAvatarStyle,
       uploadAvatar,
       deleteAvatar,
@@ -190,9 +260,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       impersonatedBy,
       accessToken,
       loading,
+      pendingLogout,
+      logoutError,
       login,
       completeSignup,
       logout,
+      retryLogout,
       updateAvatarStyle,
       uploadAvatar,
       deleteAvatar,

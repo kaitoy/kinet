@@ -2,7 +2,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
-import { clearAuthSession, getAccessToken, refreshSession } from '../../shared/api';
+import {
+  clearAuthSession,
+  getAccessToken,
+  hasPendingLogout,
+  refreshSession,
+  setPendingLogout,
+} from '../../shared/api';
 import { jsonResponse } from '@/test-utils/apiResponse';
 
 describe('AuthContext, LoginPage, and role-based route guards', () => {
@@ -10,12 +16,14 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
 
   beforeEach(() => {
     clearAuthSession();
+    setPendingLogout(false);
     delete document.documentElement.dataset.workspace;
   });
 
   afterEach(() => {
     cleanup();
     clearAuthSession();
+    setPendingLogout(false);
     delete document.documentElement.dataset.workspace;
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
@@ -359,8 +367,9 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     expect(alert.textContent).toMatch(/invalid tenant, email, or password/i);
   });
 
-  it('keeps user logged out when Sign Out is clicked while a refreshSession request is in flight', async () => {
+  it('keeps user logged out and waits for an in-flight refreshSession before posting /api/v1/auth/logout', async () => {
     let refreshCall = 0;
+    let logoutCalled = false;
     let resolveInFlightRefresh!: (res: Response) => void;
     const inFlightDeferred = new Promise<Response>((resolve) => {
       resolveInFlightRefresh = resolve;
@@ -386,6 +395,7 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
         return inFlightDeferred;
       }
       if (url === '/api/v1/auth/logout') {
+        logoutCalled = true;
         return new Response(null, { status: 204 });
       }
       return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
@@ -406,6 +416,8 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();
     });
+    // F25: logout must wait for the in-flight refresh to complete so the latest rotated cookie is revoked.
+    expect(logoutCalled).toBe(false);
 
     resolveInFlightRefresh(
       jsonResponse({
@@ -422,8 +434,100 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     );
 
     expect(await staleRefreshPromise).toBeNull();
+    await waitFor(() => {
+      expect(logoutCalled).toBe(true);
+    });
+    expect(hasPendingLogout()).toBe(false);
     expect(getAccessToken()).toBeNull();
     expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();
+  });
+
+  it('persists pendingLogout, surfaces a retryable warning on logout failure, and retries before refresh on reload', async () => {
+    let failLogout = true;
+    const requestedUrls: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(url);
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'req-token',
+          token_type: 'Bearer',
+          expires_in: 900,
+          user: {
+            id: '01950000-0000-7000-8000-000000000030',
+            display_name: 'Bob Requester',
+            email: 'bob@kinet.local',
+            role: 'requester',
+          },
+        });
+      }
+      if (url === '/api/v1/auth/logout') {
+        if (failLogout) {
+          throw new TypeError('Failed to fetch');
+        }
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/portal']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole('heading', { name: /requester portal/i });
+
+    fireEvent.keyDown(screen.getByTestId('user-menu-button'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /sign out/i }));
+
+    await screen.findByRole('heading', { name: /sign in/i });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/sign-out could not reach the server/i);
+    expect(hasPendingLogout()).toBe(true);
+    expect(getAccessToken()).toBeNull();
+
+    // Simulate page reload while still offline: AuthProvider must retry /logout and NEVER call /refresh.
+    unmount();
+    requestedUrls.length = 0;
+
+    const secondRender = render(
+      <MemoryRouter initialEntries={['/portal']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole('heading', { name: /sign in/i });
+    await screen.findByRole('alert');
+    expect(requestedUrls).toContain('/api/v1/auth/logout');
+    expect(requestedUrls).not.toContain('/api/v1/auth/refresh');
+    expect(hasPendingLogout()).toBe(true);
+
+    // Network recovers: clicking Retry confirms logout and clears pendingLogout.
+    failLogout = false;
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    await waitFor(() => {
+      expect(hasPendingLogout()).toBe(false);
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // Simulate reload with pendingLogout set and server reachable: AuthProvider clears pendingLogout and stays signed out.
+    secondRender.unmount();
+    setPendingLogout(true);
+    requestedUrls.length = 0;
+
+    render(
+      <MemoryRouter initialEntries={['/portal']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole('heading', { name: /sign in/i });
+    expect(requestedUrls).toContain('/api/v1/auth/logout');
+    expect(requestedUrls).not.toContain('/api/v1/auth/refresh');
+    expect(hasPendingLogout()).toBe(false);
+    expect(getAccessToken()).toBeNull();
   });
 
   it('renders the sign-in form without requesting /demo.json or showing a demo accounts panel', async () => {

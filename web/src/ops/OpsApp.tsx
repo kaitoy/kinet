@@ -1224,7 +1224,11 @@ export default function OpsApp() {
 
   const handleSignOut = useCallback(async () => {
     await enqueueLifecycle(() => db.disconnectAndClear().catch(() => undefined));
-    await logout().catch(() => undefined);
+    try {
+      await logout();
+    } catch {
+      // AuthContext keeps pendingLogout persisted and surfaces a retryable warning on /login.
+    }
   }, [db, logout]);
 
   return (

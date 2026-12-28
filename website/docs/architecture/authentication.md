@@ -11,7 +11,7 @@ kinet uses asymmetric **RS256** JWTs published through a standard RFC 7517 JWKS 
 
 | Token | Storage & Transport | Lifetime | Purpose |
 |---|---|---|---|
-| **Access token (RS256 JWT)** | Held in browser memory; sent as `Authorization: Bearer <token>` | Up to 15 minutes (`JWT_ACCESS_TTL_SECS`, default `900`) | Authenticates API requests (`aud: kinet-api`) and PowerSync sync streams (`aud: kinet-powersync`). Carries `sub`, `iss`, `aud`, `exp`, `kinet_role`, and `kinet_tenant`. While a super admin impersonates a user it also carries `kinet_impersonation`, and the API rejects it as soon as the impersonation ends. |
+| **Access token (RS256 JWT)** | Held in browser memory; sent as `Authorization: Bearer <token>` | Up to 15 minutes (`JWT_ACCESS_TTL_SECS`, default `900`) | Authenticates API requests (`aud: kinet-api`) and PowerSync sync streams (`aud: kinet-powersync`). Carries `sub`, `iss`, `aud`, `exp`, `kinet_role`, `kinet_tenant`, and a per-user token version (`tv`). On every API request, `kinet-api` checks that the account and tenant are still active, the role and token version still match, and any `kinet_impersonation` is still in progress. |
 | **Refresh token (opaque)** | `kinet_refresh` `HttpOnly; SameSite=Lax; Path=/api/v1/auth` cookie (`Secure` when `COOKIE_SECURE=true`) | 30 days (`REFRESH_TTL_DAYS`, default `30`) | Rotated on every refresh; stored server-side only as a SHA-256 hash. |
 
 Passwords for local accounts are hashed with **Argon2id**.
@@ -22,13 +22,14 @@ When [sign-up](../concepts/tenants.md#sign-up) is enabled, the submitted form is
 
 ## Refresh token rotation & reuse detection
 
-Every call to refresh a session issues a new refresh token and revokes the previous one. If a previously revoked refresh token is presented again—indicating possible token theft—kinet immediately revokes **all** active refresh tokens for that user, forcing a clean sign-in.
+Every call to refresh a session issues a new refresh token and revokes the previous one. If a previously revoked refresh token is presented again—either to refresh or during sign-out—kinet treats it as possible token theft and immediately revokes **all** active refresh tokens and outstanding API access tokens for that user, forcing a clean sign-in. If sign-out cannot reach the server (for example while offline), the browser clears its local session, shows a warning, and automatically retries server-side sign-out before attempting any session refresh on the next load.
 
-Active refresh tokens are also revoked immediately whenever an administrator:
+Active refresh tokens and API access tokens are also revoked immediately whenever an administrator:
 
 - Deactivates a user
 - Downgrades a user's role
 - Resets a user's password
+- Disables a tenant (which also ends active impersonations of that tenant's users)
 - Runs a `seed-*` command for an existing account
 
 ```mermaid

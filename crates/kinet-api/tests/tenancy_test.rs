@@ -147,7 +147,7 @@ async fn login_resolves_the_account_inside_the_named_tenant(pool: PgPool) {
     };
     assert_eq!(docs().await.status(), StatusCode::OK);
 
-    // Disabling a tenant blocks sign-in and ends its sessions at the next refresh.
+    // Disabling a tenant blocks sign-in, immediately rejects unexpired access tokens, and ends sessions.
     sqlx::query("UPDATE tenants SET is_active = FALSE WHERE id = $1")
         .bind(b.id)
         .execute(&pool)
@@ -155,6 +155,15 @@ async fn login_resolves_the_account_inside_the_named_tenant(pool: PgPool) {
         .unwrap();
     assert_eq!(login(json!("acme")).await.0, StatusCode::FORBIDDEN);
     assert_eq!(docs().await.status(), StatusCode::UNAUTHORIZED);
+    let (stale_bearer_status, _) = call(
+        &app,
+        Method::GET,
+        "/api/v1/tickets/search",
+        None,
+        &format!("Bearer {token}"),
+    )
+    .await;
+    assert_eq!(stale_bearer_status, StatusCode::UNAUTHORIZED);
     let refresh = common::send_request(
         &app,
         Method::POST,

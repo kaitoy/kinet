@@ -3,10 +3,11 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RetryAlert } from '@/components/ui/retry-alert';
 import { ApiClientError } from '@/shared/api';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { AuthCard, AuthLink } from './AuthCard';
-import { useAuth } from './AuthContext';
+import { PENDING_LOGOUT_MESSAGE, useAuth } from './AuthContext';
 import { readLastTenant } from './lastTenant';
 import { useLoginOptions } from './useLoginOptions';
 
@@ -16,7 +17,7 @@ import { useLoginOptions } from './useLoginOptions';
 export default function LoginPage() {
   useWorkspaceTheme('portal');
 
-  const { login } = useAuth();
+  const { login, pendingLogout, logoutError, retryLogout } = useAuth();
   const loginOptions = useLoginOptions();
   const [tenant, setTenant] = useState(readLastTenant);
   /** Tenant fixed by the subdomain this page was opened at. */
@@ -28,6 +29,7 @@ export default function LoginPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRetryingLogout, setIsRetryingLogout] = useState(false);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -95,6 +97,20 @@ export default function LoginPage() {
     }
   }
 
+  async function handleRetryLogout() {
+    if (isRetryingLogout) {
+      return;
+    }
+    setIsRetryingLogout(true);
+    try {
+      await retryLogout();
+    } catch {
+      // AuthContext retains the visible warning until server-side sign-out succeeds.
+    } finally {
+      setIsRetryingLogout(false);
+    }
+  }
+
   return (
     <AuthCard
       title="Sign in"
@@ -110,6 +126,12 @@ export default function LoginPage() {
       }
       error={submitError}
     >
+      {(pendingLogout || logoutError) && (
+        <RetryAlert
+          message={logoutError ?? PENDING_LOGOUT_MESSAGE}
+          onRetry={isRetryingLogout ? undefined : () => void handleRetryLogout()}
+        />
+      )}
       <form
         method="post"
         aria-labelledby="auth-heading"

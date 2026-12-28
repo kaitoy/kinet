@@ -41,11 +41,38 @@ let sessionEpoch = 0;
 let refreshInFlight: Promise<AuthSessionResponse | null> | null = null;
 const sessionListeners = new Set<SessionListener>();
 
+const PENDING_LOGOUT_KEY = 'kinet:pending_logout';
+
 const NO_REFRESH_PATHS = new Set([
   '/api/v1/auth/login',
   '/api/v1/auth/refresh',
   '/api/v1/auth/logout',
 ]);
+
+/** Returns whether a prior sign-out failed to reach the server and still requires revocation. */
+export function hasPendingLogout(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Persists or clears the pending server-side sign-out flag in `localStorage`. */
+export function setPendingLogout(pending: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return;
+    }
+    if (pending) {
+      localStorage.setItem(PENDING_LOGOUT_KEY, '1');
+    } else {
+      localStorage.removeItem(PENDING_LOGOUT_KEY);
+    }
+  } catch {
+    // Ignore storage quota/security errors; in-memory AuthContext state still tracks pending logout.
+  }
+}
 
 export function getAccessToken(): string | null {
   return inMemoryAccessToken;
@@ -267,10 +294,44 @@ function commitRefreshedSession(session: AuthSessionResponse): void {
 /**
  * Executes a single-flight POST /api/v1/auth/refresh using the HttpOnly refresh cookie.
  * Concurrent callers share the active promise so refresh token rotation never races.
- * Returns `null` if the session changed (e.g. logout or login) while the request was in flight.
+ * Returns `null` if a logout is pending retry or if the session changed while in flight.
  */
 export async function refreshSession(): Promise<AuthSessionResponse | null> {
+  if (hasPendingLogout()) {
+    return null;
+  }
   return refreshInFlight ?? rotateSession('/api/v1/auth/refresh', [401, 403], commitRefreshedSession);
+}
+
+/**
+ * Signs out the active session: records a pending-logout marker in `localStorage`, clears
+ * in-memory auth state immediately, waits for any in-flight refresh to finish so the latest
+ * rotated cookie is presented, and calls `POST /api/v1/auth/logout`.
+ *
+ * Clears the pending-logout marker only once the server confirms revocation. Throws on network
+ * or non-2xx errors so callers know server-side revocation is still pending retry.
+ */
+export async function logoutSession(): Promise<void> {
+  setPendingLogout(true);
+  const pendingRefresh = refreshInFlight;
+  clearAuthSession();
+  if (pendingRefresh) {
+    await pendingRefresh.catch(() => undefined);
+  }
+  await apiFetch<void>('/api/v1/auth/logout', { method: 'POST' });
+  setPendingLogout(false);
+}
+
+/**
+ * Retries `POST /api/v1/auth/logout` when a previous sign-out could not reach the server.
+ * Clears the pending-logout marker once the server confirms revocation.
+ */
+export async function retryPendingLogout(): Promise<void> {
+  if (!hasPendingLogout()) {
+    return;
+  }
+  await apiFetch<void>('/api/v1/auth/logout', { method: 'POST' });
+  setPendingLogout(false);
 }
 
 /**
