@@ -9,6 +9,7 @@ import {
   AttachmentUploadList,
   filesFromClipboard,
   formatFileSize,
+  sanitizeDisplayFilename,
   uploadAttachments,
   useAttachmentUploadQueue,
 } from '../Attachments';
@@ -78,6 +79,16 @@ describe('attachment helpers', () => {
     expect(pasted[0].name).toMatch(/^screenshot-.*\.png$/);
     expect(pasted[0].type).toBe('image/png');
     expect(pasted[1].name).toBe('notes.txt');
+  });
+
+  it('strips Unicode bidirectional control characters from attachment filenames', () => {
+    expect(sanitizeDisplayFilename('invoice\u202Efdp.docm')).toBe('invoicefdp.docm');
+    expect(
+      sanitizeDisplayFilename(
+        'a\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069b.txt',
+      ),
+    ).toBe('ab.txt');
+    expect(sanitizeDisplayFilename('report-2026.pdf')).toBe('report-2026.pdf');
   });
 });
 
@@ -284,6 +295,44 @@ describe('AttachmentList', () => {
 
     render(<AttachmentList attachments={[makeAttachment()]} downloadUrl={() => '/x'} />);
     expect(screen.queryByText('Public')).toBeNull();
+  });
+
+  it('strips bidi control characters and wraps displayed filenames in <bdi>', async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ url: '/api/v1/attachments/download?token=dl-bidi' }),
+    ) as unknown as typeof fetch;
+
+    const spoofed = makeAttachment({
+      id: '01950000-0000-7000-8000-00000000a099',
+      filename: 'invoice\u202Efdp.docm',
+      content_type: 'application/octet-stream',
+    });
+    const onRemove = vi.fn(async () => undefined);
+
+    const { container } = render(
+      <AttachmentList
+        attachments={[spoofed]}
+        downloadUrl={(item) => `/api/v1/attachments/${item.id}/download`}
+        onRemove={onRemove}
+      />,
+    );
+
+    const bdi = container.querySelector('bdi');
+    expect(bdi).not.toBeNull();
+    expect(bdi?.textContent).toBe('invoicefdp.docm');
+    expect(bdi?.parentElement?.getAttribute('title')).toBe('invoicefdp.docm');
+
+    const anchorClick = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        expect(this.download).toBe('invoicefdp.docm');
+      });
+    fireEvent.click(screen.getByRole('button', { name: 'Download invoicefdp.docm' }));
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove invoicefdp.docm' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.querySelector('bdi')?.textContent).toBe('invoicefdp.docm');
   });
 });
 

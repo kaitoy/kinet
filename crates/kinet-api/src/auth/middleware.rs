@@ -215,8 +215,8 @@ mod tests {
             JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
                 .unwrap(),
         );
-        let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
-            config.attachment_upload_concurrency,
+        let upload_limiter = Arc::new(crate::attachments::UploadConcurrencyLimiter::from_config(
+            &config,
         ));
         AppState {
             pool,
@@ -224,7 +224,7 @@ mod tests {
             jwt,
             decision: None,
             storage: None,
-            upload_semaphore,
+            upload_limiter,
             cipher: Arc::new(crate::crypto::SecretCipher::for_test_ephemeral()),
             email_sender: Arc::new(crate::notifications::smtp::LettreEmailSender),
         }

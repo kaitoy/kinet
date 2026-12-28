@@ -24,16 +24,15 @@ fn stateless_app() -> (axum::Router, AppState) {
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .expect("ephemeral RS256 keypair should succeed"),
     );
-    let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
-        config.attachment_upload_concurrency,
-    ));
+    let upload_limiter =
+        Arc::new(kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config));
     let state = AppState {
         pool,
         config: Arc::new(config),
         jwt,
         decision: None,
         storage: None,
-        upload_semaphore,
+        upload_limiter,
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
         email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
     };

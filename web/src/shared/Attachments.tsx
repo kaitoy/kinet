@@ -42,6 +42,20 @@ import type {
 
 const PREVIEWABLE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
+/**
+ * Unicode bidirectional control characters (CWE-451) that can visually reorder
+ * filenames to disguise a file's real extension.
+ */
+const BIDI_CONTROL_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/**
+ * Strips Unicode bidirectional control characters from an attachment filename before
+ * rendering it in the UI or assigning it to a download link.
+ */
+export function sanitizeDisplayFilename(filename: string): string {
+  return filename.replace(BIDI_CONTROL_RE, '');
+}
+
 /** Maximum concurrent uploads for the legacy batch helper (`uploadAttachments`). */
 const UPLOAD_CONCURRENCY = 3;
 
@@ -788,6 +802,7 @@ export function AttachmentUploadList({ tasks, onResume, onCancel }: AttachmentUp
   return (
     <ul aria-label="Attachment uploads" className="flex flex-col gap-1.5">
       {tasks.map((task) => {
+        const displayFilename = sanitizeDisplayFilename(task.filename);
         const percent =
           task.totalBytes > 0
             ? Math.min(100, Math.max(0, Math.round((task.uploadedBytes / task.totalBytes) * 100)))
@@ -804,8 +819,8 @@ export function AttachmentUploadList({ tasks, onResume, onCancel }: AttachmentUp
           >
             <div className="flex items-center gap-2">
               <div className="flex min-w-0 flex-1 items-baseline justify-between gap-2">
-                <span className="truncate text-sm font-medium text-foreground" title={task.filename}>
-                  {task.filename}
+                <span className="truncate text-sm font-medium text-foreground" title={displayFilename}>
+                  <bdi>{displayFilename}</bdi>
                 </span>
                 <div className="flex shrink-0 items-baseline gap-2">
                   <span className="font-mono text-xs text-muted-foreground tabular-nums">
@@ -821,7 +836,7 @@ export function AttachmentUploadList({ tasks, onResume, onCancel }: AttachmentUp
                   type="button"
                   variant="outline"
                   size="compact"
-                  aria-label={`Resume ${task.filename}`}
+                  aria-label={`Resume ${displayFilename}`}
                   onClick={() => onResume(task.id)}
                 >
                   <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
@@ -832,14 +847,14 @@ export function AttachmentUploadList({ tasks, onResume, onCancel }: AttachmentUp
                 type="button"
                 variant="ghost"
                 size="compact"
-                aria-label={`Cancel ${task.filename}`}
+                aria-label={`Cancel ${displayFilename}`}
                 onClick={() => onCancel(task.id)}
               >
                 <X className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
                 <span className="sr-only">Cancel</span>
               </Button>
             </div>
-            <Progress value={percent} aria-label={`Upload progress for ${task.filename}`} />
+            <Progress value={percent} aria-label={`Upload progress for ${displayFilename}`} />
             {showError && (
               <p role="alert" className="text-xs text-destructive">
                 {task.error}
@@ -897,7 +912,7 @@ export function pasteFilesHandler(
 function triggerDownload(href: string, filename: string): void {
   const anchor = document.createElement('a');
   anchor.href = href;
-  anchor.download = filename;
+  anchor.download = sanitizeDisplayFilename(filename);
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
@@ -1013,6 +1028,7 @@ function AttachmentRow({
   onRemove,
   onError,
 }: AttachmentRowProps) {
+  const displayFilename = sanitizeDisplayFilename(attachment.filename);
   const isImage = PREVIEWABLE_IMAGE_TYPES.has(attachment.content_type);
   const rowRef = useRef<HTMLLIElement | null>(null);
   const [isVisible, setIsVisible] = useState(() => typeof IntersectionObserver === 'undefined');
@@ -1032,12 +1048,12 @@ function AttachmentRow({
 
   const handleDownload = () => {
     if (imageSrc) {
-      triggerDownload(imageSrc, attachment.filename);
+      triggerDownload(imageSrc, displayFilename);
       return;
     }
-    saveAttachment(url, attachment.filename).catch((err: unknown) => {
+    saveAttachment(url, displayFilename).catch((err: unknown) => {
       onError?.(
-        `Unable to download ${attachment.filename}: ${getErrorMessage(err, 'download failed')}`,
+        `Unable to download ${displayFilename}: ${getErrorMessage(err, 'download failed')}`,
       );
     });
   };
@@ -1052,7 +1068,7 @@ function AttachmentRow({
         <button
           type="button"
           className="shrink-0 cursor-zoom-in rounded-[var(--radius-control)] focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-ring"
-          aria-label={`Preview ${attachment.filename}`}
+          aria-label={`Preview ${displayFilename}`}
           disabled={!imageSrc}
           onClick={() => imageSrc && onPreview(imageSrc)}
         >
@@ -1078,8 +1094,8 @@ function AttachmentRow({
         />
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium text-foreground" title={attachment.filename}>
-          {attachment.filename}
+        <span className="truncate text-sm font-medium text-foreground" title={displayFilename}>
+          <bdi>{displayFilename}</bdi>
         </span>
         <span className="font-mono text-xs text-muted-foreground tabular-nums">
           {formatFileSize(attachment.size_bytes)}
@@ -1095,7 +1111,7 @@ function AttachmentRow({
         type="button"
         variant="ghost"
         size="compact"
-        aria-label={`Download ${attachment.filename}`}
+        aria-label={`Download ${displayFilename}`}
         onClick={handleDownload}
       >
         <Download className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
@@ -1105,7 +1121,7 @@ function AttachmentRow({
           type="button"
           variant="ghost"
           size="compact"
-          aria-label={`Remove ${attachment.filename}`}
+          aria-label={`Remove ${displayFilename}`}
           onClick={onRemove}
         >
           <Trash2 className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
@@ -1157,7 +1173,7 @@ export function AttachmentList({
       await onRemove(pendingRemoval);
     } catch (err) {
       onError?.(
-        `Unable to remove ${pendingRemoval.filename}: ${getErrorMessage(err, 'removal failed')}`,
+        `Unable to remove ${sanitizeDisplayFilename(pendingRemoval.filename)}: ${getErrorMessage(err, 'removal failed')}`,
       );
     } finally {
       setIsRemoving(false);
@@ -1174,7 +1190,9 @@ export function AttachmentList({
             attachment={attachment}
             url={downloadUrl(attachment)}
             showVisibility={showVisibility}
-            onPreview={(src) => setPreview({ filename: attachment.filename, src })}
+            onPreview={(src) =>
+              setPreview({ filename: sanitizeDisplayFilename(attachment.filename), src })
+            }
             onRemove={onRemove ? () => setPendingRemoval(attachment) : undefined}
             onError={onError}
           />
@@ -1183,7 +1201,9 @@ export function AttachmentList({
 
       <Dialog open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>
         <DialogContent className="sm:max-w-3xl">
-          <DialogTitle className="truncate pe-8">{preview?.filename}</DialogTitle>
+          <DialogTitle className="truncate pe-8">
+            <bdi>{preview?.filename}</bdi>
+          </DialogTitle>
           <DialogDescription className="sr-only">Image attachment preview</DialogDescription>
           {preview && (
             <img
@@ -1203,8 +1223,8 @@ export function AttachmentList({
           <AlertDialogHeader>
             <AlertDialogTitle>Remove attachment?</AlertDialogTitle>
             <AlertDialogDescription>
-              {pendingRemoval?.filename} will be permanently deleted. This is recorded in the
-              ticket&apos;s audit history.
+              <bdi>{pendingRemoval ? sanitizeDisplayFilename(pendingRemoval.filename) : ''}</bdi>{' '}
+              will be permanently deleted. This is recorded in the ticket&apos;s audit history.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -41,12 +41,11 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 use sqlx::PgPool;
-use tokio::sync::Semaphore;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use utoipa::ToSchema;
 
-use crate::attachments::AttachmentStore;
+use crate::attachments::{AttachmentStore, UploadConcurrencyLimiter};
 use crate::auth::jwt::JwtService;
 use crate::config::Config;
 use crate::crypto::SecretCipher;
@@ -69,8 +68,8 @@ pub struct AppState {
     pub decision: Option<Arc<DecisionClient>>,
     /// Optional S3-compatible attachment object store (`None` when attachments are disabled).
     pub storage: Option<Arc<dyn AttachmentStore>>,
-    /// Global semaphore bounding concurrent attachment upload requests.
-    pub upload_semaphore: Arc<Semaphore>,
+    /// Bounded global, per-tenant, per-user, and per-session attachment upload concurrency limiter.
+    pub upload_limiter: Arc<UploadConcurrencyLimiter>,
     /// AES-256-GCM cipher used to encrypt and decrypt stored secrets such as SMTP credentials.
     pub cipher: Arc<SecretCipher>,
     /// Outbound email transport adapter used by admin test emails and background delivery.

@@ -1931,3 +1931,605 @@ async fn part_upload_early_rejections_drain_request_body_over_http(pool: PgPool)
 
     server.abort();
 }
+
+/// Read an HTTP/1.1 response from an already-connected TCP stream and return `(status, body)`.
+async fn read_raw_http_response(stream: &mut tokio::net::TcpStream) -> (u16, String) {
+    use tokio::io::AsyncReadExt;
+
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.unwrap();
+    let response_text = String::from_utf8_lossy(&response).to_string();
+    let status_line = response_text.lines().next().unwrap_or_default();
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("0")
+        .parse()
+        .unwrap_or(0);
+    let body_text = response_text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_string())
+        .unwrap_or_default();
+    (status, body_text)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn slow_part_upload_hits_idle_and_total_timeouts_and_releases_permit(pool: PgPool) {
+    use tokio::io::AsyncWriteExt;
+
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.attachment_part_bytes = 128;
+    config.attachment_max_bytes = 512;
+    config.attachment_upload_concurrency = 1;
+    config.attachment_upload_per_user_concurrency = 1;
+    config.attachment_upload_per_tenant_concurrency = 1;
+    config.attachment_upload_idle_timeout = std::time::Duration::from_millis(100);
+    config.attachment_upload_total_timeout = std::time::Duration::from_millis(300);
+    let f = fixture(&pool, Some(config)).await;
+
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &format!("/api/v1/tickets/{}/attachments/uploads", f.ticket_id),
+        Some(json!({
+            "filename": "slow.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 128,
+            "visibility": "public"
+        })),
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    let (status, _, session) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{session}");
+    let upload_id = session["upload_id"].as_str().unwrap();
+    let part_uri = format!("/api/v1/attachments/uploads/{upload_id}/parts/1");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_app = f.app.clone();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, server_app).await;
+    });
+
+    // 1. Stalled part upload triggers idle timeout -> 408 Request Timeout.
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "PUT {part_uri} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: 128\r\nConnection: close\r\n\r\n",
+        f.ops_auth
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(b"0123456789").await.unwrap();
+    stream.flush().await.unwrap();
+    let (status, err_body) = read_raw_http_response(&mut stream).await;
+    assert_eq!(status, 408, "expected 408 idle timeout, got: {err_body}");
+    assert!(err_body.contains("\"request_timeout\""), "{err_body}");
+
+    // 2. Trickled part upload (sending 1 byte every 40ms, faster than 100ms idle timeout)
+    //    hits the 300ms total deadline -> 408 Request Timeout.
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    let (mut reader, mut writer) = stream.into_split();
+    let trickle = tokio::spawn(async move {
+        for _ in 0..30 {
+            if writer.write_all(b"x").await.is_err() || writer.flush().await.is_err() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+    });
+    let mut resp_buf = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut resp_buf)
+        .await
+        .unwrap();
+    trickle.abort();
+    let resp_text = String::from_utf8_lossy(&resp_buf).to_string();
+    assert!(
+        resp_text.starts_with("HTTP/1.1 408 "),
+        "expected 408 total timeout, got: {resp_text}"
+    );
+    assert!(resp_text.contains("\"request_timeout\""), "{resp_text}");
+
+    // 3. Permits were released after both timeouts so a normal part upload immediately succeeds.
+    let (status, ok_body) = put_part(&f.app, &part_uri, &f.ops_auth, &[0x42u8; 128]).await;
+    assert_eq!(status, StatusCode::OK, "{ok_body}");
+
+    server.abort();
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn per_user_per_tenant_and_session_upload_limits_prevent_cross_tenant_starvation(
+    pool: PgPool,
+) {
+    use tokio::io::AsyncWriteExt;
+
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.attachment_part_bytes = 128;
+    config.attachment_max_bytes = 512;
+    config.attachment_upload_concurrency = 2;
+    config.attachment_upload_per_tenant_concurrency = 1;
+    config.attachment_upload_per_user_concurrency = 1;
+    config.attachment_upload_idle_timeout = std::time::Duration::from_secs(5);
+    config.attachment_upload_total_timeout = std::time::Duration::from_secs(10);
+    let (app, state) = common::test_app_with_config(pool.clone(), config);
+
+    // Tenant A (default) with operator A1 and operator A2.
+    let ops_a1 = common::create_local_user(
+        &pool,
+        "a1@example.com",
+        "Ops A1",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ops_a2 = common::create_local_user(
+        &pool,
+        "a2@example.com",
+        "Ops A2",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let auth_a1 = common::bearer_for(&state, ops_a1, Role::Operator);
+    let auth_a2 = common::bearer_for(&state, ops_a2, Role::Operator);
+    let ticket_a = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email, tenant_id)
+         VALUES ($1, 'INQ-A1', 'inquiry', 'Tenant A', 'new', 'req@a.example', $2)",
+    )
+    .bind(ticket_a)
+    .bind(kinet_api::auth::DEFAULT_TENANT_ID)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Tenant B with operator B1.
+    let tenant_b = Uuid::now_v7();
+    sqlx::query("INSERT INTO tenants (id, slug, display_name) VALUES ($1, 'tenant-b', 'Tenant B')")
+        .bind(tenant_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let ops_b1 = common::create_tenant_user(
+        &pool,
+        tenant_b,
+        "b1@example.com",
+        "Ops B1",
+        "Password123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let auth_b1 = format!(
+        "Bearer {}",
+        state
+            .jwt
+            .issue_access_token(ops_b1, Role::Operator, Some(tenant_b))
+            .unwrap()
+    );
+    let ticket_b = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, status, requester_email, tenant_id)
+         VALUES ($1, 'INQ-B1', 'inquiry', 'Tenant B', 'new', 'req@b.example', $2)",
+    )
+    .bind(ticket_b)
+    .bind(tenant_b)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Create a multipart upload session for A1.
+    let resp = common::send_request(
+        &app,
+        Method::POST,
+        &format!("/api/v1/tickets/{ticket_a}/attachments/uploads"),
+        Some(json!({
+            "filename": "a1.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 128,
+            "visibility": "public"
+        })),
+        Some(&auth_a1),
+        None,
+    )
+    .await;
+    let (status, _, session_a1) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{session_a1}");
+    let upload_a1 = session_a1["upload_id"].as_str().unwrap().to_string();
+    let part_uri_a1 = format!("/api/v1/attachments/uploads/{upload_a1}/parts/1");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_app = app.clone();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, server_app).await;
+    });
+
+    // Start a slow part upload for A1 holding Tenant A's 1 permit (of 2 global permits).
+    let mut hold_stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "PUT {part_uri_a1} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {auth_a1}\r\nContent-Type: application/octet-stream\r\nContent-Length: 128\r\nConnection: close\r\n\r\n"
+    );
+    hold_stream.write_all(head.as_bytes()).await.unwrap();
+    hold_stream.write_all(&[0x77u8; 1]).await.unwrap();
+    hold_stream.flush().await.unwrap();
+
+    // Wait briefly so the in-flight request has acquired its upload permit.
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+
+    // 1. Duplicate parallel part upload for the same session -> 409 Conflict.
+    let (status, dup_body) = put_part(&app, &part_uri_a1, &auth_a1, &[1u8; 128]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{dup_body}");
+
+    // 2. Same user (A1) trying a single-POST upload -> 429 Too Many Requests.
+    let (status, user_cap_body) = upload(
+        &app,
+        &format!("/api/v1/tickets/{ticket_a}/attachments"),
+        &auth_a1,
+        &[("visibility", "public")],
+        "extra.txt",
+        "text/plain",
+        b"hi",
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{user_cap_body}");
+
+    // 3. Another user in the same tenant (A2) -> 429 Too Many Requests (per-tenant cap = 1).
+    let (status, tenant_cap_body) = upload(
+        &app,
+        &format!("/api/v1/tickets/{ticket_a}/attachments"),
+        &auth_a2,
+        &[("visibility", "public")],
+        "extra2.txt",
+        "text/plain",
+        b"hi",
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{tenant_cap_body}");
+
+    // 4. Tenant B is NOT starved and succeeds immediately using the 2nd global permit!
+    let (status, tenant_b_body) = upload(
+        &app,
+        &format!("/api/v1/tickets/{ticket_b}/attachments"),
+        &auth_b1,
+        &[("visibility", "public")],
+        "b.txt",
+        "text/plain",
+        b"hello from tenant B",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{tenant_b_body}");
+
+    // Complete A1's held part upload cleanly.
+    hold_stream.write_all(&[0x77u8; 127]).await.unwrap();
+    hold_stream.flush().await.unwrap();
+    let (held_status, held_body) = read_raw_http_response(&mut hold_stream).await;
+    assert_eq!(held_status, 200, "{held_body}");
+
+    server.abort();
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn single_post_checks_ticket_before_reading_body_and_enforces_timeouts(pool: PgPool) {
+    use tokio::io::AsyncWriteExt;
+
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.attachment_upload_idle_timeout = std::time::Duration::from_millis(100);
+    config.attachment_upload_total_timeout = std::time::Duration::from_millis(300);
+    let f = fixture(&pool, Some(config)).await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_app = f.app.clone();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, server_app).await;
+    });
+
+    // 1. Operator upload to nonexistent ticket rejects with 404 IMMEDIATELY without reading a stalled body.
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let missing_uri = format!("/api/v1/tickets/{}/attachments", Uuid::now_v7());
+    let req_head = format!(
+        "POST {missing_uri} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {}\r\nContent-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n",
+        f.ops_auth
+    );
+    stream.write_all(req_head.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    let (status, body) = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        read_raw_http_response(&mut stream),
+    )
+    .await
+    .expect("missing ticket check must not wait on stalled request body");
+    assert_eq!(status, 404, "{body}");
+
+    // 2. Portal upload to another user's ticket rejects with 404 IMMEDIATELY without reading a stalled body.
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let portal_uri = format!("/api/v1/portal/tickets/{}/attachments", f.ticket_id);
+    let req_head = format!(
+        "POST {portal_uri} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {}\r\nContent-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n",
+        f.bob_auth
+    );
+    stream.write_all(req_head.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    let (status, body) = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        read_raw_http_response(&mut stream),
+    )
+    .await
+    .expect("unauthorized portal ticket check must not wait on stalled request body");
+    assert_eq!(status, 404, "{body}");
+
+    // 3. Stalled single-POST upload to a valid ticket hits idle timeout -> 408 Request Timeout.
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let prefix = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"slow.txt\"\r\nContent-Type: text/plain\r\n\r\nhello"
+    );
+    let req_head = format!(
+        "POST {portal_uri} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {}\r\nContent-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        f.alice_auth,
+        prefix.len() + 256
+    );
+    stream.write_all(req_head.as_bytes()).await.unwrap();
+    stream.write_all(prefix.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    let (status, body) = read_raw_http_response(&mut stream).await;
+    assert_eq!(status, 408, "expected 408 idle timeout, got: {body}");
+    assert!(body.contains("\"request_timeout\""), "{body}");
+
+    server.abort();
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn enforces_per_tenant_attachment_quota_and_per_user_open_session_cap(pool: PgPool) {
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.attachment_part_bytes = 128;
+    config.attachment_max_bytes = 256;
+    config.tenant_max_attachment_bytes = 200;
+    config.max_open_upload_sessions_per_user = 2;
+    let f = fixture(&pool, Some(config)).await;
+
+    let single_uri = format!("/api/v1/tickets/{}/attachments", f.ticket_id);
+    let multipart_uri = format!("/api/v1/tickets/{}/attachments/uploads", f.ticket_id);
+
+    // Upload 100 bytes via single-POST -> 100 / 200 used.
+    let (status, first) = upload(
+        &f.app,
+        &single_uri,
+        &f.ops_auth,
+        &[("visibility", "public")],
+        "one.bin",
+        "application/octet-stream",
+        &[b'a'; 100],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let first_id = first["id"].as_str().unwrap().to_string();
+
+    // Open a 60-byte multipart session -> 160 / 200 reserved (1 of 2 open sessions).
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &multipart_uri,
+        Some(json!({
+            "filename": "part1.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 60,
+            "visibility": "public"
+        })),
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    let (status, _, sess1) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{sess1}");
+    let sess1_id = sess1["upload_id"].as_str().unwrap().to_string();
+
+    // Single-POST of 41 bytes would bring total to 201 > 200 -> 413 Payload Too Large.
+    let (status, err_single) = upload(
+        &f.app,
+        &single_uri,
+        &f.ops_auth,
+        &[("visibility", "public")],
+        "over.bin",
+        "application/octet-stream",
+        &[b'b'; 41],
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{err_single}");
+
+    // Multipart session of 41 bytes would also bring total to 201 > 200 -> 413 Payload Too Large.
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &multipart_uri,
+        Some(json!({
+            "filename": "over-mp.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 41,
+            "visibility": "public"
+        })),
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // Open a second 30-byte multipart session -> 190 / 200 reserved (2 of 2 open sessions).
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &multipart_uri,
+        Some(json!({
+            "filename": "part2.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 30,
+            "visibility": "public"
+        })),
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    // A 3rd open session for the same user (even 5 bytes, within 200-byte quota) -> 429 Too Many Requests.
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &multipart_uri,
+        Some(json!({
+            "filename": "part3.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 5,
+            "visibility": "public"
+        })),
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    let (status, _, sess_cap_err) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{sess_cap_err}");
+
+    // Another user in the same tenant (Alice via portal) still has her own open-session allowance
+    // and can open a 10-byte session (190 + 10 = 200).
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &format!("/api/v1/portal/tickets/{}/attachments/uploads", f.ticket_id),
+        Some(json!({
+            "filename": "alice-fit.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": 10
+        })),
+        Some(&f.alice_auth),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    // Aborting sess1 frees 60 bytes and 1 open session slot for Ops.
+    let resp = common::send_request(
+        &f.app,
+        Method::DELETE,
+        &format!("/api/v1/attachments/uploads/{sess1_id}"),
+        None,
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    // Deleting the first attachment frees 100 bytes; Ops can now upload a 100-byte file again.
+    let resp = common::send_request(
+        &f.app,
+        Method::DELETE,
+        &format!("/api/v1/attachments/{first_id}"),
+        None,
+        Some(&f.ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let (status, ok_after_free) = upload(
+        &f.app,
+        &single_uri,
+        &f.ops_auth,
+        &[("visibility", "public")],
+        "after-free.bin",
+        "application/octet-stream",
+        &[b'c'; 100],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{ok_after_free}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn strips_bidi_overrides_and_rejects_hardened_executable_denylist(pool: PgPool) {
+    let f = fixture(&pool, None).await;
+    let ops_single = format!("/api/v1/tickets/{}/attachments", f.ticket_id);
+    let portal_multipart = format!("/api/v1/portal/tickets/{}/attachments/uploads", f.ticket_id);
+
+    // F46: Bidi override in filename is stripped on both single-POST and multipart endpoints.
+    let (status, single_rec) = upload(
+        &f.app,
+        &ops_single,
+        &f.ops_auth,
+        &[("visibility", "public")],
+        "invoice\u{202E}fdp.docm",
+        "application/octet-stream",
+        b"docm-bytes",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{single_rec}");
+    assert_eq!(single_rec["filename"], "invoicefdp.docm");
+
+    let resp = common::send_request(
+        &f.app,
+        Method::POST,
+        &portal_multipart,
+        Some(json!({
+            "filename": "report\u{2066}\u{202E}gpj.pdf.",
+            "content_type": "application/pdf",
+            "size_bytes": 64
+        })),
+        Some(&f.alice_auth),
+        None,
+    )
+    .await;
+    let (status, _, mp_rec) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::CREATED, "{mp_rec}");
+    assert_eq!(mp_rec["filename"], "reportgpj.pdf");
+
+    // F48: Trailing dot bypasses and expanded script/executable extensions are rejected.
+    for blocked in [
+        "tool.exe.",
+        "tool.exe. . ",
+        "error-report.wsf",
+        "shortcut.lnk",
+        "script.jse",
+        "macro.vbe",
+        "panel.cpl",
+        "patch.msp",
+        "disk.iso",
+        "run.appref-ms",
+    ] {
+        let (status, _) = upload(
+            &f.app,
+            &ops_single,
+            &f.ops_auth,
+            &[("visibility", "public")],
+            blocked,
+            "application/octet-stream",
+            b"payload",
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "expected single-POST to reject '{blocked}'"
+        );
+
+        let resp = common::send_request(
+            &f.app,
+            Method::POST,
+            &portal_multipart,
+            Some(json!({
+                "filename": blocked,
+                "content_type": "application/octet-stream",
+                "size_bytes": 64
+            })),
+            Some(&f.alice_auth),
+            None,
+        )
+        .await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "expected multipart init to reject '{blocked}'"
+        );
+    }
+}

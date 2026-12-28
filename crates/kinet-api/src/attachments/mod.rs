@@ -5,8 +5,12 @@
 
 pub mod gc;
 pub mod hash;
+/// Bounded per-session, per-user, per-tenant, and global upload concurrency limiter.
+pub mod limiter;
 /// Chunked multipart attachment upload endpoints for operators and requesters.
 pub mod multipart;
+
+pub use limiter::{UploadConcurrencyLimiter, UploadPermit};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,7 +31,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
-use tokio::sync::OwnedSemaphorePermit;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -88,7 +91,7 @@ impl<T: ObjectStore + MultipartStore + ?Sized> AttachmentStore for T {}
 /// Raster image types served `inline` (for thumbnails); everything else downloads as a file.
 const INLINE_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-/// Active-content MIME types that are never accepted.
+/// Active-content and executable MIME types that are never accepted.
 const BLOCKED_CONTENT_TYPES: &[&str] = &[
     "text/html",
     "application/xhtml+xml",
@@ -97,21 +100,78 @@ const BLOCKED_CONTENT_TYPES: &[&str] = &[
     "application/javascript",
     "application/ecmascript",
     "text/ecmascript",
+    "text/vbscript",
     "application/x-msdownload",
     "application/x-msdos-program",
     "application/x-msi",
+    "application/x-bat",
+    "application/x-ms-shortcut",
     "application/x-sh",
     "application/x-csh",
     "application/x-executable",
     "application/java-archive",
+    "application/x-java-jnlp-file",
     "application/x-httpd-php",
     "application/hta",
 ];
 
 /// File extensions that are never accepted, regardless of the declared MIME type.
 const BLOCKED_EXTENSIONS: &[&str] = &[
-    "html", "htm", "xhtml", "shtml", "svg", "svgz", "js", "mjs", "exe", "dll", "com", "bat", "cmd",
-    "msi", "scr", "ps1", "vbs", "jar", "sh", "hta", "php",
+    "html",
+    "htm",
+    "xhtml",
+    "shtml",
+    "svg",
+    "svgz",
+    "js",
+    "mjs",
+    "cjs",
+    "php",
+    "exe",
+    "dll",
+    "com",
+    "bat",
+    "cmd",
+    "msi",
+    "msp",
+    "mst",
+    "scr",
+    "pif",
+    "cpl",
+    "lnk",
+    "scf",
+    "gadget",
+    "reg",
+    "inf",
+    "url",
+    "appref-ms",
+    "chm",
+    "hta",
+    "ps1",
+    "psm1",
+    "psd1",
+    "ps1xml",
+    "vbs",
+    "vbe",
+    "vb",
+    "vba",
+    "wsf",
+    "wsh",
+    "jse",
+    "sh",
+    "bash",
+    "zsh",
+    "csh",
+    "ksh",
+    "command",
+    "action",
+    "workflow",
+    "jar",
+    "jnlp",
+    "iso",
+    "img",
+    "vhd",
+    "vhdx",
 ];
 
 /// Attachment metadata record returned by upload, detail, and portal endpoints.
@@ -412,19 +472,84 @@ pub async fn portal_list_attachments(
     .map(ApiOk)
 }
 
-/// Acquire a global attachment upload concurrency permit, waiting up to 30 seconds.
-pub async fn acquire_upload_permit(state: &AppState) -> Result<OwnedSemaphorePermit, ApiError> {
-    tokio::time::timeout(
-        UPLOAD_PERMIT_TIMEOUT,
-        Arc::clone(&state.upload_semaphore).acquire_owned(),
-    )
-    .await
-    .map_err(|_| {
-        ApiError::ServiceUnavailable(
-            "upload capacity temporarily exhausted; please retry".to_string(),
+/// Acquire scoped (session, user, tenant) and global attachment upload concurrency permits,
+/// waiting up to 30 seconds for global capacity.
+pub async fn acquire_upload_permit(
+    state: &AppState,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    session_id: Option<Uuid>,
+) -> Result<UploadPermit, ApiError> {
+    state
+        .upload_limiter
+        .acquire(tenant_id, user_id, session_id, UPLOAD_PERMIT_TIMEOUT)
+        .await
+}
+
+/// Enforce the per-tenant stored attachment byte quota and (when creating a multipart session)
+/// the per-user active open upload session limit.
+///
+/// When `lock_tenant` is `true`, acquires a per-tenant PostgreSQL transaction-scoped advisory
+/// lock (`pg_advisory_xact_lock`) so concurrent uploads cannot race past the quota.
+pub(super) async fn check_attachment_quota(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    additional_bytes: u64,
+    max_tenant_bytes: u64,
+    open_session_limit: Option<(Uuid, i64)>,
+    lock_tenant: bool,
+) -> Result<(), ApiError> {
+    if lock_tenant {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('attachment_quota:' || $1, 0))")
+            .bind(tenant_id.to_string())
+            .execute(&mut *conn)
+            .await?;
+    }
+
+    if let Some((user_id, max_open_sessions)) = open_session_limit {
+        let open_sessions: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::BIGINT
+             FROM attachment_upload_sessions
+             WHERE tenant_id = $1
+               AND uploaded_by = $2
+               AND expires_at > NOW()",
         )
-    })?
-    .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))
+        .bind(tenant_id)
+        .bind(user_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if open_sessions >= max_open_sessions {
+            return Err(ApiError::TooManyRequests(format!(
+                "too many open attachment upload sessions (maximum {max_open_sessions} per user)"
+            )));
+        }
+    }
+
+    let (stored_bytes, pending_bytes): (i64, i64) = sqlx::query_as(
+        "SELECT
+             (SELECT COALESCE(SUM(size_bytes), 0)::BIGINT
+              FROM ticket_attachments
+              WHERE tenant_id = $1) AS stored_bytes,
+             (SELECT COALESCE(SUM(expected_size_bytes), 0)::BIGINT
+              FROM attachment_upload_sessions
+              WHERE tenant_id = $1
+                AND expires_at > NOW()) AS pending_bytes",
+    )
+    .bind(tenant_id)
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let used_bytes = u64::try_from(stored_bytes)
+        .unwrap_or(0)
+        .saturating_add(u64::try_from(pending_bytes).unwrap_or(0));
+    let projected_bytes = used_bytes.saturating_add(additional_bytes);
+    if projected_bytes > max_tenant_bytes {
+        return Err(ApiError::PayloadTooLarge(format!(
+            "tenant attachment storage quota of {max_tenant_bytes} bytes would be exceeded"
+        )));
+    }
+
+    Ok(())
 }
 
 /// Upload a `public` or `internal` file to a ticket (or one of its comments) as an operator.
@@ -454,12 +579,20 @@ pub async fn upload_ticket_attachment(
     multipart: Multipart,
 ) -> Result<impl IntoResponse, ApiError> {
     let store = storage(&state)?;
-    let _permit = acquire_upload_permit(&state).await?;
+    // Verify the ticket exists in the caller's tenant before taking an upload permit or reading the body.
+    ensure_ticket_exists(&state.pool, operator.tenant_id, ticket_id).await?;
+    let _permit = acquire_upload_permit(&state, operator.tenant_id, operator.user_id, None).await?;
     let single_upload_max_bytes = state
         .config
         .attachment_max_bytes
         .min(state.config.attachment_part_bytes);
-    let form = read_upload_form(multipart, single_upload_max_bytes).await?;
+    let form = read_upload_form(
+        multipart,
+        single_upload_max_bytes,
+        state.config.attachment_upload_idle_timeout,
+        state.config.attachment_upload_total_timeout,
+    )
+    .await?;
     let visibility = CommentVisibility::parse(
         form.visibility
             .as_deref()
@@ -479,6 +612,8 @@ pub async fn upload_ticket_attachment(
     let record = store_attachment(
         &state.pool,
         store,
+        operator.tenant_id,
+        state.config.tenant_max_attachment_bytes,
         ticket_id,
         operator.user_id,
         visibility,
@@ -516,20 +651,29 @@ pub async fn portal_upload_attachment(
     multipart: Multipart,
 ) -> Result<impl IntoResponse, ApiError> {
     let store = storage(&state)?;
-    let _permit = acquire_upload_permit(&state).await?;
+    // Verify requester access and open status before taking an upload permit or reading the body.
+    validate_portal_target(&state.pool, ticket_id, requester.user_id).await?;
+    let _permit =
+        acquire_upload_permit(&state, requester.tenant_id, requester.user_id, None).await?;
     let single_upload_max_bytes = state
         .config
         .attachment_max_bytes
         .min(state.config.attachment_part_bytes);
-    let mut form = read_upload_form(multipart, single_upload_max_bytes).await?;
+    let mut form = read_upload_form(
+        multipart,
+        single_upload_max_bytes,
+        state.config.attachment_upload_idle_timeout,
+        state.config.attachment_upload_total_timeout,
+    )
+    .await?;
     // Requesters can only attach public, ticket-level files.
     form.comment_id = None;
-
-    validate_portal_target(&state.pool, ticket_id, requester.user_id).await?;
 
     let record = store_attachment(
         &state.pool,
         store,
+        requester.tenant_id,
+        state.config.tenant_max_attachment_bytes,
         ticket_id,
         requester.user_id,
         CommentVisibility::Public,
@@ -911,17 +1055,36 @@ fn storage(state: &AppState) -> Result<&Arc<dyn AttachmentStore>, ApiError> {
     })
 }
 
-/// Put the bytes into object storage, then lock the ticket, insert metadata, and log the audit
-/// row in a single atomic statement.
+/// Check the tenant quota, put the bytes into object storage, then under a per-tenant advisory
+/// lock re-verify the quota, lock the ticket, insert metadata, and log the audit row atomically.
+#[allow(clippy::too_many_arguments)]
 async fn store_attachment(
     pool: &PgPool,
     store: &Arc<dyn AttachmentStore>,
+    tenant_id: Uuid,
+    max_tenant_bytes: u64,
     ticket_id: Uuid,
     actor_id: Uuid,
     visibility: CommentVisibility,
     form: UploadForm,
     request_id: &str,
 ) -> Result<TicketAttachmentRecord, ApiError> {
+    let additional_bytes = u64::try_from(form.size_bytes)
+        .map_err(|_| ApiError::Internal(anyhow::anyhow!("negative attachment size_bytes")))?;
+    // Fast pre-check before touching object storage so clearly over-quota callers do not write objects.
+    {
+        let mut conn = pool.acquire().await?;
+        check_attachment_quota(
+            &mut conn,
+            tenant_id,
+            additional_bytes,
+            max_tenant_bytes,
+            None,
+            false,
+        )
+        .await?;
+    }
+
     let id = Uuid::now_v7();
     let audit_id = Uuid::now_v7();
     let storage_key = format!("tickets/{ticket_id}/{id}");
@@ -941,10 +1104,33 @@ async fn store_attachment(
         .await
         .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?;
 
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(err) => {
+            delete_object_best_effort(store, &storage_key).await;
+            return Err(err.into());
+        }
+    };
+
+    if let Err(err) = check_attachment_quota(
+        &mut tx,
+        tenant_id,
+        additional_bytes,
+        max_tenant_bytes,
+        None,
+        true,
+    )
+    .await
+    {
+        let _ = tx.rollback().await;
+        delete_object_best_effort(store, &storage_key).await;
+        return Err(err);
+    }
+
     // FOR SHARE serializes with the archive sweep so the new row inherits the final archive flag.
     let sql = format!(
         "WITH locked_ticket AS (
-             SELECT is_archived, tenant_id FROM tickets WHERE id = $2 FOR SHARE
+             SELECT is_archived, tenant_id FROM tickets WHERE id = $2 AND tenant_id = $14 FOR SHARE
          ),
          inserted AS (
              INSERT INTO ticket_attachments (
@@ -977,15 +1163,26 @@ async fn store_attachment(
         .bind(audit_id)
         .bind(&diffs)
         .bind(request_id)
-        .fetch_optional(pool)
+        .bind(tenant_id)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(ApiError::from)
         .and_then(|row| row.ok_or(ApiError::NotFound));
 
-    if inserted.is_err() {
-        delete_object_best_effort(store, &storage_key).await;
+    match inserted {
+        Ok(record) => {
+            if let Err(err) = tx.commit().await {
+                delete_object_best_effort(store, &storage_key).await;
+                return Err(err.into());
+            }
+            Ok(record)
+        }
+        Err(err) => {
+            let _ = tx.rollback().await;
+            delete_object_best_effort(store, &storage_key).await;
+            Err(err)
+        }
     }
-    inserted
 }
 
 async fn delete_object_best_effort(store: &Arc<dyn AttachmentStore>, storage_key: &str) {
@@ -1018,21 +1215,62 @@ fn attachment_added_diffs(
     diffs
 }
 
+async fn await_with_upload_timeouts<F, T>(
+    future: F,
+    deadline: tokio::time::Instant,
+    idle_timeout: Duration,
+) -> Result<T, ApiError>
+where
+    F: std::future::Future<Output = T>,
+{
+    let now = tokio::time::Instant::now();
+    let Some(remaining) = deadline.checked_duration_since(now) else {
+        return Err(ApiError::RequestTimeout(
+            "attachment upload exceeded the total time limit".to_string(),
+        ));
+    };
+    let step_timeout = remaining.min(idle_timeout);
+    tokio::time::timeout(step_timeout, future)
+        .await
+        .map_err(|_| {
+            if tokio::time::Instant::now() >= deadline {
+                ApiError::RequestTimeout(
+                    "attachment upload exceeded the total time limit".to_string(),
+                )
+            } else {
+                ApiError::RequestTimeout("attachment upload timed out waiting for data".to_string())
+            }
+        })
+}
+
 async fn read_upload_form(
     mut multipart: Multipart,
     max_bytes: u64,
+    idle_timeout: Duration,
+    total_timeout: Duration,
 ) -> Result<UploadForm, ApiError> {
+    let deadline = tokio::time::Instant::now() + total_timeout;
     let mut visibility = None;
     let mut comment_id = None;
     let mut file = None;
 
-    while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
+    while let Some(mut field) =
+        await_with_upload_timeouts(multipart.next_field(), deadline, idle_timeout)
+            .await?
+            .map_err(multipart_error)?
+    {
         match field.name() {
             Some("visibility") => {
-                visibility = Some(field.text().await.map_err(multipart_error)?);
+                visibility = Some(
+                    await_with_upload_timeouts(field.text(), deadline, idle_timeout)
+                        .await?
+                        .map_err(multipart_error)?,
+                );
             }
             Some("comment_id") => {
-                let raw = field.text().await.map_err(multipart_error)?;
+                let raw = await_with_upload_timeouts(field.text(), deadline, idle_timeout)
+                    .await?
+                    .map_err(multipart_error)?;
                 let raw = raw.trim();
                 if !raw.is_empty() {
                     comment_id = Some(Uuid::parse_str(raw).map_err(|_| {
@@ -1048,7 +1286,11 @@ async fn read_upload_form(
                 let mut hasher = Sha256::new();
                 let mut chunks: Vec<Bytes> = Vec::new();
                 let mut size_bytes: u64 = 0;
-                while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
+                while let Some(chunk) =
+                    await_with_upload_timeouts(field.chunk(), deadline, idle_timeout)
+                        .await?
+                        .map_err(multipart_error)?
+                {
                     size_bytes = size_bytes.saturating_add(chunk.len() as u64);
                     if size_bytes > max_bytes {
                         return Err(ApiError::PayloadTooLarge(format!(
@@ -1075,7 +1317,13 @@ async fn read_upload_form(
                     sha256,
                 ));
             }
-            _ => {}
+            _ => {
+                while await_with_upload_timeouts(field.chunk(), deadline, idle_timeout)
+                    .await?
+                    .map_err(multipart_error)?
+                    .is_some()
+                {}
+            }
         }
     }
 
@@ -1101,8 +1349,23 @@ fn multipart_error(err: axum::extract::multipart::MultipartError) -> ApiError {
     }
 }
 
+/// Return `true` for Unicode bidirectional control characters that can spoof displayed file extensions.
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+    )
+}
+
 fn validate_file_type(filename: &str, content_type: &str) -> Result<(), ApiError> {
-    let extension = filename
+    let normalized_name = filename.trim_end_matches(|c: char| {
+        c == '.' || c.is_whitespace() || c.is_control() || is_bidi_control(c)
+    });
+    let extension = normalized_name
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())
         .unwrap_or_default();
@@ -1116,11 +1379,18 @@ fn validate_file_type(filename: &str, content_type: &str) -> Result<(), ApiError
     Ok(())
 }
 
-/// Keep only the base name, drop control characters, and cap the length at 255 characters.
+/// Keep only the base name, drop control and Unicode bidi characters, strip trailing dots and
+/// whitespace (preventing Windows extension stripping), and cap the length at 255 characters.
 fn sanitize_filename(raw: &str) -> String {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or_default();
-    let cleaned: String = base.chars().filter(|c| !c.is_control()).take(255).collect();
-    let trimmed = cleaned.trim();
+    let cleaned: String = base
+        .chars()
+        .filter(|&c| !c.is_control() && !is_bidi_control(c))
+        .take(255)
+        .collect();
+    let trimmed = cleaned
+        .trim()
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
         "attachment".to_string()
     } else {
@@ -1240,6 +1510,22 @@ mod tests {
         assert_eq!(sanitize_filename("a\u{0}b\r\n.png"), "ab.png");
         assert_eq!(sanitize_filename(".."), "attachment");
         assert_eq!(sanitize_filename(""), "attachment");
+        assert_eq!(sanitize_filename("..."), "attachment");
+        assert_eq!(sanitize_filename("report.pdf."), "report.pdf");
+        assert_eq!(sanitize_filename("tool.exe. . "), "tool.exe");
+        assert_eq!(sanitize_filename(".gitignore"), ".gitignore");
+
+        // Strips all Unicode bidirectional control characters (CWE-451 / F46).
+        assert_eq!(
+            sanitize_filename("invoice\u{202E}fdp.docm"),
+            "invoicefdp.docm"
+        );
+        assert_eq!(
+            sanitize_filename(
+                "a\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}b.txt"
+            ),
+            "ab.txt"
+        );
 
         assert_eq!(
             normalize_content_type(Some("Image/PNG; charset=binary")),
@@ -1258,6 +1544,69 @@ mod tests {
         assert!(validate_file_type("x.png", "image/svg+xml").is_err());
         assert!(validate_file_type("page.HTML", "text/plain").is_err());
         assert!(validate_file_type("run.exe", "application/octet-stream").is_err());
+
+        // Trailing dot and whitespace bypasses must be rejected (F48).
+        for bypass in [
+            "tool.exe.",
+            "tool.exe..",
+            "tool.exe. . ",
+            "script.wsf. ",
+            "macro.PS1...",
+            "payload.exe\u{202E}",
+        ] {
+            assert!(
+                validate_file_type(bypass, "application/octet-stream").is_err(),
+                "expected '{bypass}' to be rejected"
+            );
+        }
+
+        // Expanded executable/script/container denylist (F48).
+        for ext in [
+            "wsf",
+            "jse",
+            "vbe",
+            "lnk",
+            "pif",
+            "cpl",
+            "msp",
+            "mst",
+            "hta",
+            "scr",
+            "reg",
+            "inf",
+            "url",
+            "appref-ms",
+            "chm",
+            "ps1",
+            "psm1",
+            "psd1",
+            "ps1xml",
+            "sh",
+            "bash",
+            "zsh",
+            "csh",
+            "ksh",
+            "command",
+            "action",
+            "workflow",
+            "jar",
+            "jnlp",
+            "iso",
+            "img",
+            "vhd",
+            "vhdx",
+            "scf",
+            "gadget",
+            "wsh",
+            "vb",
+            "vba",
+        ] {
+            let name = format!("file.{ext}");
+            assert!(
+                validate_file_type(&name, "application/octet-stream").is_err(),
+                "expected '{name}' to be rejected"
+            );
+        }
     }
 
     #[test]

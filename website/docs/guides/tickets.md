@@ -67,7 +67,7 @@ Screenshots, error logs, runbooks, and other evidence can be attached to a ticke
 - Click the trash icon and confirm to remove an attachment permanently.
 - Uploads and removals are recorded in the ticket's audit history as **Attachment Added** and **Attachment Removed**.
 - Large files show a live progress bar with transferred size and percentage and automatically retry temporary network errors. If an upload is interrupted while the page stays open, click **Resume** to continue from the last confirmed chunk or **Cancel** to discard it.
-- Files larger than the configured limit (1 GB by default) and active content such as HTML, SVG, JavaScript, or executables are rejected.
+- Files larger than the configured limit (1 GB by default), uploads that would exceed the tenant attachment storage quota (5 GiB by default), and active content such as HTML, SVG, JavaScript, scripts, shortcuts, disk images, or executables are rejected.
 
 ## Inspecting audit history
 

@@ -145,16 +145,15 @@ async fn main() -> anyhow::Result<()> {
                 );
                 None
             };
-            let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
-                config.attachment_upload_concurrency,
-            ));
+            let upload_limiter =
+                Arc::new(kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config));
             let app = build_router(AppState {
                 pool,
                 config,
                 jwt,
                 decision,
                 storage,
-                upload_semaphore,
+                upload_limiter,
                 cipher,
                 email_sender,
             });

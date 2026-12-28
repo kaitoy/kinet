@@ -27,10 +27,10 @@ use uuid::Uuid;
 
 use super::hash::ResumableSha256;
 use super::{
-    acquire_upload_permit, attachment_added_diffs, delete_object_best_effort,
-    normalize_content_type, sanitize_filename, storage, validate_file_type,
-    validate_operator_target, validate_portal_target, AttachmentStore, TicketAttachmentRecord,
-    ATTACHMENT_COLUMNS,
+    acquire_upload_permit, attachment_added_diffs, check_attachment_quota,
+    delete_object_best_effort, normalize_content_type, sanitize_filename, storage,
+    validate_file_type, validate_operator_target, validate_portal_target, AttachmentStore,
+    TicketAttachmentRecord, ATTACHMENT_COLUMNS,
 };
 use crate::auth::{OperatorUser, RequesterUser};
 use crate::config::ATTACHMENT_MAX_PARTS;
@@ -198,6 +198,7 @@ pub async fn create_upload_session(
     let session = init_upload_session(
         &state,
         store,
+        operator.tenant_id,
         ticket_id,
         req.comment_id,
         operator.user_id,
@@ -362,6 +363,7 @@ pub async fn portal_create_upload_session(
     let session = init_upload_session(
         &state,
         store,
+        requester.tenant_id,
         ticket_id,
         None,
         requester.user_id,
@@ -500,6 +502,7 @@ pub async fn portal_abort_upload_session(
 async fn init_upload_session(
     state: &AppState,
     store: &Arc<dyn AttachmentStore>,
+    tenant_id: Uuid,
     ticket_id: Uuid,
     comment_id: Option<Uuid>,
     actor_id: Uuid,
@@ -555,6 +558,21 @@ async fn init_upload_session(
         ))
     })?;
 
+    let open_session_limit = Some((actor_id, state.config.max_open_upload_sessions_per_user));
+    // Fast pre-check before touching object storage so over-quota callers do not create orphan uploads.
+    {
+        let mut conn = state.pool.acquire().await?;
+        check_attachment_quota(
+            &mut conn,
+            tenant_id,
+            size_bytes,
+            state.config.tenant_max_attachment_bytes,
+            open_session_limit,
+            false,
+        )
+        .await?;
+    }
+
     let upload_id = Uuid::now_v7();
     let storage_key = format!("tickets/{ticket_id}/{upload_id}");
     let initial_sha256 = ResumableSha256::initial_state();
@@ -565,6 +583,29 @@ async fn init_upload_session(
         .await
         .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?;
 
+    let mut tx = match state.pool.begin().await {
+        Ok(tx) => tx,
+        Err(err) => {
+            abort_multipart_best_effort(store, &storage_key, &multipart_upload_id).await;
+            return Err(err.into());
+        }
+    };
+
+    if let Err(err) = check_attachment_quota(
+        &mut tx,
+        tenant_id,
+        size_bytes,
+        state.config.tenant_max_attachment_bytes,
+        open_session_limit,
+        true,
+    )
+    .await
+    {
+        let _ = tx.rollback().await;
+        abort_multipart_best_effort(store, &storage_key, &multipart_upload_id).await;
+        return Err(err);
+    }
+
     let sql = format!(
         "INSERT INTO attachment_upload_sessions (
              id, ticket_id, comment_id, uploaded_by, workspace, visibility,
@@ -574,8 +615,7 @@ async fn init_upload_session(
          VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, NOW() + INTERVAL '1 hour',
-             (SELECT tenant_id FROM tickets WHERE id = $2)
+             $12, $13, $14, NOW() + INTERVAL '1 hour', $15
          )
          RETURNING {SESSION_RESPONSE_COLUMNS}"
     );
@@ -594,12 +634,20 @@ async fn init_upload_session(
         .bind(&storage_key)
         .bind(&multipart_upload_id)
         .bind(&initial_sha256[..])
-        .fetch_one(&state.pool)
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
         .await;
 
     match inserted {
-        Ok(session) => Ok(session),
+        Ok(session) => {
+            if let Err(err) = tx.commit().await {
+                abort_multipart_best_effort(store, &storage_key, &multipart_upload_id).await;
+                return Err(err.into());
+            }
+            Ok(session)
+        }
         Err(err) => {
+            let _ = tx.rollback().await;
             abort_multipart_best_effort(store, &storage_key, &multipart_upload_id).await;
             Err(err.into())
         }
@@ -608,7 +656,7 @@ async fn init_upload_session(
 
 /// Extract auth/path parameters and run `upload_part_inner`, draining any unread part body before
 /// returning early errors so reverse proxies with `proxy_request_buffering off` deliver the real
-/// `401`/`403`/`404`/`409`/`413`/`503` JSON error instead of turning a TCP reset into `502`.
+/// `401`/`403`/`404`/`409`/`413`/`429`/`503` JSON error instead of turning a TCP reset into `502`.
 async fn handle_part_upload_request(
     state: &AppState,
     workspace: &str,
@@ -616,16 +664,14 @@ async fn handle_part_upload_request(
 ) -> Result<ApiOk<UploadSessionResponse>, ApiError> {
     let (mut parts, mut body) = req.into_parts();
     let result: Result<UploadSessionResponse, ApiError> = async {
-        let actor_id = if workspace == WORKSPACE_OPS {
-            OperatorUser::from_request_parts(&mut parts, state)
-                .await?
-                .0
-                .user_id
+        let (tenant_id, actor_id) = if workspace == WORKSPACE_OPS {
+            let user = OperatorUser::from_request_parts(&mut parts, state).await?.0;
+            (user.tenant_id, user.user_id)
         } else {
-            RequesterUser::from_request_parts(&mut parts, state)
+            let user = RequesterUser::from_request_parts(&mut parts, state)
                 .await?
-                .0
-                .user_id
+                .0;
+            (user.tenant_id, user.user_id)
         };
         let Path((upload_id, part_number)) =
             Path::<(Uuid, i32)>::from_request_parts(&mut parts, state)
@@ -635,6 +681,7 @@ async fn handle_part_upload_request(
             state,
             upload_id,
             part_number,
+            tenant_id,
             actor_id,
             workspace,
             &mut body,
@@ -646,15 +693,18 @@ async fn handle_part_upload_request(
     match result {
         Ok(session) => Ok(ApiOk(session)),
         Err(err) => {
-            drain_unread_body(
-                &parts.headers,
-                body,
-                state
-                    .config
-                    .attachment_part_bytes
-                    .saturating_add(EARLY_REJECT_DRAIN_OVERHEAD_BYTES),
-            )
-            .await;
+            // Do not spend extra time draining a slow client that already hit a read timeout.
+            if !matches!(err, ApiError::RequestTimeout(_)) {
+                drain_unread_body(
+                    &parts.headers,
+                    body,
+                    state
+                        .config
+                        .attachment_part_bytes
+                        .saturating_add(EARLY_REJECT_DRAIN_OVERHEAD_BYTES),
+                )
+                .await;
+            }
             Err(err)
         }
     }
@@ -704,13 +754,12 @@ async fn upload_part_inner(
     state: &AppState,
     upload_id: Uuid,
     part_number: i32,
+    tenant_id: Uuid,
     actor_id: Uuid,
     workspace: &str,
     body: &mut Body,
 ) -> Result<UploadSessionResponse, ApiError> {
     let store = storage(state)?;
-    // Acquire the concurrency permit before buffering any bytes from the request body.
-    let _permit = acquire_upload_permit(state).await?;
 
     let session = load_active_session(&state.pool, upload_id, actor_id, workspace)
         .await?
@@ -735,8 +784,18 @@ async fn upload_part_inner(
         )));
     }
 
+    // Acquire scoped (per-session, per-user, per-tenant) and global permits before reading the body.
+    let _permit = acquire_upload_permit(state, tenant_id, actor_id, Some(upload_id)).await?;
+
     let expected_len = expected_part_len(&session, part_number)?;
-    let bytes = read_part_body(body, expected_len, state.config.attachment_part_bytes).await?;
+    let bytes = read_part_body(
+        body,
+        expected_len,
+        state.config.attachment_part_bytes,
+        state.config.attachment_upload_idle_timeout,
+        state.config.attachment_upload_total_timeout,
+    )
+    .await?;
     if bytes.len() != expected_len {
         return Err(ApiError::Validation(format!(
             "part {part_number} must be exactly {expected_len} bytes, got {}",
@@ -1153,12 +1212,38 @@ async fn read_part_body(
     body: &mut Body,
     expected_len: usize,
     max_bytes: u64,
+    idle_timeout: Duration,
+    total_timeout: Duration,
 ) -> Result<Bytes, ApiError> {
     let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
     let mut buf = BytesMut::with_capacity(expected_len.min(limit));
-    while let Some(frame_result) =
-        std::future::poll_fn(|cx| Pin::new(&mut *body).poll_frame(cx)).await
-    {
+    let deadline = tokio::time::Instant::now() + total_timeout;
+
+    loop {
+        let now = tokio::time::Instant::now();
+        let Some(remaining) = deadline.checked_duration_since(now) else {
+            return Err(ApiError::RequestTimeout(
+                "attachment part upload exceeded the total time limit".to_string(),
+            ));
+        };
+        let step_timeout = remaining.min(idle_timeout);
+        let next_frame = tokio::time::timeout(
+            step_timeout,
+            std::future::poll_fn(|cx| Pin::new(&mut *body).poll_frame(cx)),
+        )
+        .await;
+        let frame_result = match next_frame {
+            Ok(Some(res)) => res,
+            Ok(None) => break,
+            Err(_) => {
+                let msg = if tokio::time::Instant::now() >= deadline {
+                    "attachment part upload exceeded the total time limit"
+                } else {
+                    "attachment part upload timed out waiting for data"
+                };
+                return Err(ApiError::RequestTimeout(msg.to_string()));
+            }
+        };
         let frame = frame_result.map_err(|err| ApiError::Validation(err.to_string()))?;
         if let Ok(chunk) = frame.into_data() {
             if buf.len().saturating_add(chunk.len()) > limit {
