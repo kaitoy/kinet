@@ -21,6 +21,7 @@ use kinet_api::decision::DecisionClient;
 use kinet_api::notifications::smtp::{
     BoxFuture, EmailSendError, EmailSender, EmailSession, OutboundEmailMessage, ResolvedSmtpConfig,
 };
+use kinet_api::tickets::suggestions::SuggestionsRateLimiter;
 use kinet_api::{build_router, AppState};
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -198,11 +199,15 @@ pub fn test_app_with_email_sender(
         config.password_hash_max_concurrent,
         Duration::from_millis(config.password_hash_acquire_timeout_ms),
     ));
+    let suggestions_rate_limiter = Arc::new(SuggestionsRateLimiter::new(
+        config.suggestions_max_per_tenant_per_minute,
+    ));
     let state = AppState {
         pool,
         config: Arc::new(config),
         jwt,
         decision,
+        suggestions_rate_limiter,
         storage: Some(Arc::new(object_store::memory::InMemory::new())),
         upload_limiter,
         password_limiter,

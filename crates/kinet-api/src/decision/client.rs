@@ -10,6 +10,9 @@ use crate::config::DecisionApiConfig;
 
 use super::{DecisionAnswer, DecisionClientError, DecisionQuestion, DecisionResponse};
 
+/// Maximum Decision API HTTP response body size buffered into memory (1 MiB).
+pub const MAX_DECISION_RESPONSE_BYTES: usize = 1024 * 1024;
+
 /// HTTP client configured for a specific Jev-compatible Decision API endpoint.
 #[derive(Debug, Clone)]
 pub struct DecisionClient {
@@ -105,7 +108,7 @@ impl DecisionClient {
             request = request.header(self.auth_header_name.clone(), header_value.clone());
         }
 
-        let response = request.send().await.map_err(|err| {
+        let mut response = request.send().await.map_err(|err| {
             if err.is_timeout() {
                 tracing::warn!(
                     endpoint = %safe_endpoint,
@@ -134,7 +137,27 @@ impl DecisionClient {
             return Err(DecisionClientError::UpstreamStatus(code));
         }
 
-        let body = response.bytes().await.map_err(|err| {
+        if let Some(content_length) = response.content_length() {
+            if content_length > MAX_DECISION_RESPONSE_BYTES as u64 {
+                tracing::warn!(
+                    endpoint = %safe_endpoint,
+                    content_length,
+                    max_bytes = MAX_DECISION_RESPONSE_BYTES,
+                    "decision API response Content-Length exceeds limit"
+                );
+                return Err(DecisionClientError::InvalidResponse(format!(
+                    "decision API response exceeds {MAX_DECISION_RESPONSE_BYTES} bytes"
+                )));
+            }
+        }
+
+        let initial_cap = response
+            .content_length()
+            .and_then(|len| usize::try_from(len).ok())
+            .map(|len| len.min(MAX_DECISION_RESPONSE_BYTES))
+            .unwrap_or(0);
+        let mut body = Vec::with_capacity(initial_cap);
+        while let Some(chunk) = response.chunk().await.map_err(|err| {
             if err.is_timeout() {
                 tracing::warn!(
                     endpoint = %safe_endpoint,
@@ -150,7 +173,19 @@ impl DecisionClient {
                 );
                 DecisionClientError::Transport(sanitized)
             }
-        })?;
+        })? {
+            if body.len().saturating_add(chunk.len()) > MAX_DECISION_RESPONSE_BYTES {
+                tracing::warn!(
+                    endpoint = %safe_endpoint,
+                    max_bytes = MAX_DECISION_RESPONSE_BYTES,
+                    "decision API response body exceeded size limit"
+                );
+                return Err(DecisionClientError::InvalidResponse(format!(
+                    "decision API response exceeds {MAX_DECISION_RESPONSE_BYTES} bytes"
+                )));
+            }
+            body.extend_from_slice(&chunk);
+        }
 
         let parsed: DecisionResponse = serde_json::from_slice(&body).map_err(|err| {
             tracing::warn!(
@@ -619,5 +654,79 @@ mod tests {
 
         redirect_handle.abort();
         target_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn client_rejects_oversized_response_by_content_length_and_streaming() {
+        // 1. Response with Content-Length > MAX_DECISION_RESPONSE_BYTES -> InvalidResponse
+        let oversized_body = vec![b' '; MAX_DECISION_RESPONSE_BYTES + 1];
+        let (cl_url, _, cl_handle) =
+            spawn_mock_server("/v1/systemone", StatusCode::OK, oversized_body, 0).await;
+        let cl_client = DecisionClient::new(DecisionApiConfig {
+            provider: DecisionApiProvider::Jev,
+            endpoint_url: cl_url,
+            api_key: None,
+            model: "jev-latest".to_string(),
+            timeout_ms: 2000,
+            auth_header: "Authorization".to_string(),
+            context_field: DecisionContextField::State,
+        })
+        .expect("cl client");
+        let err = cl_client
+            .evaluate("Oversized fixed response", &sample_questions())
+            .await
+            .expect_err("oversized Content-Length response must be rejected");
+        assert!(matches!(err, DecisionClientError::InvalidResponse(_)));
+        let api_err: ApiError = err.into();
+        assert!(matches!(api_err, ApiError::BadGateway(_)));
+        cl_handle.abort();
+
+        // 2. Chunked streaming response without Content-Length exceeding MAX_DECISION_RESPONSE_BYTES
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind streaming mock server");
+        let stream_addr = listener.local_addr().expect("local addr");
+        let stream_handle = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 4096];
+                let _ = socket.read(&mut req_buf).await;
+                let headers = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n";
+                if socket.write_all(headers).await.is_ok() {
+                    let chunk = vec![b'a'; 64 * 1024];
+                    let chunk_header = format!("{:x}\r\n", chunk.len());
+                    // Send 17 * 64 KiB = 1,088 KiB > 1 MiB without Content-Length.
+                    for _ in 0..17 {
+                        if socket.write_all(chunk_header.as_bytes()).await.is_err()
+                            || socket.write_all(&chunk).await.is_err()
+                            || socket.write_all(b"\r\n").await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                    let _ = socket.write_all(b"0\r\n\r\n").await;
+                }
+            }
+        });
+
+        let stream_client = DecisionClient::new(DecisionApiConfig {
+            provider: DecisionApiProvider::Jev,
+            endpoint_url: format!("http://{stream_addr}/v1/systemone"),
+            api_key: None,
+            model: "jev-latest".to_string(),
+            timeout_ms: 2000,
+            auth_header: "Authorization".to_string(),
+            context_field: DecisionContextField::State,
+        })
+        .expect("stream client");
+        let stream_err = stream_client
+            .evaluate("Oversized chunked response", &sample_questions())
+            .await
+            .expect_err("oversized streamed response must be rejected");
+        assert!(matches!(
+            stream_err,
+            DecisionClientError::InvalidResponse(_)
+        ));
+        stream_handle.abort();
     }
 }

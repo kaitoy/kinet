@@ -247,11 +247,17 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         config.password_hash_max_concurrent,
         std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
     ));
+    let suggestions_rate_limiter = Arc::new(
+        kinet_api::tickets::suggestions::SuggestionsRateLimiter::new(
+            config.suggestions_max_per_tenant_per_minute,
+        ),
+    );
     let app = build_router(AppState {
         pool,
         config,
         jwt,
         decision: None,
+        suggestions_rate_limiter,
         storage: None,
         upload_limiter,
         password_limiter,
@@ -393,11 +399,17 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         config.password_hash_max_concurrent,
         std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
     ));
+    let suggestions_rate_limiter = Arc::new(
+        kinet_api::tickets::suggestions::SuggestionsRateLimiter::new(
+            config.suggestions_max_per_tenant_per_minute,
+        ),
+    );
     let app = build_router(AppState {
         pool,
         config: Arc::new(config),
         jwt,
         decision: None,
+        suggestions_rate_limiter,
         storage: None,
         upload_limiter,
         password_limiter,

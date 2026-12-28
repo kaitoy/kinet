@@ -13,6 +13,7 @@ use kinet_api::notifications::smtp::{
     apply_smtp_env_overrides, rotate_smtp_password_key, EmailSender, LettreEmailSender,
 };
 use kinet_api::notifications::worker::{spawn_email_worker, EmailQueueWorker};
+use kinet_api::tickets::suggestions::SuggestionsRateLimiter;
 use kinet_api::{build_router, AppState};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Connection, PgConnection};
@@ -157,11 +158,15 @@ async fn main() -> anyhow::Result<()> {
                 Duration::from_millis(config.password_hash_acquire_timeout_ms),
             );
             let avatar_uploads = Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default());
+            let suggestions_rate_limiter = Arc::new(SuggestionsRateLimiter::new(
+                config.suggestions_max_per_tenant_per_minute,
+            ));
             let app = build_router(AppState {
                 pool,
                 config,
                 jwt,
                 decision,
+                suggestions_rate_limiter,
                 storage,
                 upload_limiter,
                 password_limiter,

@@ -274,11 +274,16 @@ mod tests {
             config.password_hash_max_concurrent,
             std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
         ));
+        let suggestions_rate_limiter =
+            Arc::new(crate::tickets::suggestions::SuggestionsRateLimiter::new(
+                config.suggestions_max_per_tenant_per_minute,
+            ));
         AppState {
             pool,
             config: Arc::new(config),
             jwt,
             decision: None,
+            suggestions_rate_limiter,
             storage: None,
             upload_limiter,
             password_limiter,

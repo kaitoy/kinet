@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, patch, post};
@@ -22,12 +22,14 @@ use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{
     validate_default_value, validate_field_key, validate_option_key, FieldDefinitionRecord,
     FieldKind, FieldOptionRecord, FieldScope, FieldWithOptions, TicketSchemaSnapshot,
+    MAX_SCHEMA_FIELDS_PER_TENANT, MAX_SCHEMA_OPTIONS_PER_FIELD,
 };
 use crate::AppState;
 
 const MAX_LABEL_CHARS: usize = 100;
 const MAX_PLACEHOLDER_CHARS: usize = 200;
 const MAX_DESCRIPTION_CHARS: usize = 500;
+const MAX_SCHEMA_REQUEST_BODY_BYTES: usize = 256 * 1024;
 const AUDIT_LOG_LIST: &[ListColumn] = &[
     ListColumn::new("id", "a.id", ColumnKind::Uuid),
     ListColumn::new("action", "a.action", ColumnKind::Text).sorted_by("lower(a.action)"),
@@ -61,6 +63,7 @@ pub fn router() -> Router<AppState> {
             patch(update_option).delete(delete_option),
         )
         .route("/api/v1/schema/audit-logs", get(list_schema_audit_logs))
+        .layer(DefaultBodyLimit::max(MAX_SCHEMA_REQUEST_BODY_BYTES))
 }
 
 /// Full or portal-scoped ticket field and option schema response.
@@ -263,6 +266,11 @@ pub async fn create_field(
             field_kind.as_str()
         )));
     }
+    if req.options.len() > MAX_SCHEMA_OPTIONS_PER_FIELD {
+        return Err(ApiError::Validation(format!(
+            "a field may have at most {MAX_SCHEMA_OPTIONS_PER_FIELD} selectable options"
+        )));
+    }
 
     let mut validated_opts = Vec::with_capacity(req.options.len());
     let mut seen_opt_keys = HashSet::with_capacity(req.options.len());
@@ -294,6 +302,18 @@ pub async fn create_field(
 
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
+    lock_tenant_schema(&mut tx, admin.tenant_id).await?;
+
+    let field_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM ticket_field_definitions WHERE tenant_id = $1")
+            .bind(admin.tenant_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if field_count >= MAX_SCHEMA_FIELDS_PER_TENANT {
+        return Err(ApiError::Validation(format!(
+            "a tenant may have at most {MAX_SCHEMA_FIELDS_PER_TENANT} ticket field definitions"
+        )));
+    }
 
     // Check key collisions within the same scope or across global <-> per-type scopes.
     let collision_exists: bool = if scope == FieldScope::Global {
@@ -460,6 +480,10 @@ pub async fn update_field(
     let request_id = extract_request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
+    if req.is_active == Some(true) {
+        lock_tenant_schema(&mut tx, admin.tenant_id).await?;
+    }
+
     let current = lock_field_definition(&mut tx, admin.tenant_id, field_id).await?;
     let options = load_field_options(&mut tx, field_id).await?;
     let field_kind = FieldKind::parse(&current.field_kind)?;
@@ -482,6 +506,20 @@ pub async fn update_field(
             "system field '{}' cannot be deactivated",
             current.field_key
         )));
+    }
+    if !current.is_active && next_active {
+        let active_field_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ticket_field_definitions
+             WHERE tenant_id = $1 AND is_active = TRUE",
+        )
+        .bind(admin.tenant_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if active_field_count >= MAX_SCHEMA_FIELDS_PER_TENANT {
+            return Err(ApiError::Validation(format!(
+                "a tenant may have at most {MAX_SCHEMA_FIELDS_PER_TENANT} active ticket field definitions"
+            )));
+        }
     }
 
     let next_placeholder = match req.placeholder.as_deref() {
@@ -817,6 +855,18 @@ pub async fn create_option(
         )));
     }
 
+    let option_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ticket_field_options WHERE field_definition_id = $1",
+    )
+    .bind(field_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if option_count >= MAX_SCHEMA_OPTIONS_PER_FIELD as i64 {
+        return Err(ApiError::Validation(format!(
+            "a field may have at most {MAX_SCHEMA_OPTIONS_PER_FIELD} selectable options"
+        )));
+    }
+
     let is_status = parent.storage_kind == "status";
     if !is_status && (req.is_closed || req.is_initial || req.is_reopen_target) {
         return Err(ApiError::Validation(
@@ -979,6 +1029,14 @@ pub async fn update_option(
         None => current.description.clone(),
     };
     let next_active = req.is_active.unwrap_or(current.is_active);
+    if !current.is_active && next_active {
+        let active_option_count = siblings.iter().filter(|o| o.is_active).count();
+        if active_option_count >= MAX_SCHEMA_OPTIONS_PER_FIELD {
+            return Err(ApiError::Validation(format!(
+                "a field may have at most {MAX_SCHEMA_OPTIONS_PER_FIELD} active selectable options"
+            )));
+        }
+    }
     let next_order = req.display_order.unwrap_or(current.display_order);
     let next_closed = req.is_closed.unwrap_or(current.is_closed);
     let next_initial = req.is_initial.unwrap_or(current.is_initial);
@@ -1446,6 +1504,17 @@ pub async fn list_schema_audit_logs(
     )
     .await
     .map(ApiOk)
+}
+
+async fn lock_tenant_schema(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('schema:' || $1, 0))")
+        .bind(tenant_id.to_string())
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 async fn lock_field_definition(

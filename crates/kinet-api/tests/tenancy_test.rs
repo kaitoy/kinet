@@ -286,6 +286,11 @@ async fn records_of_another_tenant_are_not_found(pool: PgPool) {
         ),
         (
             Method::POST,
+            format!("/api/v1/tickets/{incident}/suggestions"),
+            Some(json!({ "ticket_type": "incident", "title": "Cross-tenant probe" })),
+        ),
+        (
+            Method::POST,
             format!("/api/v1/tickets/{incident}/attachments/uploads"),
             Some(upload_req),
         ),

@@ -80,6 +80,8 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 
 各カスタム項目には `snake_case` の `field_key`（`^[a-z][a-z0-9_]{0,63}$`、予約済みチケットカラム `id`、`ticket_key`、`status`、`priority` などと重複不可）を指定します。表示ラベル、**Required**（必須）、デフォルト値、プレースホルダー、表示順、および **Requester-visible**（Inquiry/Request で Requester Portal へ公開するか）を設定できます。
 
+各テナントで定義できるチケット項目は組み込み項目を含めて合計 **100** 個まで、単一選択・複数選択項目の選択肢は 1 項目あたり **200** 個までです。デフォルト値は **Text** が 500 文字以内、**Long Text** が 4,000 文字以内、JSON 全体で 4 KiB 以内に制限されています。
+
 ### ステータス・優先度・選択肢のカスタマイズ {#customizing-statuses-priorities-and-select-options}
 
 システムの **Priority** 項目および各種別の **Status** 項目を含むすべての `Single Select` / `Multi Select` 項目では、次を操作できます。

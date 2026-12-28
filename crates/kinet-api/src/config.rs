@@ -30,6 +30,8 @@ pub struct Config {
     pub cors_allowed_origins: Vec<String>,
     /// Optional Jev-compatible Decision API configuration (`None` when disabled).
     pub decision_api: Option<DecisionApiConfig>,
+    /// Maximum Decision API suggestion evaluations per tenant per minute (`SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE`, default `30`).
+    pub suggestions_max_per_tenant_per_minute: usize,
     /// Optional S3-compatible attachment storage configuration (`None` disables attachments).
     pub storage: Option<StorageConfig>,
     /// Maximum accepted attachment size in bytes (`ATTACHMENT_MAX_BYTES`, default 1 GiB).
@@ -119,6 +121,10 @@ impl fmt::Debug for Config {
             .field("archive_after_days", &self.archive_after_days)
             .field("cors_allowed_origins", &self.cors_allowed_origins)
             .field("decision_api", &self.decision_api)
+            .field(
+                "suggestions_max_per_tenant_per_minute",
+                &self.suggestions_max_per_tenant_per_minute,
+            )
             .field("storage", &self.storage)
             .field("attachment_max_bytes", &self.attachment_max_bytes)
             .field("attachment_part_bytes", &self.attachment_part_bytes)
@@ -474,6 +480,9 @@ pub const DEFAULT_SIGNUP_MAX_PER_IP_PER_HOUR: i64 = 10;
 /// Default maximum completed self-service sign-ups per canonical email address per 24 hours.
 pub const DEFAULT_SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY: i64 = 3;
 
+/// Default maximum Decision API suggestion requests allowed per tenant per minute.
+pub const DEFAULT_SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE: usize = 30;
+
 /// Supported Jev-compatible Decision API providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecisionApiProvider {
@@ -616,6 +625,17 @@ impl Config {
         let cookie_secure = parse_or_default(&lookup, "COOKIE_SECURE", false)?;
         let cors_allowed_origins = parse_cors_origins(&lookup)?;
         let decision_api = parse_decision_api(&lookup)?;
+        let suggestions_max_per_tenant_per_minute = parse_or_default(
+            &lookup,
+            "SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE",
+            DEFAULT_SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE,
+        )?;
+        if !(1..=10_000).contains(&suggestions_max_per_tenant_per_minute) {
+            return Err(ConfigError::InvalidValue {
+                name: "SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE",
+                reason: "must be between 1 and 10000".to_string(),
+            });
+        }
         let storage = optional_non_empty(&lookup, "STORAGE_BUCKET").map(|bucket| StorageConfig {
             endpoint: optional_non_empty(&lookup, "STORAGE_ENDPOINT"),
             bucket,
@@ -899,6 +919,7 @@ impl Config {
             archive_after_days,
             cors_allowed_origins,
             decision_api,
+            suggestions_max_per_tenant_per_minute,
             storage,
             attachment_max_bytes,
             attachment_part_bytes,
@@ -953,6 +974,7 @@ impl Config {
             archive_after_days: 90,
             cors_allowed_origins: Vec::new(),
             decision_api: None,
+            suggestions_max_per_tenant_per_minute: DEFAULT_SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE,
             storage: None,
             attachment_max_bytes: DEFAULT_ATTACHMENT_MAX_BYTES,
             attachment_part_bytes: ATTACHMENT_PART_BYTES,
@@ -2330,6 +2352,37 @@ mod tests {
                 matches!(err, ConfigError::InvalidValue { name: err_name, .. } if err_name == name),
                 "unexpected error for {name}={bad}: {err:?}"
             );
+        }
+    }
+
+    #[test]
+    fn suggestions_rate_limit_defaults_and_bounds() {
+        let defaults = Config::from_lookup(lookup_from(&[])).expect("defaults should load");
+        assert_eq!(
+            defaults.suggestions_max_per_tenant_per_minute,
+            DEFAULT_SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE
+        );
+
+        let custom = Config::from_lookup(lookup_from(&[(
+            "SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE",
+            "120",
+        )]))
+        .expect("custom limit should load");
+        assert_eq!(custom.suggestions_max_per_tenant_per_minute, 120);
+
+        for invalid in ["0", "10001", "-5", "abc"] {
+            let err = Config::from_lookup(lookup_from(&[(
+                "SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE",
+                invalid,
+            )]))
+            .expect_err(&format!("invalid value '{invalid}' must fail"));
+            assert!(matches!(
+                err,
+                ConfigError::InvalidValue {
+                    name: "SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE",
+                    ..
+                }
+            ));
         }
     }
 }

@@ -80,6 +80,8 @@ Click **Add Custom Field** to add a new field with one of seven kinds:
 
 Each custom field requires a `field_key` in `snake_case` (matching `^[a-z][a-z0-9_]{0,63}$`) that does not collide with built-in ticket columns (`id`, `ticket_key`, `status`, `priority`, and so on). You can configure the field's label, whether it is **Required**, its default value, placeholder text, display order, and whether it is **Requester-visible** (exposed in the Requester Portal for Inquiry and Request tickets).
 
+Each tenant can define up to **100** ticket fields in total (including built-in fields), and each select or multi-select field can define up to **200** options. Default values are bounded to 500 characters for **Text**, 4,000 characters for **Long Text**, and 4 KiB of serialized JSON overall.
+
 ### Customizing statuses, priorities, and select options
 
 For any `Single Select` or `Multi Select` field—including the system **Priority** field and each ticket type's system **Status** field—you can:

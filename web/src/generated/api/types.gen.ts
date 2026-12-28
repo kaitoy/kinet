@@ -7310,6 +7310,14 @@ export type TicketsSuggestErrors = {
      */
     403: ErrorResponse;
     /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+    /**
+     * Suggestions rate limit exceeded
+     */
+    429: ErrorResponse;
+    /**
      * Decision API upstream failure
      */
     502: ErrorResponse;

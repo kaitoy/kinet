@@ -131,6 +131,7 @@ AI triage suggestions (Priority, single-select detail fields, and Suggested Link
 | `DECISION_API_TIMEOUT_MS` | `5000` | `100`–`60000` | Upstream HTTP timeout in milliseconds. |
 | `DECISION_API_AUTH_HEADER` | `jev`: `Authorization`; `microsoft`: `api-key`; `gemini`: `x-goog-api-key` | HTTP header name | Header carrying `DECISION_API_KEY` (`Bearer ` is prefixed automatically for `Authorization` when omitted). |
 | `DECISION_API_CONTEXT_FIELD` | `jev`/`microsoft`: `state`; `gemini`: `input` | `state` or `input` | JSON field name carrying the ticket evaluation payload. |
+| `SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE` | `30` | Integer `1`–`10000` | Maximum Decision API suggestion evaluations permitted per tenant within a rolling 60-second window. Exceeding the limit returns HTTP `429 Too Many Requests` with a `Retry-After` header. |
 
 ## Attachment storage (optional)
 
