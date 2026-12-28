@@ -28,6 +28,21 @@ This page collects every environment variable and configuration file setting acr
 | `MAX_TENANTS` | *(unset)* | Integer of at least `1` | Most tenants the deployment may hold, counting `default` and inactive ones. At the limit, sign-up is no longer offered and super admins cannot add tenants. Existing tenants are unaffected. Unset means no limit. Set it when you open sign-up to the public. |
 | `RUST_LOG` | `kinet_api=info,tower_http=info` | Tracing filter syntax | Controls structured log verbosity. |
 
+## Sign-in rate limiting and password hashing {#sign-in-rate-limiting}
+
+`kinet-api` bounds concurrent Argon2id password operations to protect API memory and tracks failed sign-in attempts in PostgreSQL to throttle brute-force guessing per account and per client IP.
+
+| Variable | Default | Valid Values / Constraints | Description |
+|---|---|---|---|
+| `PASSWORD_HASH_MAX_CONCURRENT` | `4` | `1`–`32` | Maximum simultaneous Argon2id password hashing or verification operations across `kinet-api`. |
+| `PASSWORD_HASH_ACQUIRE_TIMEOUT_MS` | `3000` | `100`–`30000` | Maximum milliseconds to wait for a password hashing slot before returning HTTP `503` with a `Retry-After` header. |
+| `LOGIN_MAX_FAILED_ATTEMPTS` | `5` | `1`–`100` | Failed sign-in attempts per account (tenant and email) within `LOGIN_ATTEMPT_WINDOW_SECS` before temporary lockout engages. Cleared on successful sign-in. |
+| `LOGIN_IP_MAX_FAILED_ATTEMPTS` | `20` | `1`–`1000` | Failed sign-in attempts per client IP address within `LOGIN_ATTEMPT_WINDOW_SECS` before temporary lockout engages across accounts. |
+| `LOGIN_ATTEMPT_WINDOW_SECS` | `900` | `60`–`86400` | Window in seconds for counting failed sign-in attempts and resetting backoff after inactivity (default 15 minutes). |
+| `LOGIN_LOCKOUT_BASE_SECS` | `60` | `1`–`86400` | Initial lockout duration in seconds once a failure threshold is reached. Subsequent failures within the window double the duration up to `LOGIN_LOCKOUT_MAX_SECS`. |
+| `LOGIN_LOCKOUT_MAX_SECS` | `3600` | `LOGIN_LOCKOUT_BASE_SECS`–`86400` | Maximum progressive lockout duration in seconds (default 1 hour). |
+| `TRUSTED_PROXY_HOPS` | `0` | `0`–`10` | Number of trusted reverse proxies in front of `kinet-api`. `0` ignores `X-Forwarded-For` and `X-Real-IP` and uses the direct peer address. Set to `1` behind a single reverse proxy (such as the bundled Nginx) or `2` behind a CDN and reverse proxy so client IPs are read right-to-left without trusting client-spoofed headers. |
+
 ## Secret encryption
 
 `kinet-api` encrypts stored secrets (such as the SMTP relay password) at rest using AES-256-GCM.

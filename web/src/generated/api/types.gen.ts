@@ -4306,6 +4306,14 @@ export type AuthLoginErrors = {
      * Account or tenant is inactive
      */
     403: ErrorResponse;
+    /**
+     * Too many failed sign-in attempts; see Retry-After header
+     */
+    429: ErrorResponse;
+    /**
+     * Authentication capacity temporarily exhausted; see Retry-After header
+     */
+    503: ErrorResponse;
 };
 
 export type AuthLoginError = AuthLoginErrors[keyof AuthLoginErrors];
@@ -4561,6 +4569,10 @@ export type AuthCompleteSignupErrors = {
      * The tenant limit is reached; the link stays valid
      */
     409: ErrorResponse;
+    /**
+     * Password hashing capacity temporarily exhausted; see Retry-After header
+     */
+    503: ErrorResponse;
 };
 
 export type AuthCompleteSignupError = AuthCompleteSignupErrors[keyof AuthCompleteSignupErrors];
@@ -7502,6 +7514,10 @@ export type UsersCreateErrors = {
      * Duplicate email conflict
      */
     409: ErrorResponse;
+    /**
+     * Password hashing capacity temporarily exhausted; see Retry-After header
+     */
+    503: ErrorResponse;
 };
 
 export type UsersCreateError = UsersCreateErrors[keyof UsersCreateErrors];
@@ -7657,6 +7673,10 @@ export type UsersResetPasswordErrors = {
      * User not found
      */
     404: ErrorResponse;
+    /**
+     * Password hashing capacity temporarily exhausted; see Retry-After header
+     */
+    503: ErrorResponse;
 };
 
 export type UsersResetPasswordError = UsersResetPasswordErrors[keyof UsersResetPasswordErrors];

@@ -37,6 +37,12 @@ pub struct Config {
     pub attachment_part_bytes: u64,
     /// Maximum number of concurrent attachment upload requests (`ATTACHMENT_UPLOAD_CONCURRENCY`, default 4).
     pub attachment_upload_concurrency: usize,
+    /// Maximum number of concurrent Argon2id password hash/verify operations (`PASSWORD_HASH_MAX_CONCURRENT`, default 4).
+    pub password_hash_max_concurrent: usize,
+    /// Maximum wait in milliseconds to acquire a password hashing concurrency permit (`PASSWORD_HASH_ACQUIRE_TIMEOUT_MS`, default 3000).
+    pub password_hash_acquire_timeout_ms: u64,
+    /// Failed login attempt tracking, progressive lockout, and proxy IP extraction settings.
+    pub login_rate_limit: LoginRateLimitConfig,
     /// Optional application origin used to build deep links and `Message-ID` domains, and whose
     /// subdomains are the tenants' own addresses (`APP_BASE_URL`).
     pub app_base_url: Option<String>,
@@ -84,6 +90,15 @@ impl fmt::Debug for Config {
                 "attachment_upload_concurrency",
                 &self.attachment_upload_concurrency,
             )
+            .field(
+                "password_hash_max_concurrent",
+                &self.password_hash_max_concurrent,
+            )
+            .field(
+                "password_hash_acquire_timeout_ms",
+                &self.password_hash_acquire_timeout_ms,
+            )
+            .field("login_rate_limit", &self.login_rate_limit)
             .field("app_base_url", &self.app_base_url)
             .field("signup_enabled", &self.signup_enabled)
             .field("max_tenants", &self.max_tenants)
@@ -237,6 +252,60 @@ pub const ATTACHMENT_MAX_PARTS: u64 = 10_000;
 
 /// Default maximum number of concurrent attachment upload requests.
 pub const DEFAULT_ATTACHMENT_UPLOAD_CONCURRENCY: usize = 4;
+
+/// Default maximum number of concurrent Argon2id password hash/verify operations.
+pub const DEFAULT_PASSWORD_HASH_MAX_CONCURRENT: usize = 4;
+
+/// Default wait timeout in milliseconds for acquiring a password hashing concurrency permit.
+pub const DEFAULT_PASSWORD_HASH_ACQUIRE_TIMEOUT_MS: u64 = 3_000;
+
+/// Default failed login threshold per account before temporary lockout begins.
+pub const DEFAULT_LOGIN_MAX_FAILED_ATTEMPTS: i32 = 5;
+
+/// Default failed login threshold per client IP before temporary lockout begins.
+pub const DEFAULT_LOGIN_IP_MAX_FAILED_ATTEMPTS: i32 = 20;
+
+/// Default sliding/reset window in seconds for counting failed login attempts (15 minutes).
+pub const DEFAULT_LOGIN_ATTEMPT_WINDOW_SECS: i64 = 900;
+
+/// Default initial lockout duration in seconds upon hitting the failure threshold (1 minute).
+pub const DEFAULT_LOGIN_LOCKOUT_BASE_SECS: i64 = 60;
+
+/// Default maximum lockout duration in seconds for progressive exponential backoff (1 hour).
+pub const DEFAULT_LOGIN_LOCKOUT_MAX_SECS: i64 = 3_600;
+
+/// Default number of trusted reverse-proxy hops (`0` ignores forwarding headers and uses peer IP).
+pub const DEFAULT_TRUSTED_PROXY_HOPS: usize = 0;
+
+/// Runtime tunables for PostgreSQL-backed login brute-force protection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginRateLimitConfig {
+    /// Failed login attempts per account before lockout starts (`LOGIN_MAX_FAILED_ATTEMPTS`, `1..=100`).
+    pub account_max_attempts: i32,
+    /// Failed login attempts per client IP before lockout starts (`LOGIN_IP_MAX_FAILED_ATTEMPTS`, `1..=1000`).
+    pub ip_max_attempts: i32,
+    /// Window in seconds for tracking failed attempts (`LOGIN_ATTEMPT_WINDOW_SECS`, `60..=86400`).
+    pub window_secs: i64,
+    /// Initial lockout duration in seconds (`LOGIN_LOCKOUT_BASE_SECS`, `1..=86400`).
+    pub lockout_base_secs: i64,
+    /// Maximum progressive lockout duration in seconds (`LOGIN_LOCKOUT_MAX_SECS`, `lockout_base_secs..=86400`).
+    pub lockout_max_secs: i64,
+    /// Number of trusted reverse-proxy hops when extracting client IP (`TRUSTED_PROXY_HOPS`, `0..=10`).
+    pub trusted_proxy_hops: usize,
+}
+
+impl Default for LoginRateLimitConfig {
+    fn default() -> Self {
+        Self {
+            account_max_attempts: DEFAULT_LOGIN_MAX_FAILED_ATTEMPTS,
+            ip_max_attempts: DEFAULT_LOGIN_IP_MAX_FAILED_ATTEMPTS,
+            window_secs: DEFAULT_LOGIN_ATTEMPT_WINDOW_SECS,
+            lockout_base_secs: DEFAULT_LOGIN_LOCKOUT_BASE_SECS,
+            lockout_max_secs: DEFAULT_LOGIN_LOCKOUT_MAX_SECS,
+            trusted_proxy_hops: DEFAULT_TRUSTED_PROXY_HOPS,
+        }
+    }
+}
 
 /// Supported Jev-compatible Decision API providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -413,6 +482,29 @@ impl Config {
                 reason: "must be between 1 and 32".to_string(),
             });
         }
+        let password_hash_max_concurrent = parse_or_default(
+            &lookup,
+            "PASSWORD_HASH_MAX_CONCURRENT",
+            DEFAULT_PASSWORD_HASH_MAX_CONCURRENT,
+        )?;
+        if !(1..=32).contains(&password_hash_max_concurrent) {
+            return Err(ConfigError::InvalidValue {
+                name: "PASSWORD_HASH_MAX_CONCURRENT",
+                reason: "must be between 1 and 32".to_string(),
+            });
+        }
+        let password_hash_acquire_timeout_ms = parse_or_default(
+            &lookup,
+            "PASSWORD_HASH_ACQUIRE_TIMEOUT_MS",
+            DEFAULT_PASSWORD_HASH_ACQUIRE_TIMEOUT_MS,
+        )?;
+        if !(100..=30_000).contains(&password_hash_acquire_timeout_ms) {
+            return Err(ConfigError::InvalidValue {
+                name: "PASSWORD_HASH_ACQUIRE_TIMEOUT_MS",
+                reason: "must be between 100 and 30000 milliseconds".to_string(),
+            });
+        }
+        let login_rate_limit = parse_login_rate_limit(&lookup)?;
 
         let app_base_url = parse_app_base_url(&lookup)?;
         let signup_enabled = parse_or_default(&lookup, "SIGNUP_ENABLED", false)?;
@@ -470,6 +562,9 @@ impl Config {
             attachment_max_bytes,
             attachment_part_bytes,
             attachment_upload_concurrency,
+            password_hash_max_concurrent,
+            password_hash_acquire_timeout_ms,
+            login_rate_limit,
             app_base_url,
             signup_enabled,
             max_tenants,
@@ -501,6 +596,9 @@ impl Config {
             attachment_max_bytes: DEFAULT_ATTACHMENT_MAX_BYTES,
             attachment_part_bytes: ATTACHMENT_PART_BYTES,
             attachment_upload_concurrency: DEFAULT_ATTACHMENT_UPLOAD_CONCURRENCY,
+            password_hash_max_concurrent: DEFAULT_PASSWORD_HASH_MAX_CONCURRENT,
+            password_hash_acquire_timeout_ms: DEFAULT_PASSWORD_HASH_ACQUIRE_TIMEOUT_MS,
+            login_rate_limit: LoginRateLimitConfig::default(),
             app_base_url: None,
             signup_enabled: false,
             max_tenants: None,
@@ -893,6 +991,89 @@ where
         poll_interval_secs,
         max_attempts,
         sent_retention_days,
+    })
+}
+
+fn parse_login_rate_limit<F>(lookup: &F) -> Result<LoginRateLimitConfig, ConfigError>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let account_max_attempts = parse_or_default(
+        lookup,
+        "LOGIN_MAX_FAILED_ATTEMPTS",
+        DEFAULT_LOGIN_MAX_FAILED_ATTEMPTS,
+    )?;
+    if !(1..=100).contains(&account_max_attempts) {
+        return Err(ConfigError::InvalidValue {
+            name: "LOGIN_MAX_FAILED_ATTEMPTS",
+            reason: "must be between 1 and 100".to_string(),
+        });
+    }
+
+    let ip_max_attempts = parse_or_default(
+        lookup,
+        "LOGIN_IP_MAX_FAILED_ATTEMPTS",
+        DEFAULT_LOGIN_IP_MAX_FAILED_ATTEMPTS,
+    )?;
+    if !(1..=1000).contains(&ip_max_attempts) {
+        return Err(ConfigError::InvalidValue {
+            name: "LOGIN_IP_MAX_FAILED_ATTEMPTS",
+            reason: "must be between 1 and 1000".to_string(),
+        });
+    }
+
+    let window_secs = parse_or_default(
+        lookup,
+        "LOGIN_ATTEMPT_WINDOW_SECS",
+        DEFAULT_LOGIN_ATTEMPT_WINDOW_SECS,
+    )?;
+    if !(60..=86_400).contains(&window_secs) {
+        return Err(ConfigError::InvalidValue {
+            name: "LOGIN_ATTEMPT_WINDOW_SECS",
+            reason: "must be between 60 and 86400 seconds".to_string(),
+        });
+    }
+
+    let lockout_base_secs = parse_or_default(
+        lookup,
+        "LOGIN_LOCKOUT_BASE_SECS",
+        DEFAULT_LOGIN_LOCKOUT_BASE_SECS,
+    )?;
+    if !(1..=86_400).contains(&lockout_base_secs) {
+        return Err(ConfigError::InvalidValue {
+            name: "LOGIN_LOCKOUT_BASE_SECS",
+            reason: "must be between 1 and 86400 seconds".to_string(),
+        });
+    }
+
+    let lockout_max_secs = parse_or_default(
+        lookup,
+        "LOGIN_LOCKOUT_MAX_SECS",
+        DEFAULT_LOGIN_LOCKOUT_MAX_SECS,
+    )?;
+    if !(1..=86_400).contains(&lockout_max_secs) || lockout_max_secs < lockout_base_secs {
+        return Err(ConfigError::InvalidValue {
+            name: "LOGIN_LOCKOUT_MAX_SECS",
+            reason: "must be between LOGIN_LOCKOUT_BASE_SECS and 86400 seconds".to_string(),
+        });
+    }
+
+    let trusted_proxy_hops =
+        parse_or_default(lookup, "TRUSTED_PROXY_HOPS", DEFAULT_TRUSTED_PROXY_HOPS)?;
+    if trusted_proxy_hops > 10 {
+        return Err(ConfigError::InvalidValue {
+            name: "TRUSTED_PROXY_HOPS",
+            reason: "must be between 0 and 10".to_string(),
+        });
+    }
+
+    Ok(LoginRateLimitConfig {
+        account_max_attempts,
+        ip_max_attempts,
+        window_secs,
+        lockout_base_secs,
+        lockout_max_secs,
+        trusted_proxy_hops,
     })
 }
 
@@ -1477,5 +1658,63 @@ mod tests {
         let blank_only = Config::from_lookup(lookup_from(&[("SMTP_PASSWORD", "   ")]))
             .expect("config should load");
         assert!(blank_only.smtp_overrides.password.is_none());
+    }
+
+    #[test]
+    fn password_hash_and_login_rate_limit_defaults_and_bounds() {
+        let defaults = Config::from_lookup(lookup_from(&[])).expect("defaults should load");
+        assert_eq!(defaults.password_hash_max_concurrent, 4);
+        assert_eq!(defaults.password_hash_acquire_timeout_ms, 3_000);
+        assert_eq!(defaults.login_rate_limit.account_max_attempts, 5);
+        assert_eq!(defaults.login_rate_limit.ip_max_attempts, 20);
+        assert_eq!(defaults.login_rate_limit.window_secs, 900);
+        assert_eq!(defaults.login_rate_limit.lockout_base_secs, 60);
+        assert_eq!(defaults.login_rate_limit.lockout_max_secs, 3_600);
+        assert_eq!(defaults.login_rate_limit.trusted_proxy_hops, 0);
+
+        let custom = Config::from_lookup(lookup_from(&[
+            ("PASSWORD_HASH_MAX_CONCURRENT", "2"),
+            ("PASSWORD_HASH_ACQUIRE_TIMEOUT_MS", "1500"),
+            ("LOGIN_MAX_FAILED_ATTEMPTS", "3"),
+            ("LOGIN_IP_MAX_FAILED_ATTEMPTS", "15"),
+            ("LOGIN_ATTEMPT_WINDOW_SECS", "600"),
+            ("LOGIN_LOCKOUT_BASE_SECS", "30"),
+            ("LOGIN_LOCKOUT_MAX_SECS", "900"),
+            ("TRUSTED_PROXY_HOPS", "2"),
+        ]))
+        .expect("custom values should load");
+        assert_eq!(custom.password_hash_max_concurrent, 2);
+        assert_eq!(custom.password_hash_acquire_timeout_ms, 1500);
+        assert_eq!(custom.login_rate_limit.account_max_attempts, 3);
+        assert_eq!(custom.login_rate_limit.ip_max_attempts, 15);
+        assert_eq!(custom.login_rate_limit.window_secs, 600);
+        assert_eq!(custom.login_rate_limit.lockout_base_secs, 30);
+        assert_eq!(custom.login_rate_limit.lockout_max_secs, 900);
+        assert_eq!(custom.login_rate_limit.trusted_proxy_hops, 2);
+
+        for (name, value) in [
+            ("PASSWORD_HASH_MAX_CONCURRENT", "0"),
+            ("PASSWORD_HASH_MAX_CONCURRENT", "33"),
+            ("PASSWORD_HASH_ACQUIRE_TIMEOUT_MS", "99"),
+            ("PASSWORD_HASH_ACQUIRE_TIMEOUT_MS", "30001"),
+            ("LOGIN_MAX_FAILED_ATTEMPTS", "0"),
+            ("LOGIN_MAX_FAILED_ATTEMPTS", "101"),
+            ("LOGIN_IP_MAX_FAILED_ATTEMPTS", "0"),
+            ("LOGIN_IP_MAX_FAILED_ATTEMPTS", "1001"),
+            ("LOGIN_ATTEMPT_WINDOW_SECS", "59"),
+            ("LOGIN_ATTEMPT_WINDOW_SECS", "86401"),
+            ("LOGIN_LOCKOUT_BASE_SECS", "0"),
+            ("LOGIN_LOCKOUT_BASE_SECS", "86401"),
+            ("LOGIN_LOCKOUT_MAX_SECS", "30"),
+            ("LOGIN_LOCKOUT_MAX_SECS", "86401"),
+            ("TRUSTED_PROXY_HOPS", "11"),
+        ] {
+            let err = Config::from_lookup(lookup_from(&[(name, value)]))
+                .expect_err(&format!("{name}={value} should fail"));
+            assert!(
+                matches!(err, ConfigError::InvalidValue { name: err_name, .. } if err_name == name),
+                "unexpected error for {name}={value}: {err:?}"
+            );
+        }
     }
 }

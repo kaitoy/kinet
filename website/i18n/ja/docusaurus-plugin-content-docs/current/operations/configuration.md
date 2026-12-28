@@ -28,6 +28,21 @@ description: kinet-api、シークレット暗号化、送信メール通知、�
 | `MAX_TENANTS` | *(未設定)* | `1` 以上の整数 | 作成できるテナント数の上限。`default` と無効化したテナントも数えます。上限に達すると、サインアップの入口が消え、スーパー管理者もテナントを追加できなくなります。既存のテナントには影響しません。未設定の場合は無制限です。サインアップを一般公開するときは設定してください。 |
 | `RUST_LOG` | `kinet_api=info,tower_http=info` | Tracing フィルタ構文 | 構造化ログの出力レベルを制御。 |
 
+## サインインのレート制限とパスワードハッシュ {#sign-in-rate-limiting}
+
+`kinet-api` は API のメモリ枯渇を防ぐため Argon2id パスワード処理の同時実行数を制限し、アカウント単位およびクライアント IP 単位のサインイン失敗回数を PostgreSQL に記録してブルートフォース攻撃を抑制します。
+
+| 変数名 | デフォルト | 有効値・制約 | 説明 |
+|---|---|---|---|
+| `PASSWORD_HASH_MAX_CONCURRENT` | `4` | `1`–`32` | `kinet-api` 全体で同時に実行できる Argon2id パスワードハッシュ・検証処理の最大数。 |
+| `PASSWORD_HASH_ACQUIRE_TIMEOUT_MS` | `3000` | `100`–`30000` | パスワードハッシュ処理枠の取得待機上限（ミリ秒）。超過時は `Retry-After` ヘッダー付きで HTTP `503` を返却。 |
+| `LOGIN_MAX_FAILED_ATTEMPTS` | `5` | `1`–`100` | 一時ロックアウトが発動するまでの、アカウント単位（テナントとメールアドレス）の `LOGIN_ATTEMPT_WINDOW_SECS` 内サインイン失敗回数。サインイン成功時にリセットされます。 |
+| `LOGIN_IP_MAX_FAILED_ATTEMPTS` | `20` | `1`–`1000` | 一時ロックアウトが発動するまでの、クライアント IP アドレス単位の `LOGIN_ATTEMPT_WINDOW_SECS` 内サインイン失敗回数。 |
+| `LOGIN_ATTEMPT_WINDOW_SECS` | `900` | `60`–`86400` | サインイン失敗回数を集計し、一定時間失敗がなければエスカレーションをリセットするウィンドウ（秒、デフォルト 15 分）。 |
+| `LOGIN_LOCKOUT_BASE_SECS` | `60` | `1`–`86400` | 失敗回数がしきい値に達したときの初回ロックアウト時間（秒）。ウィンドウ内の継続的な失敗ごとに `LOGIN_LOCKOUT_MAX_SECS` を上限として倍増します。 |
+| `LOGIN_LOCKOUT_MAX_SECS` | `3600` | `LOGIN_LOCKOUT_BASE_SECS`–`86400` | 段階的ロックアウトの最大時間（秒、デフォルト 1 時間）。 |
+| `TRUSTED_PROXY_HOPS` | `0` | `0`–`10` | `kinet-api` の前段にある信頼できるリバースプロキシの段数。`0` の場合は `X-Forwarded-For` や `X-Real-IP` を無視し、直接接続元アドレスを使用します。同梱の Nginx の背後では `1`、CDN と Nginx の 2 段構成では `2` を指定することで、クライアントによる偽装ヘッダーを信頼せず右側から実クライアント IP を抽出します。 |
+
 ## シークレット暗号化 {#secret-encryption}
 
 `kinet-api` は保存されるシークレット（SMTP リレーパスワードなど）を AES-256-GCM で暗号化して保管します。

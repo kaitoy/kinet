@@ -247,6 +247,10 @@ mod tests {
         let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
             config.attachment_upload_concurrency,
         ));
+        let password_limiter = Arc::new(crate::auth::password::PasswordHashLimiter::new(
+            config.password_hash_max_concurrent,
+            std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
+        ));
         let state = AppState {
             pool,
             config: Arc::new(config),
@@ -254,6 +258,7 @@ mod tests {
             decision: None,
             storage: None,
             upload_semaphore,
+            password_limiter,
             cipher: Arc::new(crate::crypto::SecretCipher::for_test_ephemeral()),
             email_sender: Arc::new(crate::notifications::smtp::LettreEmailSender),
         };

@@ -1,10 +1,13 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
@@ -191,6 +194,10 @@ pub fn test_app_with_email_sender(
     let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
         config.attachment_upload_concurrency,
     ));
+    let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
+        config.password_hash_max_concurrent,
+        Duration::from_millis(config.password_hash_acquire_timeout_ms),
+    ));
     let state = AppState {
         pool,
         config: Arc::new(config),
@@ -198,6 +205,7 @@ pub fn test_app_with_email_sender(
         decision,
         storage: Some(Arc::new(object_store::memory::InMemory::new())),
         upload_semaphore,
+        password_limiter,
         cipher: Arc::new(SecretCipher::for_test_ephemeral()),
         email_sender,
     };
@@ -315,6 +323,32 @@ pub async fn send_request_with_headers<'a>(
             .unwrap(),
         None => builder.body(Body::empty()).unwrap(),
     };
+
+    app.clone().oneshot(req).await.unwrap()
+}
+
+/// Sends a JSON request with arbitrary extra headers and an injected peer [`ConnectInfo`].
+pub async fn send_request_with_connect_info<'a>(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    headers: impl IntoIterator<Item = (header::HeaderName, &'a str)>,
+    peer_addr: SocketAddr,
+) -> Response {
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+
+    let mut req = match body {
+        Some(val) => builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(val.to_string()))
+            .unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    };
+    req.extensions_mut().insert(ConnectInfo(peer_addr));
 
     app.clone().oneshot(req).await.unwrap()
 }

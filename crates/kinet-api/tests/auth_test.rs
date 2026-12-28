@@ -1360,3 +1360,434 @@ async fn requester_login_and_refresh_tokens_omit_powersync_audience(pool: sqlx::
         );
     }
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn login_returns_503_with_retry_after_when_argon2_semaphore_exhausted(pool: sqlx::PgPool) {
+    let mut cfg = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    cfg.password_hash_max_concurrent = 1;
+    cfg.password_hash_acquire_timeout_ms = 100;
+    let (app, state) = common::test_app_with_config(pool.clone(), cfg);
+
+    common::create_local_user(
+        &pool,
+        "semaphore@example.com",
+        "Semaphore User",
+        "ValidPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+
+    // Hold the sole Argon2id concurrency permit to simulate full saturation.
+    let permit = state
+        .password_limiter
+        .acquire()
+        .await
+        .expect("initial permit should be acquired");
+    assert_eq!(state.password_limiter.available_permits(), 0);
+
+    let busy_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "semaphore@example.com",
+            "password": "ValidPass123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, headers, body) = common::read_response_json(busy_resp).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "body: {body}");
+    assert_eq!(body["code"], "service_unavailable");
+    let retry_after: u64 = headers
+        .get(axum::http::header::RETRY_AFTER)
+        .expect("503 response must include Retry-After header")
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(retry_after >= 1);
+
+    // Releasing the permit allows login to succeed immediately.
+    drop(permit);
+    let ok_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "semaphore@example.com",
+            "password": "ValidPass123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (ok_status, _, ok_body) = common::read_response_json(ok_resp).await;
+    assert_eq!(ok_status, StatusCode::OK, "ok body: {ok_body}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn login_lockout_progressive_backoff_and_reset_on_success(pool: sqlx::PgPool) {
+    let mut cfg = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    cfg.login_rate_limit.account_max_attempts = 3;
+    cfg.login_rate_limit.lockout_base_secs = 60;
+    cfg.login_rate_limit.lockout_max_secs = 240;
+    cfg.login_rate_limit.window_secs = 900;
+    let (app, _state) = common::test_app_with_config(pool.clone(), cfg);
+
+    common::create_local_user(
+        &pool,
+        "locked@example.com",
+        "Locked User",
+        "CorrectPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+
+    // 2 failed attempts stay below the threshold of 3, then a successful login clears the counter.
+    for _ in 0..2 {
+        let resp = common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(json!({
+                "tenant": "default",
+                "email": "locked@example.com",
+                "password": "WrongPassword!"
+            })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    let ok_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "  LOCKED@Example.com ",
+            "password": "CorrectPass123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+
+    // Account counter was cleared, so another 3 failures are allowed before lockout engages.
+    for attempt in 1..=3 {
+        let resp = common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(json!({
+                "tenant": "default",
+                "email": "locked@example.com",
+                "password": "WrongPassword!"
+            })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "attempt {attempt} should fail with 401"
+        );
+    }
+
+    // Attempt 4 (even with the correct password) is blocked with 429 + Retry-After (~60s).
+    let blocked_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "locked@example.com",
+            "password": "CorrectPass123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, headers, body) = common::read_response_json(blocked_resp).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "body: {body}");
+    assert_eq!(body["code"], "too_many_requests");
+    let first_retry_after: u64 = headers
+        .get(axum::http::header::RETRY_AFTER)
+        .expect("429 response must include Retry-After header")
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        (50..=60).contains(&first_retry_after),
+        "expected ~60s Retry-After, got {first_retry_after}"
+    );
+
+    // Simulate lockout expiration while still inside the escalation window, then fail once more.
+    let account_key =
+        kinet_api::auth::rate_limit::account_scope_key("default", "locked@example.com");
+    sqlx::query(
+        "UPDATE login_attempts
+         SET locked_until = NOW() - INTERVAL '1 second'
+         WHERE scope = 'account' AND scope_key = $1",
+    )
+    .bind(&account_key)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let next_fail = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "locked@example.com",
+            "password": "WrongPassword!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(next_fail.status(), StatusCode::UNAUTHORIZED);
+
+    // Next attempt sees doubled progressive backoff (~120s).
+    let second_block = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "locked@example.com",
+            "password": "WrongPassword!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status2, headers2, _) = common::read_response_json(second_block).await;
+    assert_eq!(status2, StatusCode::TOO_MANY_REQUESTS);
+    let second_retry_after: u64 = headers2
+        .get(axum::http::header::RETRY_AFTER)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        (110..=120).contains(&second_retry_after),
+        "expected doubled ~120s Retry-After, got {second_retry_after}"
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn login_lockout_behaves_consistently_for_nonexistent_accounts_and_isolates_tenants(
+    pool: sqlx::PgPool,
+) {
+    let mut cfg = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    cfg.login_rate_limit.account_max_attempts = 3;
+    cfg.login_rate_limit.lockout_base_secs = 60;
+    let (app, _state) = common::test_app_with_config(pool.clone(), cfg);
+
+    // Nonexistent account in nonexistent tenant hits the exact same 401 -> 429 lockout curve.
+    for _ in 0..3 {
+        let resp = common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(json!({
+                "tenant": "ghost-tenant",
+                "email": "nobody@example.com",
+                "password": "WrongPassword!"
+            })),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    let blocked = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "ghost-tenant",
+            "email": "nobody@example.com",
+            "password": "WrongPassword!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, headers, body) = common::read_response_json(blocked).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "body: {body}");
+    assert!(headers.get(axum::http::header::RETRY_AFTER).is_some());
+
+    // A user with the exact same email in another tenant is NOT locked out.
+    common::create_local_user(
+        &pool,
+        "nobody@example.com",
+        "Real Default User",
+        "RealPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+
+    let other_tenant_ok = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "nobody@example.com",
+            "password": "RealPass123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(other_tenant_ok.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn login_per_ip_lockout_tracks_connect_info_and_trusted_proxy_headers(pool: sqlx::PgPool) {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+    // Case 1: TRUSTED_PROXY_HOPS = 0 ignores spoofed X-Forwarded-For and enforces per-IP limit via ConnectInfo.
+    let mut cfg = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    cfg.login_rate_limit.account_max_attempts = 10;
+    cfg.login_rate_limit.ip_max_attempts = 3;
+    cfg.login_rate_limit.lockout_base_secs = 60;
+    cfg.login_rate_limit.trusted_proxy_hops = 0;
+    let (app, _state) = common::test_app_with_config(pool.clone(), cfg);
+
+    let attacker_peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7)), 41234);
+    let other_peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 8)), 41235);
+
+    for i in 0..3 {
+        let spoofed = format!("203.0.113.{}", i + 1);
+        let resp = common::send_request_with_connect_info(
+            &app,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(json!({
+                "tenant": "default",
+                "email": format!("spray-{i}@example.com"),
+                "password": "WrongPassword!"
+            })),
+            [(
+                axum::http::header::HeaderName::from_static("x-forwarded-for"),
+                spoofed.as_str(),
+            )],
+            attacker_peer,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // 4th attempt from the same peer IP (even for a brand-new email and different spoofed XFF) gets 429.
+    let blocked_ip = common::send_request_with_connect_info(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "brand-new@example.com",
+            "password": "WrongPassword!"
+        })),
+        [(
+            axum::http::header::HeaderName::from_static("x-forwarded-for"),
+            "203.0.113.99",
+        )],
+        attacker_peer,
+    )
+    .await;
+    assert_eq!(blocked_ip.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked_ip
+        .headers()
+        .get(axum::http::header::RETRY_AFTER)
+        .is_some());
+
+    // A different peer IP is unaffected.
+    let other_resp = common::send_request_with_connect_info(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "brand-new@example.com",
+            "password": "WrongPassword!"
+        })),
+        [],
+        other_peer,
+    )
+    .await;
+    assert_eq!(other_resp.status(), StatusCode::UNAUTHORIZED);
+
+    // Case 2: TRUSTED_PROXY_HOPS = 1 uses rightmost X-Forwarded-For entry, resisting client-prepended spoofed IPs.
+    let mut proxy_cfg = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    proxy_cfg.login_rate_limit.account_max_attempts = 10;
+    proxy_cfg.login_rate_limit.ip_max_attempts = 2;
+    proxy_cfg.login_rate_limit.lockout_base_secs = 60;
+    proxy_cfg.login_rate_limit.trusted_proxy_hops = 1;
+    let (proxy_app, _state) = common::test_app_with_config(pool.clone(), proxy_cfg);
+
+    for i in 0..2 {
+        let xff = format!("1.2.3.{i}, 203.0.113.55");
+        let resp = common::send_request_with_headers(
+            &proxy_app,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(json!({
+                "tenant": "default",
+                "email": format!("proxy-spray-{i}@example.com"),
+                "password": "WrongPassword!"
+            })),
+            [(
+                axum::http::header::HeaderName::from_static("x-forwarded-for"),
+                xff.as_str(),
+            )],
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    let proxy_blocked = common::send_request_with_headers(
+        &proxy_app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "proxy-spray-next@example.com",
+            "password": "WrongPassword!"
+        })),
+        [(
+            axum::http::header::HeaderName::from_static("x-forwarded-for"),
+            "9.9.9.9, 203.0.113.55",
+        )],
+    )
+    .await;
+    assert_eq!(proxy_blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // Cleanup removes expired rows while preserving active ones.
+    sqlx::query("UPDATE login_attempts SET expires_at = NOW() - INTERVAL '1 minute' WHERE scope_key = '203.0.113.55'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let removed = kinet_api::auth::rate_limit::cleanup_expired_attempts(&pool)
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+}

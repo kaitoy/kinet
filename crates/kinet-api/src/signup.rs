@@ -292,6 +292,7 @@ fn invalid_link() -> ApiError {
         (status = 400, description = "The link is unknown, used, or expired, or the password is not acceptable", body = ErrorResponse),
         (status = 403, description = "Sign-up is not available at this address", body = ErrorResponse),
         (status = 409, description = "The tenant limit is reached; the link stays valid", body = ErrorResponse),
+        (status = 503, description = "Password hashing capacity temporarily exhausted; see Retry-After header", body = ErrorResponse),
     )
 )]
 pub async fn complete_signup(
@@ -315,7 +316,8 @@ pub async fn complete_signup(
     if !usable {
         return Err(invalid_link());
     }
-    let password_hash = password::hash_password_async(req.password).await?;
+    let password_hash =
+        password::hash_password_async_with_limiter(req.password, &state.password_limiter).await?;
 
     let mut tx = state.pool.begin().await?;
     // A parallel request with the same token waits here, then finds the row gone. An error below
