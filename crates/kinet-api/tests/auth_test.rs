@@ -2263,7 +2263,6 @@ async fn rotate_session_locks_users_before_refresh_tokens(pool: sqlx::PgPool) {
     assert_eq!(resp.status(), StatusCode::OK);
 }
 
-
 fn test_png_bytes(width: u32, height: u32) -> Vec<u8> {
     use image::codecs::png::PngEncoder;
     use image::{ExtendedColorType, ImageBuffer, ImageEncoder, Rgba};

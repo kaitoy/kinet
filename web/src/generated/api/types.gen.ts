@@ -4939,7 +4939,7 @@ export type AuthSignupErrors = {
      */
     409: ErrorResponse;
     /**
-     * A confirmation was just sent to this address, or too many were
+     * Global or per-IP hourly sign-up rate limit reached
      */
     429: ErrorResponse;
     /**
@@ -4952,7 +4952,7 @@ export type AuthSignupError = AuthSignupErrors[keyof AuthSignupErrors];
 
 export type AuthSignupResponses = {
     /**
-     * Confirmation email sent
+     * Sign-up request accepted (confirmation email sent unless suppressed by per-address throttling)
      */
     204: void;
 };
@@ -4979,6 +4979,10 @@ export type AuthCompleteSignupErrors = {
      * The tenant limit is reached; the link stays valid
      */
     409: ErrorResponse;
+    /**
+     * Daily completed sign-up limit reached for this email address
+     */
+    429: ErrorResponse;
     /**
      * Password hashing capacity temporarily exhausted; see Retry-After header
      */

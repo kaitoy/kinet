@@ -31,15 +31,6 @@ pub(crate) const TICKET_COLUMNS: &str = "
     assignee_group_id, details, version, is_archived, created_at, updated_at, closed_at
 ";
 
-/// Column list for paginated ticket list endpoints that caps `description` to a short excerpt.
-pub(crate) const TICKET_LIST_COLUMNS: &str = "
-    id, ticket_key, ticket_type, title,
-    CASE WHEN char_length(description) > 300 THEN left(description, 300) || '…' ELSE description END AS description,
-    status, priority,
-    requester_id, requester_email, requester_name, assignee_id,
-    assignee_group_id, details, version, is_archived, created_at, updated_at, closed_at
-";
-
 /// Full ticket record returned by operator search, detail, and reopen endpoints.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub struct TicketRecord {

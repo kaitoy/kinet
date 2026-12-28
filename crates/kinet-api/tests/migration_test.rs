@@ -240,9 +240,8 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .unwrap(),
     );
-    let upload_limiter = Arc::new(
-        kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config),
-    );
+    let upload_limiter =
+        Arc::new(kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config));
     let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
         config.password_hash_max_concurrent,
         std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
@@ -392,9 +391,8 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .unwrap(),
     );
-    let upload_limiter = Arc::new(
-        kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config),
-    );
+    let upload_limiter =
+        Arc::new(kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config));
     let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
         config.password_hash_max_concurrent,
         std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),

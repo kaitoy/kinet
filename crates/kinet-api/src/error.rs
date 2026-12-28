@@ -69,9 +69,6 @@ pub enum ApiError {
     /// Uploaded payload exceeds the configured size limit.
     #[error("payload too large: {0}")]
     PayloadTooLarge(String),
-    /// Client did not finish sending the request body within the allowed time window.
-    #[error("request timeout: {0}")]
-    RequestTimeout(String),
     /// Optional backing service (e.g. attachment storage) is not configured.
     #[error("service unavailable: {0}")]
     ServiceUnavailable(String),
@@ -199,9 +196,6 @@ impl ApiError {
                 None,
                 None,
             ),
-            Self::RequestTimeout(msg) => {
-                (StatusCode::REQUEST_TIMEOUT, "request_timeout", msg, None)
-            }
             Self::ServiceUnavailable(msg) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "service_unavailable",

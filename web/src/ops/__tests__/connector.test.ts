@@ -1344,6 +1344,9 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
 
     // While owner verification/clear is still pending, shell must NOT mount.
     await screen.findByRole('status', { name: /preparing local workspace/i });
+    await waitFor(() => {
+      expect(rejectClear).toBeTypeOf('function');
+    });
     expect(screen.queryByTestId('user-menu-button')).toBeNull();
     expect(connectSpy).not.toHaveBeenCalled();
 

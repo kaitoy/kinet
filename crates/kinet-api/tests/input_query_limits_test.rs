@@ -895,10 +895,22 @@ async fn suggestions_query_bounds_candidate_description_and_scan(pool: sqlx::PgP
     .await
     .unwrap();
 
+    let target_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO tickets (id, ticket_key, ticket_type, title, description, status, priority, requester_id, tenant_id)
+         VALUES ($1, 'INC-502', 'incident', 'Payments gateway latency', 'Investigating timeouts', 'new', 'high', $2, $3)",
+    )
+    .bind(target_id)
+    .bind(ops_id)
+    .bind(DEFAULT_TENANT_ID)
+    .execute(&pool)
+    .await
+    .unwrap();
+
     let resp = common::send_request(
         &app,
         Method::POST,
-        &format!("/api/v1/tickets/{}/suggestions", Uuid::now_v7()),
+        &format!("/api/v1/tickets/{target_id}/suggestions"),
         Some(json!({
             "ticket_type": "incident",
             "title": "Payments gateway latency",

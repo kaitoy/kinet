@@ -150,9 +150,8 @@ async fn main() -> anyhow::Result<()> {
                 );
                 None
             };
-            let upload_limiter = Arc::new(
-                kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config),
-            );
+            let upload_limiter =
+                Arc::new(kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config));
             let password_limiter = kinet_api::auth::password::init_global_limiter(
                 config.password_hash_max_concurrent,
                 Duration::from_millis(config.password_hash_acquire_timeout_ms),
