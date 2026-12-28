@@ -1,4 +1,4 @@
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,12 @@ pub enum ApiError {
     /// The caller must wait before repeating the request.
     #[error("too many requests: {0}")]
     TooManyRequests(String),
+    /// Rate limit exceeded; the response includes a `Retry-After` header in seconds.
+    #[error("too many requests: {message}")]
+    TooManyRequestsWithRetry {
+        message: String,
+        retry_after_secs: u64,
+    },
     /// Upstream dependency returned an invalid or failed HTTP response.
     #[error("bad gateway: {0}")]
     BadGateway(String),
@@ -63,6 +69,12 @@ pub enum ApiError {
     /// Optional backing service (e.g. attachment storage) is not configured.
     #[error("service unavailable: {0}")]
     ServiceUnavailable(String),
+    /// Capacity temporarily exhausted; the response includes a `Retry-After` header in seconds.
+    #[error("service unavailable: {message}")]
+    ServiceUnavailableWithRetry {
+        message: String,
+        retry_after_secs: u64,
+    },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -74,22 +86,44 @@ impl From<sqlx::Error> for ApiError {
 }
 
 impl ApiError {
-    /// Split the error into `(status, code, message, details)`, logging `Internal` causes.
-    fn into_parts(self) -> (StatusCode, &'static str, String, Option<serde_json::Value>) {
+    /// Split the error into `(status, code, message, details, retry_after_secs)`, logging `Internal` causes.
+    fn into_parts(
+        self,
+    ) -> (
+        StatusCode,
+        &'static str,
+        String,
+        Option<serde_json::Value>,
+        Option<u64>,
+    ) {
         match self {
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
                 "Unauthorized".into(),
                 None,
+                None,
             ),
-            Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Forbidden".into(), None),
-            Self::NotFound => (StatusCode::NOT_FOUND, "not_found", "Not found".into(), None),
-            Self::Validation(msg) => (StatusCode::BAD_REQUEST, "validation_error", msg, None),
+            Self::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Forbidden".into(),
+                None,
+                None,
+            ),
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Not found".into(),
+                None,
+                None,
+            ),
+            Self::Validation(msg) => (StatusCode::BAD_REQUEST, "validation_error", msg, None, None),
             Self::MethodNotAllowed(msg) => (
                 StatusCode::METHOD_NOT_ALLOWED,
                 "method_not_allowed",
                 msg,
+                None,
                 None,
             ),
             Self::Conflict { fields } => (
@@ -97,22 +131,39 @@ impl ApiError {
                 "conflict",
                 "Conflict".into(),
                 Some(json!({ "conflicts": fields })),
+                None,
             ),
-            Self::BusinessConflict(msg) => (StatusCode::CONFLICT, "conflict", msg, None),
+            Self::BusinessConflict(msg) => (StatusCode::CONFLICT, "conflict", msg, None, None),
             Self::TooManyRequests(msg) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_requests",
                 msg,
                 None,
+                None,
             ),
-            Self::BadGateway(msg) => (StatusCode::BAD_GATEWAY, "bad_gateway", msg, None),
-            Self::GatewayTimeout(msg) => {
-                (StatusCode::GATEWAY_TIMEOUT, "gateway_timeout", msg, None)
-            }
+            Self::TooManyRequestsWithRetry {
+                message,
+                retry_after_secs,
+            } => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_requests",
+                message,
+                None,
+                Some(retry_after_secs.max(1)),
+            ),
+            Self::BadGateway(msg) => (StatusCode::BAD_GATEWAY, "bad_gateway", msg, None, None),
+            Self::GatewayTimeout(msg) => (
+                StatusCode::GATEWAY_TIMEOUT,
+                "gateway_timeout",
+                msg,
+                None,
+                None,
+            ),
             Self::PayloadTooLarge(msg) => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "payload_too_large",
                 msg,
+                None,
                 None,
             ),
             Self::ServiceUnavailable(msg) => (
@@ -120,6 +171,17 @@ impl ApiError {
                 "service_unavailable",
                 msg,
                 None,
+                None,
+            ),
+            Self::ServiceUnavailableWithRetry {
+                message,
+                retry_after_secs,
+            } => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service_unavailable",
+                message,
+                None,
+                Some(retry_after_secs.max(1)),
             ),
             Self::Internal(err) => {
                 tracing::error!(error = ?err, "internal server error");
@@ -127,6 +189,7 @@ impl ApiError {
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "internal_error",
                     "Internal server error".into(),
+                    None,
                     None,
                 )
             }
@@ -136,7 +199,7 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (status, code, message, details) = self.into_parts();
+        let (status, code, message, details, retry_after_secs) = self.into_parts();
         let body = ErrorResponse {
             meta: current_meta(),
             data: None,
@@ -146,6 +209,12 @@ impl IntoResponse for ApiError {
                 details,
             },
         };
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if let Some(secs) = retry_after_secs {
+            if let Ok(value) = HeaderValue::from_str(&secs.to_string()) {
+                response.headers_mut().insert(header::RETRY_AFTER, value);
+            }
+        }
+        response
     }
 }

@@ -1333,6 +1333,26 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many failed sign-in attempts; see Retry-After header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication capacity temporarily exhausted; see Retry-After header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1748,6 +1768,16 @@
           },
           "409": {
             "description": "The tenant limit is reached; the link stays valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Password hashing capacity temporarily exhausted; see Retry-After header",
             "content": {
               "application/json": {
                 "schema": {
@@ -7480,6 +7510,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Password hashing capacity temporarily exhausted; see Retry-After header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -7777,6 +7817,16 @@
           },
           "404": {
             "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Password hashing capacity temporarily exhausted; see Retry-After header",
             "content": {
               "application/json": {
                 "schema": {

@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use kinet_api::auth::jwt::JwtService;
@@ -148,6 +149,10 @@ async fn main() -> anyhow::Result<()> {
             let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
                 config.attachment_upload_concurrency,
             ));
+            let password_limiter = kinet_api::auth::password::init_global_limiter(
+                config.password_hash_max_concurrent,
+                Duration::from_millis(config.password_hash_acquire_timeout_ms),
+            );
             let app = build_router(AppState {
                 pool,
                 config,
@@ -155,6 +160,7 @@ async fn main() -> anyhow::Result<()> {
                 decision,
                 storage,
                 upload_semaphore,
+                password_limiter,
                 cipher,
                 email_sender,
             });
@@ -164,10 +170,13 @@ async fn main() -> anyhow::Result<()> {
 
             tracing::info!(%addr, "kinet-api listening");
 
-            let serve_result = axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
-                .await
-                .context("server terminated with error");
+            let serve_result = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown_signal())
+            .await
+            .context("server terminated with error");
 
             if let Some((shutdown_tx, handle)) = email_worker {
                 let _ = shutdown_tx.send(true);

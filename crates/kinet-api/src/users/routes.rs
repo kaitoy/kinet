@@ -5,7 +5,7 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Postgres};
+use sqlx::Postgres;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -218,6 +218,7 @@ pub async fn list_users(
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 409, description = "Duplicate email conflict", body = ErrorResponse),
+        (status = 503, description = "Password hashing capacity temporarily exhausted; see Retry-After header", body = ErrorResponse),
     )
 )]
 pub async fn create_user(
@@ -226,7 +227,7 @@ pub async fn create_user(
     Json(req): Json<CreateManagedUserRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let created = create_managed_user_tx(
-        &state.pool,
+        &state,
         admin.tenant_id,
         &req.display_name,
         &req.email,
@@ -442,6 +443,7 @@ pub async fn update_user(
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "User not found", body = ErrorResponse),
+        (status = 503, description = "Password hashing capacity temporarily exhausted; see Retry-After header", body = ErrorResponse),
     )
 )]
 pub async fn reset_user_password(
@@ -451,7 +453,8 @@ pub async fn reset_user_password(
     Json(req): Json<ResetUserPasswordRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     // Perform Argon2id password hashing outside the database transaction.
-    let password_hash = password::hash_password_async(req.password).await?;
+    let password_hash =
+        password::hash_password_async_with_limiter(req.password, &state.password_limiter).await?;
 
     let mut tx = state.pool.begin().await?;
     let exists: Option<Uuid> =
@@ -490,7 +493,7 @@ pub async fn reset_user_password(
 /// Validate inputs, hash the initial password, and atomically create a local user account
 /// with credentials and shadow-ticket linking.
 async fn create_managed_user_tx(
-    pool: &PgPool,
+    state: &AppState,
     tenant_id: Uuid,
     display_name: &str,
     email: &str,
@@ -506,9 +509,10 @@ async fn create_managed_user_tx(
         .transpose()?
         .unwrap_or_default();
     // Perform Argon2id password hashing before opening the database transaction.
-    let password_hash = password::hash_password_async(password_plain).await?;
+    let password_hash =
+        password::hash_password_async_with_limiter(password_plain, &state.password_limiter).await?;
 
-    let mut tx = pool.begin().await?;
+    let mut tx = state.pool.begin().await?;
     let user = insert_managed_user_tx(
         &mut tx,
         tenant_id,

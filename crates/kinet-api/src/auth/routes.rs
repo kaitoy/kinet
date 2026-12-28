@@ -15,6 +15,7 @@ use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::auth::rate_limit::{self, ClientIp};
 use crate::auth::{
     link_shadow_tickets_tx, normalize_email, password, session, AuthUser, AvatarStyle, Role,
 };
@@ -200,10 +201,13 @@ pub(crate) fn tenant_of_host(state: &AppState, headers: &HeaderMap) -> Option<St
         (status = 400, description = "Invalid input", body = ErrorResponse),
         (status = 401, description = "Invalid credentials", body = ErrorResponse),
         (status = 403, description = "Account or tenant is inactive", body = ErrorResponse),
+        (status = 429, description = "Too many failed sign-in attempts; see Retry-After header", body = ErrorResponse),
+        (status = 503, description = "Authentication capacity temporarily exhausted; see Retry-After header", body = ErrorResponse),
     )
 )]
 pub async fn login(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     headers: HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -215,6 +219,10 @@ pub async fn login(
     // A missing or unknown tenant fails like a wrong password, so names cannot be probed.
     let tenant = tenant_of_host(&state, &headers)
         .unwrap_or_else(|| req.tenant.unwrap_or_default().trim().to_lowercase());
+
+    // Enforce account and client-IP lockout before user lookup or Argon2id work so locked
+    // attempts neither consume hashing capacity nor reveal whether an account exists.
+    rate_limit::check_login_allowed(&state.pool, &tenant, &email, client_ip).await?;
 
     // Perform credential lookup and CPU-bound Argon2id verification before opening a DB transaction or locking rows.
     let creds: Option<LoginCredentialsRow> = sqlx::query_as(
@@ -235,12 +243,26 @@ pub async fn login(
         Some(creds) => (Some(creds.id), creds.password_hash),
         None => (None, password::dummy_password_hash().to_string()),
     };
-    let valid_password = password::verify_password_async(req.password, password_hash).await?;
+    let valid_password = password::verify_password_async_with_limiter(
+        req.password,
+        password_hash,
+        &state.password_limiter,
+    )
+    .await?;
     let Some(user_id) = user_id.filter(|_| valid_password) else {
+        rate_limit::record_login_failure(
+            &state.pool,
+            &state.config.login_rate_limit,
+            &tenant,
+            &email,
+            client_ip,
+        )
+        .await?;
         return Err(ApiError::Unauthorized);
     };
 
-    let tx = state.pool.begin().await?;
+    let mut tx = state.pool.begin().await?;
+    rate_limit::clear_account_failures_tx(&mut tx, &tenant, &email).await?;
     open_session(&state, tx, user_id).await
 }
 

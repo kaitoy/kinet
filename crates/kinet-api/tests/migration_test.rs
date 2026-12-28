@@ -25,6 +25,7 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
     .unwrap();
 
     for expected in [
+        "login_attempts",
         "notification_outbox",
         "notifications",
         "refresh_tokens",
@@ -128,6 +129,7 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
            AND tablename = ANY($1)",
     )
     .bind(vec![
+        "login_attempts",
         "notifications",
         "smtp_settings",
         "user_notification_preferences",
@@ -239,6 +241,10 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
     let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
         config.attachment_upload_concurrency,
     ));
+    let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
+        config.password_hash_max_concurrent,
+        std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
+    ));
     let app = build_router(AppState {
         pool,
         config,
@@ -246,6 +252,7 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         decision: None,
         storage: None,
         upload_semaphore,
+        password_limiter,
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
         email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
     });
@@ -379,6 +386,10 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
     let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
         config.attachment_upload_concurrency,
     ));
+    let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
+        config.password_hash_max_concurrent,
+        std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
+    ));
     let app = build_router(AppState {
         pool,
         config: Arc::new(config),
@@ -386,6 +397,7 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         decision: None,
         storage: None,
         upload_semaphore,
+        password_limiter,
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
         email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
     });
@@ -513,4 +525,38 @@ async fn api_error_maps_variants_to_expected_http_responses() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body["code"], "internal_error");
     assert!(!body.to_string().contains("secret db failure"));
+
+    let (status, headers, body) = common::read_response_json(
+        ApiError::TooManyRequestsWithRetry {
+            message: "slow down".into(),
+            retry_after_secs: 42,
+        }
+        .into_response(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "too_many_requests");
+    assert_eq!(
+        headers
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()),
+        Some("42")
+    );
+
+    let (status, headers, body) = common::read_response_json(
+        ApiError::ServiceUnavailableWithRetry {
+            message: "busy".into(),
+            retry_after_secs: 3,
+        }
+        .into_response(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["code"], "service_unavailable");
+    assert_eq!(
+        headers
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()),
+        Some("3")
+    );
 }

@@ -48,6 +48,7 @@ use utoipa::ToSchema;
 
 use crate::attachments::AttachmentStore;
 use crate::auth::jwt::JwtService;
+use crate::auth::password::PasswordHashLimiter;
 use crate::config::Config;
 use crate::crypto::SecretCipher;
 use crate::decision::DecisionClient;
@@ -71,6 +72,8 @@ pub struct AppState {
     pub storage: Option<Arc<dyn AttachmentStore>>,
     /// Global semaphore bounding concurrent attachment upload requests.
     pub upload_semaphore: Arc<Semaphore>,
+    /// Shared concurrency limiter bounding simultaneous Argon2id hash/verify operations.
+    pub password_limiter: Arc<PasswordHashLimiter>,
     /// AES-256-GCM cipher used to encrypt and decrypt stored secrets such as SMTP credentials.
     pub cipher: Arc<SecretCipher>,
     /// Outbound email transport adapter used by admin test emails and background delivery.

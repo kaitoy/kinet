@@ -1,6 +1,8 @@
 pub mod jwt;
 pub mod middleware;
 pub mod password;
+/// PostgreSQL-backed failed login attempt tracking and lockout enforcement.
+pub mod rate_limit;
 pub mod routes;
 /// Refresh-token rotation, tenant selection, and impersonation of the current session.
 pub mod session;
