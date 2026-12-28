@@ -261,6 +261,11 @@ export const authRefresh = <ThrowOnError extends boolean = false>(options?: Opti
 
 /**
  * Store a sign-up form and mail its confirmation link. Nothing else is created yet.
+ *
+ * Enforces global and per-IP hourly limits, canonicalized per-address resend cooldown and daily
+ * completion limits (returning `204 No Content` when per-address throttling suppresses delivery
+ * to prevent address enumeration), and replaces the oldest active pending link once an address
+ * reaches its active pending cap.
  */
 export const authSignup = <ThrowOnError extends boolean = false>(options: Options<AuthSignupData, ThrowOnError>): RequestResult<AuthSignupResponses, AuthSignupErrors, ThrowOnError> => (options.client ?? client).post<AuthSignupResponses, AuthSignupErrors, ThrowOnError>({
     url: '/api/v1/auth/signup',
@@ -274,7 +279,9 @@ export const authSignup = <ThrowOnError extends boolean = false>(options: Option
 /**
  * Create the tenant and admin a confirmation link stands for, and sign the admin in.
  *
- * Ends the session the request's refresh cookie stands for, as the new one replaces it.
+ * Marks the pending sign-up row as completed rather than deleting it so resend cooldowns and
+ * per-address daily completion caps remain enforced. Ends the session the request's refresh
+ * cookie stands for, as the new one replaces it.
  */
 export const authCompleteSignup = <ThrowOnError extends boolean = false>(options: Options<AuthCompleteSignupData, ThrowOnError>): RequestResult<AuthCompleteSignupResponses, AuthCompleteSignupErrors, ThrowOnError> => (options.client ?? client).post<AuthCompleteSignupResponses, AuthCompleteSignupErrors, ThrowOnError>({
     url: '/api/v1/auth/signup/complete',

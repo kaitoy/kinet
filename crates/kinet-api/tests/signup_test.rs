@@ -2,9 +2,12 @@
 
 mod common;
 
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
-use axum::http::{header, Method, StatusCode};
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{header, HeaderName, Method, Request, StatusCode};
 use axum::Router;
 use common::MockEmailSender;
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
@@ -13,6 +16,7 @@ use kinet_api::notifications::smtp::EmailSendError;
 use kinet_api::AppState;
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use tower::ServiceExt;
 
 const PASSWORD: &str = "SignupPass123!";
 const SIGNUP: &str = "/api/v1/auth/signup";
@@ -48,6 +52,21 @@ fn form(email: &str) -> Value {
     })
 }
 
+fn form_with_org(organization_name: &str, display_name: &str, email: &str) -> Value {
+    json!({
+        "organization_name": organization_name,
+        "display_name": display_name,
+        "email": email,
+    })
+}
+
+fn token_from_body(body: &str) -> String {
+    body.lines()
+        .find_map(|line| line.strip_prefix("https://kinet.example.com/signup/verify#"))
+        .expect("link in email")
+        .to_string()
+}
+
 impl Env {
     async fn post(&self, uri: &str, body: Value, host: &str) -> (StatusCode, Value) {
         let headers = [(header::HOST, host)];
@@ -62,6 +81,37 @@ impl Env {
         self.post(SIGNUP, body, "kinet.example.com").await.0
     }
 
+    async fn signup_with_headers<'a>(
+        &self,
+        body: Value,
+        extra: impl IntoIterator<Item = (HeaderName, &'a str)>,
+    ) -> StatusCode {
+        let headers = std::iter::once((header::HOST, "kinet.example.com")).chain(extra);
+        let resp =
+            common::send_request_with_headers(&self.app, Method::POST, SIGNUP, Some(body), headers)
+                .await;
+        resp.status()
+    }
+
+    async fn signup_with_peer(
+        &self,
+        body: Value,
+        peer: SocketAddr,
+        extra: impl IntoIterator<Item = (&'static str, &'static str)>,
+    ) -> StatusCode {
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri(SIGNUP)
+            .header(header::HOST, "kinet.example.com")
+            .header(header::CONTENT_TYPE, "application/json");
+        for (name, value) in extra {
+            builder = builder.header(name, value);
+        }
+        let mut req = builder.body(Body::from(body.to_string())).unwrap();
+        req.extensions_mut().insert(ConnectInfo(peer));
+        self.app.clone().oneshot(req).await.unwrap().status()
+    }
+
     async fn complete(&self, token: &str) -> (StatusCode, Value) {
         let body = json!({ "token": token, "password": PASSWORD });
         self.post(COMPLETE, body, "kinet.example.com").await
@@ -69,13 +119,11 @@ impl Env {
 
     /// Requests a sign-up and returns the token mailed for it.
     async fn token_for(&self, email: &str) -> String {
+        let before = self.mail.sent_messages().len();
         assert_eq!(self.signup(form(email)).await, StatusCode::NO_CONTENT);
-        let mail = self.mail.sent_messages().pop().unwrap().message;
-        mail.body
-            .lines()
-            .find_map(|line| line.strip_prefix("https://kinet.example.com/signup/verify#"))
-            .expect("link in email")
-            .to_string()
+        let sent = self.mail.sent_messages();
+        assert_eq!(sent.len(), before + 1, "expected a confirmation email");
+        token_from_body(&sent.last().unwrap().message.body)
     }
 
     async fn count(&self, table: &str) -> i64 {
@@ -137,8 +185,23 @@ async fn a_visitor_becomes_admin_of_a_new_tenant(pool: PgPool) {
     assert_eq!(session["tenant"]["display_name"], "Acme, Inc.");
     let slug = session["tenant"]["slug"].as_str().unwrap();
     assert!(slug.starts_with("acme-inc-"), "{slug}");
-    assert!(sent.body.contains(slug), "the mail names the tenant");
-    assert_eq!(env.count("pending_signups").await, 0);
+    // F37: pre-verification confirmation mail must never include the visitor-derived slug.
+    assert!(
+        !sent.body.contains(slug) && !sent.body.contains("acme-inc"),
+        "confirmation mail must not include visitor-derived slug: {}",
+        sent.body
+    );
+    // F24: redeemed row is retained with completed_at instead of deleted.
+    assert_eq!(
+        env.count("pending_signups WHERE completed_at IS NULL")
+            .await,
+        0
+    );
+    assert_eq!(
+        env.count("pending_signups WHERE completed_at IS NOT NULL")
+            .await,
+        1
+    );
 
     // The new admin sees only their own tenant, which has the built-in ticket fields.
     let bearer = format!("Bearer {}", session["access_token"].as_str().unwrap());
@@ -158,7 +221,11 @@ async fn a_visitor_becomes_admin_of_a_new_tenant(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::OK);
 
-    // The same address may own several tenants.
+    // The same address may own several tenants (up to the daily cap) after the resend cooldown.
+    sqlx::query("UPDATE pending_signups SET created_at = NOW() - INTERVAL '61 seconds'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let token = env.token_for("ann@example.com").await;
     assert_eq!(env.complete(&token).await.0, StatusCode::OK);
     assert_eq!(env.count("tenants").await, 3);
@@ -178,14 +245,27 @@ async fn a_link_works_once_and_only_until_it_expires(pool: PgPool) {
     assert_eq!(env.count("tenants").await, 2);
 
     let token = env.token_for("b@example.com").await;
-    sqlx::query("UPDATE pending_signups SET expires_at = NOW()")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE pending_signups
+         SET expires_at = NOW(), created_at = NOW() - INTERVAL '2 hours'
+         WHERE completed_at IS NULL",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     assert_eq!(env.complete(&token).await.0, StatusCode::BAD_REQUEST);
-    // The next sign-up removes expired forms.
+    // The next sign-up removes expired uncompleted forms while retaining recent completed rows.
     env.token_for("c@example.com").await;
-    assert_eq!(env.count("pending_signups").await, 1);
+    assert_eq!(
+        env.count("pending_signups WHERE completed_at IS NULL")
+            .await,
+        1
+    );
+    assert_eq!(
+        env.count("pending_signups WHERE completed_at IS NOT NULL")
+            .await,
+        1
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -252,19 +332,22 @@ async fn bad_forms_are_rejected(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn one_address_gets_one_mail_a_minute(pool: PgPool) {
+async fn one_address_gets_one_mail_a_minute_with_uniform_204(pool: PgPool) {
     let env = setup(&pool, |_| {}).await;
     let (one, two) = tokio::join!(
         env.signup(form("a@example.com")),
         env.signup(form("A@example.com"))
     );
-    let mut statuses = [one, two];
-    statuses.sort();
+    // Both return 204 (anti-enumeration), while only one email is sent.
+    assert_eq!([one, two], [StatusCode::NO_CONTENT, StatusCode::NO_CONTENT]);
+    assert_eq!(env.mail.sent_messages().len(), 1);
+    // A plus-alias of the same mailbox is also silently suppressed during the cooldown.
     assert_eq!(
-        statuses,
-        [StatusCode::NO_CONTENT, StatusCode::TOO_MANY_REQUESTS]
+        env.signup(form("a+tag@example.com")).await,
+        StatusCode::NO_CONTENT
     );
     assert_eq!(env.mail.sent_messages().len(), 1);
+
     env.token_for("b@example.com").await;
 
     sqlx::query("UPDATE pending_signups SET created_at = NOW() - INTERVAL '61 seconds'")
@@ -275,23 +358,301 @@ async fn one_address_gets_one_mail_a_minute(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn one_address_gets_ten_mails_a_day(pool: PgPool) {
+async fn plus_aliases_share_throttling_but_preserve_real_address(pool: PgPool) {
     let env = setup(&pool, |_| {}).await;
+    let token = env.token_for("Victim+Team1@Example.com").await;
+    assert_eq!(
+        env.mail.sent_messages()[0].message.to,
+        "victim+team1@example.com"
+    );
+
+    // Plus-alias variants hit the same canonical cooldown and send nothing.
+    for variant in [
+        "victim@example.com",
+        "victim+team2@example.com",
+        "VICTIM+99@EXAMPLE.COM",
+    ] {
+        assert_eq!(env.signup(form(variant)).await, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(env.mail.sent_messages().len(), 1);
+
+    // Completing uses the real submitted email (with +tag), not the canonicalized throttling key.
+    let (status, session) = env.complete(&token).await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    assert_eq!(session["user"]["email"], "victim+team1@example.com");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn eleventh_pending_request_replaces_oldest_instead_of_locking_address_out(pool: PgPool) {
+    let env = setup(&pool, |c| c.signup_max_emails_per_hour = 100).await;
     let age = "UPDATE pending_signups SET created_at = created_at - INTERVAL '61 seconds'";
-    for _ in 0..10 {
-        env.token_for("a@example.com").await;
+    let mut tokens = Vec::new();
+    for idx in 0..10 {
+        let body = form_with_org(
+            &format!("Attacker Org {idx}"),
+            "Attacker",
+            "victim@example.com",
+        );
+        assert_eq!(env.signup(body).await, StatusCode::NO_CONTENT);
+        let msg = env.mail.sent_messages().pop().unwrap().message;
+        tokens.push(token_from_body(&msg.body));
         sqlx::query(age).execute(&pool).await.unwrap();
     }
-    let status = env.signup(form("a@example.com")).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(env.mail.sent_messages().len(), 10);
-    env.token_for("b@example.com").await;
+    assert_eq!(
+        env.count("pending_signups WHERE completed_at IS NULL AND expires_at > NOW()")
+            .await,
+        10
+    );
 
-    sqlx::query("UPDATE pending_signups SET expires_at = NOW()")
+    // F38: the real owner can still sign up after 10 pending requests; the oldest link is replaced.
+    let owner_body = form_with_org("Real Owner Corp", "Real Owner", "victim+real@example.com");
+    assert_eq!(env.signup(owner_body).await, StatusCode::NO_CONTENT);
+    assert_eq!(env.mail.sent_messages().len(), 11);
+    let owner_token = token_from_body(&env.mail.sent_messages().last().unwrap().message.body);
+    assert_eq!(
+        env.count("pending_signups WHERE completed_at IS NULL AND expires_at > NOW()")
+            .await,
+        10
+    );
+
+    // Oldest attacker link was invalidated; the owner's new link succeeds.
+    assert_eq!(env.complete(&tokens[0]).await.0, StatusCode::BAD_REQUEST);
+    let (status, session) = env.complete(&owner_token).await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    assert_eq!(session["tenant"]["display_name"], "Real Owner Corp");
+    assert_eq!(session["user"]["email"], "victim+real@example.com");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn replacing_oldest_pending_rows_cannot_bypass_global_hourly_cap(pool: PgPool) {
+    let env = setup(&pool, |c| c.signup_max_emails_per_hour = 11).await;
+    let age = "UPDATE pending_signups SET created_at = created_at - INTERVAL '61 seconds'";
+    for idx in 0..11 {
+        let body = form_with_org(&format!("Org {idx}"), "User", "target@example.com");
+        assert_eq!(env.signup(body).await, StatusCode::NO_CONTENT, "idx={idx}");
+        sqlx::query(age).execute(&pool).await.unwrap();
+    }
+    assert_eq!(env.mail.sent_messages().len(), 11);
+    // 12th request within the same hour must still hit the global hourly cap.
+    assert_eq!(
+        env.signup(form("target@example.com")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(env.mail.sent_messages().len(), 11);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn global_and_per_ip_hourly_caps_limit_anonymous_signups(pool: PgPool) {
+    let env = setup(&pool, |c| {
+        c.signup_max_per_ip_per_hour = 2;
+        c.signup_max_emails_per_hour = 3;
+    })
+    .await;
+
+    let x_real_ip = HeaderName::from_static("x-real-ip");
+    let x_xff = HeaderName::from_static("x-forwarded-for");
+
+    assert_eq!(
+        env.signup_with_headers(
+            form("u1@example.com"),
+            [(x_real_ip.clone(), "198.51.100.10")]
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        env.signup_with_headers(
+            form("u2@example.com"),
+            [(x_real_ip.clone(), "198.51.100.10")]
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    // Third request from the same IP in one hour hits per-IP limit.
+    assert_eq!(
+        env.signup_with_headers(
+            form("u3@example.com"),
+            [(x_real_ip.clone(), "198.51.100.10")]
+        )
+        .await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    // Different IP via rightmost X-Forwarded-For entry succeeds (reaching global cap of 3).
+    assert_eq!(
+        env.signup_with_headers(
+            form("u3@example.com"),
+            [(x_xff.clone(), "203.0.113.1, 198.51.100.11")],
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    // Fourth request from yet another IP hits the global hourly cap.
+    assert_eq!(
+        env.signup_with_headers(
+            form("u4@example.com"),
+            [(x_real_ip.clone(), "198.51.100.12")]
+        )
+        .await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(env.mail.sent_messages().len(), 3);
+
+    // Once the 1-hour window passes, requests succeed again.
+    sqlx::query("UPDATE pending_signups SET created_at = NOW() - INTERVAL '61 minutes'")
         .execute(&pool)
         .await
         .unwrap();
-    env.token_for("a@example.com").await;
+
+    // Direct public peer cannot spoof X-Real-IP / X-Forwarded-For to bypass per-IP limit.
+    let public_peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 55)), 40000);
+    assert_eq!(
+        env.signup_with_peer(
+            form("p1@example.com"),
+            public_peer,
+            [
+                ("x-real-ip", "198.51.100.1"),
+                ("x-forwarded-for", "198.51.100.2")
+            ],
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        env.signup_with_peer(
+            form("p2@example.com"),
+            public_peer,
+            [
+                ("x-real-ip", "198.51.100.3"),
+                ("x-forwarded-for", "198.51.100.4")
+            ],
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        env.signup_with_peer(
+            form("p3@example.com"),
+            public_peer,
+            [
+                ("x-real-ip", "198.51.100.5"),
+                ("x-forwarded-for", "198.51.100.6")
+            ],
+        )
+        .await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn completed_signups_keep_cooldown_and_enforce_daily_cap_across_aliases(pool: PgPool) {
+    let env = setup(&pool, |c| {
+        c.signup_max_completed_per_email_per_day = 2;
+    })
+    .await;
+
+    let first = env.token_for("owner@example.com").await;
+    assert_eq!(env.complete(&first).await.0, StatusCode::OK);
+
+    // F24: redeeming a link does NOT reset the 60-second resend cooldown.
+    assert_eq!(
+        env.signup(form("owner@example.com")).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        env.signup(form("owner+second@example.com")).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(env.mail.sent_messages().len(), 1);
+
+    // After the resend cooldown, a second tenant can be created using a plus-alias.
+    sqlx::query("UPDATE pending_signups SET created_at = NOW() - INTERVAL '61 seconds'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let second = env.token_for("owner+second@example.com").await;
+    assert_eq!(env.complete(&second).await.0, StatusCode::OK);
+    assert_eq!(env.count("tenants").await, 3);
+
+    // After hitting the daily completed cap (2), further sign-up requests return uniform 204
+    // without sending email or creating rows.
+    sqlx::query("UPDATE pending_signups SET created_at = NOW() - INTERVAL '61 seconds'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        env.signup(form("owner+third@example.com")).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(env.mail.sent_messages().len(), 2);
+
+    // Hoarding multiple links before completing any cannot bypass the daily completed cap.
+    let mut hoarded = Vec::new();
+    for idx in 0..3 {
+        let t = env.token_for(&format!("hoarder+{idx}@example.com")).await;
+        hoarded.push(t);
+        sqlx::query("UPDATE pending_signups SET created_at = created_at - INTERVAL '61 seconds'")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(env.complete(&hoarded[0]).await.0, StatusCode::OK);
+    assert_eq!(env.complete(&hoarded[1]).await.0, StatusCode::OK);
+    assert_eq!(
+        env.complete(&hoarded[2]).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(env.count("tenants").await, 5);
+
+    // After 24 hours, completed rows age out and the address may sign up again.
+    sqlx::query(
+        "UPDATE pending_signups
+         SET completed_at = NOW() - INTERVAL '25 hours',
+             created_at = NOW() - INTERVAL '25 hours'
+         WHERE canonical_email = 'owner@example.com'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let next = env.token_for("owner@example.com").await;
+    assert_eq!(env.complete(&next).await.0, StatusCode::OK);
+    assert_eq!(env.count("tenants").await, 6);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn confirmation_mail_omits_visitor_chosen_organization_name_and_slug(pool: PgPool) {
+    let env = setup(&pool, |_| {}).await;
+    let body = form_with_org(
+        "Account locked call 1 888 555 0142 to restore",
+        "Support Desk",
+        "victim@example.com",
+    );
+    assert_eq!(env.signup(body).await, StatusCode::NO_CONTENT);
+    let sent = env.mail.sent_messages().pop().unwrap().message;
+    for forbidden in [
+        "Account locked",
+        "account-locked",
+        "888",
+        "555",
+        "0142",
+        "Support Desk",
+    ] {
+        assert!(
+            !sent.body.contains(forbidden),
+            "confirmation mail leaked '{forbidden}': {}",
+            sent.body
+        );
+    }
+
+    let token = token_from_body(&sent.body);
+    let (status, session) = env.complete(&token).await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    let slug = session["tenant"]["slug"].as_str().unwrap();
+    assert!(
+        slug.starts_with("account-locked-call-1-888-555-0142-to-restore-"),
+        "{slug}"
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]
