@@ -1276,3 +1276,87 @@ async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
     .await;
     assert_eq!(after_del.status(), StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn requester_login_and_refresh_tokens_omit_powersync_audience(pool: sqlx::PgPool) {
+    let (app, _) = common::test_app(pool.clone());
+    kinet_api::auth::seed_user_with_role(
+        &pool,
+        "req-aud@example.com",
+        "Portal Requester",
+        "RequesterPass123!",
+        Role::Requester,
+    )
+    .await
+    .expect("seed requester should succeed");
+
+    let login_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "req-aud@example.com",
+            "password": "RequesterPass123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, headers, login_body) = common::read_response_json(login_resp).await;
+    assert_eq!(status, StatusCode::OK, "login body: {login_body}");
+    let login_token = login_body["access_token"].as_str().unwrap().to_string();
+    let refresh_cookie = common::extract_cookie_value(&headers, "kinet_refresh").unwrap();
+
+    let refresh_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={refresh_cookie}")),
+    )
+    .await;
+    let (refresh_status, _, refresh_body) = common::read_response_json(refresh_resp).await;
+    assert_eq!(
+        refresh_status,
+        StatusCode::OK,
+        "refresh body: {refresh_body}"
+    );
+    let refreshed_token = refresh_body["access_token"].as_str().unwrap().to_string();
+
+    let jwks_resp = common::send_request(
+        &app,
+        Method::GET,
+        "/.well-known/jwks.json",
+        None,
+        None,
+        None,
+    )
+    .await;
+    let (jwks_status, _, jwks_body) = common::read_raw_json(jwks_resp).await;
+    assert_eq!(jwks_status, StatusCode::OK);
+    let key = &jwks_body["keys"].as_array().unwrap()[0];
+    let decoding_key =
+        DecodingKey::from_rsa_components(key["n"].as_str().unwrap(), key["e"].as_str().unwrap())
+            .unwrap();
+
+    let mut api_validation = Validation::new(Algorithm::RS256);
+    api_validation.set_issuer(&["kinet-api"]);
+    api_validation.set_audience(&["kinet-api"]);
+
+    let mut ps_validation = Validation::new(Algorithm::RS256);
+    ps_validation.set_issuer(&["kinet-api"]);
+    ps_validation.set_audience(&["kinet-powersync"]);
+
+    for token in [&login_token, &refreshed_token] {
+        let verified = decode::<VerifiedClaims>(token, &decoding_key, &api_validation)
+            .expect("requester token must verify for kinet-api");
+        assert_eq!(verified.claims.kinet_role, "requester");
+        assert_eq!(verified.claims.aud, vec!["kinet-api".to_string()]);
+        assert!(
+            decode::<VerifiedClaims>(token, &decoding_key, &ps_validation).is_err(),
+            "requester token must NOT verify for kinet-powersync"
+        );
+    }
+}

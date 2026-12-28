@@ -702,25 +702,28 @@ async function run() {
   assert.equal(linkedTicket.ticket_key, inqKey);
   assert.equal(linkedTicket.requester_id, aliceId);
 
-  // Verify PowerSync sync-rules isolation: requester JWT must NEVER receive operator_active bucket
+  // Verify PowerSync audience isolation: requester JWT must omit kinet-powersync and be rejected
+  const decodedAlice = decodeJwt(aliceToken);
+  assert.equal(decodedAlice.payload.kinet_role, 'requester');
+  assert.ok(decodedAlice.payload.aud.includes('kinet-api'));
+  assert.equal(
+    decodedAlice.payload.aud.includes('kinet-powersync'),
+    false,
+    `Requester JWT must omit kinet-powersync audience; got ${JSON.stringify(decodedAlice.payload.aud)}`,
+  );
+
   const aliceStream = await readPowerSyncLines(`${WEB_URL}/powersync/sync/stream`, aliceToken, {
     maxLines: 3,
     timeoutMs: 6_000,
   });
-  assert.equal(aliceStream.status, 200);
-  const aliceCheckpoint = aliceStream.lines.find((line) => 'checkpoint' in line)?.checkpoint;
-  assert.ok(aliceCheckpoint, 'Requester PowerSync stream should return checkpoint');
-  assert.equal(
-    hasOperatorBucket(aliceCheckpoint),
-    false,
-    `Requester JWT must NEVER receive operator_active PowerSync bucket; got ${JSON.stringify(aliceCheckpoint)}`,
+  assert.ok(
+    aliceStream.status === 401 || aliceStream.status === 403,
+    `Requester PowerSync stream must be rejected with 401/403, got ${aliceStream.status}`,
   );
   assert.equal(
-    aliceStream.lines.some(
-      (line) => 'data' in line && typeof line.data?.bucket === 'string' && line.data.bucket.includes('operator_active'),
-    ),
-    false,
-    'Requester JWT must NEVER receive operator_active data rows',
+    aliceStream.lines.length,
+    0,
+    'Rejected requester PowerSync stream must not deliver any lines',
   );
   console.log(`[PASS 5/10] Shadow-requester auto-linking & sync isolation verified on ${inqKey}`);
 

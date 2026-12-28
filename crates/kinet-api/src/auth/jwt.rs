@@ -187,8 +187,10 @@ impl JwtService {
         Ok(())
     }
 
-    /// Sign a short-lived RS256 access token carrying both `kinet-api` and `kinet-powersync` audiences.
+    /// Sign a short-lived RS256 access token carrying the `kinet-api` audience, plus
+    /// `kinet-powersync` for workbench-capable roles (`operator`, `admin`, and `super_admin`).
     ///
+    /// Requester tokens omit `kinet-powersync` because the requester portal is strictly REST-only.
     /// `tenant_id` scopes both the REST API and the PowerSync buckets.
     pub fn issue_access_token(
         &self,
@@ -208,13 +210,14 @@ impl JwtService {
         impersonation_event_id: Option<Uuid>,
     ) -> Result<String, ApiError> {
         let iat = now_secs()?;
+        let mut aud = vec![KINET_API_AUDIENCE.to_string()];
+        if matches!(role, Role::Operator | Role::Admin | Role::SuperAdmin) {
+            aud.push(KINET_POWERSYNC_AUDIENCE.to_string());
+        }
         let claims = AccessTokenClaims {
             sub: user_id.to_string(),
             iss: self.issuer.clone(),
-            aud: vec![
-                KINET_API_AUDIENCE.to_string(),
-                KINET_POWERSYNC_AUDIENCE.to_string(),
-            ],
+            aud,
             kinet_role: role.as_str().to_string(),
             kinet_tenant: tenant_id.map(|id| id.to_string()),
             kinet_impersonation: impersonation_event_id.map(|id| id.to_string()),
@@ -414,6 +417,43 @@ mod tests {
             svc.verify_access_token(&wrong_aud_tok),
             Err(ApiError::Unauthorized)
         ));
+    }
+
+    #[test]
+    fn powersync_audience_is_omitted_for_requester_tokens() {
+        let svc = JwtService::generate_ephemeral("kinet-api".into(), 900).unwrap();
+        let tenant_id = Uuid::now_v7();
+
+        let requester_tok = svc
+            .issue_access_token(Uuid::now_v7(), Role::Requester, tenant_id)
+            .unwrap();
+        let req_claims: AccessTokenClaims = svc.verify(&requester_tok, KINET_API_AUDIENCE).unwrap();
+        assert_eq!(req_claims.aud, vec![KINET_API_AUDIENCE.to_string()]);
+        assert!(matches!(
+            svc.verify::<AccessTokenClaims>(&requester_tok, KINET_POWERSYNC_AUDIENCE),
+            Err(ApiError::Unauthorized)
+        ));
+
+        for (role, tenant) in [
+            (Role::Operator, Some(tenant_id)),
+            (Role::Admin, Some(tenant_id)),
+            (Role::SuperAdmin, None),
+        ] {
+            let tok = svc
+                .issue_access_token(Uuid::now_v7(), role, tenant)
+                .unwrap();
+            let claims: AccessTokenClaims = svc.verify(&tok, KINET_API_AUDIENCE).unwrap();
+            assert_eq!(
+                claims.aud,
+                vec![
+                    KINET_API_AUDIENCE.to_string(),
+                    KINET_POWERSYNC_AUDIENCE.to_string(),
+                ],
+                "role {role:?} should receive both audiences"
+            );
+            svc.verify::<AccessTokenClaims>(&tok, KINET_POWERSYNC_AUDIENCE)
+                .expect("workbench/super_admin token must verify for kinet-powersync");
+        }
     }
 
     #[test]
