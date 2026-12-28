@@ -69,6 +69,9 @@ pub enum ApiError {
     /// Uploaded payload exceeds the configured size limit.
     #[error("payload too large: {0}")]
     PayloadTooLarge(String),
+    /// Client did not finish sending the request body within the allowed time window.
+    #[error("request timeout: {0}")]
+    RequestTimeout(String),
     /// Optional backing service (e.g. attachment storage) is not configured.
     #[error("service unavailable: {0}")]
     ServiceUnavailable(String),
@@ -182,6 +185,9 @@ impl ApiError {
                 None,
                 None,
             ),
+            Self::RequestTimeout(msg) => {
+                (StatusCode::REQUEST_TIMEOUT, "request_timeout", msg, None)
+            }
             Self::ServiceUnavailable(msg) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "service_unavailable",
@@ -210,6 +216,17 @@ impl ApiError {
                 )
             }
         }
+    }
+}
+
+impl ApiError {
+    /// Convert this error into a standard JSON envelope response with a `Retry-After` header.
+    pub fn into_response_with_retry_after(self, retry_after_secs: u64) -> Response {
+        let mut resp = self.into_response();
+        if let Ok(value) = HeaderValue::from_str(&retry_after_secs.to_string()) {
+            resp.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+        resp
     }
 }
 

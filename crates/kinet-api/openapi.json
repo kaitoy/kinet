@@ -1522,7 +1522,7 @@
             }
           },
           "400": {
-            "description": "Missing, empty, unsupported, or mismatched image file",
+            "description": "Missing, empty, unsupported, invalid, or mismatched image file",
             "content": {
               "application/json": {
                 "schema": {
@@ -1551,8 +1551,38 @@
               }
             }
           },
+          "408": {
+            "description": "Timed out while reading the avatar upload body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "413": {
             "description": "Image exceeds the 2 MiB size limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Another avatar upload is already in progress for this account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Avatar upload capacity temporarily exhausted",
             "content": {
               "application/json": {
                 "schema": {

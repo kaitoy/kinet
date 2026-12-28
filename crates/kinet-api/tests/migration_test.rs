@@ -255,6 +255,7 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         storage: None,
         upload_limiter,
         password_limiter,
+        avatar_uploads: Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default()),
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
         email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
     });
@@ -400,6 +401,7 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         storage: None,
         upload_limiter,
         password_limiter,
+        avatar_uploads: Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default()),
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
         email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
     });

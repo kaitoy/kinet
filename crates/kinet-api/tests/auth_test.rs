@@ -1061,9 +1061,11 @@ async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
         login("req-a-avatar@example.com", "ReqAPassword123!").await;
     let (req_b_bearer, _, _) = login("req-b-avatar@example.com", "ReqBPassword123!").await;
 
-    let png_bytes: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01";
+    let truncated_png: &[u8] =
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01";
+    let png_bytes = test_png_bytes(4, 4);
 
-    // Reject SVG and mismatched content types
+    // Reject SVG, corrupt/truncated PNG, and mismatched content types
     let bad_resp = app
         .clone()
         .oneshot(multipart_avatar_request(
@@ -1078,6 +1080,20 @@ async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
         .unwrap();
     assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
 
+    let corrupt_resp = app
+        .clone()
+        .oneshot(multipart_avatar_request(
+            Method::PUT,
+            "/api/v1/auth/me/avatar",
+            &req_a_bearer,
+            "corrupt.png",
+            "image/png",
+            truncated_png,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(corrupt_resp.status(), StatusCode::BAD_REQUEST);
+
     let mismatch_resp = app
         .clone()
         .oneshot(multipart_avatar_request(
@@ -1086,7 +1102,7 @@ async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
             &req_a_bearer,
             "fake.jpg",
             "image/jpeg",
-            png_bytes,
+            &png_bytes,
         ))
         .await
         .unwrap();
@@ -1101,7 +1117,7 @@ async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
             &req_a_bearer,
             "req-a.png",
             "image/png",
-            png_bytes,
+            &png_bytes,
         ))
         .await
         .unwrap();
@@ -1117,7 +1133,7 @@ async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
             &op_bearer,
             "op.png",
             "image/png",
-            png_bytes,
+            &png_bytes,
         ))
         .await
         .unwrap();
@@ -1162,12 +1178,30 @@ async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
     assert_eq!(
         own_resp
             .headers()
+            .get(axum::http::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, no-store")
+    );
+    assert_eq!(
+        own_resp
+            .headers()
+            .get(axum::http::header::VARY)
+            .and_then(|v| v.to_str().ok()),
+        Some("Authorization")
+    );
+    assert_eq!(
+        own_resp
+            .headers()
             .get(axum::http::header::X_CONTENT_TYPE_OPTIONS)
             .and_then(|v| v.to_str().ok()),
         Some("nosniff")
     );
     let own_bytes = own_resp.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(&own_bytes[..], png_bytes);
+    let decoded =
+        image::ImageReader::with_format(std::io::Cursor::new(&own_bytes), image::ImageFormat::Png)
+            .decode()
+            .expect("fetched avatar must decode as valid PNG");
+    assert_eq!((decoded.width(), decoded.height()), (4, 4));
 
     // Operator can fetch Requester A's avatar
     let op_fetch_req_a = common::send_request(
@@ -2227,4 +2261,295 @@ async fn rotate_session_locks_users_before_refresh_tokens(pool: sqlx::PgPool) {
     holder.commit().await.unwrap();
     let resp = refresh_task.await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
+}
+
+
+fn test_png_bytes(width: u32, height: u32) -> Vec<u8> {
+    use image::codecs::png::PngEncoder;
+    use image::{ExtendedColorType, ImageBuffer, ImageEncoder, Rgba};
+
+    let img = ImageBuffer::from_fn(width, height, |x, y| {
+        Rgba([(x % 256) as u8, (y % 256) as u8, 180, 255])
+    });
+    let mut out = Vec::new();
+    PngEncoder::new(&mut out)
+        .write_image(img.as_raw(), width, height, ExtendedColorType::Rgba8)
+        .expect("encode test PNG");
+    out
+}
+
+fn test_jpeg_with_exif_gps(width: u32, height: u32, gps_marker: &[u8]) -> Vec<u8> {
+    use image::codecs::jpeg::JpegEncoder;
+    use image::{ExtendedColorType, ImageBuffer, ImageEncoder, Rgb};
+
+    let img = ImageBuffer::from_fn(width, height, |x, y| {
+        Rgb([(x % 256) as u8, (y % 256) as u8, 96])
+    });
+    let mut clean = Vec::new();
+    JpegEncoder::new_with_quality(&mut clean, 90)
+        .write_image(img.as_raw(), width, height, ExtendedColorType::Rgb8)
+        .expect("encode test JPEG");
+
+    // Minimal little-endian TIFF header + IFD0 carrying ImageDescription (GPS secret)
+    // and Orientation = 6 (Rotate 90 degrees clockwise).
+    let mut tiff = Vec::new();
+    tiff.extend_from_slice(b"II");
+    tiff.extend_from_slice(&42u16.to_le_bytes());
+    tiff.extend_from_slice(&8u32.to_le_bytes());
+
+    let mut desc = gps_marker.to_vec();
+    desc.push(0);
+    let desc_offset: u32 = 8 + 2 + (2 * 12) + 4;
+
+    tiff.extend_from_slice(&2u16.to_le_bytes());
+    tiff.extend_from_slice(&0x010Eu16.to_le_bytes());
+    tiff.extend_from_slice(&2u16.to_le_bytes());
+    tiff.extend_from_slice(&(desc.len() as u32).to_le_bytes());
+    tiff.extend_from_slice(&desc_offset.to_le_bytes());
+
+    tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+    tiff.extend_from_slice(&3u16.to_le_bytes());
+    tiff.extend_from_slice(&1u32.to_le_bytes());
+    tiff.extend_from_slice(&6u16.to_le_bytes());
+    tiff.extend_from_slice(&0u16.to_le_bytes());
+
+    tiff.extend_from_slice(&0u32.to_le_bytes());
+    tiff.extend_from_slice(&desc);
+
+    let mut app1 = b"Exif\0\0".to_vec();
+    app1.extend_from_slice(&tiff);
+    let seg_len = (app1.len() + 2) as u16;
+
+    let mut out = Vec::with_capacity(clean.len() + app1.len() + 4);
+    out.extend_from_slice(&clean[..2]);
+    out.extend_from_slice(&[0xFF, 0xE1]);
+    out.extend_from_slice(&seg_len.to_be_bytes());
+    out.extend_from_slice(&app1);
+    out.extend_from_slice(&clean[2..]);
+    out
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn custom_avatar_strips_exif_gps_on_upload_and_legacy_read(pool: sqlx::PgPool) {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let (app, state) = common::test_app(pool.clone());
+    let op_id = common::create_local_user(
+        &pool,
+        "exif-op@example.com",
+        "Exif Operator",
+        "OpPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let legacy_user_id = common::create_local_user(
+        &pool,
+        "legacy-exif@example.com",
+        "Legacy Exif User",
+        "OpPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let op_bearer = common::bearer_for(&state, op_id, Role::Operator);
+
+    let gps_secret = b"GPS:35.6895N,139.6917E-PRIVATE";
+    let jpeg_with_exif = test_jpeg_with_exif_gps(400, 200, gps_secret);
+    assert!(jpeg_with_exif
+        .windows(gps_secret.len())
+        .any(|w| w == gps_secret));
+
+    // Upload JPEG with EXIF orientation=6 and GPS bytes
+    let up_resp = app
+        .clone()
+        .oneshot(multipart_avatar_request(
+            Method::PUT,
+            "/api/v1/auth/me/avatar",
+            &op_bearer,
+            "photo.jpg",
+            "image/jpeg",
+            &jpeg_with_exif,
+        ))
+        .await
+        .unwrap();
+    let (up_status, _, up_body) = common::read_response_json(up_resp).await;
+    assert_eq!(up_status, StatusCode::OK, "upload exif jpeg: {up_body}");
+
+    // Download via GET /api/v1/users/{id}/avatar and verify EXIF/GPS are gone,
+    // EXIF orientation was applied + resized to <= 256x256, and cache headers forbid reuse.
+    let get_resp = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/users/{op_id}/avatar"),
+        None,
+        Some(&op_bearer),
+        None,
+    )
+    .await;
+    assert_eq!(get_resp.status(), StatusCode::OK);
+    assert_eq!(
+        get_resp
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/jpeg")
+    );
+    assert_eq!(
+        get_resp
+            .headers()
+            .get(axum::http::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, no-store")
+    );
+    assert_eq!(
+        get_resp
+            .headers()
+            .get(axum::http::header::VARY)
+            .and_then(|v| v.to_str().ok()),
+        Some("Authorization")
+    );
+    let served = get_resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        !served.windows(gps_secret.len()).any(|w| w == gps_secret),
+        "downloaded avatar must not contain GPS metadata"
+    );
+    assert!(
+        !served.windows(4).any(|w| w == b"Exif"),
+        "downloaded avatar must not contain EXIF marker"
+    );
+    let decoded =
+        image::ImageReader::with_format(std::io::Cursor::new(&served), image::ImageFormat::Jpeg)
+            .decode()
+            .expect("downloaded avatar must decode as valid JPEG");
+    // 400x200 rotated 90 CW -> 200x400, then resized to fit within 256x256 -> 128x256.
+    assert_eq!((decoded.width(), decoded.height()), (128, 256));
+
+    // Legacy row already in DB with EXIF/GPS is sanitized before serving and lazily cleaned.
+    sqlx::query(
+        "INSERT INTO user_avatars (user_id, content_type, data, created_at, updated_at)
+         VALUES ($1, 'image/jpeg', $2, NOW(), NOW())",
+    )
+    .bind(legacy_user_id)
+    .bind(&jpeg_with_exif)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let legacy_resp = common::send_request(
+        &app,
+        Method::GET,
+        &format!("/api/v1/users/{legacy_user_id}/avatar"),
+        None,
+        Some(&op_bearer),
+        None,
+    )
+    .await;
+    assert_eq!(legacy_resp.status(), StatusCode::OK);
+    let legacy_served = legacy_resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        !legacy_served
+            .windows(gps_secret.len())
+            .any(|w| w == gps_secret),
+        "legacy avatar response must strip GPS metadata"
+    );
+    assert!(!legacy_served.windows(4).any(|w| w == b"Exif"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn custom_avatar_upload_enforces_concurrency_limits(pool: sqlx::PgPool) {
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tower::ServiceExt;
+
+    let (_app, mut state) = common::test_app(pool.clone());
+    let limiter = Arc::new(
+        kinet_api::users::avatar::AvatarUploadLimiter::with_timeouts(
+            1,
+            Duration::from_millis(50),
+            Duration::from_secs(5),
+        ),
+    );
+    state.avatar_uploads = Arc::clone(&limiter);
+    let app = kinet_api::build_router(state.clone());
+
+    let user_a = common::create_local_user(
+        &pool,
+        "limit-a@example.com",
+        "Limit A",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+    let user_b = common::create_local_user(
+        &pool,
+        "limit-b@example.com",
+        "Limit B",
+        "Password123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+    let bearer_a = common::bearer_for(&state, user_a, Role::Requester);
+    let bearer_b = common::bearer_for(&state, user_b, Role::Requester);
+    let png = test_png_bytes(8, 8);
+
+    // Hold the single global permit under user_a.
+    let permit = limiter.acquire(user_a).await.expect("acquire permit");
+
+    // A second concurrent upload by user_a fails immediately with 429 + Retry-After.
+    let dup_resp = app
+        .clone()
+        .oneshot(multipart_avatar_request(
+            Method::PUT,
+            "/api/v1/auth/me/avatar",
+            &bearer_a,
+            "a.png",
+            "image/png",
+            &png,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(dup_resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(dup_resp
+        .headers()
+        .get(axum::http::header::RETRY_AFTER)
+        .is_some());
+
+    // Another user hits global concurrency exhaustion -> 503 + Retry-After.
+    let busy_resp = app
+        .clone()
+        .oneshot(multipart_avatar_request(
+            Method::PUT,
+            "/api/v1/auth/me/avatar",
+            &bearer_b,
+            "b.png",
+            "image/png",
+            &png,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(busy_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(busy_resp
+        .headers()
+        .get(axum::http::header::RETRY_AFTER)
+        .is_some());
+
+    // Releasing the permit allows user_b to upload cleanly.
+    drop(permit);
+    let ok_resp = app
+        .clone()
+        .oneshot(multipart_avatar_request(
+            Method::PUT,
+            "/api/v1/auth/me/avatar",
+            &bearer_b,
+            "b.png",
+            "image/png",
+            &png,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::OK);
 }

@@ -52,6 +52,7 @@ use crate::config::Config;
 use crate::crypto::SecretCipher;
 use crate::decision::DecisionClient;
 use crate::notifications::smtp::EmailSender;
+use crate::users::avatar::AvatarUploadLimiter;
 
 /// Liveness and readiness status payload returned by `/healthz` and `/readyz`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -73,6 +74,8 @@ pub struct AppState {
     pub upload_limiter: Arc<UploadConcurrencyLimiter>,
     /// Shared concurrency limiter bounding simultaneous Argon2id hash/verify operations.
     pub password_limiter: Arc<PasswordHashLimiter>,
+    /// Concurrency limiter bounding global and per-user custom avatar uploads.
+    pub avatar_uploads: Arc<AvatarUploadLimiter>,
     /// AES-256-GCM cipher used to encrypt and decrypt stored secrets such as SMTP credentials.
     pub cipher: Arc<SecretCipher>,
     /// Outbound email transport adapter used by admin test emails and background delivery.

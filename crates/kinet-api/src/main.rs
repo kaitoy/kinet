@@ -156,6 +156,7 @@ async fn main() -> anyhow::Result<()> {
                 config.password_hash_max_concurrent,
                 Duration::from_millis(config.password_hash_acquire_timeout_ms),
             );
+            let avatar_uploads = Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default());
             let app = build_router(AppState {
                 pool,
                 config,
@@ -164,6 +165,7 @@ async fn main() -> anyhow::Result<()> {
                 storage,
                 upload_limiter,
                 password_limiter,
+                avatar_uploads,
                 cipher,
                 email_sender,
             });

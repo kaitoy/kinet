@@ -4546,7 +4546,7 @@ export type AuthUploadMyAvatarData = {
 
 export type AuthUploadMyAvatarErrors = {
     /**
-     * Missing, empty, unsupported, or mismatched image file
+     * Missing, empty, unsupported, invalid, or mismatched image file
      */
     400: ErrorResponse;
     /**
@@ -4558,9 +4558,21 @@ export type AuthUploadMyAvatarErrors = {
      */
     403: ErrorResponse;
     /**
+     * Timed out while reading the avatar upload body
+     */
+    408: ErrorResponse;
+    /**
      * Image exceeds the 2 MiB size limit
      */
     413: ErrorResponse;
+    /**
+     * Another avatar upload is already in progress for this account
+     */
+    429: ErrorResponse;
+    /**
+     * Avatar upload capacity temporarily exhausted
+     */
+    503: ErrorResponse;
 };
 
 export type AuthUploadMyAvatarError = AuthUploadMyAvatarErrors[keyof AuthUploadMyAvatarErrors];
