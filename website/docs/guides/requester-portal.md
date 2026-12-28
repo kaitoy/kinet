@@ -37,7 +37,7 @@ If you previously contacted IT before your account existed and an operator logge
 
 Click any ticket card to open its detail view (`/portal/tickets/<id>`):
 
-- You see the ticket's badges, description, timestamps, requester-visible detail values, and **Public Comments** only. Each public comment displays the author's avatar beside their name so you can follow support replies at a glance. Internal operator notes are never visible in the portal.
+- You see the ticket's badges, description, timestamps, requester-visible detail values, and **Public Comments** only. Each public comment displays the author's avatar beside their name so you can follow support replies at a glance. Internal operator notes and internal assignment details (assignee and assignment group) are never visible in the portal.
 - The 25 newest comments are shown first. Click **Show older comments** above them to load earlier ones.
 - On any open ticket, write a message in the reply box and click **Send Reply** to post a public comment.
 - **Automatic status resume**: When a ticket is in `Waiting on Requester` status, the reply section notes that your reply will resume work—posting a reply automatically transitions the ticket back to `In Progress` for the IT team.

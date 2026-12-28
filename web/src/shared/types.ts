@@ -56,6 +56,12 @@ export const TICKET_TYPES = [
 
 export type TicketType = (typeof TICKET_TYPES)[number];
 
+/** Ticket classifications exposed in the Requester Portal. */
+export const PORTAL_TICKET_TYPES = ['inquiry', 'request'] as const;
+
+/** Ticket type available to requesters in `/portal/*`. */
+export type PortalTicketType = (typeof PORTAL_TICKET_TYPES)[number];
+
 export const PRIORITIES = ['urgent', 'high', 'medium', 'low'] as const;
 
 /** Ticket priority key (runtime-customizable; seeded defaults are in {@link PRIORITIES}). */
@@ -227,6 +233,17 @@ export interface TicketRecord<T extends TicketType = TicketType> {
   updated_at: string;
   closed_at: string | null;
 }
+
+/**
+ * Requester-safe ticket record returned by `/api/v1/portal/tickets*` endpoints.
+ *
+ * Omits internal operator assignment fields (`assignee_id` and `assignee_group_id`)
+ * that are only exposed to workbench operators via {@link TicketRecord}.
+ */
+export type PortalTicketRecord<T extends PortalTicketType = PortalTicketType> = Omit<
+  TicketRecord<T>,
+  'assignee_id' | 'assignee_group_id'
+>;
 
 export interface TicketCommentRecord {
   id: string;

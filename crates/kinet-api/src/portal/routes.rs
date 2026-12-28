@@ -3,6 +3,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::{PgExecutor, PgPool};
@@ -25,8 +26,27 @@ use crate::query::{
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::search::{fetch_ticket_comments, TicketCommentItem, COMMENT_COLUMNS};
-use crate::tickets::{TicketRecord, TICKET_COLUMNS, TICKET_LIST_COLUMNS};
 use crate::AppState;
+
+/// SQL column projection for requester-facing portal ticket responses.
+///
+/// Explicitly omits internal operator assignment columns (`assignee_id`, `assignee_group_id`)
+/// so internal routing metadata is never selected or serialized to requesters.
+const PORTAL_TICKET_COLUMNS: &str = "
+    id, ticket_key, ticket_type, title, description, status, priority,
+    requester_id, requester_email, requester_name, details, version,
+    is_archived, created_at, updated_at, closed_at
+";
+
+/// Column projection for paginated portal ticket lists: omits internal assignment columns
+/// and caps `description` to a 300-character excerpt.
+const PORTAL_TICKET_LIST_COLUMNS: &str = "
+    id, ticket_key, ticket_type, title,
+    CASE WHEN char_length(description) > 300 THEN left(description, 300) || '…' ELSE description END AS description,
+    status, priority,
+    requester_id, requester_email, requester_name, details, version,
+    is_archived, created_at, updated_at, closed_at
+";
 
 /// Ticket fields requesters can filter and sort by.
 const TICKET_LIST: &[ListColumn] = &[
@@ -113,10 +133,52 @@ pub struct PortalParticipant {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
+/// Requester-safe ticket record returned by `/api/v1/portal/tickets*` endpoints.
+///
+/// Omits internal operator assignment fields (`assignee_id` and `assignee_group_id`) that are
+/// only exposed to workbench operators via [`crate::tickets::TicketRecord`].
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, ToSchema)]
+pub struct PortalTicketRecord {
+    /// Unique ticket identifier (UUIDv7).
+    pub id: Uuid,
+    /// Human-readable per-tenant ticket key (for example, `INQ-1` or `REQ-42`).
+    pub ticket_key: String,
+    /// Portal ticket type (`"inquiry"` or `"request"`).
+    pub ticket_type: String,
+    /// Short ticket summary.
+    pub title: String,
+    /// Detailed ticket description.
+    pub description: String,
+    /// Current workflow status key.
+    pub status: String,
+    /// Ticket priority key.
+    pub priority: String,
+    /// UUID of the requester account that owns the ticket, if linked.
+    pub requester_id: Option<Uuid>,
+    /// Normalized email address of the ticket requester.
+    pub requester_email: Option<String>,
+    /// Display name of the ticket requester.
+    pub requester_name: Option<String>,
+    /// Requester-visible type-specific custom detail fields.
+    #[schema(value_type = Object)]
+    pub details: Value,
+    /// Monotonically increasing optimistic concurrency version.
+    pub version: i32,
+    /// Whether the ticket has been archived.
+    pub is_archived: bool,
+    /// Timestamp when the ticket was created.
+    pub created_at: DateTime<Utc>,
+    /// Timestamp when the ticket was last updated.
+    pub updated_at: DateTime<Utc>,
+    /// Timestamp when the ticket transitioned to a closed status, if closed.
+    pub closed_at: Option<DateTime<Utc>>,
+}
+
 /// Detail response returned by `GET /api/v1/portal/tickets/{id}`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PortalTicketDetailResponse {
-    pub ticket: TicketRecord,
+    /// Requester-safe ticket record (without internal assignee fields).
+    pub ticket: PortalTicketRecord,
 }
 
 /// Response returned by `POST /api/v1/portal/tickets/{id}/comments`.
@@ -175,7 +237,7 @@ pub(crate) struct PortalTicketLockRow {
     security(("bearer_auth" = [])),
     params(PageParams),
     responses(
-        (status = 200, description = "Inquiry and request tickets the requester owns or participates in", body = ApiResponse<Page<TicketRecord>>),
+        (status = 200, description = "Inquiry and request tickets the requester owns or participates in", body = ApiResponse<Page<PortalTicketRecord>>),
         (status = 400, description = "Invalid query parameter", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
@@ -185,15 +247,15 @@ pub async fn list_tickets(
     State(state): State<AppState>,
     RequesterUser(requester): RequesterUser,
     RawQuery(raw_query): RawQuery,
-) -> Result<ApiOk<Page<TicketRecord>>, ApiError> {
+) -> Result<ApiOk<Page<PortalTicketRecord>>, ApiError> {
     let schema = TicketSchemaSnapshot::load(&state.pool, requester.tenant_id).await?;
-    let mut page: Page<TicketRecord> = fetch_page_with_max_limit(
+    let mut page: Page<PortalTicketRecord> = fetch_page_with_max_limit(
         &state.pool,
         raw_query.as_deref(),
         MAX_TEXT_LIST_LIMIT,
         TICKET_LIST,
         "-created_at",
-        TICKET_LIST_COLUMNS,
+        PORTAL_TICKET_LIST_COLUMNS,
         |qb| {
             qb.push(
                 " FROM tickets
@@ -231,7 +293,7 @@ pub async fn list_tickets(
     security(("bearer_auth" = [])),
     request_body = CreatePortalTicketRequest,
     responses(
-        (status = 201, description = "Created portal ticket", body = ApiResponse<TicketRecord>),
+        (status = 201, description = "Created portal ticket", body = ApiResponse<PortalTicketRecord>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required or inactive account", body = ErrorResponse),
@@ -299,9 +361,9 @@ pub async fn create_ticket(
              tenant_id
          )
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, FALSE, $12)
-         RETURNING {TICKET_COLUMNS}"
+         RETURNING {PORTAL_TICKET_COLUMNS}"
     );
-    let mut ticket: TicketRecord = sqlx::query_as(&insert_sql)
+    let mut ticket: PortalTicketRecord = sqlx::query_as(&insert_sql)
         .bind(ticket_id)
         .bind(&ticket_key)
         .bind(ticket_type.as_str())
@@ -350,8 +412,8 @@ pub async fn create_ticket(
             title: &ticket.title,
             description: &ticket.description,
             actor_id: requester.user_id,
-            current_assignee_id: ticket.assignee_id,
-            current_assignee_group_id: ticket.assignee_group_id,
+            current_assignee_id: None,
+            current_assignee_group_id: None,
             current_requester_id: ticket.requester_id,
             app_base_url: state.config.app_base_url.as_deref(),
             email_config: &state.config.email_worker,
@@ -397,7 +459,7 @@ pub async fn get_ticket_detail(
     Path(ticket_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
     let ticket_sql = format!(
-        "SELECT {TICKET_COLUMNS}
+        "SELECT {PORTAL_TICKET_COLUMNS}
          FROM tickets
          WHERE id = $1
            AND {}",
@@ -406,7 +468,7 @@ pub async fn get_ticket_detail(
     let (schema, ticket) = tokio::try_join!(
         TicketSchemaSnapshot::load(&state.pool, requester.tenant_id),
         async {
-            sqlx::query_as::<_, TicketRecord>(&ticket_sql)
+            sqlx::query_as::<_, PortalTicketRecord>(&ticket_sql)
                 .bind(ticket_id)
                 .bind(requester.user_id)
                 .fetch_optional(&state.pool)
@@ -631,7 +693,7 @@ pub async fn add_comment(
         ("id" = Uuid, Path, description = "Ticket UUID")
     ),
     responses(
-        (status = 200, description = "Cancelled ticket record", body = ApiResponse<TicketRecord>),
+        (status = 200, description = "Cancelled ticket record", body = ApiResponse<PortalTicketRecord>),
         (status = 400, description = "Ticket cannot be cancelled in its current status", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Requester role required", body = ErrorResponse),
@@ -666,9 +728,9 @@ pub async fn cancel_ticket(
              version = version + 1,
              updated_at = NOW()
          WHERE id = $1
-         RETURNING {TICKET_COLUMNS}"
+         RETURNING {PORTAL_TICKET_COLUMNS}"
     );
-    let mut updated_ticket: TicketRecord = sqlx::query_as(&update_sql)
+    let mut updated_ticket: PortalTicketRecord = sqlx::query_as(&update_sql)
         .bind(ticket_id)
         .bind(&cancel_status)
         .fetch_one(&mut *tx)

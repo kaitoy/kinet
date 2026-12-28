@@ -274,6 +274,7 @@ pub async fn create_user(
         (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "User not found", body = ErrorResponse),
         (status = 409, description = "Duplicate email or last-active-admin conflict", body = ErrorResponse),
+        (status = 503, description = "User update timed out waiting for a concurrent lock", body = ErrorResponse),
     )
 )]
 pub async fn update_user(
@@ -316,10 +317,17 @@ pub async fn update_user(
         .transpose()?;
 
     let mut tx = state.pool.begin().await?;
+    // Fail fast instead of holding a shared database connection indefinitely when a user row
+    // or tenant advisory lock is contended by another transaction.
+    sqlx::query("SET LOCAL lock_timeout = '5s'")
+        .execute(&mut *tx)
+        .await?;
 
     if req.role.is_some() || req.is_active.is_some() {
-        // Serialize role/active state transitions before locking the user row to avoid concurrent admin lockout races.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtext('kinet_admin_role_guard'))")
+        // Serialize per-tenant role/active state transitions before locking the user row to avoid
+        // concurrent admin lockout races without blocking unrelated tenants.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('admin_role_guard:' || $1, 0))")
+            .bind(admin.tenant_id.to_string())
             .execute(&mut *tx)
             .await?;
     }

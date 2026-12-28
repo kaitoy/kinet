@@ -196,6 +196,7 @@ impl Modify for SecurityAddon {
             crate::tickets::suggestions::TicketSuggestionsResponse,
             crate::portal::routes::CreatePortalTicketRequest,
             crate::portal::routes::CreatePortalCommentRequest,
+            crate::portal::routes::PortalTicketRecord,
             crate::portal::routes::PortalTicketDetailResponse,
             crate::attachments::TicketAttachmentRecord,
             crate::attachments::AttachmentSettings,

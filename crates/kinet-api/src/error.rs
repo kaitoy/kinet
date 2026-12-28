@@ -85,8 +85,22 @@ pub enum ApiError {
     Internal(#[from] anyhow::Error),
 }
 
+/// Return `true` when `err` is PostgreSQL's `55P03` (`lock_not_available`), raised when
+/// a transaction's `lock_timeout` expires or a `NOWAIT` lock cannot be acquired.
+pub(crate) fn is_lock_not_available(err: &sqlx::Error) -> bool {
+    matches!(
+        err,
+        sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("55P03")
+    )
+}
+
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
+        if is_lock_not_available(&err) {
+            return Self::ServiceUnavailable(
+                "resource is temporarily locked by another operation; please retry".to_string(),
+            );
+        }
         if let sqlx::Error::Database(db_err) = &err {
             if db_err.code().as_deref() == Some("57014") {
                 tracing::warn!(error = ?err, "database query canceled by statement_timeout");

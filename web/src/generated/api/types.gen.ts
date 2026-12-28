@@ -737,6 +737,99 @@ export type ApiResponsePagePortalParticipant = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponsePagePortalTicketRecord = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * Timestamp when the ticket transitioned to a closed status, if closed.
+             */
+            closed_at?: string | null;
+            /**
+             * Timestamp when the ticket was created.
+             */
+            created_at: string;
+            /**
+             * Detailed ticket description.
+             */
+            description: string;
+            /**
+             * Requester-visible type-specific custom detail fields.
+             */
+            details: {
+                [key: string]: unknown;
+            };
+            /**
+             * Unique ticket identifier (UUIDv7).
+             */
+            id: string;
+            /**
+             * Whether the ticket has been archived.
+             */
+            is_archived: boolean;
+            /**
+             * Ticket priority key.
+             */
+            priority: string;
+            /**
+             * Normalized email address of the ticket requester.
+             */
+            requester_email?: string | null;
+            /**
+             * UUID of the requester account that owns the ticket, if linked.
+             */
+            requester_id?: string | null;
+            /**
+             * Display name of the ticket requester.
+             */
+            requester_name?: string | null;
+            /**
+             * Current workflow status key.
+             */
+            status: string;
+            /**
+             * Human-readable per-tenant ticket key (for example, `INQ-1` or `REQ-42`).
+             */
+            ticket_key: string;
+            /**
+             * Portal ticket type (`"inquiry"` or `"request"`).
+             */
+            ticket_type: string;
+            /**
+             * Short ticket summary.
+             */
+            title: string;
+            /**
+             * Timestamp when the ticket was last updated.
+             */
+            updated_at: string;
+            /**
+             * Monotonically increasing optimistic concurrency version.
+             */
+            version: number;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponsePageSchemaAuditLogItem = {
     /**
      * One page of a list, returned by every list endpoint.
@@ -1247,7 +1340,98 @@ export type ApiResponsePortalTicketDetailResponse = {
      * Detail response returned by `GET /api/v1/portal/tickets/{id}`.
      */
     data?: {
-        ticket: TicketRecord;
+        /**
+         * Requester-safe ticket record (without internal assignee fields).
+         */
+        ticket: PortalTicketRecord;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePortalTicketRecord = {
+    /**
+     * Requester-safe ticket record returned by `/api/v1/portal/tickets*` endpoints.
+     *
+     * Omits internal operator assignment fields (`assignee_id` and `assignee_group_id`) that are
+     * only exposed to workbench operators via [`crate::tickets::TicketRecord`].
+     */
+    data?: {
+        /**
+         * Timestamp when the ticket transitioned to a closed status, if closed.
+         */
+        closed_at?: string | null;
+        /**
+         * Timestamp when the ticket was created.
+         */
+        created_at: string;
+        /**
+         * Detailed ticket description.
+         */
+        description: string;
+        /**
+         * Requester-visible type-specific custom detail fields.
+         */
+        details: {
+            [key: string]: unknown;
+        };
+        /**
+         * Unique ticket identifier (UUIDv7).
+         */
+        id: string;
+        /**
+         * Whether the ticket has been archived.
+         */
+        is_archived: boolean;
+        /**
+         * Ticket priority key.
+         */
+        priority: string;
+        /**
+         * Normalized email address of the ticket requester.
+         */
+        requester_email?: string | null;
+        /**
+         * UUID of the requester account that owns the ticket, if linked.
+         */
+        requester_id?: string | null;
+        /**
+         * Display name of the ticket requester.
+         */
+        requester_name?: string | null;
+        /**
+         * Current workflow status key.
+         */
+        status: string;
+        /**
+         * Human-readable per-tenant ticket key (for example, `INQ-1` or `REQ-42`).
+         */
+        ticket_key: string;
+        /**
+         * Portal ticket type (`"inquiry"` or `"request"`).
+         */
+        ticket_type: string;
+        /**
+         * Short ticket summary.
+         */
+        title: string;
+        /**
+         * Timestamp when the ticket was last updated.
+         */
+        updated_at: string;
+        /**
+         * Monotonically increasing optimistic concurrency version.
+         */
+        version: number;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -2820,7 +3004,85 @@ export type PortalParticipant = {
  * Detail response returned by `GET /api/v1/portal/tickets/{id}`.
  */
 export type PortalTicketDetailResponse = {
-    ticket: TicketRecord;
+    /**
+     * Requester-safe ticket record (without internal assignee fields).
+     */
+    ticket: PortalTicketRecord;
+};
+
+/**
+ * Requester-safe ticket record returned by `/api/v1/portal/tickets*` endpoints.
+ *
+ * Omits internal operator assignment fields (`assignee_id` and `assignee_group_id`) that are
+ * only exposed to workbench operators via [`crate::tickets::TicketRecord`].
+ */
+export type PortalTicketRecord = {
+    /**
+     * Timestamp when the ticket transitioned to a closed status, if closed.
+     */
+    closed_at?: string | null;
+    /**
+     * Timestamp when the ticket was created.
+     */
+    created_at: string;
+    /**
+     * Detailed ticket description.
+     */
+    description: string;
+    /**
+     * Requester-visible type-specific custom detail fields.
+     */
+    details: {
+        [key: string]: unknown;
+    };
+    /**
+     * Unique ticket identifier (UUIDv7).
+     */
+    id: string;
+    /**
+     * Whether the ticket has been archived.
+     */
+    is_archived: boolean;
+    /**
+     * Ticket priority key.
+     */
+    priority: string;
+    /**
+     * Normalized email address of the ticket requester.
+     */
+    requester_email?: string | null;
+    /**
+     * UUID of the requester account that owns the ticket, if linked.
+     */
+    requester_id?: string | null;
+    /**
+     * Display name of the ticket requester.
+     */
+    requester_name?: string | null;
+    /**
+     * Current workflow status key.
+     */
+    status: string;
+    /**
+     * Human-readable per-tenant ticket key (for example, `INQ-1` or `REQ-42`).
+     */
+    ticket_key: string;
+    /**
+     * Portal ticket type (`"inquiry"` or `"request"`).
+     */
+    ticket_type: string;
+    /**
+     * Short ticket summary.
+     */
+    title: string;
+    /**
+     * Timestamp when the ticket was last updated.
+     */
+    updated_at: string;
+    /**
+     * Monotonically increasing optimistic concurrency version.
+     */
+    version: number;
 };
 
 /**
@@ -5534,7 +5796,7 @@ export type PortalListTicketsResponses = {
     /**
      * Inquiry and request tickets the requester owns or participates in
      */
-    200: ApiResponsePageTicketRecord;
+    200: ApiResponsePagePortalTicketRecord;
 };
 
 export type PortalListTicketsResponse = PortalListTicketsResponses[keyof PortalListTicketsResponses];
@@ -5567,7 +5829,7 @@ export type PortalCreateTicketResponses = {
     /**
      * Created portal ticket
      */
-    201: ApiResponseTicketRecord;
+    201: ApiResponsePortalTicketRecord;
 };
 
 export type PortalCreateTicketResponse = PortalCreateTicketResponses[keyof PortalCreateTicketResponses];
@@ -5899,7 +6161,7 @@ export type PortalCancelTicketResponses = {
     /**
      * Cancelled ticket record
      */
-    200: ApiResponseTicketRecord;
+    200: ApiResponsePortalTicketRecord;
 };
 
 export type PortalCancelTicketResponse = PortalCancelTicketResponses[keyof PortalCancelTicketResponses];
@@ -7778,6 +8040,10 @@ export type UsersUpdateErrors = {
      * Duplicate email or last-active-admin conflict
      */
     409: ErrorResponse;
+    /**
+     * User update timed out waiting for a concurrent lock
+     */
+    503: ErrorResponse;
 };
 
 export type UsersUpdateError = UsersUpdateErrors[keyof UsersUpdateErrors];

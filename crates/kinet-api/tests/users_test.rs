@@ -1491,3 +1491,73 @@ async fn admin_create_update_and_resolve_users_with_avatar_style(pool: sqlx::PgP
     assert_eq!(resolved[0]["id"], target_id.to_string());
     assert_eq!(resolved[0]["avatar_style"], "emblem");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn update_user_returns_service_unavailable_on_lock_timeout(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-lock-timeout@example.com",
+        "Lock Timeout Admin",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let target_id = common::create_local_user(
+        &pool,
+        "target-lock-timeout@example.com",
+        "Lock Timeout Target",
+        "UserPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+    let path = format!("/api/v1/users/{target_id}");
+
+    // Hold a conflicting row lock longer than update_user's 5s transaction-local lock_timeout.
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(target_id)
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+
+    let (status, _, body) = tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        let resp = common::send_request(
+            &app,
+            Method::PATCH,
+            &path,
+            Some(json!({ "is_active": false })),
+            Some(&admin_auth),
+            None,
+        )
+        .await;
+        common::read_response_json(resp).await
+    })
+    .await
+    .expect("update_user must fail fast on lock_timeout instead of hanging indefinitely");
+
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "expected 503 Service Unavailable on lock timeout, got {status}: {body}"
+    );
+    assert_eq!(body["code"], "service_unavailable");
+
+    // Once the lock is released, the same update succeeds normally.
+    blocker.rollback().await.unwrap();
+    let retry_resp = common::send_request(
+        &app,
+        Method::PATCH,
+        &path,
+        Some(json!({ "is_active": false })),
+        Some(&admin_auth),
+        None,
+    )
+    .await;
+    let (retry_status, _, retry_body) = common::read_response_json(retry_resp).await;
+    assert_eq!(retry_status, StatusCode::OK, "retry: {retry_body}");
+    assert_eq!(retry_body["is_active"], false);
+}

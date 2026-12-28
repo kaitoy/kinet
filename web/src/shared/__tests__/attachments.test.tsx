@@ -17,8 +17,8 @@ import * as api from '../api';
 import { applyAuthSession, clearAuthSession } from '../api';
 import type {
   AttachmentSettings,
+  PortalTicketRecord,
   TicketAttachmentRecord,
-  TicketRecord,
   UploadSessionResponse,
 } from '../types';
 import { apiEnvelope, emptyTicketList, jsonResponse, pageOf } from '@/test-utils/apiResponse';
@@ -353,26 +353,24 @@ describe('AttachmentDropzone', () => {
 
 describe('PortalTicketDetail attachments', () => {
   it('drops an upload that finishes after the requester opened another ticket', async () => {
-    const makeTicket = (id: string) =>
-      ({
-        id,
-        ticket_key: id.toUpperCase(),
-        ticket_type: 'inquiry',
-        title: `Ticket ${id}`,
-        description: '',
-        status: 'new',
-        priority: 'medium',
-        requester_id: 'r1',
-        requester_email: 'alice@example.com',
-        requester_name: 'Alice',
-        assignee_id: null,
-        details: {},
-        version: 1,
-        is_archived: false,
-        created_at: '2026-12-05T08:00:00Z',
-        updated_at: '2026-12-05T08:00:00Z',
-        closed_at: null,
-      }) as TicketRecord;
+    const makeTicket = (id: string): PortalTicketRecord<'inquiry'> => ({
+      id,
+      ticket_key: id.toUpperCase(),
+      ticket_type: 'inquiry',
+      title: `Ticket ${id}`,
+      description: '',
+      status: 'new',
+      priority: 'medium',
+      requester_id: 'r1',
+      requester_email: 'alice@example.com',
+      requester_name: 'Alice',
+      details: {},
+      version: 1,
+      is_archived: false,
+      created_at: '2026-12-05T08:00:00Z',
+      updated_at: '2026-12-05T08:00:00Z',
+      closed_at: null,
+    });
     let finishUpload: ((res: Response) => void) | null = null;
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -407,7 +405,7 @@ describe('PortalTicketDetail attachments', () => {
   });
 
   it('lists attachments and uploads through the portal endpoint', async () => {
-    const ticket: TicketRecord = {
+    const ticket: PortalTicketRecord<'inquiry'> = {
       id: 't1',
       ticket_key: 'INQ-1',
       ticket_type: 'inquiry',
@@ -418,14 +416,13 @@ describe('PortalTicketDetail attachments', () => {
       requester_id: 'r1',
       requester_email: 'alice@example.com',
       requester_name: 'Alice',
-      assignee_id: null,
       details: {},
       version: 1,
       is_archived: false,
       created_at: '2026-12-05T08:00:00Z',
       updated_at: '2026-12-05T08:00:00Z',
       closed_at: null,
-    } as TicketRecord;
+    };
     const uploads: FormData[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -488,7 +485,7 @@ describe('PortalTicketDetail attachments', () => {
         single_upload_max_bytes: 100,
       },
     });
-    const ticket: TicketRecord = {
+    const ticket: PortalTicketRecord<'inquiry'> = {
       id: 't1',
       ticket_key: 'INQ-1',
       ticket_type: 'inquiry',
@@ -499,14 +496,13 @@ describe('PortalTicketDetail attachments', () => {
       requester_id: 'r1',
       requester_email: 'alice@example.com',
       requester_name: 'Alice',
-      assignee_id: null,
       details: {},
       version: 1,
       is_archived: false,
       created_at: '2026-12-05T08:00:00Z',
       updated_at: '2026-12-05T08:00:00Z',
       closed_at: null,
-    } as TicketRecord;
+    };
     const calls: string[] = [];
     const partDeferreds: Array<() => void> = [];
 

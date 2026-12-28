@@ -1,8 +1,5 @@
 import { getErrorMessage } from '../shared/api';
-
-export const PORTAL_TICKET_TYPES = ['inquiry', 'request'] as const;
-
-export type PortalTicketType = (typeof PORTAL_TICKET_TYPES)[number];
+export { PORTAL_TICKET_TYPES, type PortalTicketType } from '../shared/types';
 
 const ISO8601_DATE_OR_DATETIME_RE =
   /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;

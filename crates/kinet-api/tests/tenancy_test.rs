@@ -792,3 +792,73 @@ async fn uploads_lock_ticket_counters_in_a_fixed_order(pool: PgPool) {
     let (status, body) = upload.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+/// Holding tenant A's user-row lock while tenant A's admin updates role/active status must not
+/// block tenant B's admin from updating role/active status in tenant B (per-tenant advisory lock).
+#[sqlx::test(migrations = "./migrations")]
+async fn admin_role_lock_contention_is_scoped_per_tenant(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+
+    // Hold a lock on tenant A's operator row so tenant A's PATCH takes its tenant advisory lock
+    // and then blocks waiting for the user row.
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(a.operator)
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+
+    let app_a = app.clone();
+    let auth_a = a.admin_auth.clone();
+    let path_a = format!("/api/v1/users/{}", a.operator);
+    let patch_a = tokio::spawn(async move {
+        call(
+            &app_a,
+            Method::PATCH,
+            &path_a,
+            Some(json!({ "is_active": false })),
+            &auth_a,
+        )
+        .await
+    });
+
+    // Wait until tenant A's transaction has acquired its advisory lock and is blocked on the row lock.
+    let blocked = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock')";
+    for attempt in 0.. {
+        assert!(
+            attempt < 200,
+            "tenant A update_user never waited for row lock"
+        );
+        if sqlx::query_scalar(blocked).fetch_one(&pool).await.unwrap() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+
+    // Tenant B must be able to change role and active status immediately without waiting on tenant A.
+    let path_b = format!("/api/v1/users/{}", b.operator);
+    let (status_b, body_b) = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        call(
+            &app,
+            Method::PATCH,
+            &path_b,
+            Some(json!({ "role": "requester", "is_active": false })),
+            &b.admin_auth,
+        ),
+    )
+    .await
+    .expect("tenant B role/active update must not be blocked by tenant A lock contention");
+    assert_eq!(status_b, StatusCode::OK, "tenant B patch: {body_b}");
+    assert_eq!(body_b["role"], "requester");
+    assert_eq!(body_b["is_active"], false);
+
+    // Release tenant A's row lock and verify tenant A's update now finishes cleanly.
+    blocker.rollback().await.unwrap();
+    let (status_a, body_a) = patch_a.await.unwrap();
+    assert_eq!(status_a, StatusCode::OK, "tenant A patch: {body_a}");
+    assert_eq!(body_a["is_active"], false);
+}

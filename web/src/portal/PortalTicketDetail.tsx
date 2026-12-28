@@ -49,9 +49,9 @@ import {
   isInitialStatusFromSchema,
 } from '@/shared/ticketSchema';
 import type {
+  PortalTicketRecord,
   TicketAttachmentRecord,
   TicketCommentRecord,
-  TicketRecord,
   TicketSchemaBundle,
   TicketStatus,
 } from '@/shared/types';
@@ -64,7 +64,7 @@ import {
 import { PortalParticipants } from './PortalParticipants';
 
 interface PortalTicketDetailResponse {
-  ticket: TicketRecord;
+  ticket: PortalTicketRecord;
 }
 
 interface PortalCommentResponse {
@@ -81,7 +81,7 @@ export interface PortalTicketDetailProps {
   /** Callback invoked when returning to the ticket list. */
   onBack: () => void;
   /** Optional callback notified whenever the ticket changes via reply or cancellation. */
-  onTicketUpdated?: (ticket: TicketRecord) => void;
+  onTicketUpdated?: (ticket: PortalTicketRecord) => void;
   /**
    * Signed-in requester ID. Participants (non-owners) lose the cancel action; owners get the
    * participant management card.
@@ -105,7 +105,7 @@ export function PortalTicketDetail({
   const detailControllerRef = useRef<AbortController | null>(null);
   const mutationControllerRef = useRef<AbortController | null>(null);
 
-  const [ticket, setTicket] = useState<TicketRecord | null>(null);
+  const [ticket, setTicket] = useState<PortalTicketRecord | null>(null);
   const base = `/api/v1/portal/tickets/${encodeURIComponent(ticketId)}`;
   const [reloadKey, setReloadKey] = useState(0);
   const comments = useGrowingList<TicketCommentRecord>(`${base}/comments`, {
@@ -193,7 +193,7 @@ export function PortalTicketDetail({
     setStatusNotice(null);
 
     try {
-      const updated = await apiFetch<TicketRecord>(
+      const updated = await apiFetch<PortalTicketRecord>(
         `/api/v1/portal/tickets/${encodeURIComponent(ticket.id)}/cancel`,
         {
           method: 'POST',
@@ -265,7 +265,7 @@ export function PortalTicketDetail({
       setReplyBody('');
 
       if (result.ticket_status !== previousStatus) {
-        const nextTicket: TicketRecord = {
+        const nextTicket: PortalTicketRecord = {
           ...ticket,
           status: result.ticket_status as TicketStatus,
           updated_at: result.comment.created_at,

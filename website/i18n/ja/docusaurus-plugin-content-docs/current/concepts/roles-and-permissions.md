@@ -29,7 +29,7 @@ kinet は Web ルーター、API サーバー、PowerSync 同期ルールの 3 �
 
 - **Admin と Operator** はサインイン後に `/ops` へ遷移します。ブラウザは Operator Workbench バンドルを読み込み、PowerSync に接続してアクティブチケットのローカル OPFS SQLite コピーを保持します。
 - **Requester** はサインイン後に `/portal` へ遷移します。ブラウザは Operator Workbench コード、PowerSync SDK、SQLite WebAssembly を一切ダウンロードせず、同期ストリームも開きません。すべての通信は専用の `/api/v1/portal/*` REST エンドポイント経由で行われ、本人が所有者または参加者である `Inquiry` と `Request` のチケットのみに厳格に制限されます。チケットのキャンセルと参加者の管理は所有者だけが行えます。
-- リクエスター非公開のカスタム項目およびすべての `Internal` コメントは、レスポンスを返す前にサーバー側で除外されます。
+- リクエスター非公開のカスタム項目、内部の担当者・担当グループの割り当て情報、およびすべての `Internal` コメントは、レスポンスを返す前にサーバー側で除外されます。
 
 ## シャドウリクエスターの自動紐づけ {#shadow-requester-linking}
 

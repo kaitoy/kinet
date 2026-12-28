@@ -1151,3 +1151,189 @@ async fn portal_create_hides_existence_of_hidden_and_inactive_custom_fields(pool
         );
     }
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn portal_ticket_responses_omit_assignee_and_assignment_group(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-portal-hide@example.com",
+        "Admin User",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops-portal-hide@example.com",
+        "Assigned Operator",
+        "OpsPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let alice_id = common::create_local_user(
+        &pool,
+        "alice-portal-hide@example.com",
+        "Alice Requester",
+        "AlicePass123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+    let bob_id = common::create_local_user(
+        &pool,
+        "bob-portal-hide@example.com",
+        "Bob Participant",
+        "BobPass123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+    let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
+    let alice_auth = common::bearer_for(&state, alice_id, Role::Requester);
+    let bob_auth = common::bearer_for(&state, bob_id, Role::Requester);
+
+    // Create an operator assignment group.
+    let (grp_status, grp_body) = common::call(
+        &app,
+        Method::POST,
+        "/api/v1/user-groups",
+        Some(json!({ "name": "Tier 2 Infra", "slug": "tier2-infra" })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(grp_status, StatusCode::CREATED, "group: {grp_body}");
+    let group_id = Uuid::parse_str(grp_body["id"].as_str().unwrap()).unwrap();
+
+    let assert_no_internal_assignment = |ticket: &Value, context: &str| {
+        let obj = ticket.as_object().expect("ticket JSON object");
+        assert!(
+            !obj.contains_key("assignee_id"),
+            "{context} must not expose assignee_id: {ticket}"
+        );
+        assert!(
+            !obj.contains_key("assignee_group_id"),
+            "{context} must not expose assignee_group_id: {ticket}"
+        );
+    };
+
+    // 1. POST /api/v1/portal/tickets omits assignee_id and assignee_group_id.
+    let (create_status, created) = common::call(
+        &app,
+        Method::POST,
+        "/api/v1/portal/tickets",
+        Some(json!({
+            "ticket_type": "request",
+            "title": "Provision database read-only role",
+            "description": "Need analytics read access"
+        })),
+        &alice_auth,
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::CREATED, "create: {created}");
+    assert_no_internal_assignment(&created, "POST /api/v1/portal/tickets");
+    let ticket_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+
+    // Share with Bob so participant reads are checked as well.
+    let (share_status, share_body) = common::call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/portal/tickets/{ticket_id}/participants"),
+        Some(json!({ "email": "bob-portal-hide@example.com" })),
+        &alice_auth,
+    )
+    .await;
+    assert_eq!(share_status, StatusCode::CREATED, "share: {share_body}");
+
+    // Assign the ticket to BOTH an operator and an assignment group while keeping status 'new'.
+    let (assign_status, assign_body) = ops_upload(
+        &app,
+        &ops_auth,
+        json!([{
+            "op": "PATCH",
+            "table": "tickets",
+            "id": ticket_id,
+            "expected_version": 1,
+            "data": {
+                "assignee_id": ops_id,
+                "assignee_group_id": group_id
+            }
+        }]),
+    )
+    .await;
+    assert_eq!(assign_status, StatusCode::OK, "assign: {assign_body}");
+
+    // Confirm operator endpoint still exposes assignee_id and assignee_group_id.
+    let (ops_detail_status, ops_detail) = common::call(
+        &app,
+        Method::GET,
+        &format!("/api/v1/tickets/{ticket_id}"),
+        None,
+        &ops_auth,
+    )
+    .await;
+    assert_eq!(
+        ops_detail_status,
+        StatusCode::OK,
+        "ops detail: {ops_detail}"
+    );
+    assert_eq!(ops_detail["ticket"]["assignee_id"], ops_id.to_string());
+    assert_eq!(
+        ops_detail["ticket"]["assignee_group_id"],
+        group_id.to_string()
+    );
+
+    // 2. GET /api/v1/portal/tickets and GET /api/v1/portal/tickets/{id} omit assignment for both owner and participant.
+    for (label, auth) in [("owner", &alice_auth), ("participant", &bob_auth)] {
+        let (list_status, list_body) =
+            common::call(&app, Method::GET, "/api/v1/portal/tickets", None, auth).await;
+        assert_eq!(list_status, StatusCode::OK, "{label} list: {list_body}");
+        let items = list_body["items"].as_array().expect("items array");
+        assert_eq!(items.len(), 1);
+        assert_no_internal_assignment(&items[0], &format!("GET /api/v1/portal/tickets ({label})"));
+        let list_raw = list_body.to_string();
+        assert!(!list_raw.contains(&ops_id.to_string()));
+        assert!(!list_raw.contains(&group_id.to_string()));
+
+        let (detail_status, detail_body) = common::call(
+            &app,
+            Method::GET,
+            &format!("/api/v1/portal/tickets/{ticket_id}"),
+            None,
+            auth,
+        )
+        .await;
+        assert_eq!(
+            detail_status,
+            StatusCode::OK,
+            "{label} detail: {detail_body}"
+        );
+        assert_no_internal_assignment(
+            &detail_body["ticket"],
+            &format!("GET /api/v1/portal/tickets/{{id}} ({label})"),
+        );
+        let detail_raw = detail_body.to_string();
+        assert!(!detail_raw.contains(&ops_id.to_string()));
+        assert!(!detail_raw.contains(&group_id.to_string()));
+    }
+
+    // 3. POST /api/v1/portal/tickets/{id}/cancel omits assignee_id and assignee_group_id even on an assigned ticket.
+    let (cancel_status, cancelled) = common::call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/portal/tickets/{ticket_id}/cancel"),
+        None,
+        &alice_auth,
+    )
+    .await;
+    assert_eq!(cancel_status, StatusCode::OK, "cancel: {cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_no_internal_assignment(&cancelled, "POST /api/v1/portal/tickets/{id}/cancel");
+    let cancel_raw = cancelled.to_string();
+    assert!(!cancel_raw.contains(&ops_id.to_string()));
+    assert!(!cancel_raw.contains(&group_id.to_string()));
+}
