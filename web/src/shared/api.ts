@@ -1,3 +1,11 @@
+import {
+  clearOpsOpfsDatabases,
+  getAuthSessionIdentityKey,
+  getPreservedOpsFilenameForSession,
+  readOpsStorageOwner,
+  readTrackedOpsDbFiles,
+} from './opsStorage';
+import { broadcastSignedOut } from './sessionBroadcast';
 import type {
   ApiEnvelope,
   ApiEnvelopeError,
@@ -229,7 +237,12 @@ async function rotateSession(
     if (!response.ok) {
       const err = await parseErrorEnvelope(response);
       if (sessionEpoch === startEpoch && clearOn.includes(err.status)) {
+        const hadSession = inMemorySession !== null;
         clearAuthSession();
+        if (hadSession) {
+          broadcastSignedOut();
+        }
+        void clearOpsOpfsDatabases().catch(() => undefined);
       }
       throw err;
     }
@@ -257,11 +270,23 @@ async function rotateSession(
  * previous identity, such as a queued edit, must not continue under the new one.
  */
 function commitRefreshedSession(session: AuthSessionResponse): void {
+  const prevKey = inMemorySession ? getAuthSessionIdentityKey(inMemorySession) : null;
+  const nextKey = getAuthSessionIdentityKey(session);
   const replaced =
     inMemorySession !== null &&
-    (inMemorySession.user.id !== session.user.id ||
-      inMemorySession.tenant?.id !== session.tenant?.id);
+    (prevKey !== nextKey || inMemorySession.user.role !== session.user.role);
   (replaced ? applyAuthSession : commitSessionState)(session);
+
+  const preserveFilename = getPreservedOpsFilenameForSession(session);
+  if (!preserveFilename) {
+    void clearOpsOpfsDatabases().catch(() => undefined);
+  } else {
+    const storedOwner = readOpsStorageOwner();
+    const hasForeignTrackedFile = readTrackedOpsDbFiles().some((file) => file !== preserveFilename);
+    if (replaced || (storedOwner !== null && storedOwner !== nextKey) || hasForeignTrackedFile) {
+      void clearOpsOpfsDatabases({ preserveFilename }).catch(() => undefined);
+    }
+  }
 }
 
 /**

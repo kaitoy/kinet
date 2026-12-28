@@ -35,6 +35,8 @@ sequenceDiagram
 
 If your network drops, the header sync indicator transitions to **Offline Ready** (cloud-off icon). You can continue reading active tickets, switching tabs, filtering queues, and making edits. Local mutations remain queued in OPFS and upload automatically once connectivity returns.
 
+Each signed-in account and tenant uses its own isolated OPFS database in the browser. Signing out (from any workspace), having your session expire or be revoked, or signing in to a different account or tenant automatically clears previous local data and invalidates stale open tabs so cached tickets and internal comments are never carried across sessions.
+
 :::note
 Actions that require live server queries—such as **Archive Search**, **Audit History**, **User Management**, **Ticket Fields**, and **AI triage suggestions**—require an active connection to the API server.
 :::

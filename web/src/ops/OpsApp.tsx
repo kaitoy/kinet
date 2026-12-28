@@ -1,17 +1,13 @@
 import { PowerSyncContext, usePowerSyncOrNull, useStatus } from '@powersync/react';
 import {
-  PowerSyncDatabase,
-  WASQLiteVFS,
-  type CommonPowerSyncDatabase,
-  type PowerSyncBackendConnector,
-} from '@powersync/web';
-import {
+  AlertCircle,
   CheckCircle2,
   CloudOff,
   Command,
   Loader2,
   Plus,
   RefreshCw,
+  RotateCcw,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -27,7 +23,14 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
 import { SessionBanner } from '@/shared/SessionBanner';
 import { TenantSwitcher } from '@/shared/TenantSwitcher';
-import { getCurrentTenant, getCurrentUser } from '@/shared/api';
+import { getAuthSession, getErrorMessage } from '@/shared/api';
+import {
+  clearOpsOpfsDatabases,
+  getAuthSessionIdentityKey,
+  getOpsDbFilename,
+  getSessionIdentityKey,
+} from '@/shared/opsStorage';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -61,8 +64,6 @@ import {
   TICKET_TYPE_LABELS,
   TICKET_TYPES,
   canOpenWorkbench,
-  type CurrentUser,
-  type TenantSummary,
   type NotificationRecord,
   type TicketRecord,
   type TicketType,
@@ -89,6 +90,13 @@ import {
 } from './components/WorkspaceTabs';
 import { KinetPowerSyncConnector } from './sync/connector';
 import {
+  LAST_OPERATOR_META_ID,
+  disposeOpsDatabase,
+  enqueueOpsLifecycle,
+  ensureOperatorDatabaseSession,
+  getOpsDatabase,
+} from './sync/database';
+import {
   useActiveTicketCountsByType,
   useActiveTickets,
   useTicketDetail,
@@ -100,7 +108,6 @@ import {
   type TicketListFilters,
   type TicketTabSummary,
 } from './sync/queries';
-import { AppSchema } from './sync/schema';
 import {
   hasOpenMenuOverlay,
   hasOpenModalOverlay,
@@ -108,114 +115,7 @@ import {
 } from './ticketFieldMeta';
 import { EditOnly, ReadOnlyProvider, useReadOnly } from './readOnly';
 
-export const LAST_OPERATOR_META_ID = 'last_operator_id';
-
-let opsDatabaseSingleton: PowerSyncDatabase | null = null;
-let lifecycleChain: Promise<void> = Promise.resolve();
-
-function enqueueLifecycle<T>(task: () => Promise<T>): Promise<T> {
-  const next = lifecycleChain.then(task, task);
-  lifecycleChain = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
-}
-
-/**
- * Identifies whose data the local database holds. A super admin's copy also depends on the
- * tenant they are browsing.
- */
-function localSessionKey(
-  user: Pick<CurrentUser, 'id' | 'role'>,
-  tenant: TenantSummary | null,
-): string {
-  return user.role === 'super_admin' ? `${user.id}:${tenant?.id}` : user.id;
-}
-
-/**
- * Ensures OPFS local SQLite state and pending `ps_crud` mutations are cleared whenever
- * the session (see {@link localSessionKey}) differs from the last one persisted in `ops_meta`
- * (including across full page reloads where sign-out was skipped), then connects PowerSync.
- */
-export async function ensureOperatorDatabaseSession(
-  db: CommonPowerSyncDatabase,
-  connector: PowerSyncBackendConnector,
-  operatorId: string,
-  isCancelled?: () => boolean,
-): Promise<void> {
-  await db.waitForReady();
-  if (isCancelled?.()) {
-    return;
-  }
-
-  const stored = await db.getOptional<{ value: string | null }>(
-    'SELECT value FROM ops_meta WHERE id = ?',
-    [LAST_OPERATOR_META_ID],
-  );
-  if (isCancelled?.()) {
-    return;
-  }
-
-  if (stored?.value && stored.value !== operatorId) {
-    await db.disconnectAndClear();
-    if (isCancelled?.()) {
-      return;
-    }
-    await db.execute('INSERT INTO ops_meta (id, value) VALUES (?, ?)', [
-      LAST_OPERATOR_META_ID,
-      operatorId,
-    ]);
-  } else if (!stored) {
-    await db.execute('INSERT INTO ops_meta (id, value) VALUES (?, ?)', [
-      LAST_OPERATOR_META_ID,
-      operatorId,
-    ]);
-  } else if (stored.value !== operatorId) {
-    await db.execute('UPDATE ops_meta SET value = ? WHERE id = ?', [
-      operatorId,
-      LAST_OPERATOR_META_ID,
-    ]);
-  }
-
-  if (isCancelled?.()) {
-    return;
-  }
-
-  await db.connect(connector);
-}
-
-function canUseOpfsWorkers(): boolean {
-  return (
-    typeof Worker !== 'undefined' &&
-    typeof navigator !== 'undefined' &&
-    'locks' in navigator &&
-    Boolean(navigator.locks)
-  );
-}
-
-/**
- * Returns the singleton operator PowerSyncDatabase backed by OPFS SQLite in browser workers
- * (falling back to SSR no-op adapter in headless test environments lacking Web Workers/Locks).
- */
-export function getOpsDatabase(): PowerSyncDatabase {
-  if (!opsDatabaseSingleton) {
-    opsDatabaseSingleton = new PowerSyncDatabase({
-      schema: AppSchema,
-      database: canUseOpfsWorkers()
-        ? {
-            dbFilename: 'kinet-ops.db',
-            vfs: WASQLiteVFS.OPFSCoopSyncVFS,
-          }
-        : {
-            dbFilename: 'kinet-ops.db',
-            ssrMode: true,
-            disableSSRWarning: true,
-          },
-    });
-  }
-  return opsDatabaseSingleton;
-}
+export { LAST_OPERATOR_META_ID, ensureOperatorDatabaseSession, getOpsDatabase };
 
 const OpsConnectorContext = createContext<KinetPowerSyncConnector | null>(null);
 
@@ -1171,21 +1071,124 @@ function OpsWorkspaceShellContent({
   );
 }
 
+type OpsDatabaseReadyState =
+  | { status: 'initializing'; sessionKey: string }
+  | { status: 'ready'; sessionKey: string }
+  | { status: 'error'; sessionKey: string; message: string };
+
+function OpsStorageLoadingView() {
+  useWorkspaceTheme('ops');
+
+  return (
+    <main
+      className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-background p-6 text-center text-foreground"
+      data-workspace="ops"
+    >
+      <div className="inline-flex items-center gap-2">
+        <KineticLogoMark size={28} />
+        <h1 className="font-sans text-xl font-bold tracking-tight text-foreground">
+          Operator Workbench
+        </h1>
+      </div>
+      <div
+        role="status"
+        aria-label="Preparing local workspace"
+        className="inline-flex items-center gap-2 text-sm text-muted-foreground"
+      >
+        <Loader2
+          className="size-4 animate-spin text-primary"
+          aria-hidden="true"
+          focusable="false"
+        />
+        <span>Preparing local workspace...</span>
+      </div>
+    </main>
+  );
+}
+
+function OpsStorageErrorView({
+  message,
+  onRetry,
+  onSignOut,
+}: {
+  message: string;
+  onRetry: () => void;
+  onSignOut: () => Promise<void>;
+}) {
+  useWorkspaceTheme('ops');
+
+  return (
+    <main
+      className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background p-6 text-foreground"
+      data-workspace="ops"
+    >
+      <div className="inline-flex items-center gap-2">
+        <KineticLogoMark size={28} />
+        <h1 className="font-sans text-xl font-bold tracking-tight text-foreground">
+          Operator Workbench
+        </h1>
+      </div>
+      <div className="w-full max-w-md space-y-4">
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" focusable="false" />
+          <AlertTitle>Local workspace storage could not be prepared</AlertTitle>
+          <AlertDescription className="space-y-3">
+            <p>{message}</p>
+            <p className="text-xs opacity-90">
+              Close any other kinet tabs using an older session and retry, or sign out to reset
+              your session.
+            </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button type="button" variant="outline" size="compact" onClick={onRetry}>
+                <RotateCcw className="size-3.5" aria-hidden="true" focusable="false" />
+                <span>Retry</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                onClick={() => void onSignOut()}
+              >
+                Sign Out
+              </Button>
+            </div>
+          </AlertDescription>
+        </Alert>
+      </div>
+    </main>
+  );
+}
+
 /**
- * Operator Workbench root component managing PowerSync local database lifecycle
- * for workbench-authorized (`admin` and `operator`) sessions.
+ * Operator Workbench root component managing per-identity PowerSync local database lifecycle
+ * for workbench-authorized (`admin`, `operator`, and tenant-browsing `super_admin`) sessions.
+ *
+ * Blocks rendering of {@link OpsWorkspaceShell} until prior-session cleanup and database owner
+ * verification succeed so cached rows from another session are never displayed.
  */
 export default function OpsApp() {
-  const { user, tenant, logout, ensureFreshToken } = useAuth();
-  const db = useMemo(() => getOpsDatabase(), []);
-  const connector = useMemo(
-    () => new KinetPowerSyncConnector({ ensureFreshToken }),
-    [ensureFreshToken],
-  );
+  const { user, tenant, impersonatedBy, logout, ensureFreshToken } = useAuth();
 
   const sessionKey =
-    user && canOpenWorkbench(user.role, tenant) ? localSessionKey(user, tenant) : null;
+    user && canOpenWorkbench(user.role, tenant)
+      ? getSessionIdentityKey(user, tenant, impersonatedBy)
+      : null;
   const isSuperAdmin = user?.role === 'super_admin';
+
+  const db = useMemo(() => (sessionKey ? getOpsDatabase(sessionKey) : null), [sessionKey]);
+  const connector = useMemo(
+    () =>
+      sessionKey
+        ? new KinetPowerSyncConnector({
+            ensureFreshToken,
+            expectedSessionKey: sessionKey,
+          })
+        : null,
+    [ensureFreshToken, sessionKey],
+  );
+
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [dbState, setDbState] = useState<OpsDatabaseReadyState | null>(null);
 
   useEffect(() => {
     document.title = 'Operator Workbench | kinet';
@@ -1194,38 +1197,101 @@ export default function OpsApp() {
   useEffect(() => {
     let cancelled = false;
 
-    if (!sessionKey) {
-      void enqueueLifecycle(() => db.disconnectAndClear().catch(() => undefined));
+    if (!sessionKey || !db || !connector) {
+      setDbState(null);
+      void enqueueOpsLifecycle(() => clearOpsOpfsDatabases().catch(() => undefined));
       return () => {
         cancelled = true;
       };
     }
 
-    void enqueueLifecycle(() =>
-      ensureOperatorDatabaseSession(db, connector, sessionKey, () => cancelled).catch(
-        () => undefined,
-      ),
-    );
+    const dbFilename = getOpsDbFilename(sessionKey);
+    setDbState({ status: 'initializing', sessionKey });
+
+    void enqueueOpsLifecycle(async () => {
+      if (cancelled) {
+        return;
+      }
+      await ensureOperatorDatabaseSession(db, connector, sessionKey, () => cancelled);
+    })
+      .then(() => {
+        if (!cancelled) {
+          setDbState({ status: 'ready', sessionKey });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDbState({
+            status: 'error',
+            sessionKey,
+            message: getErrorMessage(
+              err,
+              'Unable to verify or clear previous local workspace storage.',
+            ),
+          });
+        }
+      });
 
     return () => {
       cancelled = true;
-      // Leaving for another identity (impersonation ended, tenant left) must not leave the
-      // tenant's data behind. An expired session keeps it, with any unsent edits, for the
-      // same user's next sign-in. A browsing super admin has no edits to keep, and nothing
-      // clears the data once they are back in Platform Administration.
-      const nextUser = getCurrentUser();
-      const replaced =
-        nextUser !== null && localSessionKey(nextUser, getCurrentTenant()) !== sessionKey;
-      void enqueueLifecycle(() =>
-        (replaced || isSuperAdmin ? db.disconnectAndClear() : db.disconnect()).catch(() => undefined),
-      );
+      const nextSession = getAuthSession();
+      const nextKey =
+        nextSession && canOpenWorkbench(nextSession.user.role, nextSession.tenant ?? null)
+          ? getAuthSessionIdentityKey(nextSession)
+          : null;
+      // Only keep the local database when the same non-super-admin identity stays active
+      // (such as a dev StrictMode remount or a page reload). Sign-out, expiry, revocation,
+      // role downgrade, super-admin tenant exit, or switching identities always clears it.
+      const shouldKeepLocalDb = !isSuperAdmin && nextKey === sessionKey;
+      const preserveFilename = nextKey ? getOpsDbFilename(nextKey) : null;
+
+      void enqueueOpsLifecycle(async () => {
+        if (shouldKeepLocalDb) {
+          await db.disconnect().catch(() => undefined);
+        } else {
+          await disposeOpsDatabase(dbFilename, { clear: true }).catch(() => undefined);
+          await clearOpsOpfsDatabases({
+            preserveFilename,
+            targetFilenames: [dbFilename],
+          }).catch(() => undefined);
+        }
+      });
     };
-  }, [sessionKey, isSuperAdmin, db, connector]);
+  }, [sessionKey, isSuperAdmin, db, connector, retryNonce]);
 
   const handleSignOut = useCallback(async () => {
-    await enqueueLifecycle(() => db.disconnectAndClear().catch(() => undefined));
+    if (sessionKey) {
+      const dbFilename = getOpsDbFilename(sessionKey);
+      await enqueueOpsLifecycle(async () => {
+        await disposeOpsDatabase(dbFilename, { clear: true }).catch(() => undefined);
+        await clearOpsOpfsDatabases().catch(() => undefined);
+      });
+    } else {
+      await enqueueOpsLifecycle(() => clearOpsOpfsDatabases().catch(() => undefined));
+    }
     await logout().catch(() => undefined);
-  }, [db, logout]);
+  }, [sessionKey, logout]);
+
+  if (sessionKey !== null && dbState?.status === 'error' && dbState.sessionKey === sessionKey) {
+    return (
+      <OpsStorageErrorView
+        message={dbState.message}
+        onRetry={() => setRetryNonce((count) => count + 1)}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  const isReady =
+    sessionKey !== null &&
+    db !== null &&
+    connector !== null &&
+    dbState?.status === 'ready' &&
+    dbState.sessionKey === sessionKey;
+
+  if (!isReady) {
+    return <OpsStorageLoadingView />;
+  }
 
   return (
     <PowerSyncContext.Provider value={db}>

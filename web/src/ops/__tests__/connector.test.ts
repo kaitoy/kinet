@@ -11,13 +11,22 @@ import {
   applyAuthSession,
   clearAuthSession,
   getAccessToken,
+  refreshSession,
 } from '../../shared/api';
+import {
+  LEGACY_OPS_DB_FILENAME,
+  getOpsDbFilename,
+  getSessionIdentityKey,
+  readOpsStorageOwner,
+  recordOpsStorageOwner,
+} from '../../shared/opsStorage';
 import OpsApp, {
   LAST_OPERATOR_META_ID,
   ensureOperatorDatabaseSession,
   getOpsDatabase,
   useOpsConnector,
 } from '../OpsApp';
+import { closeAndClearAllOpsDatabases, getOpsDatabaseFilename } from '../sync/database';
 import { KinetPowerSyncConnector, type SyncRejectEvent } from '../sync/connector';
 import {
   addCommentOptimistic,
@@ -581,6 +590,48 @@ describe('KinetPowerSyncConnector', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('rejects uploadData and returns null from fetchCredentials when active session identity mismatches expectedSessionKey', async () => {
+    clearAuthSession();
+    const tenantASessionKey = getSessionIdentityKey(
+      { id: '01950000-0000-7000-8000-000000000010', role: 'operator' },
+      { id: '01950000-0000-7000-8000-000000000001' },
+    );
+
+    applyAuthSession({
+      access_token: 'tenant-b-token',
+      token_type: 'Bearer',
+      expires_in: 900,
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+      user: {
+        id: '01950000-0000-7000-8000-000000000020',
+        display_name: 'Tenant B Operator',
+        email: 'ops-b@kinet.local',
+        role: 'operator',
+        avatar_style: 'emblem',
+      },
+      tenant: { id: '01950000-0000-7000-8000-000000000002', slug: 'beta', display_name: 'Beta' },
+    });
+
+    const tx = makeTransaction([makeCrudEntry({ transactionId: 88 })], 88);
+    const db = makeQueueDatabase([tx, null]);
+    const fetchMock = vi.fn<typeof fetch>();
+
+    const connector = new KinetPowerSyncConnector({
+      ensureFreshToken: async () => 'tenant-b-token',
+      expectedSessionKey: tenantASessionKey,
+      fetchImpl: fetchMock,
+    });
+
+    expect(await connector.fetchCredentials()).toBeNull();
+    await expect(connector.uploadData(db)).rejects.toMatchObject({
+      name: 'ApiClientError',
+      status: 401,
+      code: 'unauthorized',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(tx.complete).not.toHaveBeenCalled();
+  });
 });
 
 describe('AppSchema', () => {
@@ -927,11 +978,35 @@ describe('SQLite queries and row mappers', () => {
 describe('PowerSync React hooks and OpsApp lifecycle', () => {
   const originalFetch = globalThis.fetch;
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup();
     clearAuthSession();
+    window.localStorage.clear();
+    await closeAndClearAllOpsDatabases().catch(() => undefined);
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
+  });
+
+  it('provisions isolated per-identity PowerSyncDatabase instances with distinct dbFilenames', () => {
+    const keyTenantA = getSessionIdentityKey(
+      { id: '01950000-0000-7000-8000-000000000010', role: 'operator' },
+      { id: '01950000-0000-7000-8000-000000000001' },
+    );
+    const keyTenantB = getSessionIdentityKey(
+      { id: '01950000-0000-7000-8000-000000000020', role: 'operator' },
+      { id: '01950000-0000-7000-8000-000000000002' },
+    );
+
+    const dbA = getOpsDatabase(keyTenantA);
+    const dbA2 = getOpsDatabase(keyTenantA);
+    const dbB = getOpsDatabase(keyTenantB);
+
+    expect(dbA).toBe(dbA2);
+    expect(dbA).not.toBe(dbB);
+    expect(getOpsDatabaseFilename(dbA)).toBe(getOpsDbFilename(keyTenantA));
+    expect(getOpsDatabaseFilename(dbB)).toBe(getOpsDbFilename(keyTenantB));
+    expect(getOpsDatabaseFilename(dbA)).not.toBe(LEGACY_OPS_DB_FILENAME);
+    expect(getOpsDatabaseFilename(dbB)).not.toBe(LEGACY_OPS_DB_FILENAME);
   });
 
   it('renders reactive query hooks inside PowerSyncContext.Provider without throwing', async () => {
@@ -979,8 +1054,9 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
     expect(probe.getAttribute('data-operators')).toBe('0');
   });
 
-  it('connects singleton PowerSyncDatabase on operator session and clears local DB on Sign Out', async () => {
-    const db = getOpsDatabase();
+  it('connects per-identity PowerSyncDatabase on operator session and clears local DB on Sign Out', async () => {
+    const operatorKey = '01950000-0000-7000-8000-000000000010';
+    const db = getOpsDatabase(operatorKey);
     const connectSpy = vi.spyOn(db, 'connect');
     const clearSpy = vi.spyOn(db, 'disconnectAndClear');
     // The no-op test database cannot count; without unsent edits, signing out needs no confirmation.
@@ -996,7 +1072,7 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
             expires_in: 900,
             attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
             user: {
-              id: '01950000-0000-7000-8000-000000000010',
+              id: operatorKey,
               display_name: 'Ops Admin',
               email: 'ops@kinet.local',
               role: 'operator',
@@ -1024,6 +1100,7 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
       expect(connectSpy).toHaveBeenCalledTimes(1);
     });
     expect(connectSpy.mock.calls[0][0]).toBeInstanceOf(KinetPowerSyncConnector);
+    expect(readOpsStorageOwner()).toBe(operatorKey);
 
     fireEvent.keyDown(screen.getByTestId('user-menu-button'), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: /sign out/i }));
@@ -1032,6 +1109,7 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
       expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();
     });
     expect(clearSpy).toHaveBeenCalled();
+    expect(readOpsStorageOwner()).toBeNull();
     expect(OpsApp).toBeDefined();
     expect(useOpsConnector).toBeDefined();
   });
@@ -1101,7 +1179,8 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
   });
 
   it('OpsApp clears persisted OPFS data before connect when reloaded as a different operator and skips clear on same-operator reload', async () => {
-    const db = getOpsDatabase();
+    const operatorBKey = '01950000-0000-7000-8000-000000000020';
+    const db = getOpsDatabase(operatorBKey);
     const persistedMeta = new Map<string, string | null>([[LAST_OPERATOR_META_ID, '01950000-0000-7000-8000-000000000010']]);
     const events: string[] = [];
 
@@ -1141,7 +1220,7 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
             expires_in: 900,
             attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
             user: {
-              id: '01950000-0000-7000-8000-000000000020',
+              id: operatorBKey,
               display_name: 'Operator B',
               email: 'ops-b@kinet.local',
               role: 'operator',
@@ -1190,5 +1269,178 @@ describe('PowerSync React hooks and OpsApp lifecycle', () => {
     });
     expect(clearSpy).toHaveBeenCalledTimes(1);
     expect(connectSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('gates workbench rendering until DB verification completes and surfaces errors without rendering cached rows when clearing fails', async () => {
+    const operatorKey = '01950000-0000-7000-8000-000000000033';
+    const db = getOpsDatabase(operatorKey);
+    const persistedMeta = new Map<string, string | null>([
+      [LAST_OPERATOR_META_ID, '01950000-0000-7000-8000-000000000010'],
+    ]);
+
+    let resolveClear!: () => void;
+    let rejectClear!: (err: Error) => void;
+    let clearAttempt = 0;
+
+    vi.spyOn(db, 'getOptional').mockImplementation((async (sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM ops_meta')) {
+        const key = String(params?.[0] ?? '');
+        return persistedMeta.has(key) ? { value: persistedMeta.get(key) ?? null } : null;
+      }
+      return null;
+    }) as typeof db.getOptional);
+
+    vi.spyOn(db, 'execute').mockImplementation((async (sql: string, params?: unknown[]) => {
+      if (sql.startsWith('INSERT INTO ops_meta')) {
+        persistedMeta.set(String(params?.[0]), (params?.[1] as string | null) ?? null);
+      }
+      return queryResultWithoutRows({ rowsAffected: 1 });
+    }) as typeof db.execute);
+
+    vi.spyOn(db, 'disconnectAndClear').mockImplementation(async () => {
+      clearAttempt += 1;
+      if (clearAttempt === 1) {
+        await new Promise<void>((resolve, reject) => {
+          resolveClear = resolve;
+          rejectClear = reject;
+        });
+      }
+      persistedMeta.clear();
+    });
+
+    const connectSpy = vi.spyOn(db, 'connect').mockResolvedValue(undefined);
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse(
+          {
+            access_token: 'ops-33-token',
+            token_type: 'Bearer',
+            expires_in: 900,
+            attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+            user: {
+              id: operatorKey,
+              display_name: 'Operator 33',
+              email: 'ops-33@kinet.local',
+              role: 'operator',
+            },
+          },
+          200,
+        );
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/ops'] },
+        createElement(App),
+      ),
+    );
+
+    // While owner verification/clear is still pending, shell must NOT mount.
+    await screen.findByRole('status', { name: /preparing local workspace/i });
+    expect(screen.queryByTestId('user-menu-button')).toBeNull();
+    expect(connectSpy).not.toHaveBeenCalled();
+
+    // Fail the clear attempt: OpsApp must surface an alert and still NOT mount the workbench shell.
+    rejectClear(new Error('OPFS database handle locked'));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/local workspace storage could not be prepared/i);
+    expect(alert.textContent).toMatch(/OPFS database handle locked/i);
+    expect(screen.queryByTestId('user-menu-button')).toBeNull();
+    expect(connectSpy).not.toHaveBeenCalled();
+
+    // Retry succeeds and now mounts the workbench shell cleanly.
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    await screen.findByTestId('user-menu-button');
+    expect(connectSpy).toHaveBeenCalledTimes(1);
+    expect(resolveClear).toBeDefined();
+  });
+
+  it('clears local database and OPFS files when an active operator session ends with 401 refresh failure', async () => {
+    const operatorKey = '01950000-0000-7000-8000-000000000044';
+    const opFile = getOpsDbFilename(operatorKey);
+    const db = getOpsDatabase(operatorKey);
+    const clearSpy = vi.spyOn(db, 'disconnectAndClear');
+    vi.spyOn(db, 'connect').mockResolvedValue(undefined);
+
+    const opfsEntries = new Set<string>([opFile, `${opFile}-wal`]);
+    const originalStorage = navigator.storage;
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: {
+        getDirectory: vi.fn(async () => ({
+          entries: async function* () {
+            for (const name of Array.from(opfsEntries)) {
+              yield [name, { kind: 'file', name }] as [string, unknown];
+            }
+          },
+          removeEntry: vi.fn(async (name: string) => {
+            if (!opfsEntries.has(name)) {
+              throw new DOMException('Not found', 'NotFoundError');
+            }
+            opfsEntries.delete(name);
+          }),
+        })),
+      },
+    });
+
+    let refreshCount = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        refreshCount += 1;
+        if (refreshCount === 1) {
+          return jsonResponse(
+            {
+              access_token: 'ops-44-token',
+              token_type: 'Bearer',
+              expires_in: 900,
+              attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+              user: {
+                id: operatorKey,
+                display_name: 'Operator 44',
+                email: 'ops-44@kinet.local',
+                role: 'operator',
+              },
+            },
+            200,
+          );
+        }
+        return jsonResponse({ code: 'unauthorized', message: 'Account deactivated' }, 401);
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    try {
+      recordOpsStorageOwner(operatorKey, opFile);
+      render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ['/ops'] },
+          createElement(App),
+        ),
+      );
+
+      await screen.findByTestId('user-menu-button');
+
+      // Trigger session revocation/expiry on next refresh.
+      await expect(refreshSession()).rejects.toMatchObject({ status: 401 });
+
+      await screen.findByRole('heading', { name: /sign in/i });
+      await waitFor(() => {
+        expect(clearSpy).toHaveBeenCalled();
+        expect(opfsEntries.size).toBe(0);
+      });
+      expect(readOpsStorageOwner()).toBeNull();
+    } finally {
+      Object.defineProperty(navigator, 'storage', {
+        configurable: true,
+        value: originalStorage,
+      });
+    }
   });
 });

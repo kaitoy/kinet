@@ -14,6 +14,7 @@ import {
   getSessionEpoch,
   refreshSession,
 } from '@/shared/api';
+import { getAuthSessionIdentityKey } from '@/shared/opsStorage';
 import type { UserGroupRecord, UserRecord } from '@/shared/types';
 import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
 
@@ -284,7 +285,7 @@ describe('Platform Administration', () => {
       impersonated_by: { id: 'root', display_name: 'Root' },
     });
     const stats = vi
-      .spyOn(getOpsDatabase(), 'getUploadQueueStats')
+      .spyOn(getOpsDatabase(getAuthSessionIdentityKey(operator as never)), 'getUploadQueueStats')
       .mockResolvedValue({ count: 2 } as never);
     mockFetch({
       '/api/v1/auth/refresh': () => jsonResponse(operator),
@@ -307,14 +308,18 @@ describe('Platform Administration', () => {
   });
 
   it('warns before discarding unsent changes when the user signs out', async () => {
+    const operatorSession = session({
+      user: { ...REQUESTER_SESSION.user, role: 'operator' },
+      tenant: ACME,
+    });
     const stats = vi
-      .spyOn(getOpsDatabase(), 'getUploadQueueStats')
+      .spyOn(
+        getOpsDatabase(getAuthSessionIdentityKey(operatorSession as never)),
+        'getUploadQueueStats',
+      )
       .mockResolvedValue({ count: 1 } as never);
     mockFetch({
-      '/api/v1/auth/refresh': () =>
-        jsonResponse(
-          session({ user: { ...REQUESTER_SESSION.user, role: 'operator' }, tenant: ACME }),
-        ),
+      '/api/v1/auth/refresh': () => jsonResponse(operatorSession),
       '/api/v1/auth/logout': () => new Response(null, { status: 204 }),
     });
     const signedOut = () => requests.some((r) => r.url.endsWith('/logout'));
@@ -335,9 +340,15 @@ describe('Platform Administration', () => {
   });
 
   it('reopens the selected tenant, and clears its local data on the way back', async () => {
-    const clear = vi.spyOn(getOpsDatabase(), 'disconnectAndClear').mockResolvedValue(undefined);
+    const browsingSession = session({ tenant: ACME });
+    const clear = vi
+      .spyOn(
+        getOpsDatabase(getAuthSessionIdentityKey(browsingSession as never)),
+        'disconnectAndClear',
+      )
+      .mockResolvedValue(undefined);
     mockFetch({
-      '/api/v1/auth/refresh': () => jsonResponse(session({ tenant: ACME })),
+      '/api/v1/auth/refresh': () => jsonResponse(browsingSession),
       '/api/v1/platform/tenants': () => jsonResponse(pageOf([ACME])),
     });
     renderApp('/platform/tenants');
