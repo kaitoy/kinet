@@ -147,8 +147,14 @@ Files are always uploaded and downloaded through `kinet-api`, so the bucket neve
 | `STORAGE_SECRET_ACCESS_KEY` | *(unset)* | Secret string | Secret for `STORAGE_ACCESS_KEY_ID` (redacted in logs). |
 | `ATTACHMENT_MAX_BYTES` | `1073741824` (1 GiB) | `1`–`52428800000` (up to 10,000 × 5 MiB parts) | Maximum accepted file size in bytes. Files larger than 5 MiB are uploaded in 5 MiB chunks, keeping Nginx `client_max_body_size` small (`10m` for standard uploads and `6m` with request buffering disabled for streaming part uploads in the bundled `kinet-web`). |
 | `ATTACHMENT_UPLOAD_CONCURRENCY` | `4` | Integer `1`–`32` | Maximum number of simultaneous upload parts held in memory across `kinet-api`. |
+| `ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY` | `2` | Integer `1`–`32` | Maximum number of simultaneous attachment uploads held by a single user. Excess parallel uploads return HTTP `429`. |
+| `ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY` | `2` | Integer `1`–`32` | Maximum number of simultaneous attachment uploads held by a single tenant, preventing one tenant from starving global upload capacity. Excess parallel uploads return HTTP `429`. |
+| `ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS` | `15` | Integer `1`–`600` | Maximum idle gap in seconds between incoming chunks of an attachment upload before the request is rejected with HTTP `408`. |
+| `ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS` | `120` | Integer `ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS`–`3600` | Maximum total duration in seconds allowed to receive an attachment upload body before the request is rejected with HTTP `408`. |
+| `TENANT_MAX_ATTACHMENT_BYTES` | `5368709120` (5 GiB) | Positive integer up to `i64::MAX` (`0` or unset uses the default) | Per-tenant attachment storage quota in bytes across stored attachments and active open upload sessions. Uploads that would exceed the quota are rejected with HTTP `413`. |
+| `MAX_OPEN_UPLOAD_SESSIONS_PER_USER` | `5` | Integer `1`–`100` | Maximum number of active (non-expired) multipart upload sessions one user may hold open at a time. Additional session requests return HTTP `429`. |
 
-The credentials need `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, and `s3:AbortMultipartUpload` on the bucket. HTML, SVG, JavaScript, and executable files are always rejected, and downloads are served with `Content-Disposition`, `X-Content-Type-Options: nosniff`, and a sandboxing `Content-Security-Policy`.
+The credentials need `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, and `s3:AbortMultipartUpload` on the bucket. HTML, SVG, JavaScript, scripts, shortcuts, disk images, and executable files are always rejected (including filenames with trailing dots or whitespace), Unicode bidirectional control characters are stripped from filenames, and downloads are served with `Content-Disposition`, `X-Content-Type-Options: nosniff`, and a sandboxing `Content-Security-Policy`.
 
 :::tip
 Configure an `AbortIncompleteMultipartUpload` lifecycle rule on the bucket (for example, expiring incomplete multipart uploads after 1 day) as defense-in-depth to clean up any abandoned upload parts.
@@ -169,7 +175,7 @@ When someone clicks a download icon, the browser receives a link that is valid f
 | `KINET_DATABASE_URL` | `postgres://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet` | Overrides `DATABASE_URL` passed to `kinet-api` in Compose. |
 | `PS_REPL_URI` | `postgresql://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet` | Overrides the primary replication URI read by `powersync`. |
 | `PS_STORAGE_URI` | `postgresql://powersync:${POWERSYNC_STORAGE_PASSWORD:-powersync}@postgres-powersync-storage:5432/powersync_storage` | Overrides the bucket storage URI read by `powersync`. |
-| `STORAGE_*`, `ATTACHMENT_MAX_BYTES`, `ATTACHMENT_UPLOAD_CONCURRENCY` | Bundled `object-storage` service | Override to point the local stack at another bucket; set `STORAGE_BUCKET=` (empty) to disable attachments. |
+| `STORAGE_*`, `ATTACHMENT_*`, `TENANT_MAX_ATTACHMENT_BYTES`, `MAX_OPEN_UPLOAD_SESSIONS_PER_USER` | Bundled `object-storage` service | Override to point the local stack at another bucket or adjust attachment upload limits and quotas; set `STORAGE_BUCKET=` (empty) to disable attachments. |
 | `APP_BASE_URL` | *(empty)* | Passed through to `kinet-api` for email deep links (defaults to `${APP_URL}` in `infra/aws/docker-compose.yml`). |
 | `SIGNUP_ENABLED`, `MAX_TENANTS` | *(empty)* | Passed through to `kinet-api` for self-service sign-up and the tenant limit. |
 | `SECRET_ENCRYPTION_KEY`, `SECRET_KEY_FILE`, `SECRET_ENCRYPTION_KEY_FALLBACKS` | *(empty)* | Passed through to `kinet-api` for secret encryption and key rotation. |

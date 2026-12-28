@@ -147,8 +147,14 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `STORAGE_SECRET_ACCESS_KEY` | *(未設定)* | シークレット文字列 | `STORAGE_ACCESS_KEY_ID` のシークレット（ログではマスクされます）。 |
 | `ATTACHMENT_MAX_BYTES` | `1073741824`（1 GiB） | `1`–`52428800000`（最大 10,000 × 5 MiB パート） | 受け付けるファイルの最大サイズ（バイト）。5 MiB を超えるファイルは 5 MiB チャンクに分割してアップロードされるため、Nginx の `client_max_body_size` を小さく保てます（同梱の `kinet-web` では通常アップロードが `10m`、パートアップロードはリクエストバッファリング無効の `6m`）。 |
 | `ATTACHMENT_UPLOAD_CONCURRENCY` | `4` | 整数 `1`–`32` | 同時にメモリ上に保持して処理するアップロードパート数の上限。 |
+| `ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY` | `2` | 整数 `1`–`32` | 1 ユーザーが同時に実行できる添付ファイルアップロード数の上限。超過すると HTTP `429` を返します。 |
+| `ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY` | `2` | 整数 `1`–`32` | 1 テナントが同時に実行できる添付ファイルアップロード数の上限。単一テナントによる全体のアップロード枠枯渇を防ぎます。超過すると HTTP `429` を返します。 |
+| `ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS` | `15` | 整数 `1`–`600` | 添付ファイルアップロード受信中にチャンク間が途切れても許容される最大待機時間（秒）。超過すると HTTP `408` で終了します。 |
+| `ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS` | `120` | 整数 `ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS`–`3600` | 添付ファイルアップロード本文の受信全体に許容される最大時間（秒）。超過すると HTTP `408` で終了します。 |
+| `TENANT_MAX_ATTACHMENT_BYTES` | `5368709120`（5 GiB） | `i64::MAX` 以下の正の整数（`0` または未設定時はデフォルトを使用） | 保存済み添付ファイルと進行中のアップロードセッションの合計に対するテナント単位の容量上限（バイト）。上限を超えるアップロードは HTTP `413` で拒否されます。 |
+| `MAX_OPEN_UPLOAD_SESSIONS_PER_USER` | `5` | 整数 `1`–`100` | 1 ユーザーが同時に開ける有効（未期限切れ）なマルチパートアップロードセッション数の上限。超過すると HTTP `429` を返します。 |
 
-認証情報には、対象バケットに対する `s3:PutObject`、`s3:GetObject`、`s3:DeleteObject`、`s3:AbortMultipartUpload` の権限が必要です。HTML、SVG、JavaScript、実行ファイルは常に拒否されます。ダウンロード時には `Content-Disposition`、`X-Content-Type-Options: nosniff`、およびサンドボックス化する `Content-Security-Policy` ヘッダーが付与されます。
+認証情報には、対象バケットに対する `s3:PutObject`、`s3:GetObject`、`s3:DeleteObject`、`s3:AbortMultipartUpload` の権限が必要です。HTML、SVG、JavaScript、スクリプト、ショートカット、ディスクイメージ、および実行ファイルは常に拒否されます（末尾のドットや空白による回避も含む）。ファイル名に含まれる Unicode 双方向制御文字は除去され、ダウンロード時には `Content-Disposition`、`X-Content-Type-Options: nosniff`、およびサンドボックス化する `Content-Security-Policy` ヘッダーが付与されます。
 
 :::tip
 放棄されたアップロードパートを確実に削除するための多層防御として、バケットに `AbortIncompleteMultipartUpload` ライフサイクルルール（例: 1 日後に未完了のマルチパートアップロードを破棄）を設定することを推奨します。
@@ -169,7 +175,7 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `KINET_DATABASE_URL` | `postgres://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet` | Compose 内で `kinet-api` に渡す `DATABASE_URL` を上書き。 |
 | `PS_REPL_URI` | `postgresql://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet` | `powersync` が読み込むプライマリレプリケーション URI を上書き。 |
 | `PS_STORAGE_URI` | `postgresql://powersync:${POWERSYNC_STORAGE_PASSWORD:-powersync}@postgres-powersync-storage:5432/powersync_storage` | `powersync` が読み込むバケットストレージ URI を上書き。 |
-| `STORAGE_*`、`ATTACHMENT_MAX_BYTES`、`ATTACHMENT_UPLOAD_CONCURRENCY` | 同梱の `object-storage` サービス | ローカル環境で別のバケットを使う場合に上書き。`STORAGE_BUCKET=`（空）で添付ファイルを無効化。 |
+| `STORAGE_*`、`ATTACHMENT_*`、`TENANT_MAX_ATTACHMENT_BYTES`、`MAX_OPEN_UPLOAD_SESSIONS_PER_USER` | 同梱の `object-storage` サービス | ローカル環境で別のバケットを使う場合や添付ファイルの上限・クォータを調整する場合に上書き。`STORAGE_BUCKET=`（空）で添付ファイルを無効化。 |
 | `APP_BASE_URL` | *(空)* | メール内ディープリンク用に `kinet-api` へ渡す公開オリジン（`infra/aws/docker-compose.yml` では `${APP_URL}` が既定値）。 |
 | `SIGNUP_ENABLED`、`MAX_TENANTS` | *(空)* | セルフサインアップとテナント数の上限の設定として `kinet-api` へ渡します。 |
 | `SECRET_ENCRYPTION_KEY`、`SECRET_KEY_FILE`、`SECRET_ENCRYPTION_KEY_FALLBACKS` | *(空)* | シークレット暗号化および鍵ローテーション用に `kinet-api` へ渡す変数。 |

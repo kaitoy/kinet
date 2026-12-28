@@ -50,7 +50,7 @@ When your organization has enabled attachments, the ticket detail page shows an 
 - Click **Attach files**, drop files onto the dashed area, or paste a screenshot (`Ctrl+V` / `Cmd+V`) into the reply box to upload files to an open ticket. Your files are shared with the support team.
 - Attachments the support team shares with you are listed alongside your own. Click an image thumbnail to preview it, or the download icon to save a file. If there are more than 25 files, click **Show more attachments** to load the rest.
 - Large files show a live progress bar with transferred size and percentage and automatically retry temporary network errors. If an upload is interrupted while the page stays open, click **Resume** to continue or **Cancel** to discard it.
-- Files larger than the size limit (1 GB by default) and active content such as HTML, SVG, JavaScript, or executables are rejected.
+- Files larger than the size limit (1 GB by default), uploads that would exceed your organization's attachment storage quota (5 GiB by default), and active content such as HTML, SVG, JavaScript, scripts, shortcuts, disk images, or executables are rejected.
 - Closed tickets keep their attachments available for download but no longer accept new files.
 
 ## Sharing a ticket

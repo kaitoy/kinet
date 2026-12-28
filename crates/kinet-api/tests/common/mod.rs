@@ -191,9 +191,9 @@ pub fn test_app_with_email_sender(
     let decision = config.decision_api.clone().map(|cfg| {
         Arc::new(DecisionClient::new(cfg).expect("valid test DecisionApiConfig should build"))
     });
-    let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
-        config.attachment_upload_concurrency,
-    ));
+    let upload_limiter = Arc::new(
+        kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config),
+    );
     let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
         config.password_hash_max_concurrent,
         Duration::from_millis(config.password_hash_acquire_timeout_ms),
@@ -204,7 +204,7 @@ pub fn test_app_with_email_sender(
         jwt,
         decision,
         storage: Some(Arc::new(object_store::memory::InMemory::new())),
-        upload_semaphore,
+        upload_limiter,
         password_limiter,
         cipher: Arc::new(SecretCipher::for_test_ephemeral()),
         email_sender,

@@ -1,6 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::Duration;
 
 use axum::http::{HeaderName, HeaderValue, Uri};
 
@@ -37,6 +38,18 @@ pub struct Config {
     pub attachment_part_bytes: u64,
     /// Maximum number of concurrent attachment upload requests (`ATTACHMENT_UPLOAD_CONCURRENCY`, default 4).
     pub attachment_upload_concurrency: usize,
+    /// Maximum number of concurrent attachment upload requests per user (`ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY`, default 2).
+    pub attachment_upload_per_user_concurrency: usize,
+    /// Maximum number of concurrent attachment upload requests per tenant (`ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY`, default 2).
+    pub attachment_upload_per_tenant_concurrency: usize,
+    /// Maximum idle gap between consecutive chunks of an attachment upload body (`ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS`, default 15s).
+    pub attachment_upload_idle_timeout: Duration,
+    /// Maximum total duration for reading an attachment upload body (`ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS`, default 120s).
+    pub attachment_upload_total_timeout: Duration,
+    /// Per-tenant stored attachment byte quota across saved attachments and active upload sessions (`TENANT_MAX_ATTACHMENT_BYTES`, default 5 GiB).
+    pub tenant_max_attachment_bytes: u64,
+    /// Maximum number of active open multipart upload sessions per user (`MAX_OPEN_UPLOAD_SESSIONS_PER_USER`, default 5).
+    pub max_open_upload_sessions_per_user: i64,
     /// Maximum number of concurrent Argon2id password hash/verify operations (`PASSWORD_HASH_MAX_CONCURRENT`, default 4).
     pub password_hash_max_concurrent: usize,
     /// Maximum wait in milliseconds to acquire a password hashing concurrency permit (`PASSWORD_HASH_ACQUIRE_TIMEOUT_MS`, default 3000).
@@ -112,6 +125,30 @@ impl fmt::Debug for Config {
             .field(
                 "attachment_upload_concurrency",
                 &self.attachment_upload_concurrency,
+            )
+            .field(
+                "attachment_upload_per_user_concurrency",
+                &self.attachment_upload_per_user_concurrency,
+            )
+            .field(
+                "attachment_upload_per_tenant_concurrency",
+                &self.attachment_upload_per_tenant_concurrency,
+            )
+            .field(
+                "attachment_upload_idle_timeout",
+                &self.attachment_upload_idle_timeout,
+            )
+            .field(
+                "attachment_upload_total_timeout",
+                &self.attachment_upload_total_timeout,
+            )
+            .field(
+                "tenant_max_attachment_bytes",
+                &self.tenant_max_attachment_bytes,
+            )
+            .field(
+                "max_open_upload_sessions_per_user",
+                &self.max_open_upload_sessions_per_user,
             )
             .field(
                 "password_hash_max_concurrent",
@@ -356,6 +393,24 @@ pub const ATTACHMENT_MAX_PARTS: u64 = 10_000;
 /// Default maximum number of concurrent attachment upload requests.
 pub const DEFAULT_ATTACHMENT_UPLOAD_CONCURRENCY: usize = 4;
 
+/// Default maximum number of concurrent attachment upload requests held by a single user.
+pub const DEFAULT_ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY: usize = 2;
+
+/// Default maximum number of concurrent attachment upload requests held by a single tenant.
+pub const DEFAULT_ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY: usize = 2;
+
+/// Default per-chunk idle timeout in seconds while receiving an attachment upload body.
+pub const DEFAULT_ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS: u64 = 15;
+
+/// Default total deadline in seconds for receiving an attachment upload body.
+pub const DEFAULT_ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS: u64 = 120;
+
+/// Default per-tenant stored attachment quota in bytes (5 GiB).
+pub const DEFAULT_TENANT_MAX_ATTACHMENT_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+
+/// Default maximum number of active open multipart upload sessions per user.
+pub const DEFAULT_MAX_OPEN_UPLOAD_SESSIONS_PER_USER: i64 = 5;
+
 /// Default maximum number of concurrent Argon2id password hash/verify operations.
 pub const DEFAULT_PASSWORD_HASH_MAX_CONCURRENT: usize = 4;
 
@@ -594,6 +649,76 @@ impl Config {
                 reason: "must be between 1 and 32".to_string(),
             });
         }
+        let attachment_upload_per_user_concurrency = parse_or_default(
+            &lookup,
+            "ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY",
+            DEFAULT_ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY,
+        )?;
+        if !(1..=32).contains(&attachment_upload_per_user_concurrency) {
+            return Err(ConfigError::InvalidValue {
+                name: "ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY",
+                reason: "must be between 1 and 32".to_string(),
+            });
+        }
+        let attachment_upload_per_tenant_concurrency = parse_or_default(
+            &lookup,
+            "ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY",
+            DEFAULT_ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY,
+        )?;
+        if !(1..=32).contains(&attachment_upload_per_tenant_concurrency) {
+            return Err(ConfigError::InvalidValue {
+                name: "ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY",
+                reason: "must be between 1 and 32".to_string(),
+            });
+        }
+        let attachment_upload_idle_timeout_secs = parse_or_default(
+            &lookup,
+            "ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS",
+            DEFAULT_ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS,
+        )?;
+        if !(1..=600).contains(&attachment_upload_idle_timeout_secs) {
+            return Err(ConfigError::InvalidValue {
+                name: "ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS",
+                reason: "must be between 1 and 600 seconds".to_string(),
+            });
+        }
+        let attachment_upload_total_timeout_secs = parse_or_default(
+            &lookup,
+            "ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS",
+            DEFAULT_ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS,
+        )?;
+        if !(1..=3600).contains(&attachment_upload_total_timeout_secs)
+            || attachment_upload_total_timeout_secs < attachment_upload_idle_timeout_secs
+        {
+            return Err(ConfigError::InvalidValue {
+                name: "ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS",
+                reason: format!(
+                    "must be between {attachment_upload_idle_timeout_secs} and 3600 seconds"
+                ),
+            });
+        }
+        let tenant_max_attachment_bytes =
+            match parse_optional::<_, u64>(&lookup, "TENANT_MAX_ATTACHMENT_BYTES")? {
+                None | Some(0) => DEFAULT_TENANT_MAX_ATTACHMENT_BYTES,
+                Some(bytes) if bytes <= i64::MAX as u64 => bytes,
+                Some(_) => {
+                    return Err(ConfigError::InvalidValue {
+                        name: "TENANT_MAX_ATTACHMENT_BYTES",
+                        reason: format!("must be at most {} bytes", i64::MAX),
+                    });
+                }
+            };
+        let max_open_upload_sessions_per_user = parse_or_default(
+            &lookup,
+            "MAX_OPEN_UPLOAD_SESSIONS_PER_USER",
+            DEFAULT_MAX_OPEN_UPLOAD_SESSIONS_PER_USER,
+        )?;
+        if !(1..=100).contains(&max_open_upload_sessions_per_user) {
+            return Err(ConfigError::InvalidValue {
+                name: "MAX_OPEN_UPLOAD_SESSIONS_PER_USER",
+                reason: "must be between 1 and 100".to_string(),
+            });
+        }
         let password_hash_max_concurrent = parse_or_default(
             &lookup,
             "PASSWORD_HASH_MAX_CONCURRENT",
@@ -778,6 +903,16 @@ impl Config {
             attachment_max_bytes,
             attachment_part_bytes,
             attachment_upload_concurrency,
+            attachment_upload_per_user_concurrency,
+            attachment_upload_per_tenant_concurrency,
+            attachment_upload_idle_timeout: Duration::from_secs(
+                attachment_upload_idle_timeout_secs,
+            ),
+            attachment_upload_total_timeout: Duration::from_secs(
+                attachment_upload_total_timeout_secs,
+            ),
+            tenant_max_attachment_bytes,
+            max_open_upload_sessions_per_user,
             password_hash_max_concurrent,
             password_hash_acquire_timeout_ms,
             login_rate_limit,
@@ -822,6 +957,17 @@ impl Config {
             attachment_max_bytes: DEFAULT_ATTACHMENT_MAX_BYTES,
             attachment_part_bytes: ATTACHMENT_PART_BYTES,
             attachment_upload_concurrency: DEFAULT_ATTACHMENT_UPLOAD_CONCURRENCY,
+            attachment_upload_per_user_concurrency: DEFAULT_ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY,
+            attachment_upload_per_tenant_concurrency:
+                DEFAULT_ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY,
+            attachment_upload_idle_timeout: Duration::from_secs(
+                DEFAULT_ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS,
+            ),
+            attachment_upload_total_timeout: Duration::from_secs(
+                DEFAULT_ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS,
+            ),
+            tenant_max_attachment_bytes: DEFAULT_TENANT_MAX_ATTACHMENT_BYTES,
+            max_open_upload_sessions_per_user: DEFAULT_MAX_OPEN_UPLOAD_SESSIONS_PER_USER,
             password_hash_max_concurrent: DEFAULT_PASSWORD_HASH_MAX_CONCURRENT,
             password_hash_acquire_timeout_ms: DEFAULT_PASSWORD_HASH_ACQUIRE_TIMEOUT_MS,
             login_rate_limit: LoginRateLimitConfig::default(),
@@ -1649,6 +1795,87 @@ mod tests {
                 }
             ));
         }
+
+        // Defaults for per-user/per-tenant concurrency, timeouts, and quotas.
+        assert_eq!(
+            disabled.attachment_upload_per_user_concurrency,
+            DEFAULT_ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY
+        );
+        assert_eq!(
+            disabled.attachment_upload_per_tenant_concurrency,
+            DEFAULT_ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY
+        );
+        assert_eq!(
+            disabled.attachment_upload_idle_timeout,
+            Duration::from_secs(DEFAULT_ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS)
+        );
+        assert_eq!(
+            disabled.attachment_upload_total_timeout,
+            Duration::from_secs(DEFAULT_ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS)
+        );
+        assert_eq!(
+            disabled.tenant_max_attachment_bytes,
+            DEFAULT_TENANT_MAX_ATTACHMENT_BYTES
+        );
+        assert_eq!(
+            disabled.max_open_upload_sessions_per_user,
+            DEFAULT_MAX_OPEN_UPLOAD_SESSIONS_PER_USER
+        );
+
+        // Explicit overrides and TENANT_MAX_ATTACHMENT_BYTES=0 falling back to default.
+        let custom = Config::from_lookup(lookup_from(&[
+            ("ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY", "1"),
+            ("ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY", "3"),
+            ("ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS", "5"),
+            ("ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS", "60"),
+            ("TENANT_MAX_ATTACHMENT_BYTES", "1048576"),
+            ("MAX_OPEN_UPLOAD_SESSIONS_PER_USER", "8"),
+        ]))
+        .expect("custom attachment limits should load");
+        assert_eq!(custom.attachment_upload_per_user_concurrency, 1);
+        assert_eq!(custom.attachment_upload_per_tenant_concurrency, 3);
+        assert_eq!(
+            custom.attachment_upload_idle_timeout,
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            custom.attachment_upload_total_timeout,
+            Duration::from_secs(60)
+        );
+        assert_eq!(custom.tenant_max_attachment_bytes, 1_048_576);
+        assert_eq!(custom.max_open_upload_sessions_per_user, 8);
+
+        let zero_quota = Config::from_lookup(lookup_from(&[("TENANT_MAX_ATTACHMENT_BYTES", "0")]))
+            .expect("zero tenant quota should use default");
+        assert_eq!(
+            zero_quota.tenant_max_attachment_bytes,
+            DEFAULT_TENANT_MAX_ATTACHMENT_BYTES
+        );
+
+        // Out-of-range validations.
+        let total_lt_idle = Config::from_lookup(lookup_from(&[
+            ("ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS", "30"),
+            ("ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS", "20"),
+        ]))
+        .expect_err("total timeout below idle timeout must fail");
+        assert!(matches!(
+            total_lt_idle,
+            ConfigError::InvalidValue {
+                name: "ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS",
+                ..
+            }
+        ));
+
+        let bad_sessions =
+            Config::from_lookup(lookup_from(&[("MAX_OPEN_UPLOAD_SESSIONS_PER_USER", "0")]))
+                .expect_err("zero max open sessions must fail");
+        assert!(matches!(
+            bad_sessions,
+            ConfigError::InvalidValue {
+                name: "MAX_OPEN_UPLOAD_SESSIONS_PER_USER",
+                ..
+            }
+        ));
     }
 
     #[test]

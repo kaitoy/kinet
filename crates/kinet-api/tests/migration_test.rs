@@ -240,9 +240,9 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .unwrap(),
     );
-    let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
-        config.attachment_upload_concurrency,
-    ));
+    let upload_limiter = Arc::new(
+        kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config),
+    );
     let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
         config.password_hash_max_concurrent,
         std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
@@ -253,7 +253,7 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         jwt,
         decision: None,
         storage: None,
-        upload_semaphore,
+        upload_limiter,
         password_limiter,
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
         email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
@@ -385,9 +385,9 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
             .unwrap(),
     );
-    let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
-        config.attachment_upload_concurrency,
-    ));
+    let upload_limiter = Arc::new(
+        kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config),
+    );
     let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
         config.password_hash_max_concurrent,
         std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
@@ -398,7 +398,7 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         jwt,
         decision: None,
         storage: None,
-        upload_semaphore,
+        upload_limiter,
         password_limiter,
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
         email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),

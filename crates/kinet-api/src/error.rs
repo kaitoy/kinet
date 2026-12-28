@@ -48,6 +48,9 @@ pub enum ApiError {
     /// Conflict arising from a domain or business-rule invariant violation.
     #[error("conflict: {0}")]
     BusinessConflict(String),
+    /// The client took too long to transmit the request body.
+    #[error("request timeout: {0}")]
+    RequestTimeout(String),
     /// The caller must wait before repeating the request.
     #[error("too many requests: {0}")]
     TooManyRequests(String),
@@ -140,6 +143,13 @@ impl ApiError {
                 None,
             ),
             Self::BusinessConflict(msg) => (StatusCode::CONFLICT, "conflict", msg, None, None),
+            Self::RequestTimeout(msg) => (
+                StatusCode::REQUEST_TIMEOUT,
+                "request_timeout",
+                msg,
+                None,
+                None,
+            ),
             Self::TooManyRequests(msg) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_requests",
