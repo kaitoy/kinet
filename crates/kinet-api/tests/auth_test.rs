@@ -949,7 +949,7 @@ async fn patch_auth_me_updates_avatar_style_without_revoking_refresh_and_blocks_
     .await;
     assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
 
-    // Review Focus #1: Deactivated user holding unexpired JWT gets 403 Forbidden
+    // Deactivated user holding unexpired JWT is immediately rejected with 401 Unauthorized.
     sqlx::query("UPDATE users SET is_active = FALSE WHERE id = $1")
         .bind(req_id)
         .execute(&pool)
@@ -965,7 +965,7 @@ async fn patch_auth_me_updates_avatar_style_without_revoking_refresh_and_blocks_
         None,
     )
     .await;
-    assert_eq!(inactive_resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(inactive_resp.status(), StatusCode::UNAUTHORIZED);
 }
 
 fn multipart_avatar_request(
@@ -1790,4 +1790,441 @@ async fn login_per_ip_lockout_tracks_connect_info_and_trusted_proxy_headers(pool
         .await
         .unwrap();
     assert_eq!(removed, 1);
+}
+
+// F3: Deactivated, demoted, or password-reset accounts must have unexpired access tokens rejected immediately.
+#[sqlx::test(migrations = "./migrations")]
+async fn deactivated_demoted_or_password_reset_access_tokens_are_rejected_immediately(
+    pool: sqlx::PgPool,
+) {
+    let (app, _state) = common::test_app(pool.clone());
+
+    let admin_a = common::create_local_user(
+        &pool,
+        "admin-a@example.com",
+        "Admin A",
+        "AdminAPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let admin_b = common::create_local_user(
+        &pool,
+        "admin-b@example.com",
+        "Admin B",
+        "AdminBPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let req_user = common::create_local_user(
+        &pool,
+        "req-f3@example.com",
+        "Req F3",
+        "ReqF3Pass123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let login = |email: &'static str, password: &'static str| {
+        let app = app.clone();
+        async move {
+            let resp = common::send_request(
+                &app,
+                Method::POST,
+                "/api/v1/auth/login",
+                Some(json!({ "tenant": "default", "email": email, "password": password })),
+                None,
+                None,
+            )
+            .await;
+            let (status, _, body) = common::read_response_json(resp).await;
+            assert_eq!(status, StatusCode::OK, "login {email}: {body}");
+            format!("Bearer {}", body["access_token"].as_str().unwrap())
+        }
+    };
+
+    let admin_a_bearer = login("admin-a@example.com", "AdminAPass123!").await;
+    let admin_b_bearer = login("admin-b@example.com", "AdminBPass123!").await;
+    let req_bearer = login("req-f3@example.com", "ReqF3Pass123!").await;
+
+    // 1. Admin A deactivates Admin B -> Admin B's old access token cannot restore itself, create an admin, or reset Admin A's password.
+    let (deact_status, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{admin_b}"),
+        Some(json!({ "is_active": false })),
+        &admin_a_bearer,
+    )
+    .await;
+    assert_eq!(deact_status, StatusCode::OK);
+
+    for (method, uri, body) in [
+        (
+            Method::PATCH,
+            format!("/api/v1/users/{admin_b}"),
+            Some(json!({ "is_active": true })),
+        ),
+        (
+            Method::POST,
+            "/api/v1/users".to_string(),
+            Some(json!({
+                "display_name": "Backdoor",
+                "email": "backdoor@example.com",
+                "role": "admin",
+                "password": "BackdoorPass123!"
+            })),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/users/{admin_a}/reset-password"),
+            Some(json!({ "password": "HijackedPass123!" })),
+        ),
+        (Method::GET, "/api/v1/auth/me".to_string(), None),
+    ] {
+        let (st, _) = common::call(&app, method, &uri, body, &admin_b_bearer).await;
+        assert_eq!(
+            st,
+            StatusCode::UNAUTHORIZED,
+            "deactivated admin token must fail with 401 on {uri}"
+        );
+    }
+
+    // 2. Re-activating Admin B must STILL reject the pre-deactivation token because token_version incremented.
+    let (react_status, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{admin_b}"),
+        Some(json!({ "is_active": true })),
+        &admin_a_bearer,
+    )
+    .await;
+    assert_eq!(react_status, StatusCode::OK);
+    let (stale_after_react, _) =
+        common::call(&app, Method::GET, "/api/v1/auth/me", None, &admin_b_bearer).await;
+    assert_eq!(stale_after_react, StatusCode::UNAUTHORIZED);
+
+    // 3. Admin B signs in fresh, then Admin A demotes Admin B to requester -> old admin token is immediately rejected with 401.
+    let admin_b_fresh = login("admin-b@example.com", "AdminBPass123!").await;
+    let (demote_status, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{admin_b}"),
+        Some(json!({ "role": "requester" })),
+        &admin_a_bearer,
+    )
+    .await;
+    assert_eq!(demote_status, StatusCode::OK);
+
+    let (demoted_try, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{admin_b}"),
+        Some(json!({ "role": "admin" })),
+        &admin_b_fresh,
+    )
+    .await;
+    assert_eq!(demoted_try, StatusCode::UNAUTHORIZED);
+
+    // 4. Password reset immediately invalidates an active requester's access token.
+    let (reset_status, _) = common::call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/users/{req_user}/reset-password"),
+        Some(json!({ "password": "ResetReqPass123!" })),
+        &admin_a_bearer,
+    )
+    .await;
+    assert_eq!(reset_status, StatusCode::NO_CONTENT);
+
+    let (post_reset_portal, _) = common::call(
+        &app,
+        Method::GET,
+        "/api/v1/portal/tickets",
+        None,
+        &req_bearer,
+    )
+    .await;
+    assert_eq!(post_reset_portal, StatusCode::UNAUTHORIZED);
+
+    // Signing in with the new password works and carries the incremented token_version.
+    let req_fresh = login("req-f3@example.com", "ResetReqPass123!").await;
+    let (fresh_portal, _) = common::call(
+        &app,
+        Method::GET,
+        "/api/v1/portal/tickets",
+        None,
+        &req_fresh,
+    )
+    .await;
+    assert_eq!(fresh_portal, StatusCode::OK);
+}
+
+// F13: Login in flight during a password reset must re-check password_hash under the users row lock.
+#[sqlx::test(migrations = "./migrations")]
+async fn login_in_flight_during_password_reset_is_rejected(pool: sqlx::PgPool) {
+    let (app, _state) = common::test_app(pool.clone());
+    let uid = common::create_local_user(
+        &pool,
+        "race-login@example.com",
+        "Race Login",
+        "OldPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+
+    // Hold FOR UPDATE on the user row so `open_session` blocks right after Argon2id verification.
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(uid)
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+
+    let login_task = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            common::send_request(
+                &app,
+                Method::POST,
+                "/api/v1/auth/login",
+                Some(json!({
+                    "tenant": "default",
+                    "email": "race-login@example.com",
+                    "password": "OldPassword123!"
+                })),
+                None,
+                None,
+            )
+            .await
+        })
+    };
+
+    // Wait until login finishes Argon2id and blocks on the `users` row lock inside `open_session`.
+    let blocked = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock')";
+    for attempt in 0.. {
+        assert!(attempt < 200, "login never reached the users row lock");
+        if sqlx::query_scalar(blocked).fetch_one(&pool).await.unwrap() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+
+    // Simulate a password reset committing before `open_session` acquires the lock.
+    let new_hash = kinet_api::auth::password::hash_password("BrandNewPass123!").unwrap();
+    sqlx::query("UPDATE user_credentials SET password_hash = $1 WHERE user_id = $2")
+        .bind(&new_hash)
+        .bind(uid)
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    blocker.commit().await.unwrap();
+
+    let resp = login_task.await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    let active_tokens: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(uid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        active_tokens, 0,
+        "stale login must not insert any refresh token"
+    );
+}
+
+// F25: Signing out with an already-rotated refresh cookie revokes all active sessions and bumps token_version.
+#[sqlx::test(migrations = "./migrations")]
+async fn logout_with_already_rotated_cookie_revokes_all_user_sessions(pool: sqlx::PgPool) {
+    let (app, _state) = common::test_app(pool.clone());
+    let uid = common::create_local_user(
+        &pool,
+        "rotated-logout@example.com",
+        "Rotated Logout",
+        "LogoutPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+
+    let login = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "rotated-logout@example.com",
+            "password": "LogoutPass123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, headers, _) = common::read_response_json(login).await;
+    assert_eq!(status, StatusCode::OK);
+    let original_cookie = common::extract_cookie_value(&headers, "kinet_refresh").unwrap();
+
+    // Attacker rotates the copied cookie first, obtaining a fresh successor cookie and access token.
+    let attacker_refresh = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={original_cookie}")),
+    )
+    .await;
+    let (r_status, r_headers, r_body) = common::read_response_json(attacker_refresh).await;
+    assert_eq!(r_status, StatusCode::OK);
+    let attacker_cookie = common::extract_cookie_value(&r_headers, "kinet_refresh").unwrap();
+    let attacker_bearer = format!("Bearer {}", r_body["access_token"].as_str().unwrap());
+
+    // Victim signs out using the now-revoked original cookie.
+    let logout_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/logout",
+        None,
+        None,
+        Some(&format!("kinet_refresh={original_cookie}")),
+    )
+    .await;
+    assert_eq!(logout_resp.status(), StatusCode::NO_CONTENT);
+
+    // Both the attacker's rotated refresh cookie and access token must be dead immediately.
+    let attacker_retry_refresh = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={attacker_cookie}")),
+    )
+    .await;
+    assert_eq!(attacker_retry_refresh.status(), StatusCode::UNAUTHORIZED);
+
+    let (attacker_me, _) =
+        common::call(&app, Method::GET, "/api/v1/auth/me", None, &attacker_bearer).await;
+    assert_eq!(attacker_me, StatusCode::UNAUTHORIZED);
+
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(uid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+// F34 (server): Even if DB revocation fails during logout, the error response still clears the cookie.
+#[tokio::test]
+async fn logout_still_sends_clearing_cookie_when_db_revocation_fails() {
+    let config = Config::for_test("postgres://kinet:kinet@127.0.0.1:1/kinet");
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(200))
+        .connect_lazy(&config.database_url)
+        .expect("lazy pool");
+    let (app, _state) = common::test_app_with_config(pool, config);
+
+    let resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/logout",
+        None,
+        None,
+        Some("kinet_refresh=some-opaque-token"),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let set_cookies = common::extract_set_cookies(resp.headers());
+    let cleared = set_cookies
+        .iter()
+        .find(|c| c.starts_with("kinet_refresh="))
+        .expect("failed logout must still include clearing Set-Cookie header");
+    assert!(cleared.contains("Max-Age=0"), "got: {cleared}");
+}
+
+// F44: rotate_session locks `users` before `refresh_tokens`, serializing rotations and revocations cleanly.
+#[sqlx::test(migrations = "./migrations")]
+async fn rotate_session_locks_users_before_refresh_tokens(pool: sqlx::PgPool) {
+    let (app, _state) = common::test_app(pool.clone());
+    let uid = common::create_local_user(
+        &pool,
+        "lock-order@example.com",
+        "Lock Order",
+        "LockOrderPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+
+    let login = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "lock-order@example.com",
+            "password": "LockOrderPass123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (status, headers, _) = common::read_response_json(login).await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = common::extract_cookie_value(&headers, "kinet_refresh").unwrap();
+
+    // Hold FOR UPDATE on the user row, then fire a refresh request.
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(uid)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let refresh_task = {
+        let app = app.clone();
+        let cookie_hdr = format!("kinet_refresh={cookie}");
+        tokio::spawn(async move {
+            common::send_request(
+                &app,
+                Method::POST,
+                "/api/v1/auth/refresh",
+                None,
+                None,
+                Some(&cookie_hdr),
+            )
+            .await
+        })
+    };
+
+    let blocked = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock')";
+    for attempt in 0.. {
+        assert!(attempt < 200, "refresh never blocked on users lock");
+        if sqlx::query_scalar(blocked).fetch_one(&pool).await.unwrap() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+
+    // While refresh is waiting on `users`, it must NOT hold a lock on `refresh_tokens`.
+    let token_hash = hex::encode(Sha256::digest(cookie.as_bytes()));
+    sqlx::query("SELECT id FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE NOWAIT")
+        .bind(&token_hash)
+        .execute(&mut *holder)
+        .await
+        .expect("waiting rotate_session must not lock refresh_tokens before users");
+
+    holder.commit().await.unwrap();
+    let resp = refresh_task.await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
 }

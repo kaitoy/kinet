@@ -148,6 +148,7 @@ pub(crate) struct UserRow {
     pub(crate) is_active: bool,
     pub(crate) avatar_style: String,
     pub(crate) avatar_updated_at: Option<DateTime<Utc>>,
+    pub(crate) token_version: i64,
 }
 
 /// Publish the active RS256 public key set for JWT verification.
@@ -245,7 +246,7 @@ pub async fn login(
     };
     let valid_password = password::verify_password_async_with_limiter(
         req.password,
-        password_hash,
+        password_hash.clone(),
         &state.password_limiter,
     )
     .await?;
@@ -263,18 +264,22 @@ pub async fn login(
 
     let mut tx = state.pool.begin().await?;
     rate_limit::clear_account_failures_tx(&mut tx, &tenant, &email).await?;
-    open_session(&state, tx, user_id).await
+    open_session(&state, tx, user_id, Some(&password_hash)).await
 }
 
 /// Sign `user_id` in, commit `tx`, and return the session response with its refresh cookie.
+///
+/// When `expected_password_hash` is provided, re-verifies under the user's `FOR UPDATE` row lock
+/// that `user_credentials.password_hash` has not changed since password verification ran.
 pub(crate) async fn open_session(
     state: &AppState,
     mut tx: Transaction<'_, Postgres>,
     user_id: Uuid,
+    expected_password_hash: Option<&str>,
 ) -> Result<Response, ApiError> {
     let user: Option<UserRow> = sqlx::query_as(
         "SELECT u.id, u.display_name, u.email, u.role, u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
-                u.avatar_style, u.avatar_updated_at, u.tenant_id
+                u.avatar_style, u.avatar_updated_at, u.tenant_id, u.token_version
          FROM users u
          LEFT JOIN tenants t ON t.id = u.tenant_id
          WHERE u.id = $1
@@ -287,6 +292,17 @@ pub(crate) async fn open_session(
     let Some(user) = user else {
         return Err(ApiError::Unauthorized);
     };
+
+    if let Some(expected_hash) = expected_password_hash {
+        let current_hash: Option<String> =
+            sqlx::query_scalar("SELECT password_hash FROM user_credentials WHERE user_id = $1")
+                .bind(user.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if current_hash.as_deref() != Some(expected_hash) {
+            return Err(ApiError::Unauthorized);
+        }
+    }
 
     if !user.is_active {
         return Err(ApiError::Forbidden);
@@ -304,6 +320,9 @@ pub(crate) async fn open_session(
 }
 
 /// Revoke the current refresh token (if present) and clear the HttpOnly refresh cookie.
+///
+/// Sends the clearing `Set-Cookie` header even if server-side revocation fails so the browser
+/// drops the cookie immediately while still reporting the error to the client.
 #[utoipa::path(
     post,
     path = "/api/v1/auth/logout",
@@ -316,13 +335,24 @@ pub(crate) async fn open_session(
 pub async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Response, ApiError> {
+    let cleared = build_refresh_cookie_header("", 0, state.config.cookie_secure)?;
+
     if let Some(raw_cookie) = extract_cookie(&headers, REFRESH_COOKIE_NAME) {
-        revoke_token(&state.pool, &raw_cookie).await?;
+        let revoke_result = async {
+            let mut tx = state.pool.begin().await?;
+            revoke_token(&mut tx, &raw_cookie).await?;
+            tx.commit().await
+        }
+        .await;
+        if let Err(err) = revoke_result {
+            let mut resp = ApiError::from(err).into_response();
+            resp.headers_mut().append(header::SET_COOKIE, cleared);
+            return Ok(resp);
+        }
     }
 
-    let cleared = build_refresh_cookie_header("", 0, state.config.cookie_secure)?;
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cleared)]))
+    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cleared)]).into_response())
 }
 
 /// Return the profile of the currently authenticated user.
@@ -342,7 +372,7 @@ pub async fn me(
     auth: AuthUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let row: Option<UserRow> = sqlx::query_as(
-        "SELECT id, tenant_id, display_name, email, role, is_active, avatar_style, avatar_updated_at
+        "SELECT id, tenant_id, display_name, email, role, is_active, avatar_style, avatar_updated_at, token_version
          FROM users
          WHERE id = $1",
     )
@@ -395,7 +425,7 @@ pub async fn update_me(
              updated_at = NOW()
          WHERE id = $2
            AND is_active = TRUE
-         RETURNING id, tenant_id, display_name, email, role, is_active, avatar_style, avatar_updated_at",
+         RETURNING id, tenant_id, display_name, email, role, is_active, avatar_style, avatar_updated_at, token_version",
     )
     .bind(next_style.as_str())
     .bind(auth.user_id)
@@ -437,6 +467,7 @@ pub(crate) fn issue_session_response(
         session.role,
         session.tenant.as_ref().map(|tenant| tenant.id),
         session.impersonation_event_id,
+        session.token_version,
     )?;
     let max_age_secs = state.config.refresh_ttl_days.saturating_mul(86_400);
     let cookie =
@@ -473,26 +504,76 @@ fn revoke_tokens_sql(condition: &'static str) -> String {
 }
 
 /// Revoke the session of one raw refresh token, ending any impersonation it was carrying out.
-pub(crate) async fn revoke_token<'e>(
-    executor: impl sqlx::PgExecutor<'e>,
+///
+/// Acquires locks in `users` -> `refresh_tokens` order to serialize with concurrent rotations.
+/// If the presented token was already revoked (for example, a stolen cookie was rotated before
+/// sign-out), treats it as token reuse and revokes every active session of that user.
+pub(crate) async fn revoke_token(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     raw: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(&revoke_tokens_sql("token_hash = $1"))
-        .bind(hash_token(raw))
-        .execute(executor)
+    let token_hash = hash_token(raw);
+    let user_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT user_id FROM refresh_tokens WHERE token_hash = $1")
+            .bind(&token_hash)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let Some(user_id) = user_id else {
+        return Ok(());
+    };
+
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .execute(&mut **tx)
         .await?;
+
+    let revoked_at: Option<Option<DateTime<Utc>>> = sqlx::query_scalar(
+        "SELECT revoked_at FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE",
+    )
+    .bind(&token_hash)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    let Some(revoked_at) = revoked_at else {
+        return Ok(());
+    };
+
+    if revoked_at.is_some() {
+        revoke_all_active_tokens(tx, user_id).await?;
+    } else {
+        sqlx::query(&revoke_tokens_sql("token_hash = $1"))
+            .bind(&token_hash)
+            .execute(&mut **tx)
+            .await?;
+    }
     Ok(())
 }
 
-/// Revoke every active session of a user, ending any impersonation they were carrying out.
+/// Revoke every active session of a user, bump `users.token_version` so existing access tokens
+/// are rejected immediately, and end any impersonations they were carrying out or targeted by.
 pub(crate) async fn revoke_all_active_tokens(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
 ) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("UPDATE users SET token_version = token_version + 1 WHERE id = $1")
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
     sqlx::query(&revoke_tokens_sql("user_id = $1"))
         .bind(user_id)
         .execute(&mut **tx)
         .await?;
+    sqlx::query(
+        "UPDATE impersonation_events SET ended_at = NOW()
+         WHERE ended_at IS NULL AND target_user_id = $1",
+    )
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 

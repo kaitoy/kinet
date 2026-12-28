@@ -1384,6 +1384,7 @@
           "auth"
         ],
         "summary": "Revoke the current refresh token (if present) and clear the HttpOnly refresh cookie.",
+        "description": "Sends the clearing `Set-Cookie` header even if server-side revocation fails so the browser\ndrops the cookie immediately while still reporting the error to the client.",
         "operationId": "auth_logout",
         "responses": {
           "204": {

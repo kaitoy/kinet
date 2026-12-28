@@ -203,6 +203,9 @@ export const authLoginOptions = <ThrowOnError extends boolean = false>(options?:
 
 /**
  * Revoke the current refresh token (if present) and clear the HttpOnly refresh cookie.
+ *
+ * Sends the clearing `Set-Cookie` header even if server-side revocation fails so the browser
+ * drops the cookie immediately while still reporting the error to the client.
  */
 export const authLogout = <ThrowOnError extends boolean = false>(options?: Options<AuthLogoutData, ThrowOnError>): RequestResult<AuthLogoutResponses, unknown, ThrowOnError> => (options?.client ?? client).post<AuthLogoutResponses, unknown, ThrowOnError>({ url: '/api/v1/auth/logout', ...options });
 

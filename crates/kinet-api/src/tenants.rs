@@ -371,6 +371,17 @@ pub async fn update_tenant(
     Json(req): Json<UpdateTenantRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let display_name = req.display_name.as_deref().map(validate_name).transpose()?;
+    let mut tx = state.pool.begin().await?;
+
+    let was_active: Option<bool> =
+        sqlx::query_scalar("SELECT is_active FROM tenants WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(was_active) = was_active else {
+        return Err(ApiError::NotFound);
+    };
+
     let tenant: TenantResponse = sqlx::query_as(&format!(
         "UPDATE tenants t
          SET display_name = COALESCE($2, display_name),
@@ -382,9 +393,59 @@ pub async fn update_tenant(
     .bind(id)
     .bind(&display_name)
     .bind(req.is_active)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or(ApiError::NotFound)?;
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if was_active && !tenant.is_active {
+        // Lock tenant users in a deterministic order before revoking their refresh tokens so
+        // concurrent per-user rotations/revocations cannot deadlock or miss tokens.
+        sqlx::query("SELECT id FROM users WHERE tenant_id = $1 ORDER BY id FOR UPDATE")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE users SET token_version = token_version + 1 WHERE tenant_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE refresh_tokens
+             SET revoked_at = NOW()
+             WHERE revoked_at IS NULL
+               AND user_id IN (SELECT id FROM users WHERE tenant_id = $1)",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        // End all in-progress impersonations targeting users of this tenant and detach them
+        // (and any read-only browse selection of this tenant) from active super-admin tokens.
+        sqlx::query(
+            "WITH ended AS (
+                 UPDATE impersonation_events
+                 SET ended_at = NOW()
+                 WHERE ended_at IS NULL
+                   AND target_user_id IN (SELECT id FROM users WHERE tenant_id = $1)
+                 RETURNING id
+             )
+             UPDATE refresh_tokens
+             SET impersonation_event_id = NULL
+             WHERE revoked_at IS NULL
+               AND impersonation_event_id IN (SELECT id FROM ended)",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE refresh_tokens
+             SET selected_tenant_id = NULL
+             WHERE revoked_at IS NULL
+               AND selected_tenant_id = $1",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
     Ok(ApiOk(tenant))
 }
 

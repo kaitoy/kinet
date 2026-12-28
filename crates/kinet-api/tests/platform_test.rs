@@ -539,3 +539,76 @@ async fn platform_lists_are_paged_filtered_and_sorted(pool: PgPool) {
         assert_eq!(status, expected, "{path}");
     }
 }
+
+// F35: Disabling a tenant revokes its users' refresh tokens, bumps token_version, and ends
+// impersonations targeting that tenant, so old tokens stay rejected even after re-enabling.
+#[sqlx::test(migrations = "./migrations")]
+async fn disabling_and_reenabling_tenant_keeps_prior_sessions_and_impersonations_revoked(
+    pool: PgPool,
+) {
+    let (app, _, root) = setup(&pool).await;
+    let acme = create_acme(&app, &root).await;
+    let acme_admin_id = user_id(&pool, acme, "admin@example.com").await;
+
+    let mut acme_admin = Session::login(&app, "acme", "admin@example.com").await;
+    let old_access = acme_admin.bearer.clone();
+
+    // Another super-admin browser starts impersonating the Acme admin.
+    let mut imp_root = Session::login(&app, "", "root@example.com").await;
+    assert_eq!(
+        imp_root
+            .change(
+                &app,
+                "impersonate",
+                Some(json!({ "user_id": acme_admin_id }))
+            )
+            .await,
+        StatusCode::OK
+    );
+    let imp_access = imp_root.bearer.clone();
+
+    // Super admin disables Acme via the API.
+    let tenant_uri = format!("/api/v1/platform/tenants/{acme}");
+    let (disable_status, _) = root
+        .call(
+            &app,
+            Method::PATCH,
+            &tenant_uri,
+            Some(json!({ "is_active": false })),
+        )
+        .await;
+    assert_eq!(disable_status, StatusCode::OK);
+
+    // Both the tenant user's access token and the impersonated access token fail immediately.
+    for bearer in [&old_access, &imp_access] {
+        let (st, _) = common::call(&app, Method::GET, "/api/v1/auth/me", None, bearer).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+    }
+
+    // Re-enable the tenant before any old cookie is ever presented.
+    let (enable_status, _) = root
+        .call(
+            &app,
+            Method::PATCH,
+            &tenant_uri,
+            Some(json!({ "is_active": true })),
+        )
+        .await;
+    assert_eq!(enable_status, StatusCode::OK);
+
+    // Pre-disablement refresh cookie and access token must STILL fail after re-enabling.
+    assert_eq!(
+        acme_admin.change(&app, "refresh", None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let (stale_me, _) = common::call(&app, Method::GET, "/api/v1/auth/me", None, &old_access).await;
+    assert_eq!(stale_me, StatusCode::UNAUTHORIZED);
+
+    // The ended impersonation must not resume after re-enabling either.
+    let (stale_imp_me, _) =
+        common::call(&app, Method::GET, "/api/v1/auth/me", None, &imp_access).await;
+    assert_eq!(stale_imp_me, StatusCode::UNAUTHORIZED);
+    assert_eq!(imp_root.change(&app, "refresh", None).await, StatusCode::OK);
+    assert_eq!(imp_root.body["user"]["role"], "super_admin");
+    assert_eq!(imp_root.body["impersonated_by"], Value::Null);
+}

@@ -578,7 +578,7 @@ async fn user_notification_preferences_role_scoping_defaults_and_validation(pool
         "admin-pref@example.com",
         "Admin Pref",
         "Password123!",
-        Role::Admin,
+        Role::SuperAdmin,
         true,
     )
     .await;

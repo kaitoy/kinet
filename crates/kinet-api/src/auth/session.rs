@@ -54,6 +54,7 @@ pub(crate) struct SessionIdentity {
     pub(crate) tenant: Option<TenantSummary>,
     pub(crate) impersonated_by: Option<ImpersonatorSummary>,
     pub(crate) impersonation_event_id: Option<Uuid>,
+    pub(crate) token_version: i64,
 }
 
 impl SessionIdentity {
@@ -78,6 +79,7 @@ impl SessionIdentity {
             tenant,
             impersonated_by,
             impersonation_event_id,
+            token_version: user.token_version,
         })
     }
 }
@@ -230,14 +232,29 @@ async fn rotate_session(
     change: SessionChange,
 ) -> Result<Response, ApiError> {
     let raw_cookie = extract_cookie(headers, REFRESH_COOKIE_NAME).ok_or(ApiError::Unauthorized)?;
+    let token_hash = hash_token(&raw_cookie);
     let mut tx = state.pool.begin().await?;
+
+    // Look up the immutable owner first, then lock `users` before `refresh_tokens` so rotations
+    // and revocations for one user are strictly serialized in a consistent lock order.
+    let user_id: Uuid =
+        sqlx::query_scalar("SELECT user_id FROM refresh_tokens WHERE token_hash = $1")
+            .bind(&token_hash)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::Unauthorized)?;
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+
     let token: TokenRow = sqlx::query_as(
         "SELECT id, user_id, expires_at, revoked_at, selected_tenant_id, impersonation_event_id
          FROM refresh_tokens
          WHERE token_hash = $1
          FOR UPDATE",
     )
-    .bind(hash_token(&raw_cookie))
+    .bind(&token_hash)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::Unauthorized)?;
@@ -268,16 +285,19 @@ async fn rotate_session(
         SessionChange::Keep if is_super_admin => {
             selected_tenant_id = token.selected_tenant_id;
             if let Some(event_id) = token.impersonation_event_id {
-                let target_id: Uuid = sqlx::query_scalar(
-                    "SELECT target_user_id FROM impersonation_events WHERE id = $1",
+                let target_id: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT target_user_id FROM impersonation_events WHERE id = $1 AND ended_at IS NULL",
                 )
                 .bind(event_id)
-                .fetch_one(&mut *tx)
+                .fetch_optional(&mut *tx)
                 .await?;
-                // A target or tenant disabled meanwhile ends the impersonation, not the session.
-                impersonation = load_target(&mut tx, target_id)
-                    .await?
-                    .map(|t| (event_id, t));
+                // An ended impersonation, or a target/tenant disabled meanwhile, ends the impersonation, not the session.
+                impersonation = match target_id {
+                    Some(target_id) => load_target(&mut tx, target_id)
+                        .await?
+                        .map(|t| (event_id, t)),
+                    None => None,
+                };
             }
         }
         SessionChange::Keep | SessionChange::StopImpersonating => {}
@@ -352,7 +372,7 @@ async fn load_active_user(
     let user: Option<UserRow> = sqlx::query_as(
         "SELECT u.id, u.tenant_id, u.display_name, u.email, u.role,
                 u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
-                u.avatar_style, u.avatar_updated_at
+                u.avatar_style, u.avatar_updated_at, u.token_version
          FROM users u
          LEFT JOIN tenants t ON t.id = u.tenant_id
          WHERE u.id = $1",

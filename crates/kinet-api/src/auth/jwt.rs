@@ -40,6 +40,10 @@ pub struct AccessTokenClaims {
     /// Impersonation the token was issued for; it stops working when that impersonation ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kinet_impersonation: Option<String>,
+    /// Per-user token version; incremented on session revocation so older access tokens fail
+    /// live verification immediately.
+    #[serde(default)]
+    pub tv: i64,
     pub iat: u64,
     pub exp: u64,
     pub jti: String,
@@ -191,23 +195,25 @@ impl JwtService {
     /// `kinet-powersync` for workbench-capable roles (`operator`, `admin`, and `super_admin`).
     ///
     /// Requester tokens omit `kinet-powersync` because the requester portal is strictly REST-only.
-    /// `tenant_id` scopes both the REST API and the PowerSync buckets.
+    /// `tenant_id` scopes both the REST API and the PowerSync buckets. Uses token version `0`.
     pub fn issue_access_token(
         &self,
         user_id: Uuid,
         role: Role,
         tenant_id: impl Into<Option<Uuid>>,
     ) -> Result<String, ApiError> {
-        self.issue_session_token(user_id, role, tenant_id.into(), None)
+        self.issue_session_token(user_id, role, tenant_id.into(), None, 0)
     }
 
-    /// Like [`Self::issue_access_token`], tying the token to an impersonation, if any.
+    /// Like [`Self::issue_access_token`], tying the token to an impersonation (if any) and the
+    /// user's current `token_version`.
     pub fn issue_session_token(
         &self,
         user_id: Uuid,
         role: Role,
         tenant_id: Option<Uuid>,
         impersonation_event_id: Option<Uuid>,
+        token_version: i64,
     ) -> Result<String, ApiError> {
         let iat = now_secs()?;
         let mut aud = vec![KINET_API_AUDIENCE.to_string()];
@@ -221,6 +227,7 @@ impl JwtService {
             kinet_role: role.as_str().to_string(),
             kinet_tenant: tenant_id.map(|id| id.to_string()),
             kinet_impersonation: impersonation_event_id.map(|id| id.to_string()),
+            tv: token_version,
             iat,
             exp: iat + self.access_ttl_secs,
             jti: Uuid::now_v7().to_string(),
@@ -289,8 +296,8 @@ impl JwtService {
 
     /// Verify an RS256 access token's signature, expiry, issuer, and `kinet-api` audience.
     ///
-    /// To authenticate a request use [`AuthUser::from_access_token`], which also rejects tokens
-    /// of an ended impersonation.
+    /// To authenticate a request use [`AuthUser::from_access_token`], which also checks the
+    /// caller's live database state (`is_active`, role, tenant, `token_version`, and impersonation).
     pub fn verify_access_token(&self, token: &str) -> Result<AuthUser, ApiError> {
         let claims: AccessTokenClaims = self.verify(token, KINET_API_AUDIENCE)?;
 
@@ -315,6 +322,7 @@ impl JwtService {
             role,
             tenant_id,
             impersonation_event_id,
+            token_version: claims.tv,
         })
     }
 
@@ -389,6 +397,7 @@ mod tests {
             kinet_role: "operator".to_string(),
             kinet_tenant: Some(Uuid::now_v7().to_string()),
             kinet_impersonation: None,
+            tv: 0,
             iat: past - 60,
             exp: past,
             jti: Uuid::now_v7().to_string(),
@@ -408,6 +417,7 @@ mod tests {
             kinet_role: "operator".to_string(),
             kinet_tenant: Some(Uuid::now_v7().to_string()),
             kinet_impersonation: None,
+            tv: 0,
             iat: future - 300,
             exp: future,
             jti: Uuid::now_v7().to_string(),
@@ -473,5 +483,13 @@ mod tests {
             svc.verify_download_token(&access),
             Err(ApiError::Unauthorized)
         ));
+
+        let versioned = svc
+            .issue_session_token(attachment_id, Role::Admin, Some(Uuid::now_v7()), None, 42)
+            .unwrap();
+        assert_eq!(
+            svc.verify_access_token(&versioned).unwrap().token_version,
+            42
+        );
     }
 }

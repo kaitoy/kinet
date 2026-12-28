@@ -1,50 +1,15 @@
+mod common;
+
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
-use kinet_api::auth::jwt::JwtService;
-use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
-use kinet_api::config::Config;
+use kinet_api::auth::Role;
 use kinet_api::openapi::{openapi_json_pretty, ApiDoc};
-use kinet_api::{build_router, AppState};
 use serde_json::Value;
-use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 use utoipa::OpenApi;
-use uuid::Uuid;
-
-fn stateless_app() -> (axum::Router, AppState) {
-    let config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    let pool = PgPoolOptions::new()
-        .connect_lazy(&config.database_url)
-        .expect("lazy pool creation should not require a live database");
-    let jwt = Arc::new(
-        JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
-            .expect("ephemeral RS256 keypair should succeed"),
-    );
-    let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
-        config.attachment_upload_concurrency,
-    ));
-    let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
-        config.password_hash_max_concurrent,
-        std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
-    ));
-    let state = AppState {
-        pool,
-        config: Arc::new(config),
-        jwt,
-        decision: None,
-        storage: None,
-        upload_semaphore,
-        password_limiter,
-        cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
-        email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
-    };
-    let app = build_router(state.clone());
-    (app, state)
-}
 
 #[test]
 fn checked_in_openapi_json_matches_generated_spec_without_drift() {
@@ -112,18 +77,40 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
     assert_eq!(doc.info.title, "kinet API");
 }
 
-#[tokio::test]
-async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers() {
-    let (app, state) = stateless_app();
-    let user_id = Uuid::now_v7();
-    let operator_token = state
-        .jwt
-        .issue_access_token(user_id, Role::Operator, DEFAULT_TENANT_ID)
-        .expect("operator token");
-    let requester_token = state
-        .jwt
-        .issue_access_token(user_id, Role::Requester, DEFAULT_TENANT_ID)
-        .expect("requester token");
+#[sqlx::test(migrations = "./migrations")]
+async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "scalar-admin@example.com",
+        "Scalar Admin",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let operator_id = common::create_local_user(
+        &pool,
+        "scalar-ops@example.com",
+        "Scalar Ops",
+        "OpsPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let requester_id = common::create_local_user(
+        &pool,
+        "scalar-req@example.com",
+        "Scalar Req",
+        "ReqPass123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+    let admin_bearer = common::bearer_for(&state, admin_id, Role::Admin);
+    let operator_bearer = common::bearer_for(&state, operator_id, Role::Operator);
+    let requester_bearer = common::bearer_for(&state, requester_id, Role::Requester);
+    let operator_raw = operator_bearer.trim_start_matches("Bearer ");
 
     for path in ["/openapi.json", "/api-doc", "/api-doc/scalar.js"] {
         // 1. Unauthenticated -> 401
@@ -140,7 +127,7 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers() {
             .oneshot(
                 Request::builder()
                     .uri(path)
-                    .header(header::AUTHORIZATION, format!("Basic {operator_token}"))
+                    .header(header::AUTHORIZATION, format!("Basic {operator_raw}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -176,7 +163,7 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers() {
             .oneshot(
                 Request::builder()
                     .uri(path)
-                    .header(header::AUTHORIZATION, format!("Bearer {requester_token}"))
+                    .header(header::AUTHORIZATION, &requester_bearer)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -187,6 +174,20 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers() {
             StatusCode::FORBIDDEN,
             "{path} requester must be forbidden"
         );
+
+        // 4b. Admin role -> 200 OK
+        let admin_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::AUTHORIZATION, &admin_bearer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(admin_resp.status(), StatusCode::OK, "{path} admin ok");
     }
 
     // 5. Operator GET /openapi.json returns live spec matching checked-in JSON
@@ -195,7 +196,7 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers() {
         .oneshot(
             Request::builder()
                 .uri("/openapi.json")
-                .header(header::AUTHORIZATION, format!("Bearer {operator_token}"))
+                .header(header::AUTHORIZATION, &operator_bearer)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -216,7 +217,7 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers() {
         .oneshot(
             Request::builder()
                 .uri("/api-doc")
-                .header(header::AUTHORIZATION, format!("Bearer {operator_token}"))
+                .header(header::AUTHORIZATION, &operator_bearer)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -272,7 +273,7 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers() {
         .oneshot(
             Request::builder()
                 .uri("/api-doc/scalar.js")
-                .header(header::AUTHORIZATION, format!("Bearer {operator_token}"))
+                .header(header::AUTHORIZATION, &operator_bearer)
                 .body(Body::empty())
                 .unwrap(),
         )

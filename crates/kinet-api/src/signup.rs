@@ -336,9 +336,9 @@ pub async fn complete_signup(
     .ok_or_else(invalid_link)?;
     let created = create_tenant_tx(&mut tx, state.config.max_tenants, new).await?;
     if let Some(old_session) = extract_cookie(&headers, REFRESH_COOKIE_NAME) {
-        revoke_token(&mut *tx, &old_session).await?;
+        revoke_token(&mut tx, &old_session).await?;
     }
-    open_session(&state, tx, created.admin_id).await
+    open_session(&state, tx, created.admin_id, None).await
 }
 
 #[cfg(test)]

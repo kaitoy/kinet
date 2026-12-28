@@ -1269,7 +1269,11 @@ export default function OpsApp() {
     } else {
       await enqueueOpsLifecycle(() => clearOpsOpfsDatabases().catch(() => undefined));
     }
-    await logout().catch(() => undefined);
+    try {
+      await logout();
+    } catch {
+      // AuthContext keeps pendingLogout persisted and surfaces a retryable warning on /login.
+    }
   }, [sessionKey, logout]);
 
   if (sessionKey !== null && dbState?.status === 'error' && dbState.sessionKey === sessionKey) {
