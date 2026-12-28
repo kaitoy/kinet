@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
-import type { TicketRecord } from '../../shared/types';
+import type { PortalTicketRecord } from '../../shared/types';
 import { PortalTicketDetail } from '../PortalTicketDetail';
 import { PortalTicketList } from '../PortalTicketList';
 import { emptyTicketList, jsonResponse, pageOf } from '@/test-utils/apiResponse';
@@ -14,7 +14,7 @@ const BOB = {
   created_at: '2026-12-05T08:00:00Z',
 };
 
-const TICKET = {
+const TICKET: PortalTicketRecord<'request'> = {
   id: '01950000-0000-7000-8000-000000000201',
   ticket_key: 'REQ-1',
   ticket_type: 'request',
@@ -25,15 +25,13 @@ const TICKET = {
   requester_id: OWNER_ID,
   requester_email: 'alice@example.com',
   requester_name: 'Alice Owner',
-  assignee_id: null,
-  assignee_group_id: null,
   details: {},
   version: 1,
   is_archived: false,
   created_at: '2026-12-05T08:00:00Z',
   updated_at: '2026-12-05T08:00:00Z',
   closed_at: null,
-} as TicketRecord;
+};
 
 const BASE = `/api/v1/portal/tickets/${TICKET.id}`;
 

@@ -13,13 +13,13 @@ import {
   useDelayedPending,
 } from '@/shared/DesignPrimitives';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
-import type { Page, TicketRecord, TicketSchemaBundle } from '@/shared/types';
+import type { Page, PortalTicketRecord, TicketSchemaBundle } from '@/shared/types';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 
 /** Props for {@link PortalTicketList}. */
 export interface PortalTicketListProps {
   /** Page of requester tickets returned by `/api/v1/portal/tickets`, or `null` before the first. */
-  page: Page<TicketRecord> | null;
+  page: Page<PortalTicketRecord> | null;
   /** Active portal ticket schema (defaults to {@link DEFAULT_TICKET_SCHEMA}). */
   schema?: TicketSchemaBundle;
   /** Whether a ticket list request is in flight. */

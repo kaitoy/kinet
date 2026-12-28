@@ -102,6 +102,19 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         "expected all 100 REST operations in OpenAPI spec"
     );
 
+    // PortalTicketRecord must omit internal operator assignment fields.
+    let portal_ticket_props = parsed["components"]["schemas"]["PortalTicketRecord"]["properties"]
+        .as_object()
+        .expect("PortalTicketRecord schema properties");
+    assert!(
+        !portal_ticket_props.contains_key("assignee_id"),
+        "PortalTicketRecord must not expose assignee_id"
+    );
+    assert!(
+        !portal_ticket_props.contains_key("assignee_group_id"),
+        "PortalTicketRecord must not expose assignee_group_id"
+    );
+
     // Sanity check ApiDoc::openapi() directly too.
     let doc = ApiDoc::openapi();
     assert_eq!(doc.info.title, "kinet API");

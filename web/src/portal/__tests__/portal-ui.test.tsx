@@ -5,7 +5,11 @@ import { SELECT_EMPTY_VALUE } from '@/lib/utils';
 import { AuthProvider } from '../../auth/AuthContext';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
 import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
-import type { TicketCommentRecord, TicketRecord, TicketSchemaBundle } from '../../shared/types';
+import type {
+  PortalTicketRecord,
+  TicketCommentRecord,
+  TicketSchemaBundle,
+} from '../../shared/types';
 import PortalApp from '../PortalApp';
 import { PortalCreateTicket } from '../PortalCreateTicket';
 import { PortalTicketDetail } from '../PortalTicketDetail';
@@ -17,7 +21,9 @@ import { selectRadixOption } from '@/test-utils/radix';
 /** Signed-in requester who owns the fixture tickets. */
 const REQUESTER_ID = '01950000-0000-7000-8000-000000000020';
 
-function makeInquiryTicket(overrides: Partial<TicketRecord<'inquiry'>> = {}): TicketRecord<'inquiry'> {
+function makeInquiryTicket(
+  overrides: Partial<PortalTicketRecord<'inquiry'>> = {},
+): PortalTicketRecord<'inquiry'> {
   return {
     id: '01950000-0000-7000-8000-000000000201',
     ticket_key: 'INQ-12',
@@ -29,8 +35,6 @@ function makeInquiryTicket(overrides: Partial<TicketRecord<'inquiry'>> = {}): Ti
     requester_id: '01950000-0000-7000-8000-000000000020',
     requester_email: 'alice@kinet.local',
     requester_name: 'Alice Requester',
-    assignee_id: null,
-    assignee_group_id: null,
     details: {
       category: 'vpn',
       channel: 'portal',
@@ -44,7 +48,9 @@ function makeInquiryTicket(overrides: Partial<TicketRecord<'inquiry'>> = {}): Ti
   };
 }
 
-function makeRequestTicket(overrides: Partial<TicketRecord<'request'>> = {}): TicketRecord<'request'> {
+function makeRequestTicket(
+  overrides: Partial<PortalTicketRecord<'request'>> = {},
+): PortalTicketRecord<'request'> {
   return {
     id: '01950000-0000-7000-8000-000000000202',
     ticket_key: 'REQ-8',
@@ -56,8 +62,6 @@ function makeRequestTicket(overrides: Partial<TicketRecord<'request'>> = {}): Ti
     requester_id: '01950000-0000-7000-8000-000000000020',
     requester_email: 'alice@kinet.local',
     requester_name: 'Alice Requester',
-    assignee_id: '01950000-0000-7000-8000-000000000010',
-    assignee_group_id: null,
     details: {
       request_category: 'access',
       target_system: 'github',

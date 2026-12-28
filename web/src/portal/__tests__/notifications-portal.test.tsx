@@ -7,14 +7,14 @@ import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
 import type {
   NotificationListResponse,
   NotificationRecord,
-  TicketRecord,
+  PortalTicketRecord,
 } from '@/shared/types';
 import { emptyTicketList, jsonResponse } from '@/test-utils/apiResponse';
 import PortalApp from '../PortalApp';
 
 const REQUESTER_ID = '01950000-0000-7000-8000-000000000020';
 
-const INQUIRY_TICKET: TicketRecord<'inquiry'> = {
+const INQUIRY_TICKET: PortalTicketRecord<'inquiry'> = {
   id: '01950000-0000-7000-8000-000000000201',
   ticket_key: 'INQ-12',
   ticket_type: 'inquiry',
@@ -25,8 +25,6 @@ const INQUIRY_TICKET: TicketRecord<'inquiry'> = {
   requester_id: REQUESTER_ID,
   requester_email: 'alice@kinet.local',
   requester_name: 'Alice Requester',
-  assignee_id: '01950000-0000-7000-8000-000000000010',
-  assignee_group_id: null,
   details: { category: 'vpn', channel: 'portal' },
   version: 2,
   is_archived: false,

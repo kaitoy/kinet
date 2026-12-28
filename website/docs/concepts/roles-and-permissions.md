@@ -29,7 +29,7 @@ A fourth role, **Super Admin** (`super_admin`), sits above the tenants: it manag
 
 - **Administrators and Operators** sign in and are routed to `/ops`. Their browser downloads the Operator Workbench bundle, connects to PowerSync, and maintains a local OPFS SQLite copy of active tickets.
 - **Requesters** sign in and are routed to `/portal`. Their browser never downloads the Operator Workbench code, PowerSync SDK, or SQLite WebAssembly. Every request goes through dedicated `/api/v1/portal/*` REST endpoints scoped strictly to `Inquiry` and `Request` tickets that the requester owns or participates in. Cancelling a ticket and managing its participants stay limited to the owner.
-- Non-requester-visible custom fields and all `Internal` comments are stripped on the server before any response leaves the API.
+- Non-requester-visible custom fields, internal operator and group assignments, and all `Internal` comments are excluded on the server before any response leaves the API.
 
 ## Shadow-requester linking
 

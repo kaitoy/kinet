@@ -13,7 +13,12 @@ import { NotificationHistoryView } from '@/shared/notifications/NotificationHist
 import { NotificationsProvider } from '@/shared/notifications/NotificationsContext';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
-import type { NotificationType, Page, TicketRecord, TicketSchemaBundle } from '@/shared/types';
+import type {
+  NotificationType,
+  Page,
+  PortalTicketRecord,
+  TicketSchemaBundle,
+} from '@/shared/types';
 import { PortalCreateTicket } from './PortalCreateTicket';
 import { PortalTicketDetail } from './PortalTicketDetail';
 import { PortalTicketList } from './PortalTicketList';
@@ -33,7 +38,7 @@ function PortalTicketDetailRoute({
 }: {
   schema: TicketSchemaBundle;
   onBack: () => void;
-  onTicketUpdated: (ticket: TicketRecord) => void;
+  onTicketUpdated: (ticket: PortalTicketRecord) => void;
   currentUserId: string;
 }) {
   const { ticketId } = useParams<{ ticketId: string }>();
@@ -67,7 +72,7 @@ export default function PortalApp() {
   /** Offset requested last, which a retry or a return to the list asks for again. */
   const offsetRef = useRef(0);
 
-  const [page, setPage] = useState<Page<TicketRecord> | null>(null);
+  const [page, setPage] = useState<Page<PortalTicketRecord> | null>(null);
   const [schema, setSchema] = useState<TicketSchemaBundle>(DEFAULT_TICKET_SCHEMA);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -104,7 +109,7 @@ export default function PortalApp() {
     setListError(null);
 
     const query = buildListQuery({ limit: LIST_PAGE_SIZE, offset });
-    void apiFetch<Page<TicketRecord>>(`/api/v1/portal/tickets?${query}`, {
+    void apiFetch<Page<PortalTicketRecord>>(`/api/v1/portal/tickets?${query}`, {
       signal: controller.signal,
     })
       .then((data) => {
@@ -139,7 +144,7 @@ export default function PortalApp() {
   }, [loadTickets]);
 
   const handleCreated = useCallback(
-    (created: TicketRecord) => {
+    (created: PortalTicketRecord) => {
       // The new ticket is the first one of the first page.
       loadTickets(0);
       navigate(`/portal/tickets/${encodeURIComponent(created.id)}`);
@@ -147,7 +152,7 @@ export default function PortalApp() {
     [loadTickets, navigate],
   );
 
-  const handleTicketUpdated = useCallback((updated: TicketRecord) => {
+  const handleTicketUpdated = useCallback((updated: PortalTicketRecord) => {
     setPage(
       (prev) =>
         prev && {

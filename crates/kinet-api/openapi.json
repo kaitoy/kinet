@@ -3179,7 +3179,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_Page_TicketRecord"
+                  "$ref": "#/components/schemas/ApiResponse_Page_PortalTicketRecord"
                 }
               }
             }
@@ -3243,7 +3243,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_TicketRecord"
+                  "$ref": "#/components/schemas/ApiResponse_PortalTicketRecord"
                 }
               }
             }
@@ -3888,7 +3888,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_TicketRecord"
+                  "$ref": "#/components/schemas/ApiResponse_PortalTicketRecord"
                 }
               }
             }
@@ -7645,6 +7645,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "User update timed out waiting for a concurrent lock",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -9145,6 +9155,160 @@
           }
         }
       },
+      "ApiResponse_Page_PortalTicketRecord": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Requester-safe ticket record returned by `/api/v1/portal/tickets*` endpoints.\n\nOmits internal operator assignment fields (`assignee_id` and `assignee_group_id`) that are\nonly exposed to workbench operators via [`crate::tickets::TicketRecord`].",
+                  "required": [
+                    "id",
+                    "ticket_key",
+                    "ticket_type",
+                    "title",
+                    "description",
+                    "status",
+                    "priority",
+                    "details",
+                    "version",
+                    "is_archived",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "closed_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "Timestamp when the ticket transitioned to a closed status, if closed."
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Timestamp when the ticket was created."
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "Detailed ticket description."
+                    },
+                    "details": {
+                      "type": "object",
+                      "description": "Requester-visible type-specific custom detail fields."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Unique ticket identifier (UUIDv7)."
+                    },
+                    "is_archived": {
+                      "type": "boolean",
+                      "description": "Whether the ticket has been archived."
+                    },
+                    "priority": {
+                      "type": "string",
+                      "description": "Ticket priority key."
+                    },
+                    "requester_email": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Normalized email address of the ticket requester."
+                    },
+                    "requester_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid",
+                      "description": "UUID of the requester account that owns the ticket, if linked."
+                    },
+                    "requester_name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Display name of the ticket requester."
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "Current workflow status key."
+                    },
+                    "ticket_key": {
+                      "type": "string",
+                      "description": "Human-readable per-tenant ticket key (for example, `INQ-1` or `REQ-42`)."
+                    },
+                    "ticket_type": {
+                      "type": "string",
+                      "description": "Portal ticket type (`\"inquiry\"` or `\"request\"`)."
+                    },
+                    "title": {
+                      "type": "string",
+                      "description": "Short ticket summary."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Timestamp when the ticket was last updated."
+                    },
+                    "version": {
+                      "type": "integer",
+                      "format": "int32",
+                      "description": "Monotonically increasing optimistic concurrency version."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_Page_SchemaAuditLogItem": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -10338,7 +10502,134 @@
             ],
             "properties": {
               "ticket": {
-                "$ref": "#/components/schemas/TicketRecord"
+                "$ref": "#/components/schemas/PortalTicketRecord",
+                "description": "Requester-safe ticket record (without internal assignee fields)."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_PortalTicketRecord": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Requester-safe ticket record returned by `/api/v1/portal/tickets*` endpoints.\n\nOmits internal operator assignment fields (`assignee_id` and `assignee_group_id`) that are\nonly exposed to workbench operators via [`crate::tickets::TicketRecord`].",
+            "required": [
+              "id",
+              "ticket_key",
+              "ticket_type",
+              "title",
+              "description",
+              "status",
+              "priority",
+              "details",
+              "version",
+              "is_archived",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "closed_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Timestamp when the ticket transitioned to a closed status, if closed."
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timestamp when the ticket was created."
+              },
+              "description": {
+                "type": "string",
+                "description": "Detailed ticket description."
+              },
+              "details": {
+                "type": "object",
+                "description": "Requester-visible type-specific custom detail fields."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Unique ticket identifier (UUIDv7)."
+              },
+              "is_archived": {
+                "type": "boolean",
+                "description": "Whether the ticket has been archived."
+              },
+              "priority": {
+                "type": "string",
+                "description": "Ticket priority key."
+              },
+              "requester_email": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Normalized email address of the ticket requester."
+              },
+              "requester_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "UUID of the requester account that owns the ticket, if linked."
+              },
+              "requester_name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Display name of the ticket requester."
+              },
+              "status": {
+                "type": "string",
+                "description": "Current workflow status key."
+              },
+              "ticket_key": {
+                "type": "string",
+                "description": "Human-readable per-tenant ticket key (for example, `INQ-1` or `REQ-42`)."
+              },
+              "ticket_type": {
+                "type": "string",
+                "description": "Portal ticket type (`\"inquiry\"` or `\"request\"`)."
+              },
+              "title": {
+                "type": "string",
+                "description": "Short ticket summary."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timestamp when the ticket was last updated."
+              },
+              "version": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Monotonically increasing optimistic concurrency version."
               }
             }
           },
@@ -13007,7 +13298,110 @@
         ],
         "properties": {
           "ticket": {
-            "$ref": "#/components/schemas/TicketRecord"
+            "$ref": "#/components/schemas/PortalTicketRecord",
+            "description": "Requester-safe ticket record (without internal assignee fields)."
+          }
+        }
+      },
+      "PortalTicketRecord": {
+        "type": "object",
+        "description": "Requester-safe ticket record returned by `/api/v1/portal/tickets*` endpoints.\n\nOmits internal operator assignment fields (`assignee_id` and `assignee_group_id`) that are\nonly exposed to workbench operators via [`crate::tickets::TicketRecord`].",
+        "required": [
+          "id",
+          "ticket_key",
+          "ticket_type",
+          "title",
+          "description",
+          "status",
+          "priority",
+          "details",
+          "version",
+          "is_archived",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Timestamp when the ticket transitioned to a closed status, if closed."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the ticket was created."
+          },
+          "description": {
+            "type": "string",
+            "description": "Detailed ticket description."
+          },
+          "details": {
+            "type": "object",
+            "description": "Requester-visible type-specific custom detail fields."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Unique ticket identifier (UUIDv7)."
+          },
+          "is_archived": {
+            "type": "boolean",
+            "description": "Whether the ticket has been archived."
+          },
+          "priority": {
+            "type": "string",
+            "description": "Ticket priority key."
+          },
+          "requester_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Normalized email address of the ticket requester."
+          },
+          "requester_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "UUID of the requester account that owns the ticket, if linked."
+          },
+          "requester_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name of the ticket requester."
+          },
+          "status": {
+            "type": "string",
+            "description": "Current workflow status key."
+          },
+          "ticket_key": {
+            "type": "string",
+            "description": "Human-readable per-tenant ticket key (for example, `INQ-1` or `REQ-42`)."
+          },
+          "ticket_type": {
+            "type": "string",
+            "description": "Portal ticket type (`\"inquiry\"` or `\"request\"`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short ticket summary."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the ticket was last updated."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Monotonically increasing optimistic concurrency version."
           }
         }
       },

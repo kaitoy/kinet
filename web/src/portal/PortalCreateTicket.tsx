@@ -35,8 +35,8 @@ import {
 } from '@/shared/ticketSchema';
 import {
   TICKET_TYPE_LABELS,
+  type PortalTicketRecord,
   type Priority,
-  type TicketRecord,
   type TicketSchemaBundle,
 } from '@/shared/types';
 import {
@@ -51,7 +51,7 @@ export interface PortalCreateTicketProps {
   /** Active portal ticket schema (defaults to {@link DEFAULT_TICKET_SCHEMA}). */
   schema?: TicketSchemaBundle;
   /** Callback invoked after the server creates the new ticket. */
-  onCreated: (ticket: TicketRecord) => void;
+  onCreated: (ticket: PortalTicketRecord) => void;
   /** Callback invoked when the requester cancels ticket creation. */
   onCancel: () => void;
 }
@@ -153,7 +153,7 @@ export function PortalCreateTicket({
 
     setIsSubmitting(true);
     try {
-      const created = await apiFetch<TicketRecord>('/api/v1/portal/tickets', {
+      const created = await apiFetch<PortalTicketRecord>('/api/v1/portal/tickets', {
         method: 'POST',
         body: JSON.stringify({
           ticket_type: ticketType,
