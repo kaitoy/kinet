@@ -218,11 +218,16 @@ mod tests {
         let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
             config.attachment_upload_concurrency,
         ));
+        let suggestions_rate_limiter =
+            Arc::new(crate::tickets::suggestions::SuggestionsRateLimiter::new(
+                config.suggestions_max_per_tenant_per_minute,
+            ));
         AppState {
             pool,
             config: Arc::new(config),
             jwt,
             decision: None,
+            suggestions_rate_limiter,
             storage: None,
             upload_semaphore,
             cipher: Arc::new(crate::crypto::SecretCipher::for_test_ephemeral()),

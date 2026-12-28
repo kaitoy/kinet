@@ -1821,7 +1821,17 @@ async fn dynamic_decision_api_suggestions_uses_custom_options(pool: PgPool) {
         StatusCode::CREATED
     );
 
-    let ticket_id = Uuid::now_v7();
+    let ticket_id = insert_test_ticket(
+        &pool,
+        "INC-9010",
+        "incident",
+        "new",
+        "medium",
+        admin_id,
+        json!({}),
+        false,
+    )
+    .await;
     let (st, _, resp) = common::read_response_json(
         common::send_request(
             &app,
@@ -2110,4 +2120,264 @@ async fn schema_audit_logs_supports_filtering_sorting_and_validation(pool: PgPoo
             "expected 400 for {bad_url}"
         );
     }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn schema_enforces_field_option_default_value_and_body_limits(pool: PgPool) {
+    use kinet_api::schema::{
+        MAX_SCHEMA_FIELDS_PER_TENANT, MAX_SCHEMA_OPTIONS_PER_FIELD,
+        MAX_TEXTAREA_DEFAULT_VALUE_CHARS, MAX_TEXT_DEFAULT_VALUE_CHARS,
+    };
+
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-limits@kinet.local",
+        "Limits Admin",
+        "Password123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+
+    // 1. Oversized default_value on text and textarea fields rejected with 400
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "too_long_text_default",
+                "label": "Too Long Text",
+                "scope": "global",
+                "field_kind": "text",
+                "default_value": "a".repeat(MAX_TEXT_DEFAULT_VALUE_CHARS + 1)
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "too_long_textarea_default",
+                "label": "Too Long Textarea",
+                "scope": "global",
+                "field_kind": "textarea",
+                "default_value": "a".repeat(MAX_TEXTAREA_DEFAULT_VALUE_CHARS + 1)
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 2. Oversized schema request body (> 256 KiB) rejected with 413 Payload Too Large
+    let huge_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/schema/fields",
+        Some(json!({
+            "field_key": "oversized_body",
+            "label": "Oversized",
+            "scope": "global",
+            "field_kind": "textarea",
+            "default_value": "z".repeat(260 * 1024)
+        })),
+        Some(&admin_auth),
+        None,
+    )
+    .await;
+    assert_eq!(huge_resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // 3. Initial options list exceeding MAX_SCHEMA_OPTIONS_PER_FIELD rejected BEFORE any INSERT
+    let too_many_initial_opts: Vec<Value> = (0..=MAX_SCHEMA_OPTIONS_PER_FIELD)
+        .map(|i| json!({ "option_key": format!("opt_{i}"), "label": format!("Opt {i}") }))
+        .collect();
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "too_many_opts",
+                "label": "Too Many Opts",
+                "scope": "global",
+                "field_kind": "select",
+                "options": too_many_initial_opts
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let inserted_bad_field: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ticket_field_definitions WHERE field_key = 'too_many_opts')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!inserted_bad_field);
+
+    // 4. Option cap on a single field: 200 initial options succeed, 201st option via POST fails with 400
+    let max_initial_opts: Vec<Value> = (0..MAX_SCHEMA_OPTIONS_PER_FIELD)
+        .map(|i| json!({ "option_key": format!("opt_{i}"), "label": format!("Opt {i}") }))
+        .collect();
+    let (st, _, maxed_field) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "maxed_select",
+                "label": "Maxed Select",
+                "scope": "global",
+                "field_kind": "select",
+                "options": max_initial_opts
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::CREATED,
+        "create 200-option field: {maxed_field}"
+    );
+    let maxed_field_id = maxed_field["id"].as_str().unwrap();
+
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/schema/fields/{maxed_field_id}/options"),
+            Some(json!({ "option_key": "opt_overflow", "label": "Overflow" })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 5. Reactivating an inactive option when 200 active options already exist is rejected with 400
+    let legacy_inactive_opt_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO ticket_field_options (
+             id, field_definition_id, option_key, label, display_order, is_active,
+             is_closed, is_initial, is_reopen_target, tenant_id
+         )
+         VALUES ($1, $2, 'legacy_extra', 'Legacy Extra', 999, FALSE, FALSE, FALSE, FALSE,
+                 '01950000-0000-7000-8000-000000000001')",
+    )
+    .bind(legacy_inactive_opt_id)
+    .bind(Uuid::parse_str(maxed_field_id).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/schema/options/{legacy_inactive_opt_id}"),
+            Some(json!({ "is_active": true })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 6. Field count cap per tenant: fill up to MAX_SCHEMA_FIELDS_PER_TENANT, then 101st fails with 400
+    let current_fields: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ticket_field_definitions
+         WHERE tenant_id = '01950000-0000-7000-8000-000000000001'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for i in 0..(MAX_SCHEMA_FIELDS_PER_TENANT - current_fields) {
+        let (st, _, body) = common::read_response_json(
+            common::send_request(
+                &app,
+                Method::POST,
+                "/api/v1/schema/fields",
+                Some(json!({
+                    "field_key": format!("filler_field_{i}"),
+                    "label": format!("Filler {i}"),
+                    "scope": "global",
+                    "field_kind": "text"
+                })),
+                Some(&admin_auth),
+                None,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "filler {i}: {body}");
+    }
+
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::POST,
+            "/api/v1/schema/fields",
+            Some(json!({
+                "field_key": "overflow_field",
+                "label": "Overflow Field",
+                "scope": "global",
+                "field_kind": "text"
+            })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 7. Reactivating an inactive field when 100 active fields already exist is rejected with 400
+    let legacy_inactive_field_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO ticket_field_definitions (
+             id, field_key, label, scope, field_kind, storage_kind, is_system,
+             is_required, display_order, requester_visible, is_active, tenant_id
+         )
+         VALUES ($1, 'legacy_inactive_field', 'Legacy Inactive', 'global', 'text', 'detail',
+                 FALSE, FALSE, 999, FALSE, FALSE, '01950000-0000-7000-8000-000000000001')",
+    )
+    .bind(legacy_inactive_field_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (st, _, _) = common::read_response_json(
+        common::send_request(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/schema/fields/{legacy_inactive_field_id}"),
+            Some(json!({ "is_active": true })),
+            Some(&admin_auth),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
 }

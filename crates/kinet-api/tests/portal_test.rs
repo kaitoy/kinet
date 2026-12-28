@@ -1059,3 +1059,95 @@ async fn ticket_and_participant_lists_are_paged(pool: sqlx::PgPool) {
     let (status, _) = get(participants, bob).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn portal_create_hides_existence_of_hidden_and_inactive_custom_fields(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-f39@example.com",
+        "Admin F39",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let req_id = common::create_local_user(
+        &pool,
+        "req-f39@example.com",
+        "Req F39",
+        "ReqPass123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+    let req_auth = common::bearer_for(&state, req_id, Role::Requester);
+
+    // Create a hidden (requester_visible = false) active inquiry field
+    let (st, hidden_field) = common::call(
+        &app,
+        Method::POST,
+        "/api/v1/schema/fields",
+        Some(json!({
+            "field_key": "legal_hold",
+            "label": "Legal Hold",
+            "scope": "inquiry",
+            "field_kind": "text",
+            "requester_visible": false
+        })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{hidden_field}");
+
+    // Create a requester-visible inquiry field and deactivate it
+    let (st, retired_field) = common::call(
+        &app,
+        Method::POST,
+        "/api/v1/schema/fields",
+        Some(json!({
+            "field_key": "retired_portal_code",
+            "label": "Retired Portal Code",
+            "scope": "inquiry",
+            "field_kind": "text",
+            "requester_visible": true
+        })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{retired_field}");
+    let retired_id = retired_field["id"].as_str().unwrap();
+    let (st, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/schema/fields/{retired_id}"),
+        Some(json!({ "is_active": false })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Nonexistent, hidden, and inactive keys must produce the exact same unknown-key error template
+    for key in ["no_such_field", "legal_hold", "retired_portal_code"] {
+        let (st, err) = common::call(
+            &app,
+            Method::POST,
+            "/api/v1/portal/tickets",
+            Some(json!({
+                "ticket_type": "inquiry",
+                "title": "Probe hidden field",
+                "details": { key: "probe" }
+            })),
+            &req_auth,
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "key={key}: {err}");
+        assert_eq!(err["code"], "validation_error");
+        assert_eq!(
+            err["message"],
+            format!("invalid details for ticket type 'inquiry': unknown key '{key}'")
+        );
+    }
+}

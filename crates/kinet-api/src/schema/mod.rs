@@ -18,6 +18,21 @@ use crate::domain::ticket::is_valid_iso8601;
 use crate::domain::TicketType;
 use crate::error::ApiError;
 
+/// Maximum number of ticket field definitions (system + custom) allowed per tenant.
+pub const MAX_SCHEMA_FIELDS_PER_TENANT: i64 = 100;
+
+/// Maximum number of selectable options allowed on a single `select` or `multi_select` field.
+pub const MAX_SCHEMA_OPTIONS_PER_FIELD: usize = 200;
+
+/// Maximum character length allowed for a `text` field's configured `default_value`.
+pub const MAX_TEXT_DEFAULT_VALUE_CHARS: usize = 500;
+
+/// Maximum character length allowed for a `textarea` field's configured `default_value`.
+pub const MAX_TEXTAREA_DEFAULT_VALUE_CHARS: usize = 4_000;
+
+/// Maximum serialized JSON byte length allowed for any field's configured `default_value` (4 KiB).
+pub const MAX_DEFAULT_VALUE_JSON_BYTES: usize = 4 * 1024;
+
 const RESERVED_DETAIL_FIELD_KEYS: &[&str] = &[
     "id",
     "ticket_key",
@@ -294,7 +309,7 @@ pub fn validate_option_key(key: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Validate a configured `default_value` JSON value against `kind` and currently active option keys.
+/// Validate a configured `default_value` JSON value against `kind`, size bounds, and currently active option keys.
 pub fn validate_default_value(
     kind: FieldKind,
     value: &Value,
@@ -302,6 +317,35 @@ pub fn validate_default_value(
 ) -> Result<(), ApiError> {
     if value.is_null() {
         return Ok(());
+    }
+    let serialized_len = serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .unwrap_or(usize::MAX);
+    if serialized_len > MAX_DEFAULT_VALUE_JSON_BYTES {
+        return Err(ApiError::Validation(format!(
+            "default_value must be at most {MAX_DEFAULT_VALUE_JSON_BYTES} bytes when serialized"
+        )));
+    }
+    match kind {
+        FieldKind::Text => {
+            if let Some(s) = value.as_str() {
+                if s.chars().count() > MAX_TEXT_DEFAULT_VALUE_CHARS {
+                    return Err(ApiError::Validation(format!(
+                        "default_value for text fields must be at most {MAX_TEXT_DEFAULT_VALUE_CHARS} characters"
+                    )));
+                }
+            }
+        }
+        FieldKind::Textarea => {
+            if let Some(s) = value.as_str() {
+                if s.chars().count() > MAX_TEXTAREA_DEFAULT_VALUE_CHARS {
+                    return Err(ApiError::Validation(format!(
+                        "default_value for textarea fields must be at most {MAX_TEXTAREA_DEFAULT_VALUE_CHARS} characters"
+                    )));
+                }
+            }
+        }
+        _ => {}
     }
     validate_typed_value(
         "default_value",
@@ -355,11 +399,17 @@ fn validate_typed_value(
                     "field '{field_key}' must be an array of option keys"
                 )));
             };
+            if items.len() > MAX_SCHEMA_OPTIONS_PER_FIELD {
+                return Err(ApiError::Validation(format!(
+                    "field '{field_key}' must select at most {MAX_SCHEMA_OPTIONS_PER_FIELD} options"
+                )));
+            }
             if require_non_empty && items.is_empty() {
                 return Err(ApiError::Validation(format!(
                     "required field '{field_key}' must select at least one option"
                 )));
             }
+            let active_option_set: HashSet<&str> = active_option_keys.iter().copied().collect();
             let mut seen = HashSet::with_capacity(items.len());
             for item in items {
                 let Some(s) = item.as_str() else {
@@ -372,7 +422,7 @@ fn validate_typed_value(
                         "field '{field_key}' contains duplicate option '{s}'"
                     )));
                 }
-                if !active_option_keys.contains(&s) && !grandfathered_multi_keys.contains(s) {
+                if !active_option_set.contains(s) && !grandfathered_multi_keys.contains(s) {
                     return Err(ApiError::Validation(format!(
                         "field '{field_key}' has invalid or inactive option '{s}'"
                     )));
@@ -786,6 +836,15 @@ impl TicketSchemaSnapshot {
             .collect()
     }
 
+    /// Return the set of active `detail` field keys scoped to `global` or `ticket_type`.
+    pub fn active_detail_field_keys(&self, ticket_type: TicketType) -> HashSet<&str> {
+        self.detail_fields_for_type(ticket_type)
+            .into_iter()
+            .filter(|f| f.definition.is_active)
+            .map(|f| f.definition.field_key.as_str())
+            .collect()
+    }
+
     /// Validate a ticket priority, grandfathering an unchanged inactive priority when `existing` matches.
     pub fn validate_priority(
         &self,
@@ -856,14 +915,15 @@ impl TicketSchemaSnapshot {
                     "invalid details for ticket type '{ticket_type}': unknown key '{key}'"
                 )));
             };
-            if !field.definition.is_active {
+            if requester_only {
+                if !field.definition.requester_visible || !field.definition.is_active {
+                    return Err(ApiError::Validation(format!(
+                        "invalid details for ticket type '{ticket_type}': unknown key '{key}'"
+                    )));
+                }
+            } else if !field.definition.is_active {
                 return Err(ApiError::Validation(format!(
                     "invalid details for ticket type '{ticket_type}': field '{key}' is inactive"
-                )));
-            }
-            if requester_only && !field.definition.requester_visible {
-                return Err(ApiError::Validation(format!(
-                    "invalid details for ticket type '{ticket_type}': field '{key}' is not available in the requester portal"
                 )));
             }
             if value.is_null() {
@@ -1739,5 +1799,103 @@ mod tests {
         assert_eq!(snap.priority_display_order("unknown"), None);
         assert_eq!(snap.priority_label("urgent"), "Urgent");
         assert_eq!(snap.priority_label("super_high"), "Super High");
+    }
+
+    #[test]
+    fn enforces_default_value_size_and_multi_select_limits() {
+        // Text default value: 500 chars ok, 501 chars rejected
+        let ok_text = json!("a".repeat(MAX_TEXT_DEFAULT_VALUE_CHARS));
+        assert!(validate_default_value(FieldKind::Text, &ok_text, &[]).is_ok());
+        let long_text = json!("a".repeat(MAX_TEXT_DEFAULT_VALUE_CHARS + 1));
+        assert!(validate_default_value(FieldKind::Text, &long_text, &[]).is_err());
+
+        // Textarea default value: 4000 ASCII chars (4002 JSON bytes <= 4096) ok, 4001 rejected
+        let ok_textarea = json!("a".repeat(MAX_TEXTAREA_DEFAULT_VALUE_CHARS));
+        assert!(validate_default_value(FieldKind::Textarea, &ok_textarea, &[]).is_ok());
+        let long_textarea = json!("a".repeat(MAX_TEXTAREA_DEFAULT_VALUE_CHARS + 1));
+        assert!(validate_default_value(FieldKind::Textarea, &long_textarea, &[]).is_err());
+
+        // Multi-byte UTF-8 textarea within 4000 chars but > 4 KiB serialized JSON rejected
+        let multibyte_textarea = json!("あ".repeat(1500)); // 4500 UTF-8 bytes > 4096
+        assert!(validate_default_value(FieldKind::Textarea, &multibyte_textarea, &[]).is_err());
+
+        // MultiSelect rejects > MAX_SCHEMA_OPTIONS_PER_FIELD items before iterating
+        let option_keys: Vec<String> = (0..=MAX_SCHEMA_OPTIONS_PER_FIELD)
+            .map(|i| format!("o{i}"))
+            .collect();
+        let option_refs: Vec<&str> = option_keys.iter().map(String::as_str).collect();
+        let oversized_multi = Value::Array(
+            option_keys
+                .iter()
+                .map(|k| Value::String(k.clone()))
+                .collect(),
+        );
+        assert!(validate_typed_value(
+            "tags",
+            FieldKind::MultiSelect,
+            &oversized_multi,
+            &option_refs,
+            &HashSet::new(),
+            false,
+        )
+        .is_err());
+
+        // Exactly MAX_SCHEMA_OPTIONS_PER_FIELD items succeeds in linear time
+        let exact_multi = Value::Array(
+            option_keys[..MAX_SCHEMA_OPTIONS_PER_FIELD]
+                .iter()
+                .map(|k| Value::String(k.clone()))
+                .collect(),
+        );
+        assert!(validate_typed_value(
+            "tags",
+            FieldKind::MultiSelect,
+            &exact_multi,
+            &option_refs,
+            &HashSet::new(),
+            false,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn portal_create_returns_identical_unknown_key_error_for_missing_hidden_and_inactive_fields() {
+        let mut fields = sample_snapshot().fields().to_vec();
+        fields.push(make_field(
+            "retired_portal_field",
+            "inquiry",
+            "text",
+            "detail",
+            false,
+            false,
+            None,
+            true,
+            false,
+            vec![],
+        ));
+        let snap = TicketSchemaSnapshot::from_parts(fields);
+
+        let err_msg = |key: &str, val: Value| -> String {
+            let mut raw = Map::new();
+            raw.insert("customer_ref".to_string(), json!("ACME-1"));
+            raw.insert(key.to_string(), val);
+            match snap.normalize_and_validate_details_for_create(TicketType::Inquiry, &raw, true) {
+                Err(ApiError::Validation(msg)) => msg,
+                other => panic!("expected Validation error for '{key}', got {other:?}"),
+            }
+        };
+
+        for (key, val) in [
+            ("nonexistent_key", json!("x")),
+            ("internal_note", json!("x")),
+            ("internal_note", Value::Null),
+            ("retired_portal_field", json!("x")),
+            ("retired_portal_field", Value::Null),
+        ] {
+            assert_eq!(
+                err_msg(key, val),
+                format!("invalid details for ticket type 'inquiry': unknown key '{key}'")
+            );
+        }
     }
 }

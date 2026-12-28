@@ -52,6 +52,7 @@ use crate::config::Config;
 use crate::crypto::SecretCipher;
 use crate::decision::DecisionClient;
 use crate::notifications::smtp::EmailSender;
+use crate::tickets::suggestions::SuggestionsRateLimiter;
 
 /// Liveness and readiness status payload returned by `/healthz` and `/readyz`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -67,6 +68,8 @@ pub struct AppState {
     pub jwt: Arc<JwtService>,
     /// Optional Jev-compatible Decision API client (`None` when disabled).
     pub decision: Option<Arc<DecisionClient>>,
+    /// Per-tenant sliding-window rate limiter for Decision API suggestion requests.
+    pub suggestions_rate_limiter: Arc<SuggestionsRateLimiter>,
     /// Optional S3-compatible attachment object store (`None` when attachments are disabled).
     pub storage: Option<Arc<dyn AttachmentStore>>,
     /// Global semaphore bounding concurrent attachment upload requests.

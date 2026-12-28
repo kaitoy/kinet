@@ -93,6 +93,7 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `DECISION_API_TIMEOUT_MS` | `5000` | `100`–`60000` | 上流 HTTP タイムアウト（ミリ秒）。 |
 | `DECISION_API_AUTH_HEADER` | `jev`: `Authorization`、`microsoft`: `api-key`、`gemini`: `x-goog-api-key` | HTTP ヘッダー名 | `DECISION_API_KEY` を送るヘッダー（`Authorization` で接頭辞がない場合は `Bearer ` を自動付与）。 |
 | `DECISION_API_CONTEXT_FIELD` | `jev`/`microsoft`: `state`、`gemini`: `input` | `state` または `input` | 評価ペイロードを格納する JSON フィールド名。 |
+| `SUGGESTIONS_MAX_PER_TENANT_PER_MINUTE` | `30` | 整数 `1`–`10000` | テナントごとに直近 60 秒間で許可される Decision API 提案評価の上限回数。上限を超えると `Retry-After` ヘッダー付きで HTTP `429 Too Many Requests` が返されます。 |
 
 ## 添付ファイルストレージ（任意） {#attachment-storage-optional}
 

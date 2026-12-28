@@ -215,7 +215,20 @@ async fn enforces_operator_auth_and_returns_disabled_when_unconfigured(pool: sql
     let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
     let req_auth = common::bearer_for(&state, req_id, Role::Requester);
 
-    let ticket_id = Uuid::now_v7();
+    let ticket_id = insert_ticket(
+        &pool,
+        "INC-000001",
+        "incident",
+        "Checkout API returning 503 errors",
+        "Payments failing since 14:00 UTC",
+        "new",
+        "medium",
+        req_id,
+        json!({ "affected_service": "payments" }),
+        false,
+        5,
+    )
+    .await;
     let path = format!("/api/v1/tickets/{ticket_id}/suggestions");
     let payload = json!({
         "ticket_type": "incident",
@@ -682,8 +695,30 @@ async fn handles_empty_context_invalid_details_and_upstream_failures(pool: sqlx:
         true,
     )
     .await;
+    let req_id = common::create_local_user(
+        &pool,
+        "req-edge@example.com",
+        "Req Edge",
+        "ReqPass123!",
+        Role::Requester,
+        true,
+    )
+    .await;
 
-    let ticket_id = Uuid::now_v7();
+    let ticket_id = insert_ticket(
+        &pool,
+        "INC-000002",
+        "incident",
+        "Checkout API outage",
+        "Requests failing with 500",
+        "new",
+        "medium",
+        req_id,
+        json!({}),
+        false,
+        5,
+    )
+    .await;
     let path = format!("/api/v1/tickets/{ticket_id}/suggestions");
 
     // 1. Mock upstream returning 500 with sensitive text -> 400 / blank early exits make 0 calls,
@@ -820,4 +855,205 @@ async fn handles_empty_context_invalid_details_and_upstream_failures(pool: sqlx:
         .to_string()
         .contains("super-secret-timeout-key"));
     slow_handle.abort();
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn rejects_missing_ticket_filters_unknown_details_and_enforces_per_tenant_rate_limit(
+    pool: sqlx::PgPool,
+) {
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops-sec@example.com",
+        "Ops Sec",
+        "OpsPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let req_id = common::create_local_user(
+        &pool,
+        "req-sec@example.com",
+        "Req Sec",
+        "ReqPass123!",
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let ticket_id = insert_ticket(
+        &pool,
+        "INC-000101",
+        "incident",
+        "Payment gateway latency spike",
+        "Elevated p99 latency on checkout",
+        "new",
+        "medium",
+        req_id,
+        json!({ "affected_service": "payments" }),
+        false,
+        5,
+    )
+    .await;
+
+    // Create a second tenant with its own operator and ticket to verify per-tenant rate isolation
+    let other_tenant_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO tenants (id, slug, display_name) VALUES ($1, 'other-sug', 'Other')")
+        .bind(other_tenant_id)
+        .execute(&pool)
+        .await
+        .expect("insert second tenant");
+    sqlx::query("SELECT seed_tenant_ticket_fields($1)")
+        .bind(other_tenant_id)
+        .execute(&pool)
+        .await
+        .expect("seed second tenant fields");
+    let other_ops_id = common::create_tenant_user(
+        &pool,
+        other_tenant_id,
+        "ops-other@example.com",
+        "Other Ops",
+        "OpsPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let other_ticket_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO tickets (
+             id, ticket_key, ticket_type, title, description, status, priority,
+             requester_id, details, version, is_archived, tenant_id
+         )
+         VALUES ($1, 'INC-1', 'incident', 'Other outage', 'Details', 'new', 'medium', $2, '{}', 1, FALSE, $3)",
+    )
+    .bind(other_ticket_id)
+    .bind(other_ops_id)
+    .bind(other_tenant_id)
+    .execute(&pool)
+    .await
+    .expect("insert other tenant ticket");
+
+    let ok_body = serde_json::to_vec(&json!({
+        "answers": {
+            "priority": { "choice": "high", "probabilities": { "high": 0.90 } }
+        }
+    }))
+    .expect("serialize ok response");
+    let (mock_url, captured, handle) =
+        spawn_mock_decision_server("/v1/systemone", StatusCode::OK, ok_body, 0).await;
+
+    let mut cfg = Config::for_test("postgres://kinet:kinet@127.0.0.1:5432/kinet");
+    cfg.suggestions_max_per_tenant_per_minute = 2;
+    cfg.decision_api = Some(DecisionApiConfig {
+        provider: DecisionApiProvider::Jev,
+        endpoint_url: mock_url,
+        api_key: None,
+        model: "jev-latest".to_string(),
+        timeout_ms: 2000,
+        auth_header: "Authorization".to_string(),
+        context_field: DecisionContextField::State,
+    });
+    let (app, state) = common::test_app_with_config(pool.clone(), cfg);
+    let ops_auth = common::bearer_for(&state, ops_id, Role::Operator);
+    let other_token = state
+        .jwt
+        .issue_access_token(other_ops_id, Role::Operator, other_tenant_id)
+        .expect("issue other tenant token");
+    let other_ops_auth = format!("Bearer {other_token}");
+
+    let payload = json!({
+        "ticket_type": "incident",
+        "title": "Payment gateway latency spike",
+        "description": "Elevated p99 latency on checkout",
+        "priority": "medium",
+        "details": {
+            "affected_service": "payments",
+            "attacker_injected_key": "SUPER_SECRET_INJECTED_VALUE",
+            "channel": "wrong_scope_field_value"
+        }
+    });
+
+    // 1. Nonexistent ticket ID returns 404 Not Found and does not call Decision API
+    let missing_resp = common::send_request(
+        &app,
+        Method::POST,
+        &format!("/api/v1/tickets/{}/suggestions", Uuid::now_v7()),
+        Some(payload.clone()),
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(captured.lock().expect("lock").len(), 0);
+
+    // 2. First two requests for default tenant succeed and strip unknown / wrong-scope detail keys
+    let path = format!("/api/v1/tickets/{ticket_id}/suggestions");
+    for _ in 0..2 {
+        let resp = common::send_request(
+            &app,
+            Method::POST,
+            &path,
+            Some(payload.clone()),
+            Some(&ops_auth),
+            None,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+    {
+        let calls = captured.lock().expect("lock");
+        assert_eq!(calls.len(), 2);
+        let ctx = calls[0].body["state"].as_str().expect("state string");
+        assert!(ctx.contains("affected_service=payments"), "ctx: {ctx}");
+        assert!(
+            !ctx.contains("attacker_injected_key") && !ctx.contains("SUPER_SECRET_INJECTED_VALUE"),
+            "unknown detail keys must not be forwarded to Decision API: {ctx}"
+        );
+        assert!(
+            !ctx.contains("wrong_scope_field_value"),
+            "wrong-scope detail keys must not be forwarded to Decision API: {ctx}"
+        );
+    }
+
+    // 3. Third request within the 60s window returns 429 Too Many Requests with Retry-After header
+    let limited_resp = common::send_request(
+        &app,
+        Method::POST,
+        &path,
+        Some(payload.clone()),
+        Some(&ops_auth),
+        None,
+    )
+    .await;
+    let (limited_status, limited_headers, limited_body) =
+        common::read_response_json(limited_resp).await;
+    assert_eq!(limited_status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(limited_body["code"], "too_many_requests");
+    let retry_after: u64 = limited_headers
+        .get(axum::http::header::RETRY_AFTER)
+        .expect("429 response must include Retry-After header")
+        .to_str()
+        .expect("valid header string")
+        .parse()
+        .expect("numeric Retry-After");
+    assert!((1..=60).contains(&retry_after));
+    assert_eq!(
+        captured.lock().expect("lock").len(),
+        2,
+        "rate-limited request must not invoke upstream Decision API"
+    );
+
+    // 4. Other tenant is unaffected by default tenant's rate limit
+    let other_resp = common::send_request(
+        &app,
+        Method::POST,
+        &format!("/api/v1/tickets/{other_ticket_id}/suggestions"),
+        Some(payload),
+        Some(&other_ops_auth),
+        None,
+    )
+    .await;
+    assert_eq!(other_resp.status(), StatusCode::OK);
+    assert_eq!(captured.lock().expect("lock").len(), 3);
+
+    handle.abort();
 }

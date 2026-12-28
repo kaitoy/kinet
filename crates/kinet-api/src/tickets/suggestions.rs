@@ -1,8 +1,11 @@
 //! Decision API suggestion endpoint, PostgreSQL candidate pre-filtering, and threshold filtering.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, State};
+use axum::http::{header, HeaderValue};
 use axum::response::IntoResponse;
 use axum::Json;
 use chrono::{DateTime, Utc};
@@ -31,6 +34,79 @@ const MAX_DETAIL_VALUE_CHARS: usize = 200;
 const MAX_CANDIDATE_TITLE_CHARS: usize = 200;
 const MAX_CANDIDATE_DESCRIPTION_CHARS: usize = 300;
 const MAX_CANDIDATE_SERVICE_CHARS: usize = 100;
+const MAX_SUGGESTION_DETAIL_FIELDS: usize = 20;
+const MAX_SUGGESTION_OPTIONS_PER_FIELD: usize = 50;
+const MAX_SUGGESTION_CRITERIA_CHARS: usize = 500;
+const MAX_SUGGESTION_LABEL_CHARS: usize = 100;
+const MAX_SUGGESTION_CONTEXT_CHARS: usize = 16_000;
+const SUGGESTIONS_RATE_WINDOW: Duration = Duration::from_secs(60);
+const RATE_LIMITER_PRUNE_THRESHOLD: usize = 256;
+
+/// In-memory per-tenant sliding-window rate limiter for Decision API suggestion requests.
+#[derive(Debug)]
+pub struct SuggestionsRateLimiter {
+    max_per_minute: usize,
+    window: Duration,
+    requests_by_tenant: Mutex<HashMap<Uuid, VecDeque<Instant>>>,
+}
+
+impl SuggestionsRateLimiter {
+    /// Construct a new rate limiter permitting up to `max_per_minute` requests per tenant per 60 seconds.
+    pub fn new(max_per_minute: usize) -> Self {
+        Self {
+            max_per_minute: max_per_minute.max(1),
+            window: SUGGESTIONS_RATE_WINDOW,
+            requests_by_tenant: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Record a request for `tenant_id` if within budget, or return the `Retry-After` delay in seconds.
+    pub fn check_and_record(&self, tenant_id: Uuid) -> Result<(), u64> {
+        self.check_and_record_at(tenant_id, Instant::now())
+    }
+
+    fn check_and_record_at(&self, tenant_id: Uuid, now: Instant) -> Result<(), u64> {
+        let mut map = self
+            .requests_by_tenant
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if map.len() > RATE_LIMITER_PRUNE_THRESHOLD {
+            map.retain(|_, timestamps| {
+                while timestamps
+                    .front()
+                    .is_some_and(|&ts| now.saturating_duration_since(ts) >= self.window)
+                {
+                    timestamps.pop_front();
+                }
+                !timestamps.is_empty()
+            });
+        }
+
+        let timestamps = map.entry(tenant_id).or_default();
+        while timestamps
+            .front()
+            .is_some_and(|&ts| now.saturating_duration_since(ts) >= self.window)
+        {
+            timestamps.pop_front();
+        }
+
+        if timestamps.len() >= self.max_per_minute {
+            let oldest = *timestamps.front().expect("non-empty when at or above cap");
+            let elapsed = now.saturating_duration_since(oldest);
+            let remaining = self.window.saturating_sub(elapsed);
+            let retry_after_secs = remaining
+                .as_millis()
+                .saturating_add(999)
+                .saturating_div(1000)
+                .clamp(1, self.window.as_secs() as u128) as u64;
+            return Err(retry_after_secs);
+        }
+
+        timestamps.push_back(now);
+        Ok(())
+    }
+}
 
 const PRIORITY_INSTRUCTIONS: &str = "Select the most appropriate ITSM ticket priority.";
 
@@ -48,7 +124,7 @@ fn default_empty_details() -> Value {
 }
 
 fn option_criteria_text(field_label: &str, opt: &FieldOptionRecord) -> String {
-    if let Some(desc) = opt
+    let raw = if let Some(desc) = opt
         .description
         .as_deref()
         .map(str::trim)
@@ -58,9 +134,12 @@ fn option_criteria_text(field_label: &str, opt: &FieldOptionRecord) -> String {
     } else {
         format!(
             "Select '{}' ({}) for {}.",
-            opt.label, opt.option_key, field_label
+            truncate_chars(&opt.label, MAX_SUGGESTION_LABEL_CHARS),
+            opt.option_key,
+            truncate_chars(field_label, MAX_SUGGESTION_LABEL_CHARS)
         )
-    }
+    };
+    truncate_chars(&raw, MAX_SUGGESTION_CRITERIA_CHARS)
 }
 
 /// Request payload for `POST /api/v1/tickets/{id}/suggestions`.
@@ -221,6 +300,7 @@ fn build_suggestion_questions(
     if active_priorities.len() >= 2 {
         let criteria: BTreeMap<String, String> = active_priorities
             .iter()
+            .take(MAX_SUGGESTION_OPTIONS_PER_FIELD)
             .map(|opt| {
                 (
                     opt.option_key.clone(),
@@ -237,11 +317,16 @@ fn build_suggestion_questions(
         );
     }
 
-    for detail_field in schema.suggestable_select_detail_fields(ticket_type) {
+    for detail_field in schema
+        .suggestable_select_detail_fields(ticket_type)
+        .into_iter()
+        .take(MAX_SUGGESTION_DETAIL_FIELDS)
+    {
         let criteria: BTreeMap<String, String> = detail_field
             .options
             .iter()
             .filter(|opt| opt.is_active)
+            .take(MAX_SUGGESTION_OPTIONS_PER_FIELD)
             .map(|opt| {
                 (
                     opt.option_key.clone(),
@@ -252,13 +337,16 @@ fn build_suggestion_questions(
         if criteria.len() < 2 {
             continue;
         }
+        let label = truncate_chars(&detail_field.definition.label, MAX_SUGGESTION_LABEL_CHARS);
         questions.insert(
             format!("detail__{}", detail_field.definition.field_key),
             DecisionQuestion::Choice {
-                instructions: format!(
-                    "Select the most appropriate '{}' value for this {} ticket.",
-                    detail_field.definition.label,
-                    ticket_type.as_str()
+                instructions: truncate_chars(
+                    &format!(
+                        "Select the most appropriate '{label}' value for this {} ticket.",
+                        ticket_type.as_str()
+                    ),
+                    MAX_SUGGESTION_CRITERIA_CHARS,
                 ),
                 criteria,
             },
@@ -311,6 +399,7 @@ fn build_suggestion_questions(
 }
 
 fn format_suggestion_context(
+    schema: &TicketSchemaSnapshot,
     req: &TicketSuggestionsRequest,
     candidates: &[CandidateTicket],
     now: DateTime<Utc>,
@@ -329,9 +418,11 @@ fn format_suggestion_context(
         out.push_str(&format!("- Description: {description}\n"));
     }
 
+    let allowed_detail_keys = schema.active_detail_field_keys(req.ticket_type);
     if let Some(details_obj) = req.details.as_object() {
         let mut pairs: Vec<(&str, String)> = details_obj
             .iter()
+            .filter(|(key, _)| allowed_detail_keys.contains(key.as_str()))
             .filter_map(|(key, val)| match val {
                 Value::Null => None,
                 Value::String(s) => {
@@ -400,7 +491,7 @@ fn format_suggestion_context(
         }
     }
 
-    out
+    truncate_chars(&out, MAX_SUGGESTION_CONTEXT_CHARS)
 }
 
 fn filter_and_build_response(
@@ -412,6 +503,7 @@ fn filter_and_build_response(
     let active_priority_keys: Vec<&str> = schema
         .active_priority_options()
         .into_iter()
+        .take(MAX_SUGGESTION_OPTIONS_PER_FIELD)
         .map(|opt| opt.option_key.as_str())
         .collect();
     let current_priority = req
@@ -435,7 +527,11 @@ fn filter_and_build_response(
     };
 
     let mut detail_fields = Vec::new();
-    for detail_field in schema.suggestable_select_detail_fields(req.ticket_type) {
+    for detail_field in schema
+        .suggestable_select_detail_fields(req.ticket_type)
+        .into_iter()
+        .take(MAX_SUGGESTION_DETAIL_FIELDS)
+    {
         let field_key = detail_field.definition.field_key.as_str();
         let q_key = format!("detail__{field_key}");
         let Some(ans) = answers.get(&q_key) else {
@@ -445,6 +541,7 @@ fn filter_and_build_response(
             .options
             .iter()
             .filter(|opt| opt.is_active)
+            .take(MAX_SUGGESTION_OPTIONS_PER_FIELD)
             .map(|opt| opt.option_key.as_str())
             .collect();
         let Some(res) = resolve_choice_answer(ans, &allowed) else {
@@ -530,6 +627,8 @@ fn filter_and_build_response(
         (status = 400, description = "Invalid request payload", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
+        (status = 404, description = "Ticket not found", body = ErrorResponse),
+        (status = 429, description = "Suggestions rate limit exceeded", body = ErrorResponse),
         (status = 502, description = "Decision API upstream failure", body = ErrorResponse),
         (status = 504, description = "Decision API request timed out", body = ErrorResponse),
     )
@@ -540,8 +639,19 @@ pub async fn suggest_ticket_fields(
     Path(ticket_id): Path<Uuid>,
     Json(req): Json<TicketSuggestionsRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let ticket_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tickets WHERE id = $1 AND tenant_id = $2)",
+    )
+    .bind(ticket_id)
+    .bind(operator.tenant_id)
+    .fetch_one(&state.pool)
+    .await?;
+    if !ticket_exists {
+        return Err(ApiError::NotFound);
+    }
+
     let Some(decision_client) = state.decision.as_ref() else {
-        return Ok(ApiOk(TicketSuggestionsResponse::empty(false)));
+        return Ok(ApiOk(TicketSuggestionsResponse::empty(false)).into_response());
     };
 
     let details_obj = match &req.details {
@@ -557,7 +667,21 @@ pub async fn suggest_ticket_fields(
     let trimmed_title = req.title.trim();
     let trimmed_desc = req.description.trim();
     if trimmed_title.is_empty() && trimmed_desc.is_empty() {
-        return Ok(ApiOk(TicketSuggestionsResponse::empty(true)));
+        return Ok(ApiOk(TicketSuggestionsResponse::empty(true)).into_response());
+    }
+
+    if let Err(retry_after_secs) = state
+        .suggestions_rate_limiter
+        .check_and_record(operator.tenant_id)
+    {
+        let mut resp = ApiError::TooManyRequests(format!(
+            "Suggestions rate limit exceeded; retry after {retry_after_secs} seconds"
+        ))
+        .into_response();
+        if let Ok(val) = HeaderValue::from_str(&retry_after_secs.to_string()) {
+            resp.headers_mut().insert(header::RETRY_AFTER, val);
+        }
+        return Ok(resp);
     }
 
     let excluded_ids = normalize_existing_linked_ids(&req.existing_linked_ticket_ids);
@@ -621,12 +745,12 @@ pub async fn suggest_ticket_fields(
     .await?;
 
     let schema = TicketSchemaSnapshot::load(&state.pool, operator.tenant_id).await?;
-    let context = format_suggestion_context(&req, &candidates, Utc::now());
+    let context = format_suggestion_context(&schema, &req, &candidates, Utc::now());
     let questions = build_suggestion_questions(&schema, req.ticket_type, &candidates);
     let answers = decision_client.evaluate(&context, &questions).await?;
 
     let response = filter_and_build_response(&schema, &req, &candidates, &answers);
-    Ok(ApiOk(response))
+    Ok(ApiOk(response).into_response())
 }
 
 #[cfg(test)]
@@ -696,6 +820,26 @@ mod tests {
     fn sample_schema() -> TicketSchemaSnapshot {
         use crate::schema::{FieldDefinitionRecord, FieldWithOptions};
         let now = Utc::now();
+        let make_text = |scope: &str, key: &str, label: &str, is_active: bool| FieldWithOptions {
+            definition: FieldDefinitionRecord {
+                id: Uuid::now_v7(),
+                field_key: key.to_string(),
+                label: label.to_string(),
+                scope: scope.to_string(),
+                field_kind: "text".to_string(),
+                storage_kind: "detail".to_string(),
+                is_system: false,
+                is_required: false,
+                default_value: None,
+                placeholder: None,
+                display_order: 0,
+                requester_visible: false,
+                is_active,
+                created_at: now,
+                updated_at: now,
+            },
+            options: Vec::new(),
+        };
         let make_select = |scope: &str,
                            key: &str,
                            label: &str,
@@ -766,6 +910,9 @@ mod tests {
                     ("sev4", "Sev4", Some("Minor")),
                 ],
             ),
+            make_text("incident", "impact", "Impact", true),
+            make_text("incident", "affected_service", "Affected Service", true),
+            make_text("incident", "retired_note", "Retired Note", false),
             make_select(
                 "change_request",
                 "change_type",
@@ -1002,6 +1149,7 @@ mod tests {
             c1,
         ];
 
+        let schema = sample_schema();
         let req = TicketSuggestionsRequest {
             ticket_type: TicketType::Incident,
             title: "Checkout API returning 503 timeouts".to_string(),
@@ -1010,16 +1158,205 @@ mod tests {
             details: json!({
                 "impact": "checkout blocked",
                 "affected_service": "payments",
-                "severity": null
+                "severity": null,
+                "retired_note": "inactive field must be omitted",
+                "unregistered_attacker_key": "must not be forwarded",
+                "channel": "wrong ticket type must be omitted"
             }),
             existing_linked_ticket_ids: Vec::new(),
         };
 
-        let ctx = format_suggestion_context(&req, &candidates, now);
+        let ctx = format_suggestion_context(&schema, &req, &candidates, now);
         assert!(ctx.contains("Current Ticket:\n- Type: incident\n"));
         assert!(ctx.contains("- Title: Checkout API returning 503 timeouts\n"));
         assert!(ctx.contains("- Details: affected_service=payments, impact=checkout blocked\n"));
+        assert!(!ctx.contains("unregistered_attacker_key"));
+        assert!(!ctx.contains("retired_note"));
+        assert!(!ctx.contains("channel="));
         assert!(ctx.contains("[C0] INC-000041 (incident, status: in_progress, priority: high, updated 15m ago, service: payments): Payment gateway connection pool exhausted — Candidate description\n"));
         assert!(ctx.contains("[C1] CHG-000018 (change_request, status: completed, priority: high, updated 2h ago): Upgrade payment proxy TLS library — Candidate description\n"));
+    }
+
+    #[test]
+    fn caps_questions_options_criteria_and_total_context_length() {
+        use crate::schema::{FieldDefinitionRecord, FieldWithOptions};
+        let now = Utc::now();
+        let mut fields = Vec::new();
+        let long_desc = "x".repeat(900);
+
+        // Priority with 70 options -> capped at MAX_SUGGESTION_OPTIONS_PER_FIELD (50)
+        let prio_id = Uuid::now_v7();
+        fields.push(FieldWithOptions {
+            definition: FieldDefinitionRecord {
+                id: prio_id,
+                field_key: "priority".to_string(),
+                label: "Priority".to_string(),
+                scope: "global".to_string(),
+                field_kind: "select".to_string(),
+                storage_kind: "priority".to_string(),
+                is_system: true,
+                is_required: true,
+                default_value: None,
+                placeholder: None,
+                display_order: 0,
+                requester_visible: true,
+                is_active: true,
+                created_at: now,
+                updated_at: now,
+            },
+            options: (0..70)
+                .map(|i| FieldOptionRecord {
+                    id: Uuid::now_v7(),
+                    field_definition_id: prio_id,
+                    option_key: format!("p{i:02}"),
+                    label: format!("P{i:02}"),
+                    description: Some(long_desc.clone()),
+                    display_order: i,
+                    is_active: true,
+                    is_closed: false,
+                    is_initial: false,
+                    is_reopen_target: false,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .collect(),
+        });
+
+        // 25 active select detail fields with 60 options each -> capped at 20 fields and 50 options
+        for f_idx in 0..25 {
+            let fid = Uuid::now_v7();
+            fields.push(FieldWithOptions {
+                definition: FieldDefinitionRecord {
+                    id: fid,
+                    field_key: format!("sel_{f_idx:02}"),
+                    label: format!("Select Field {f_idx:02} {}", "L".repeat(200)),
+                    scope: "incident".to_string(),
+                    field_kind: "select".to_string(),
+                    storage_kind: "detail".to_string(),
+                    is_system: false,
+                    is_required: false,
+                    default_value: None,
+                    placeholder: None,
+                    display_order: f_idx,
+                    requester_visible: false,
+                    is_active: true,
+                    created_at: now,
+                    updated_at: now,
+                },
+                options: (0..60)
+                    .map(|o_idx| FieldOptionRecord {
+                        id: Uuid::now_v7(),
+                        field_definition_id: fid,
+                        option_key: format!("opt_{o_idx:02}"),
+                        label: format!("Opt {o_idx:02}"),
+                        description: Some(long_desc.clone()),
+                        display_order: o_idx,
+                        is_active: true,
+                        is_closed: false,
+                        is_initial: false,
+                        is_reopen_target: false,
+                        created_at: now,
+                        updated_at: now,
+                    })
+                    .collect(),
+            });
+        }
+
+        // Also add 120 active text detail fields to test MAX_SUGGESTION_CONTEXT_CHARS cap
+        let mut huge_details = serde_json::Map::new();
+        for t_idx in 0..120 {
+            let key = format!("txt_{t_idx:03}");
+            fields.push(FieldWithOptions {
+                definition: FieldDefinitionRecord {
+                    id: Uuid::now_v7(),
+                    field_key: key.clone(),
+                    label: key.clone(),
+                    scope: "incident".to_string(),
+                    field_kind: "text".to_string(),
+                    storage_kind: "detail".to_string(),
+                    is_system: false,
+                    is_required: false,
+                    default_value: None,
+                    placeholder: None,
+                    display_order: 100 + t_idx,
+                    requester_visible: false,
+                    is_active: true,
+                    created_at: now,
+                    updated_at: now,
+                },
+                options: Vec::new(),
+            });
+            huge_details.insert(key, json!("v".repeat(MAX_DETAIL_VALUE_CHARS)));
+        }
+
+        let schema = TicketSchemaSnapshot::from_parts(fields);
+        let qs = build_suggestion_questions(&schema, TicketType::Incident, &[]);
+        let detail_q_count = qs.keys().filter(|k| k.starts_with("detail__")).count();
+        assert_eq!(detail_q_count, MAX_SUGGESTION_DETAIL_FIELDS);
+
+        for (q_key, question) in &qs {
+            let DecisionQuestion::Choice {
+                instructions,
+                criteria,
+            } = question
+            else {
+                panic!("expected Choice for {q_key}");
+            };
+            assert!(
+                instructions.chars().count() <= MAX_SUGGESTION_CRITERIA_CHARS,
+                "{q_key} instructions exceeded cap"
+            );
+            assert_eq!(criteria.len(), MAX_SUGGESTION_OPTIONS_PER_FIELD);
+            for desc in criteria.values() {
+                assert!(
+                    desc.chars().count() <= MAX_SUGGESTION_CRITERIA_CHARS,
+                    "{q_key} criteria exceeded cap"
+                );
+            }
+        }
+
+        let req = TicketSuggestionsRequest {
+            ticket_type: TicketType::Incident,
+            title: "T".repeat(MAX_TITLE_CHARS),
+            description: "D".repeat(MAX_DESCRIPTION_CHARS),
+            priority: None,
+            details: Value::Object(huge_details),
+            existing_linked_ticket_ids: Vec::new(),
+        };
+        let ctx = format_suggestion_context(&schema, &req, &[], now);
+        assert!(
+            ctx.chars().count() <= MAX_SUGGESTION_CONTEXT_CHARS,
+            "context length {} exceeded cap {}",
+            ctx.chars().count(),
+            MAX_SUGGESTION_CONTEXT_CHARS
+        );
+    }
+
+    #[test]
+    fn rate_limiter_enforces_per_tenant_sliding_window() {
+        let limiter = SuggestionsRateLimiter::new(2);
+        let tenant_a = Uuid::now_v7();
+        let tenant_b = Uuid::now_v7();
+        let t0 = Instant::now();
+
+        assert!(limiter.check_and_record_at(tenant_a, t0).is_ok());
+        assert!(limiter
+            .check_and_record_at(tenant_a, t0 + std::time::Duration::from_secs(10))
+            .is_ok());
+
+        let retry = limiter
+            .check_and_record_at(tenant_a, t0 + std::time::Duration::from_secs(15))
+            .expect_err("3rd request within 60s must be limited");
+        assert_eq!(retry, 45);
+
+        // Another tenant has an independent quota
+        assert!(limiter
+            .check_and_record_at(tenant_b, t0 + std::time::Duration::from_secs(15))
+            .is_ok());
+
+        // Once the first request slides out of the 60s window, tenant_a is permitted again
+        assert!(limiter
+            .check_and_record_at(tenant_a, t0 + std::time::Duration::from_secs(60))
+            .is_ok());
     }
 }

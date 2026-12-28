@@ -27,11 +27,17 @@ fn stateless_app() -> (axum::Router, AppState) {
     let upload_semaphore = Arc::new(tokio::sync::Semaphore::new(
         config.attachment_upload_concurrency,
     ));
+    let suggestions_rate_limiter = Arc::new(
+        kinet_api::tickets::suggestions::SuggestionsRateLimiter::new(
+            config.suggestions_max_per_tenant_per_minute,
+        ),
+    );
     let state = AppState {
         pool,
         config: Arc::new(config),
         jwt,
         decision: None,
+        suggestions_rate_limiter,
         storage: None,
         upload_semaphore,
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
