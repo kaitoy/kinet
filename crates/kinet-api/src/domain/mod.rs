@@ -12,7 +12,12 @@ pub use conflict::{
     resolve_ticket_patch, MergeOutcome, MergedTicketFields, TicketPatch, TicketSnapshot,
 };
 pub use link::LinkType;
-pub use ticket::{Priority, TicketType};
+pub use ticket::{
+    validate_comment_body, validate_details_json_size, validate_ticket_description,
+    validate_ticket_title, Priority, TicketType, MAX_COMMENT_BODY_CHARS, MAX_DETAILS_JSON_BYTES,
+    MAX_DETAIL_TEXTAREA_CHARS, MAX_DETAIL_TEXT_CHARS, MAX_TICKET_DESCRIPTION_CHARS,
+    MAX_TICKET_TITLE_CHARS,
+};
 
 /// Domain validation and business-rule errors independent of HTTP/DB transport.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

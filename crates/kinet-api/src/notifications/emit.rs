@@ -1,7 +1,7 @@
 //! Transactional emission of unified 7-event in-app and outbound email notifications,
 //! plus demotion and deactivation cleanup.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use serde_json::json;
 use sqlx::{Postgres, QueryBuilder, Transaction};
@@ -43,6 +43,48 @@ pub(crate) struct TicketNotificationContext<'a> {
     pub app_base_url: Option<&'a str>,
     /// Maximum delivery attempts stamped onto newly enqueued `notification_outbox` rows.
     pub email_max_attempts: i32,
+    /// Maximum number of unique recipients notified by this event (prioritizing direct stakeholders).
+    pub max_recipients_per_event: usize,
+}
+
+/// Ordered, deduplicated recipient list capped at `limit` entries while preserving precedence.
+struct RecipientSet {
+    entries: Vec<(Uuid, NotificationType)>,
+    seen: HashSet<Uuid>,
+    limit: usize,
+    truncated: bool,
+}
+
+impl RecipientSet {
+    fn new(limit: usize) -> Self {
+        let cap = limit.max(1);
+        Self {
+            entries: Vec::new(),
+            seen: HashSet::new(),
+            limit: cap,
+            truncated: false,
+        }
+    }
+
+    fn insert(&mut self, user_id: Uuid, kind: NotificationType) {
+        if self.seen.contains(&user_id) {
+            return;
+        }
+        if self.entries.len() >= self.limit {
+            self.truncated = true;
+            return;
+        }
+        self.seen.insert(user_id);
+        self.entries.push((user_id, kind));
+    }
+
+    fn remaining(&self) -> usize {
+        self.limit.saturating_sub(self.entries.len())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
 }
 
 /// Specific ticket events produced by a single write operation.
@@ -108,7 +150,7 @@ pub(crate) async fn emit_ticket_notifications(
         return Ok(());
     }
 
-    let mut recipients: BTreeMap<Uuid, NotificationType> = BTreeMap::new();
+    let mut recipients = RecipientSet::new(ctx.max_recipients_per_event);
     let mut workbench_subscribers: Option<Vec<Uuid>> = None;
     let mut portal_subscribers: Option<Vec<Uuid>> = None;
 
@@ -143,6 +185,8 @@ pub(crate) async fn emit_ticket_notifications(
                 .fetch_optional(&mut **tx)
                 .await?
         {
+            let fetch_limit =
+                i64::try_from(recipients.remaining().saturating_add(1)).unwrap_or(i64::MAX);
             let member_ids: Vec<Uuid> = sqlx::query_scalar(
                 "SELECT u.id
                  FROM user_group_members m
@@ -150,44 +194,25 @@ pub(crate) async fn emit_ticket_notifications(
                  WHERE m.group_id = $1
                    AND u.is_active = TRUE
                    AND u.role IN ('operator', 'admin')
-                   AND u.id <> $2",
+                   AND u.id <> $2
+                 ORDER BY u.id ASC
+                 LIMIT $3",
             )
             .bind(group_id)
             .bind(ctx.actor_id)
+            .bind(fetch_limit)
             .fetch_all(&mut **tx)
             .await?;
 
             for member_id in member_ids {
-                recipients
-                    .entry(member_id)
-                    .or_insert(NotificationType::TicketGroupAssigned);
+                recipients.insert(member_id, NotificationType::TicketGroupAssigned);
             }
             group_info = Some((group_id, group_name));
         }
     }
 
-    // 3. Ticket creation (precedence 3).
+    // 3. Ticket creation (precedence 3). Notify the direct portal requester before broad operator fan-out.
     if change.ticket_created {
-        if ctx.current_assignee_id.is_none() && ctx.current_assignee_group_id.is_none() {
-            let operator_ids: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT id
-                 FROM users
-                 WHERE is_active = TRUE
-                   AND role IN ('operator', 'admin')
-                   AND id <> $1
-                   AND tenant_id = $2",
-            )
-            .bind(ctx.actor_id)
-            .bind(ctx.tenant_id)
-            .fetch_all(&mut **tx)
-            .await?;
-            for uid in operator_ids {
-                recipients
-                    .entry(uid)
-                    .or_insert(NotificationType::TicketCreated);
-            }
-        }
-
         if ctx.ticket_type.is_portal() {
             if let Some(requester_id) = ctx.current_requester_id {
                 if requester_id != ctx.actor_id {
@@ -204,11 +229,35 @@ pub(crate) async fn emit_ticket_notifications(
                     .fetch_one(&mut **tx)
                     .await?;
                     if eligible {
-                        recipients
-                            .entry(requester_id)
-                            .or_insert(NotificationType::TicketCreated);
+                        recipients.insert(requester_id, NotificationType::TicketCreated);
                     }
                 }
+            }
+        }
+
+        if ctx.current_assignee_id.is_none()
+            && ctx.current_assignee_group_id.is_none()
+            && recipients.remaining() > 0
+        {
+            let fetch_limit =
+                i64::try_from(recipients.remaining().saturating_add(1)).unwrap_or(i64::MAX);
+            let operator_ids: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id
+                 FROM users
+                 WHERE is_active = TRUE
+                   AND role IN ('operator', 'admin')
+                   AND id <> $1
+                   AND tenant_id = $2
+                 ORDER BY id ASC
+                 LIMIT $3",
+            )
+            .bind(ctx.actor_id)
+            .bind(ctx.tenant_id)
+            .bind(fetch_limit)
+            .fetch_all(&mut **tx)
+            .await?;
+            for uid in operator_ids {
+                recipients.insert(uid, NotificationType::TicketCreated);
             }
         }
     }
@@ -222,15 +271,13 @@ pub(crate) async fn emit_ticket_notifications(
             CommentVisibility::Internal => NotificationType::InternalCommentAdded,
         };
         for &uid in wb_ids {
-            recipients.entry(uid).or_insert(kind);
+            recipients.insert(uid, kind);
         }
 
         if visibility == CommentVisibility::Public && ctx.ticket_type.is_portal() {
             let p_ids = fetch_portal_subscribers_cached(tx, ctx, &mut portal_subscribers).await?;
             for &uid in p_ids {
-                recipients
-                    .entry(uid)
-                    .or_insert(NotificationType::PublicCommentAdded);
+                recipients.insert(uid, NotificationType::PublicCommentAdded);
             }
         }
     }
@@ -240,9 +287,7 @@ pub(crate) async fn emit_ticket_notifications(
         let wb_ids =
             fetch_workbench_subscribers_cached(tx, ctx, &mut workbench_subscribers).await?;
         for &uid in wb_ids {
-            recipients
-                .entry(uid)
-                .or_insert(NotificationType::PriorityEscalated);
+            recipients.insert(uid, NotificationType::PriorityEscalated);
         }
     }
 
@@ -251,23 +296,27 @@ pub(crate) async fn emit_ticket_notifications(
         let wb_ids =
             fetch_workbench_subscribers_cached(tx, ctx, &mut workbench_subscribers).await?;
         for &uid in wb_ids {
-            recipients
-                .entry(uid)
-                .or_insert(NotificationType::TicketStatusChanged);
+            recipients.insert(uid, NotificationType::TicketStatusChanged);
         }
 
         if ctx.ticket_type.is_portal() {
             let p_ids = fetch_portal_subscribers_cached(tx, ctx, &mut portal_subscribers).await?;
             for &uid in p_ids {
-                recipients
-                    .entry(uid)
-                    .or_insert(NotificationType::TicketStatusChanged);
+                recipients.insert(uid, NotificationType::TicketStatusChanged);
             }
         }
     }
 
     if recipients.is_empty() {
         return Ok(());
+    }
+    if recipients.truncated {
+        tracing::warn!(
+            ticket_id = %ctx.ticket_id,
+            tenant_id = %ctx.tenant_id,
+            max_recipients = recipients.limit,
+            "notification recipient fan-out reached per-event limit; remaining recipients omitted"
+        );
     }
 
     let status_labels = status_change.map(|(from_status, to_status)| {
@@ -292,7 +341,7 @@ pub(crate) async fn emit_ticket_notifications(
         NotificationType,
         (String, Option<String>, serde_json::Value),
     > = HashMap::new();
-    for &kind in recipients.values() {
+    for &(_, kind) in &recipients.entries {
         formatted_content.entry(kind).or_insert_with(|| {
             let group_ref = match kind {
                 NotificationType::TicketGroupAssigned => {
@@ -338,8 +387,9 @@ pub(crate) async fn emit_ticket_notifications(
     }
 
     let notification_entries: Vec<(Uuid, Uuid, NotificationType)> = recipients
+        .entries
         .iter()
-        .map(|(&recipient_id, &kind)| (Uuid::now_v7(), recipient_id, kind))
+        .map(|&(recipient_id, kind)| (Uuid::now_v7(), recipient_id, kind))
         .collect();
 
     let mut notif_qb = QueryBuilder::<Postgres>::new(
@@ -556,6 +606,8 @@ async fn fetch_workbench_subscribers_cached<'a>(
     cache: &'a mut Option<Vec<Uuid>>,
 ) -> Result<&'a [Uuid], ApiError> {
     if cache.is_none() {
+        let fetch_limit = i64::try_from(ctx.max_recipients_per_event.max(1).saturating_add(1))
+            .unwrap_or(i64::MAX);
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT u.id
              FROM users u
@@ -574,12 +626,27 @@ async fn fetch_workbench_subscribers_cached<'a>(
              )
                AND u.is_active = TRUE
                AND u.role IN ('operator', 'admin')
-               AND u.id <> $1",
+               AND u.id <> $1
+             ORDER BY
+                 CASE
+                     WHEN u.id = $2::uuid THEN 0
+                     WHEN EXISTS (
+                         SELECT 1
+                         FROM ticket_watchers w
+                         WHERE w.ticket_id = $4
+                           AND w.role = 'watcher'
+                           AND w.user_id = u.id
+                     ) THEN 1
+                     ELSE 2
+                 END ASC,
+                 u.id ASC
+             LIMIT $5",
         )
         .bind(ctx.actor_id)
         .bind(ctx.current_assignee_id)
         .bind(ctx.current_assignee_group_id)
         .bind(ctx.ticket_id)
+        .bind(fetch_limit)
         .fetch_all(&mut **tx)
         .await?;
         *cache = Some(ids);
@@ -593,26 +660,35 @@ async fn fetch_portal_subscribers_cached<'a>(
     cache: &'a mut Option<Vec<Uuid>>,
 ) -> Result<&'a [Uuid], ApiError> {
     if cache.is_none() {
+        let fetch_limit = i64::try_from(ctx.max_recipients_per_event.max(1).saturating_add(1))
+            .unwrap_or(i64::MAX);
         let ids: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT u.id
-             FROM users u
-             WHERE u.id = $2
-               AND u.is_active = TRUE
-               AND u.role = 'requester'
-               AND u.id <> $1
-             UNION
-             SELECT u.id
-             FROM ticket_watchers w
-             JOIN users u ON u.tenant_id = w.tenant_id AND lower(trim(u.email)) = w.email
-             WHERE w.ticket_id = $3
-               AND w.role = 'participant'
-               AND u.is_active = TRUE
-               AND u.role = 'requester'
-               AND u.id <> $1",
+            "SELECT sub.id
+             FROM (
+                 SELECT u.id, 0 AS priority
+                 FROM users u
+                 WHERE u.id = $2
+                   AND u.is_active = TRUE
+                   AND u.role = 'requester'
+                   AND u.id <> $1
+                 UNION
+                 SELECT u.id, 1 AS priority
+                 FROM ticket_watchers w
+                 JOIN users u ON u.tenant_id = w.tenant_id AND lower(trim(u.email)) = w.email
+                 WHERE w.ticket_id = $3
+                   AND w.role = 'participant'
+                   AND u.is_active = TRUE
+                   AND u.role = 'requester'
+                   AND u.id <> $1
+             ) sub
+             GROUP BY sub.id
+             ORDER BY MIN(sub.priority) ASC, sub.id ASC
+             LIMIT $4",
         )
         .bind(ctx.actor_id)
         .bind(ctx.current_requester_id)
         .bind(ctx.ticket_id)
+        .bind(fetch_limit)
         .fetch_all(&mut **tx)
         .await?;
         *cache = Some(ids);

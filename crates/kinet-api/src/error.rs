@@ -69,6 +69,12 @@ pub enum ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
+        if let sqlx::Error::Database(db_err) = &err {
+            if db_err.code().as_deref() == Some("57014") {
+                tracing::warn!(error = ?err, "database query canceled by statement_timeout");
+                return Self::GatewayTimeout("database query timed out".to_string());
+            }
+        }
         Self::Internal(anyhow::Error::new(err))
     }
 }

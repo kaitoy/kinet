@@ -14,12 +14,28 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::domain::ticket::TicketType;
+use crate::error::ApiError;
 use crate::AppState;
 
 pub use archive_job::{run_archive_sweep, spawn_archive_scheduler, ArchiveStats};
 
+/// Maximum characters preserved for any string field stored inside `ticket_audit_logs.diffs`.
+pub const MAX_AUDIT_DIFF_TEXT_CHARS: usize = 2_000;
+
+/// Maximum characters returned for `description` in paginated ticket list responses.
+pub const TICKET_LIST_DESCRIPTION_EXCERPT_CHARS: usize = 300;
+
 pub(crate) const TICKET_COLUMNS: &str = "
     id, ticket_key, ticket_type, title, description, status, priority,
+    requester_id, requester_email, requester_name, assignee_id,
+    assignee_group_id, details, version, is_archived, created_at, updated_at, closed_at
+";
+
+/// Column list for paginated ticket list endpoints that caps `description` to a short excerpt.
+pub(crate) const TICKET_LIST_COLUMNS: &str = "
+    id, ticket_key, ticket_type, title,
+    CASE WHEN char_length(description) > 300 THEN left(description, 300) || '…' ELSE description END AS description,
+    status, priority,
     requester_id, requester_email, requester_name, assignee_id,
     assignee_group_id, details, version, is_archived, created_at, updated_at, closed_at
 ";
@@ -127,7 +143,91 @@ pub(crate) async fn unarchive_ticket_relations(
     Ok(())
 }
 
-/// Append one immutable `ticket_audit_logs` row inside an active transaction.
+/// Acquire the per-tenant ticket quota transaction advisory lock so concurrent creates cannot
+/// race past `TENANT_MAX_TICKETS` and lock ordering with `ticket_counters` stays consistent.
+pub(crate) async fn lock_tenant_ticket_quota(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('tickets:quota:' || $1::text, 0))")
+        .bind(tenant_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Enforce the per-tenant maximum ticket count inside an active transaction.
+pub(crate) async fn enforce_tenant_ticket_quota(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant_id: Uuid,
+    max_tickets: i64,
+) -> Result<(), ApiError> {
+    lock_tenant_ticket_quota(tx, tenant_id).await?;
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tickets WHERE tenant_id = $1")
+        .bind(tenant_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    if count >= max_tickets {
+        return Err(ApiError::BusinessConflict(format!(
+            "tenant ticket limit ({max_tickets}) reached"
+        )));
+    }
+    Ok(())
+}
+
+/// Enforce the per-ticket maximum comment count inside an active transaction.
+pub(crate) async fn enforce_ticket_comment_quota(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant_id: Uuid,
+    ticket_id: Uuid,
+    max_comments: i64,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('ticket_comments:quota:' || $1::text, 0))",
+    )
+    .bind(ticket_id)
+    .execute(&mut **tx)
+    .await?;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ticket_comments WHERE tenant_id = $1 AND ticket_id = $2",
+    )
+    .bind(tenant_id)
+    .bind(ticket_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if count >= max_comments {
+        return Err(ApiError::BusinessConflict(format!(
+            "ticket comment limit ({max_comments}) reached"
+        )));
+    }
+    Ok(())
+}
+
+/// Recursively truncate long string values inside an audit diff JSON tree so repeated edits to
+/// large text fields cannot amplify storage or response sizes in `ticket_audit_logs`.
+pub fn truncate_audit_diffs(diffs: &Value) -> Value {
+    match diffs {
+        Value::String(raw) => {
+            let mut chars = raw.chars();
+            let prefix: String = chars.by_ref().take(MAX_AUDIT_DIFF_TEXT_CHARS).collect();
+            if chars.next().is_some() {
+                Value::String(format!("{prefix}…"))
+            } else {
+                Value::String(prefix)
+            }
+        }
+        Value::Array(items) => Value::Array(items.iter().map(truncate_audit_diffs).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), truncate_audit_diffs(v)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Append one immutable `ticket_audit_logs` row inside an active transaction, bounding long
+/// text excerpts inside `diffs`.
 pub(crate) async fn insert_ticket_audit_log(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ticket_id: Uuid,
@@ -136,6 +236,7 @@ pub(crate) async fn insert_ticket_audit_log(
     diffs: &Value,
     request_id: Option<&str>,
 ) -> Result<(), sqlx::Error> {
+    let bounded_diffs = truncate_audit_diffs(diffs);
     sqlx::query(
         "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id, tenant_id)
          VALUES ($1, $2, $3, $4, $5, $6, (SELECT tenant_id FROM tickets WHERE id = $2))",
@@ -144,7 +245,7 @@ pub(crate) async fn insert_ticket_audit_log(
     .bind(ticket_id)
     .bind(actor_id)
     .bind(action)
-    .bind(diffs)
+    .bind(bounded_diffs)
     .bind(request_id)
     .execute(&mut **tx)
     .await?;
@@ -178,4 +279,38 @@ pub fn router() -> Router<AppState> {
             "/api/v1/tickets/{id}/suggestions",
             post(suggestions::suggest_ticket_fields),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn truncate_audit_diffs_bounds_nested_strings_on_char_boundaries() {
+        let long_text = "あ".repeat(MAX_AUDIT_DIFF_TEXT_CHARS + 50);
+        let input = json!({
+            "description": {
+                "before": "short",
+                "after": long_text
+            },
+            "details": {
+                "before": null,
+                "after": {
+                    "notes": long_text
+                }
+            },
+            "version": 3
+        });
+
+        let truncated = truncate_audit_diffs(&input);
+        assert_eq!(truncated["description"]["before"], "short");
+        let after_desc = truncated["description"]["after"].as_str().unwrap();
+        assert_eq!(after_desc.chars().count(), MAX_AUDIT_DIFF_TEXT_CHARS + 1);
+        assert!(after_desc.ends_with('…'));
+        let after_notes = truncated["details"]["after"]["notes"].as_str().unwrap();
+        assert_eq!(after_notes.chars().count(), MAX_AUDIT_DIFF_TEXT_CHARS + 1);
+        assert_eq!(truncated["version"], 3);
+    }
 }

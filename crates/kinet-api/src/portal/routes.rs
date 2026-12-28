@@ -10,16 +10,22 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::{validate_and_normalize_email, RequesterUser};
-use crate::domain::{CommentVisibility, TicketType};
+use crate::domain::{
+    validate_comment_body, validate_ticket_description, validate_ticket_title, CommentVisibility,
+    TicketType,
+};
 use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::emit::{
     emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
 };
-use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
+use crate::query::{
+    fetch_page, fetch_page_with_max_limit, ColumnKind, ListColumn, Page, PageParams,
+    MAX_TEXT_LIST_LIMIT,
+};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::search::{fetch_ticket_comments, TicketCommentItem, COMMENT_COLUMNS};
-use crate::tickets::{TicketRecord, TICKET_COLUMNS};
+use crate::tickets::{TicketRecord, TICKET_COLUMNS, TICKET_LIST_COLUMNS};
 use crate::AppState;
 
 /// Ticket fields requesters can filter and sort by.
@@ -181,12 +187,13 @@ pub async fn list_tickets(
     RawQuery(raw_query): RawQuery,
 ) -> Result<ApiOk<Page<TicketRecord>>, ApiError> {
     let schema = TicketSchemaSnapshot::load(&state.pool, requester.tenant_id).await?;
-    let mut page: Page<TicketRecord> = fetch_page(
+    let mut page: Page<TicketRecord> = fetch_page_with_max_limit(
         &state.pool,
         raw_query.as_deref(),
+        MAX_TEXT_LIST_LIMIT,
         TICKET_LIST,
         "-created_at",
-        TICKET_COLUMNS,
+        TICKET_LIST_COLUMNS,
         |qb| {
             qb.push(
                 " FROM tickets
@@ -243,7 +250,9 @@ pub async fn create_ticket(
             "'title' must not be empty".to_string(),
         ));
     }
+    validate_ticket_title(&title)?;
     let description = req.description.unwrap_or_default();
+    validate_ticket_description(&description)?;
     let request_id = extract_request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
@@ -271,6 +280,13 @@ pub async fn create_ticket(
     if !profile.is_active {
         return Err(ApiError::Forbidden);
     }
+
+    crate::tickets::enforce_tenant_ticket_quota(
+        &mut tx,
+        requester.tenant_id,
+        state.config.tenant_max_tickets,
+    )
+    .await?;
 
     let ticket_key =
         crate::tickets::next_ticket_key(&mut tx, requester.tenant_id, ticket_type).await?;
@@ -339,6 +355,7 @@ pub async fn create_ticket(
             current_requester_id: ticket.requester_id,
             app_base_url: state.config.app_base_url.as_deref(),
             email_max_attempts: state.config.email_worker.max_attempts,
+            max_recipients_per_event: state.config.notification_max_recipients_per_event,
         },
         &TicketNotificationChange {
             ticket_created: true,
@@ -472,6 +489,7 @@ pub async fn add_comment(
     if body.is_empty() {
         return Err(ApiError::Validation("'body' must not be empty".to_string()));
     }
+    validate_comment_body(&body)?;
     let request_id = extract_request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
@@ -484,6 +502,13 @@ pub async fn add_comment(
             row.status
         )));
     }
+    crate::tickets::enforce_ticket_comment_quota(
+        &mut tx,
+        requester.tenant_id,
+        ticket_id,
+        state.config.tenant_max_comments_per_ticket,
+    )
+    .await?;
 
     let comment_id = Uuid::now_v7();
     let comment: TicketCommentItem = sqlx::query_as(&format!(
@@ -571,6 +596,7 @@ pub async fn add_comment(
             current_requester_id: row.requester_id,
             app_base_url: state.config.app_base_url.as_deref(),
             email_max_attempts: state.config.email_worker.max_attempts,
+            max_recipients_per_event: state.config.notification_max_recipients_per_event,
         },
         &TicketNotificationChange {
             ticket_created: false,
@@ -677,6 +703,7 @@ pub async fn cancel_ticket(
             current_requester_id: row.requester_id,
             app_base_url: state.config.app_base_url.as_deref(),
             email_max_attempts: state.config.email_worker.max_attempts,
+            max_recipients_per_event: state.config.notification_max_recipients_per_event,
         },
         &TicketNotificationChange {
             ticket_created: false,

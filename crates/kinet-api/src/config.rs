@@ -56,6 +56,20 @@ pub struct Config {
     pub smtp_overrides: SmtpEnvOverrides,
     /// Background email outbox delivery worker tunables.
     pub email_worker: EmailWorkerConfig,
+    /// Maximum number of CRUD operations accepted in a single `POST /api/v1/sync/upload` batch (`SYNC_MAX_OPS_PER_BATCH`, default `500`).
+    pub sync_max_ops_per_batch: usize,
+    /// Maximum number of tickets a single tenant may store (`TENANT_MAX_TICKETS`, default `50000`).
+    pub tenant_max_tickets: i64,
+    /// Maximum number of comments allowed on a single ticket (`TENANT_MAX_COMMENTS_PER_TICKET`, default `2000`).
+    pub tenant_max_comments_per_ticket: i64,
+    /// Maximum number of user accounts a single tenant may hold (`TENANT_MAX_USERS`, default `1000`).
+    pub tenant_max_users: i64,
+    /// PostgreSQL `statement_timeout` in milliseconds applied to every pool connection (`DB_STATEMENT_TIMEOUT_MS`, default `15000`; `0` disables).
+    pub db_statement_timeout_ms: u64,
+    /// Maximum number of recipients notified by a single ticket event (`NOTIFICATION_MAX_RECIPIENTS_PER_EVENT`, default `200`).
+    pub notification_max_recipients_per_event: usize,
+    /// Days to retain in-app notification rows before scheduled cleanup (`NOTIFICATION_RETENTION_DAYS`, default `90`).
+    pub notification_retention_days: i64,
 }
 
 impl fmt::Debug for Config {
@@ -102,6 +116,22 @@ impl fmt::Debug for Config {
             )
             .field("smtp_overrides", &self.smtp_overrides)
             .field("email_worker", &self.email_worker)
+            .field("sync_max_ops_per_batch", &self.sync_max_ops_per_batch)
+            .field("tenant_max_tickets", &self.tenant_max_tickets)
+            .field(
+                "tenant_max_comments_per_ticket",
+                &self.tenant_max_comments_per_ticket,
+            )
+            .field("tenant_max_users", &self.tenant_max_users)
+            .field("db_statement_timeout_ms", &self.db_statement_timeout_ms)
+            .field(
+                "notification_max_recipients_per_event",
+                &self.notification_max_recipients_per_event,
+            )
+            .field(
+                "notification_retention_days",
+                &self.notification_retention_days,
+            )
             .finish()
     }
 }
@@ -195,6 +225,40 @@ pub const DEFAULT_EMAIL_MAX_ATTEMPTS: i32 = 9;
 
 /// Default retention period in days for delivered (`sent`) outbox rows.
 pub const DEFAULT_EMAIL_SENT_RETENTION_DAYS: i32 = 30;
+
+/// Default maximum operations allowed per `POST /api/v1/sync/upload` batch.
+pub const DEFAULT_SYNC_MAX_OPS_PER_BATCH: usize = 500;
+
+/// Default maximum number of tickets allowed per tenant.
+pub const DEFAULT_TENANT_MAX_TICKETS: i64 = 50_000;
+
+/// Default maximum number of comments allowed on a single ticket.
+pub const DEFAULT_TENANT_MAX_COMMENTS_PER_TICKET: i64 = 2_000;
+
+/// Default maximum number of user accounts allowed per tenant.
+pub const DEFAULT_TENANT_MAX_USERS: i64 = 1_000;
+
+/// Default PostgreSQL `statement_timeout` in milliseconds applied to every pool connection.
+pub const DEFAULT_DB_STATEMENT_TIMEOUT_MS: u64 = 15_000;
+
+/// Default maximum number of notification recipients fan-out per single ticket event.
+pub const DEFAULT_NOTIFICATION_MAX_RECIPIENTS_PER_EVENT: usize = 200;
+
+/// Default retention period in days for in-app `notifications` rows.
+pub const DEFAULT_NOTIFICATION_RETENTION_DAYS: i64 = 90;
+
+/// Build PostgreSQL connection options from `database_url`, applying `statement_timeout`
+/// (in milliseconds) on every session when `statement_timeout_ms > 0`.
+pub fn build_pg_connect_options(
+    database_url: &str,
+    statement_timeout_ms: u64,
+) -> Result<sqlx::postgres::PgConnectOptions, sqlx::Error> {
+    let mut opts = sqlx::postgres::PgConnectOptions::from_str(database_url)?;
+    if statement_timeout_ms > 0 {
+        opts = opts.options([("statement_timeout", statement_timeout_ms.to_string())]);
+    }
+    Ok(opts)
+}
 
 /// S3-compatible object storage settings (AWS S3, MinIO, Cloudflare R2, ...) for attachments.
 #[derive(Clone, PartialEq, Eq)]
@@ -448,6 +512,77 @@ impl Config {
             from_name: optional_non_empty(&lookup, "SMTP_FROM_NAME"),
         };
         let email_worker = parse_email_worker(&lookup)?;
+        let sync_max_ops_per_batch = parse_or_default(
+            &lookup,
+            "SYNC_MAX_OPS_PER_BATCH",
+            DEFAULT_SYNC_MAX_OPS_PER_BATCH,
+        )?;
+        if !(1..=10_000).contains(&sync_max_ops_per_batch) {
+            return Err(ConfigError::InvalidValue {
+                name: "SYNC_MAX_OPS_PER_BATCH",
+                reason: "must be between 1 and 10000".to_string(),
+            });
+        }
+        let tenant_max_tickets =
+            parse_or_default(&lookup, "TENANT_MAX_TICKETS", DEFAULT_TENANT_MAX_TICKETS)?;
+        if tenant_max_tickets < 1 {
+            return Err(ConfigError::InvalidValue {
+                name: "TENANT_MAX_TICKETS",
+                reason: "must be at least 1".to_string(),
+            });
+        }
+        let tenant_max_comments_per_ticket = parse_or_default(
+            &lookup,
+            "TENANT_MAX_COMMENTS_PER_TICKET",
+            DEFAULT_TENANT_MAX_COMMENTS_PER_TICKET,
+        )?;
+        if tenant_max_comments_per_ticket < 1 {
+            return Err(ConfigError::InvalidValue {
+                name: "TENANT_MAX_COMMENTS_PER_TICKET",
+                reason: "must be at least 1".to_string(),
+            });
+        }
+        let tenant_max_users =
+            parse_or_default(&lookup, "TENANT_MAX_USERS", DEFAULT_TENANT_MAX_USERS)?;
+        if tenant_max_users < 1 {
+            return Err(ConfigError::InvalidValue {
+                name: "TENANT_MAX_USERS",
+                reason: "must be at least 1".to_string(),
+            });
+        }
+        let db_statement_timeout_ms = parse_or_default(
+            &lookup,
+            "DB_STATEMENT_TIMEOUT_MS",
+            DEFAULT_DB_STATEMENT_TIMEOUT_MS,
+        )?;
+        if db_statement_timeout_ms > 600_000 {
+            return Err(ConfigError::InvalidValue {
+                name: "DB_STATEMENT_TIMEOUT_MS",
+                reason: "must be between 0 and 600000 milliseconds".to_string(),
+            });
+        }
+        let notification_max_recipients_per_event = parse_or_default(
+            &lookup,
+            "NOTIFICATION_MAX_RECIPIENTS_PER_EVENT",
+            DEFAULT_NOTIFICATION_MAX_RECIPIENTS_PER_EVENT,
+        )?;
+        if !(1..=5_000).contains(&notification_max_recipients_per_event) {
+            return Err(ConfigError::InvalidValue {
+                name: "NOTIFICATION_MAX_RECIPIENTS_PER_EVENT",
+                reason: "must be between 1 and 5000".to_string(),
+            });
+        }
+        let notification_retention_days = parse_or_default(
+            &lookup,
+            "NOTIFICATION_RETENTION_DAYS",
+            DEFAULT_NOTIFICATION_RETENTION_DAYS,
+        )?;
+        if !(1..=3_650).contains(&notification_retention_days) {
+            return Err(ConfigError::InvalidValue {
+                name: "NOTIFICATION_RETENTION_DAYS",
+                reason: "must be between 1 and 3650".to_string(),
+            });
+        }
 
         Ok(Self {
             database_url,
@@ -478,6 +613,13 @@ impl Config {
             secret_encryption_key_fallbacks,
             smtp_overrides,
             email_worker,
+            sync_max_ops_per_batch,
+            tenant_max_tickets,
+            tenant_max_comments_per_ticket,
+            tenant_max_users,
+            db_statement_timeout_ms,
+            notification_max_recipients_per_event,
+            notification_retention_days,
         })
     }
 
@@ -509,6 +651,13 @@ impl Config {
             secret_encryption_key_fallbacks: Vec::new(),
             smtp_overrides: SmtpEnvOverrides::default(),
             email_worker: EmailWorkerConfig::default(),
+            sync_max_ops_per_batch: DEFAULT_SYNC_MAX_OPS_PER_BATCH,
+            tenant_max_tickets: DEFAULT_TENANT_MAX_TICKETS,
+            tenant_max_comments_per_ticket: DEFAULT_TENANT_MAX_COMMENTS_PER_TICKET,
+            tenant_max_users: DEFAULT_TENANT_MAX_USERS,
+            db_statement_timeout_ms: DEFAULT_DB_STATEMENT_TIMEOUT_MS,
+            notification_max_recipients_per_event: DEFAULT_NOTIFICATION_MAX_RECIPIENTS_PER_EVENT,
+            notification_retention_days: DEFAULT_NOTIFICATION_RETENTION_DAYS,
         }
     }
 }
@@ -1477,5 +1626,70 @@ mod tests {
         let blank_only = Config::from_lookup(lookup_from(&[("SMTP_PASSWORD", "   ")]))
             .expect("config should load");
         assert!(blank_only.smtp_overrides.password.is_none());
+    }
+
+    #[test]
+    fn input_query_quota_and_retention_limits_parse_defaults_and_bounds() {
+        let defaults = Config::from_lookup(lookup_from(&[])).expect("defaults should load");
+        assert_eq!(
+            defaults.sync_max_ops_per_batch,
+            DEFAULT_SYNC_MAX_OPS_PER_BATCH
+        );
+        assert_eq!(defaults.tenant_max_tickets, DEFAULT_TENANT_MAX_TICKETS);
+        assert_eq!(
+            defaults.tenant_max_comments_per_ticket,
+            DEFAULT_TENANT_MAX_COMMENTS_PER_TICKET
+        );
+        assert_eq!(defaults.tenant_max_users, DEFAULT_TENANT_MAX_USERS);
+        assert_eq!(
+            defaults.db_statement_timeout_ms,
+            DEFAULT_DB_STATEMENT_TIMEOUT_MS
+        );
+        assert_eq!(
+            defaults.notification_max_recipients_per_event,
+            DEFAULT_NOTIFICATION_MAX_RECIPIENTS_PER_EVENT
+        );
+        assert_eq!(
+            defaults.notification_retention_days,
+            DEFAULT_NOTIFICATION_RETENTION_DAYS
+        );
+
+        let custom = Config::from_lookup(lookup_from(&[
+            ("SYNC_MAX_OPS_PER_BATCH", "250"),
+            ("TENANT_MAX_TICKETS", "1000"),
+            ("TENANT_MAX_COMMENTS_PER_TICKET", "100"),
+            ("TENANT_MAX_USERS", "50"),
+            ("DB_STATEMENT_TIMEOUT_MS", "0"),
+            ("NOTIFICATION_MAX_RECIPIENTS_PER_EVENT", "25"),
+            ("NOTIFICATION_RETENTION_DAYS", "30"),
+        ]))
+        .expect("custom limits should load");
+        assert_eq!(custom.sync_max_ops_per_batch, 250);
+        assert_eq!(custom.tenant_max_tickets, 1000);
+        assert_eq!(custom.tenant_max_comments_per_ticket, 100);
+        assert_eq!(custom.tenant_max_users, 50);
+        assert_eq!(custom.db_statement_timeout_ms, 0);
+        assert_eq!(custom.notification_max_recipients_per_event, 25);
+        assert_eq!(custom.notification_retention_days, 30);
+
+        for (name, bad) in [
+            ("SYNC_MAX_OPS_PER_BATCH", "0"),
+            ("SYNC_MAX_OPS_PER_BATCH", "10001"),
+            ("TENANT_MAX_TICKETS", "0"),
+            ("TENANT_MAX_COMMENTS_PER_TICKET", "0"),
+            ("TENANT_MAX_USERS", "0"),
+            ("DB_STATEMENT_TIMEOUT_MS", "600001"),
+            ("NOTIFICATION_MAX_RECIPIENTS_PER_EVENT", "0"),
+            ("NOTIFICATION_MAX_RECIPIENTS_PER_EVENT", "5001"),
+            ("NOTIFICATION_RETENTION_DAYS", "0"),
+            ("NOTIFICATION_RETENTION_DAYS", "3651"),
+        ] {
+            let err = Config::from_lookup(lookup_from(&[(name, bad)]))
+                .expect_err(&format!("{name}={bad} should fail"));
+            assert!(
+                matches!(err, ConfigError::InvalidValue { name: err_name, .. } if err_name == name),
+                "unexpected error for {name}={bad}: {err:?}"
+            );
+        }
     }
 }

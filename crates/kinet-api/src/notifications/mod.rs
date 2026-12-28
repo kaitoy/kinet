@@ -3,6 +3,7 @@
 pub mod admin_routes;
 pub(crate) mod emit;
 pub mod preferences;
+pub mod retention;
 pub mod routes;
 pub mod smtp;
 pub mod worker;
@@ -290,17 +291,18 @@ pub(crate) fn format_notification_content(
     priority_change: Option<(&str, &str, &str, &str)>,
     comment_body: Option<&str>,
 ) -> (String, Option<String>, Value) {
+    let trimmed_title = ticket_title.trim();
+    let truncated_payload_title = truncate_chars(trimmed_title, MAX_BODY_CHARS);
     let mut payload = json!({
         "ticket_key": ticket_key,
         "ticket_type": ticket_type.as_str(),
-        "ticket_title": ticket_title,
+        "ticket_title": truncated_payload_title,
     });
 
-    let trimmed_title = ticket_title.trim();
     let default_body = if trimmed_title.is_empty() {
         None
     } else {
-        Some(truncate_chars(trimmed_title, MAX_BODY_CHARS))
+        Some(truncated_payload_title)
     };
 
     match kind {
@@ -456,10 +458,10 @@ pub(crate) fn format_email_content(input: &EmailContentInput<'_>) -> RenderedEma
     };
     let subject = format!("[{clean_key}] {subject_action}{title_suffix}");
 
-    let summary_title_suffix = if clean_title_full.is_empty() {
+    let summary_title_suffix = if short_title.is_empty() {
         String::new()
     } else {
-        format!(": {clean_title_full}")
+        format!(": {short_title}")
     };
     let summary_line = match input.kind {
         NotificationType::TicketCreated => {
@@ -686,7 +688,7 @@ mod tests {
     #[test]
     fn truncates_multibyte_unicode_body_and_parses_notification_type() {
         let long_title = "あ".repeat(250);
-        let (_, body, _) = format_notification_content(
+        let (_, body, payload) = format_notification_content(
             NotificationType::TicketAssigned,
             "INC-99",
             TicketType::Incident,
@@ -700,6 +702,7 @@ mod tests {
         let expected = format!("{}…", "あ".repeat(200));
         assert_eq!(body.as_deref(), Some(expected.as_str()));
         assert_eq!(body.as_ref().unwrap().chars().count(), 201);
+        assert_eq!(payload["ticket_title"].as_str(), Some(expected.as_str()));
 
         let (_, status_body, _) = format_notification_content(
             NotificationType::TicketStatusChanged,
@@ -896,6 +899,11 @@ mod tests {
                 "あ".repeat(120)
             )
         );
+        assert!(jp_email.body.contains(&format!(
+            "Priority escalated on INC-88: {}…",
+            "あ".repeat(120)
+        )));
+        assert!(!jp_email.body.contains(&jp_title));
         assert_eq!(
             jp_email.deep_link.as_deref(),
             Some(format!("https://kinet.example.com/ops/tickets/{ticket_id}").as_str())

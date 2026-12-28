@@ -7,7 +7,7 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use sqlx::{Postgres, Transaction};
+use sqlx::{Postgres, QueryBuilder, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -17,7 +17,8 @@ use crate::domain::comment::validate_visibility_unchanged;
 use crate::domain::conflict::parse_details_value;
 use crate::domain::link::validate_not_self_link;
 use crate::domain::{
-    resolve_ticket_patch, CommentVisibility, LinkType, TicketPatch, TicketSnapshot, TicketType,
+    resolve_ticket_patch, validate_comment_body, validate_ticket_description,
+    validate_ticket_title, CommentVisibility, LinkType, TicketPatch, TicketSnapshot, TicketType,
 };
 use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::emit::{
@@ -84,6 +85,13 @@ pub async fn handle_upload(
     headers: HeaderMap,
     Json(req): Json<SyncUploadRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
+    if req.ops.len() > state.config.sync_max_ops_per_batch {
+        return Err(ApiError::Validation(format!(
+            "sync upload batch exceeds maximum of {} operations",
+            state.config.sync_max_ops_per_batch
+        )));
+    }
+
     let request_id = resolve_request_id(&headers, &req);
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
@@ -97,6 +105,9 @@ pub async fn handle_upload(
         .filter_map(|op| op.data.as_ref()?.get("ticket_type")?.as_str())
         .filter_map(|raw| TicketType::parse(raw).ok())
         .collect();
+    if !created_types.is_empty() {
+        crate::tickets::lock_tenant_ticket_quota(&mut tx, operator.tenant_id).await?;
+    }
     crate::tickets::lock_ticket_counters(&mut tx, operator.tenant_id, &created_types).await?;
 
     for op in &req.ops {
@@ -208,7 +219,9 @@ async fn put_ticket(
     let data = require_data(op)?;
     let ticket_type = TicketType::parse(require_str(data, "ticket_type")?)?;
     let title = require_non_empty_trimmed_str(data, "title")?;
+    validate_ticket_title(&title)?;
     let description = optional_str_default(data, "description", "")?;
+    validate_ticket_description(&description)?;
     let default_status = schema.default_initial_status(ticket_type)?;
     let status = optional_str_default(data, "status", default_status)?;
     schema.validate_status(ticket_type, &status, None)?;
@@ -260,6 +273,9 @@ async fn put_ticket(
     if let Some(gid) = assignee_group_id {
         ensure_active_group(tx, operator.tenant_id, gid).await?;
     }
+
+    crate::tickets::enforce_tenant_ticket_quota(tx, operator.tenant_id, config.tenant_max_tickets)
+        .await?;
 
     let ticket_key = crate::tickets::next_ticket_key(tx, operator.tenant_id, ticket_type).await?;
     let closed_at = schema.is_closed_status(ticket_type, &status).then(Utc::now);
@@ -340,6 +356,7 @@ async fn put_ticket(
                     current_requester_id: requester_id,
                     app_base_url: config.app_base_url.as_deref(),
                     email_max_attempts: config.email_worker.max_attempts,
+                    max_recipients_per_event: config.notification_max_recipients_per_event,
                 },
                 &TicketNotificationChange {
                     ticket_created: true,
@@ -495,39 +512,24 @@ async fn patch_ticket(
         );
     }
 
-    sqlx::query(
-        "UPDATE tickets
-         SET title = $2,
-             description = $3,
-             status = $4,
-             priority = $5,
-             assignee_id = $6,
-             requester_id = $7,
-             requester_email = $8,
-             requester_name = $9,
-             details = $10,
-             closed_at = $11,
-             is_archived = $12,
-             assignee_group_id = $13,
-             version = version + 1,
-             updated_at = NOW()
-         WHERE id = $1",
-    )
-    .bind(op.id)
-    .bind(&merged.title)
-    .bind(&merged.description)
-    .bind(&merged.status)
-    .bind(&merged.priority)
-    .bind(merged.assignee_id)
-    .bind(merged.requester_id)
-    .bind(&merged.requester_email)
-    .bind(&merged.requester_name)
-    .bind(Value::Object(merged.details))
-    .bind(closed_at)
-    .bind(is_archived)
-    .bind(merged.assignee_group_id)
-    .execute(&mut **tx)
-    .await?;
+    let merged_details_value = Value::Object(merged.details);
+    let mut update_qb = build_patch_ticket_update(
+        op.id,
+        &row,
+        &merged.title,
+        &merged.description,
+        &merged.status,
+        &merged.priority,
+        merged.assignee_id,
+        merged.assignee_group_id,
+        merged.requester_id,
+        &merged.requester_email,
+        &merged.requester_name,
+        &merged_details_value,
+        closed_at,
+        is_archived,
+    );
+    update_qb.build().execute(&mut **tx).await?;
 
     if row.is_archived && !is_archived {
         crate::tickets::unarchive_ticket_relations(tx, op.id).await?;
@@ -582,6 +584,7 @@ async fn patch_ticket(
             current_requester_id: merged.requester_id,
             app_base_url: config.app_base_url.as_deref(),
             email_max_attempts: config.email_worker.max_attempts,
+            max_recipients_per_event: config.notification_max_recipients_per_event,
         },
         &TicketNotificationChange {
             ticket_created: false,
@@ -597,13 +600,84 @@ async fn patch_ticket(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_patch_ticket_update<'a>(
+    ticket_id: Uuid,
+    current: &TicketLockRow,
+    title: &'a str,
+    description: &'a str,
+    status: &'a str,
+    priority: &'a str,
+    assignee_id: Option<Uuid>,
+    assignee_group_id: Option<Uuid>,
+    requester_id: Option<Uuid>,
+    requester_email: &'a Option<String>,
+    requester_name: &'a Option<String>,
+    details: &'a Value,
+    closed_at: Option<DateTime<Utc>>,
+    is_archived: bool,
+) -> QueryBuilder<'a, Postgres> {
+    // Only bind columns whose values changed so PostgreSQL reuses existing TOAST pointers for
+    // untouched large columns such as `description` and `details` without writing extra WAL.
+    let mut qb = QueryBuilder::<Postgres>::new("UPDATE tickets SET ");
+    if title != current.title {
+        qb.push("title = ").push_bind(title).push(", ");
+    }
+    if description != current.description {
+        qb.push("description = ").push_bind(description).push(", ");
+    }
+    if status != current.status {
+        qb.push("status = ").push_bind(status).push(", ");
+    }
+    if priority != current.priority {
+        qb.push("priority = ").push_bind(priority).push(", ");
+    }
+    if assignee_id != current.assignee_id {
+        qb.push("assignee_id = ").push_bind(assignee_id).push(", ");
+    }
+    if assignee_group_id != current.assignee_group_id {
+        qb.push("assignee_group_id = ")
+            .push_bind(assignee_group_id)
+            .push(", ");
+    }
+    if requester_id != current.requester_id {
+        qb.push("requester_id = ")
+            .push_bind(requester_id)
+            .push(", ");
+    }
+    if *requester_email != current.requester_email {
+        qb.push("requester_email = ")
+            .push_bind(requester_email.as_deref())
+            .push(", ");
+    }
+    if *requester_name != current.requester_name {
+        qb.push("requester_name = ")
+            .push_bind(requester_name.as_deref())
+            .push(", ");
+    }
+    if *details != current.details {
+        qb.push("details = ").push_bind(details).push(", ");
+    }
+    if closed_at != current.closed_at {
+        qb.push("closed_at = ").push_bind(closed_at).push(", ");
+    }
+    if is_archived != current.is_archived {
+        qb.push("is_archived = ").push_bind(is_archived).push(", ");
+    }
+    qb.push("version = version + 1, updated_at = NOW() WHERE id = ")
+        .push_bind(ticket_id);
+    qb
+}
+
 async fn parse_ticket_patch(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     data: &Map<String, Value>,
 ) -> Result<TicketPatch, ApiError> {
     let title = if data.contains_key("title") {
-        Some(require_non_empty_trimmed_str(data, "title")?)
+        let trimmed = require_non_empty_trimmed_str(data, "title")?;
+        validate_ticket_title(&trimmed)?;
+        Some(trimmed)
     } else {
         None
     };
@@ -612,6 +686,7 @@ async fn parse_ticket_patch(
         let s = val
             .as_str()
             .ok_or_else(|| ApiError::Validation("description must be a string".to_string()))?;
+        validate_ticket_description(s)?;
         Some(s.to_string())
     } else {
         None
@@ -761,6 +836,7 @@ async fn put_comment(
     let ticket_id = require_uuid(data, "ticket_id")?;
     let visibility = CommentVisibility::parse(require_str(data, "visibility")?)?;
     let body = require_non_empty_trimmed_str(data, "body")?;
+    validate_comment_body(&body)?;
 
     let ticket: CommentTicketMetaRow = sqlx::query_as(
         "SELECT ticket_key, ticket_type, title, description,
@@ -773,6 +849,14 @@ async fn put_comment(
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ApiError::NotFound)?;
+
+    crate::tickets::enforce_ticket_comment_quota(
+        tx,
+        operator.tenant_id,
+        ticket_id,
+        config.tenant_max_comments_per_ticket,
+    )
+    .await?;
 
     let inserted_id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO ticket_comments (id, ticket_id, author_id, visibility, body, is_archived, tenant_id)
@@ -823,6 +907,7 @@ async fn put_comment(
                 current_requester_id: ticket.requester_id,
                 app_base_url: config.app_base_url.as_deref(),
                 email_max_attempts: config.email_worker.max_attempts,
+                max_recipients_per_event: config.notification_max_recipients_per_event,
             },
             &TicketNotificationChange {
                 ticket_created: false,
@@ -894,6 +979,7 @@ async fn patch_comment(
     }
 
     let new_body = require_non_empty_trimmed_str(data, "body")?;
+    validate_comment_body(&new_body)?;
     if new_body == row.body {
         return Ok(());
     }
@@ -1268,5 +1354,61 @@ where
         Some(_) => Err(ApiError::Validation(format!(
             "'{key}' must be a string or null"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_patch_ticket_update_omits_unchanged_columns_such_as_description() {
+        let ticket_id = Uuid::now_v7();
+        let current = TicketLockRow {
+            ticket_key: "INC-1".to_string(),
+            ticket_type: "incident".to_string(),
+            version: 1,
+            title: "Original title".to_string(),
+            description: "x".repeat(40_000),
+            status: "new".to_string(),
+            priority: "medium".to_string(),
+            assignee_id: None,
+            assignee_group_id: None,
+            requester_id: None,
+            requester_email: Some("req@example.com".to_string()),
+            requester_name: None,
+            details: json!({ "impact": "checkout" }),
+            is_archived: false,
+            closed_at: None,
+        };
+
+        let details = current.details.clone();
+        let qb = build_patch_ticket_update(
+            ticket_id,
+            &current,
+            "Updated title",
+            &current.description,
+            &current.status,
+            &current.priority,
+            current.assignee_id,
+            current.assignee_group_id,
+            current.requester_id,
+            &current.requester_email,
+            &current.requester_name,
+            &details,
+            current.closed_at,
+            current.is_archived,
+        );
+        let sql = qb.sql();
+        assert!(sql.contains("title = $1"), "unexpected SQL: {sql}");
+        assert!(
+            !sql.contains("description ="),
+            "unchanged description must not be rebound: {sql}"
+        );
+        assert!(
+            !sql.contains("details ="),
+            "unchanged details must not be rebound: {sql}"
+        );
+        assert!(sql.contains("version = version + 1, updated_at = NOW() WHERE id = $2"));
     }
 }

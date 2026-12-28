@@ -783,7 +783,9 @@ describe('SQLite queries and row mappers', () => {
     expect(query.sql).toContain('t.priority = ?');
     expect(query.sql).toContain('t.assignee_id IS NULL');
     expect(query.sql).toContain("ESCAPE '\\'");
-    expect(query.sql).toContain('ORDER BY t.updated_at DESC, t.id DESC');
+    expect(query.sql).toContain('ORDER BY t.updated_at DESC, t.id DESC LIMIT 1000');
+    const selectPrefix = query.sql.split('FROM tickets t')[0];
+    expect(selectPrefix).not.toContain('t.description');
     expect(query.params).toEqual([
       'incident',
       'in_progress',

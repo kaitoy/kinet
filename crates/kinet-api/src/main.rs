@@ -4,15 +4,17 @@ use std::sync::Arc;
 use anyhow::Context;
 use kinet_api::auth::jwt::JwtService;
 use kinet_api::auth::{seed_user_with_role, Role};
-use kinet_api::config::Config;
+use kinet_api::config::{build_pg_connect_options, Config};
 use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
+use kinet_api::notifications::retention::spawn_notification_retention_scheduler;
 use kinet_api::notifications::smtp::{
     apply_smtp_env_overrides, rotate_smtp_password_key, EmailSender, LettreEmailSender,
 };
 use kinet_api::notifications::worker::{spawn_email_worker, EmailQueueWorker};
 use kinet_api::{build_router, AppState};
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{Connection, PgConnection};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -42,9 +44,12 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Arc::new(Config::from_env().context("failed to load configuration")?);
 
+    let connect_options =
+        build_pg_connect_options(&config.database_url, config.db_statement_timeout_ms)
+            .context("invalid DATABASE_URL")?;
     let pool = PgPoolOptions::new()
         .max_connections(20)
-        .connect(&config.database_url)
+        .connect_with(connect_options)
         .await
         .context("failed to connect to PostgreSQL")?;
 
@@ -56,10 +61,7 @@ async fn main() -> anyhow::Result<()> {
             password,
         } => {
             let label = role.as_str().replace('_', " ");
-            sqlx::migrate!("./migrations")
-                .run(&pool)
-                .await
-                .context("failed to run database migrations")?;
+            run_migrations(&config.database_url).await?;
             let user_id = seed_user_with_role(&pool, &email, &name, &password, role)
                 .await
                 .with_context(|| format!("failed to seed {label} account"))?;
@@ -86,10 +88,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         CliCommand::Serve => {
-            sqlx::migrate!("./migrations")
-                .run(&pool)
-                .await
-                .context("failed to run database migrations")?;
+            run_migrations(&config.database_url).await?;
 
             let cipher = init_secret_cipher(&config)?;
             if let Err(err) = rotate_smtp_password_key(&pool, &cipher).await {
@@ -125,6 +124,10 @@ async fn main() -> anyhow::Result<()> {
             let archive_handle = kinet_api::tickets::spawn_archive_scheduler(
                 pool.clone(),
                 config.archive_after_days,
+            );
+            let notification_retention_handle = spawn_notification_retention_scheduler(
+                pool.clone(),
+                config.notification_retention_days,
             );
             let upload_gc_handle = storage.as_ref().map(|store| {
                 kinet_api::attachments::gc::spawn_upload_gc_scheduler(
@@ -175,6 +178,8 @@ async fn main() -> anyhow::Result<()> {
             }
             archive_handle.abort();
             let _ = archive_handle.await;
+            notification_retention_handle.abort();
+            let _ = notification_retention_handle.await;
             if let Some(handle) = upload_gc_handle {
                 handle.abort();
                 let _ = handle.await;
@@ -183,6 +188,17 @@ async fn main() -> anyhow::Result<()> {
             serve_result
         }
     }
+}
+
+async fn run_migrations(database_url: &str) -> anyhow::Result<()> {
+    let mut conn = PgConnection::connect(database_url)
+        .await
+        .context("failed to connect to PostgreSQL for migrations")?;
+    sqlx::migrate!("./migrations")
+        .run(&mut conn)
+        .await
+        .context("failed to run database migrations")?;
+    Ok(())
 }
 
 fn init_secret_cipher(config: &Config) -> anyhow::Result<Arc<SecretCipher>> {

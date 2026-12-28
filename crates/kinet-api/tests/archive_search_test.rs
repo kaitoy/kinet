@@ -556,6 +556,7 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
         "/api/v1/tickets/search?q=assignee_id:in:unassigned",
         "/api/v1/tickets/search?field=status",
         "/api/v1/tickets/search?limit=0",
+        "/api/v1/tickets/search?limit=101",
         "/api/v1/tickets/search?limit=1001",
         "/api/v1/tickets/search?q=priority:eq:critical",
         "/api/v1/tickets/search?q=assignee_id:eq:not-a-uuid",
@@ -573,7 +574,7 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
     let resp_clamped = common::send_request(
         &app,
         Method::GET,
-        "/api/v1/tickets/search?limit=500&offset=10",
+        "/api/v1/tickets/search?limit=100&offset=10",
         None,
         Some(&ops_auth),
         None,
@@ -581,7 +582,7 @@ async fn search_finds_archived_tickets_by_keyword_type_and_status_and_blocks_req
     .await;
     let (status_clamped, _, body_clamped) = common::read_response_json(resp_clamped).await;
     assert_eq!(status_clamped, StatusCode::OK);
-    assert_eq!(body_clamped["limit"], 500);
+    assert_eq!(body_clamped["limit"], 100);
     assert_eq!(body_clamped["offset"], 10);
     assert_eq!(body_clamped["total"], 3);
     assert_eq!(body_clamped["items"].as_array().unwrap().len(), 0);
@@ -1677,6 +1678,7 @@ async fn ticket_audit_logs_supports_pagination_sort_filter_and_envelope(pool: sq
     // 5. Validation errors return 400 in { meta, data: null, error } envelope
     for bad_query in [
         "limit=0",
+        "limit=101",
         "limit=1001",
         "offset=-1",
         "q=ticket_id:eq:00000000-0000-0000-0000-000000000000",
