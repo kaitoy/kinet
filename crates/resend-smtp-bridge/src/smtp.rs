@@ -346,7 +346,10 @@ async fn handle_auth(
                         LineRead::Line(bytes) => String::from_utf8_lossy(&bytes).trim().to_string(),
                         LineRead::TooLong => {
                             write_reply(reader, b"500 5.5.2 Line too long\r\n").await?;
-                            return Ok(());
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "oversized AUTH PLAIN line",
+                            ));
                         }
                         LineRead::Eof => return Ok(()),
                     }
@@ -379,7 +382,10 @@ async fn handle_auth(
                     }
                     LineRead::TooLong => {
                         write_reply(reader, b"500 5.5.2 Line too long\r\n").await?;
-                        return Ok(());
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "oversized AUTH LOGIN username line",
+                        ));
                     }
                     LineRead::Eof => return Ok(()),
                 }
@@ -396,7 +402,10 @@ async fn handle_auth(
                 LineRead::Line(bytes) => String::from_utf8_lossy(&bytes).trim().to_string(),
                 LineRead::TooLong => {
                     write_reply(reader, b"500 5.5.2 Line too long\r\n").await?;
-                    return Ok(());
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "oversized AUTH LOGIN password line",
+                    ));
                 }
                 LineRead::Eof => return Ok(()),
             };
@@ -443,7 +452,10 @@ fn decode_base64_password(b64: &str) -> Option<String> {
 }
 
 fn parse_address_param(arg: &str, prefix: &str) -> Option<String> {
-    if arg.len() < prefix.len() || !arg[..prefix.len()].eq_ignore_ascii_case(prefix) {
+    if !arg
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    {
         return None;
     }
     let rest = arg[prefix.len()..].trim_start();

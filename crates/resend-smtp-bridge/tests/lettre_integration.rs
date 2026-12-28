@@ -418,3 +418,101 @@ async fn healthcheck_succeeds_against_running_server() {
         .await
         .expect("healthcheck should pass");
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn handles_multibyte_utf8_in_mail_and_rcpt_without_panicking() {
+    let (api_url, _captured) = start_mock_resend(vec![]).await;
+    let port = start_bridge(api_url, ServerConfig::default()).await;
+
+    let stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with("220 "));
+
+    let plain = BASE64_STANDARD.encode("\0resend\0re_key");
+    reader
+        .get_mut()
+        .write_all(format!("AUTH PLAIN {plain}\r\n").as_bytes())
+        .await
+        .unwrap();
+    line.clear();
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with("235 "));
+
+    // Byte index 5 lands inside the second 3-byte UTF-8 character in "ああ".
+    reader
+        .get_mut()
+        .write_all("MAIL ああ\r\n".as_bytes())
+        .await
+        .unwrap();
+    line.clear();
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with("501 "), "expected 501, got {line:?}");
+
+    reader
+        .get_mut()
+        .write_all(b"MAIL FROM:<a@example.com>\r\n")
+        .await
+        .unwrap();
+    line.clear();
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with("250 "));
+
+    // Byte index 3 lands inside the 3-byte UTF-8 character in "aあ".
+    reader
+        .get_mut()
+        .write_all("RCPT aあ\r\n".as_bytes())
+        .await
+        .unwrap();
+    line.clear();
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with("501 "), "expected 501, got {line:?}");
+
+    reader.get_mut().write_all(b"QUIT\r\n").await.unwrap();
+    line.clear();
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with("221 "));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closes_connection_after_oversized_auth_line() {
+    let (api_url, _captured) = start_mock_resend(vec![]).await;
+    let config = ServerConfig {
+        max_line_bytes: 32,
+        ..ServerConfig::default()
+    };
+    let port = start_bridge(api_url, config).await;
+
+    let stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with("220 "));
+
+    reader.get_mut().write_all(b"AUTH LOGIN\r\n").await.unwrap();
+    line.clear();
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with("334 "));
+
+    let oversized = format!("{}NOOP\r\n", "A".repeat(80));
+    reader
+        .get_mut()
+        .write_all(oversized.as_bytes())
+        .await
+        .unwrap();
+    line.clear();
+    reader.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with("500 "), "expected 500, got {line:?}");
+
+    // Server must close the connection immediately rather than parsing trailing bytes as commands.
+    line.clear();
+    let n = reader.read_line(&mut line).await.unwrap();
+    assert_eq!(n, 0, "expected EOF after oversized AUTH line, got {line:?}");
+}

@@ -6,7 +6,7 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir -p src \
     && printf 'fn main() {}\n' > src/main.rs \
-    && RUSTFLAGS="-Awarnings" cargo build --release --locked \
+    && cargo build --release --locked \
     && rm -rf src
 
 COPY src ./src
