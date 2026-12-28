@@ -7,7 +7,8 @@ use serde_json::json;
 use sqlx::{Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
-use crate::auth::Role;
+use crate::auth::{normalize_email, Role};
+use crate::config::EmailWorkerConfig;
 use crate::domain::{CommentVisibility, TicketType};
 use crate::error::ApiError;
 use crate::notifications::smtp::SMTP_SETTINGS_SINGLETON_ID;
@@ -41,8 +42,8 @@ pub(crate) struct TicketNotificationContext<'a> {
     pub current_requester_id: Option<Uuid>,
     /// Optional configured `APP_BASE_URL` origin used for email deep links and `Message-ID` domain.
     pub app_base_url: Option<&'a str>,
-    /// Maximum delivery attempts stamped onto newly enqueued `notification_outbox` rows.
-    pub email_max_attempts: i32,
+    /// Email delivery retry and quota settings applied to newly enqueued `notification_outbox` rows.
+    pub email_config: &'a EmailWorkerConfig,
     /// Maximum number of unique recipients notified by this event (prioritizing direct stakeholders).
     pub max_recipients_per_event: usize,
 }
@@ -450,7 +451,8 @@ pub(crate) async fn emit_ticket_notifications(
         "SELECT id, email, role
          FROM users
          WHERE id = ANY($1)
-           AND is_active = TRUE",
+           AND is_active = TRUE
+           AND email_verified_at IS NOT NULL",
     )
     .bind(&recipient_ids)
     .fetch_all(&mut **tx)
@@ -569,32 +571,125 @@ pub(crate) async fn emit_ticket_notifications(
     }
 
     if !outbox_rows.is_empty() {
-        let mut outbox_qb = QueryBuilder::<Postgres>::new(
-            "INSERT INTO notification_outbox (
-                 id, channel, notification_id, ticket_id, recipient_user_id,
-                 notification_type, recipient, subject, payload, status, attempts, max_attempts,
-                 tenant_id
-             ) ",
-        );
-        outbox_qb.push_values(
-            outbox_rows,
-            |mut b, (outbox_id, notification_id, recipient_id, kind_str, email, subject, payload)| {
-                b.push_bind(outbox_id)
-                    .push_bind("email")
-                    .push_bind(notification_id)
-                    .push_bind(ctx.ticket_id)
-                    .push_bind(recipient_id)
-                    .push_bind(kind_str)
-                    .push_bind(email)
-                    .push_bind(subject)
-                    .push_bind(payload)
-                    .push_bind("pending")
-                    .push_bind(0_i32)
-                    .push_bind(ctx.email_max_attempts)
-                    .push_bind(ctx.tenant_id);
-            },
-        );
-        outbox_qb.build().execute(&mut **tx).await?;
+        // Serialize outbox quota checks per tenant so parallel writes cannot exceed daily or pending caps.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('outbox_quota:' || $1, 0))")
+            .bind(ctx.tenant_id.to_string())
+            .execute(&mut **tx)
+            .await?;
+
+        let (tenant_daily, tenant_pending): (i64, i64) = sqlx::query_as(
+            "SELECT
+                 COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '24 hours') AS tenant_daily,
+                 COUNT(*) FILTER (WHERE status = 'pending') AS tenant_pending
+             FROM notification_outbox
+             WHERE tenant_id = $1
+               AND channel = 'email'",
+        )
+        .bind(ctx.tenant_id)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        let tenant_daily_rem = (ctx.email_config.max_per_tenant_per_day - tenant_daily).max(0);
+        let tenant_pending_rem = (ctx.email_config.max_pending_per_tenant - tenant_pending).max(0);
+        let mut tenant_remaining = tenant_daily_rem.min(tenant_pending_rem);
+
+        if tenant_remaining == 0 {
+            tracing::warn!(
+                tenant_id = %ctx.tenant_id,
+                tenant_daily,
+                tenant_pending,
+                max_per_tenant_per_day = ctx.email_config.max_per_tenant_per_day,
+                max_pending_per_tenant = ctx.email_config.max_pending_per_tenant,
+                skipped = outbox_rows.len(),
+                "skipping outbound email enqueue because tenant email quota or pending cap is reached"
+            );
+            return Ok(());
+        }
+
+        let unique_recipients: Vec<String> = outbox_rows
+            .iter()
+            .map(|(_, _, _, _, email, _, _)| normalize_email(email))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        let recipient_counts_rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT lower(trim(recipient)) AS norm_recipient, COUNT(*) AS cnt
+             FROM notification_outbox
+             WHERE tenant_id = $1
+               AND channel = 'email'
+               AND lower(trim(recipient)) = ANY($2)
+               AND created_at > NOW() - INTERVAL '24 hours'
+             GROUP BY lower(trim(recipient))",
+        )
+        .bind(ctx.tenant_id)
+        .bind(&unique_recipients)
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut recipient_daily_counts: HashMap<String, i64> =
+            recipient_counts_rows.into_iter().collect();
+
+        let mut allowed_rows = Vec::with_capacity(outbox_rows.len());
+        let mut skipped_for_tenant = 0_usize;
+        let mut skipped_for_recipient = 0_usize;
+
+        for row in outbox_rows {
+            if tenant_remaining <= 0 {
+                skipped_for_tenant += 1;
+                continue;
+            }
+            let norm_email = normalize_email(&row.4);
+            let count = recipient_daily_counts.entry(norm_email).or_insert(0);
+            if *count >= ctx.email_config.max_per_recipient_per_day {
+                skipped_for_recipient += 1;
+                continue;
+            }
+            *count += 1;
+            tenant_remaining -= 1;
+            allowed_rows.push(row);
+        }
+
+        if skipped_for_tenant > 0 || skipped_for_recipient > 0 {
+            tracing::warn!(
+                tenant_id = %ctx.tenant_id,
+                skipped_for_tenant,
+                skipped_for_recipient,
+                max_per_tenant_per_day = ctx.email_config.max_per_tenant_per_day,
+                max_per_recipient_per_day = ctx.email_config.max_per_recipient_per_day,
+                max_pending_per_tenant = ctx.email_config.max_pending_per_tenant,
+                "partially skipped outbound email enqueue due to email quotas"
+            );
+        }
+
+        if !allowed_rows.is_empty() {
+            let mut outbox_qb = QueryBuilder::<Postgres>::new(
+                "INSERT INTO notification_outbox (
+                     id, channel, notification_id, ticket_id, recipient_user_id,
+                     notification_type, recipient, subject, payload, status, attempts, max_attempts,
+                     tenant_id
+                 ) ",
+            );
+            outbox_qb.push_values(
+                allowed_rows,
+                |mut b,
+                 (outbox_id, notification_id, recipient_id, kind_str, email, subject, payload)| {
+                    b.push_bind(outbox_id)
+                        .push_bind("email")
+                        .push_bind(notification_id)
+                        .push_bind(ctx.ticket_id)
+                        .push_bind(recipient_id)
+                        .push_bind(kind_str)
+                        .push_bind(email)
+                        .push_bind(subject)
+                        .push_bind(payload)
+                        .push_bind("pending")
+                        .push_bind(0_i32)
+                        .push_bind(ctx.email_config.max_attempts)
+                        .push_bind(ctx.tenant_id);
+                },
+            );
+            outbox_qb.build().execute(&mut **tx).await?;
+        }
     }
 
     Ok(())
@@ -755,6 +850,23 @@ pub(crate) async fn purge_workbench_notifications_for_demoted_user(
 /// Delete still-pending outbound notification outbox rows for a deactivated user while keeping
 /// terminal audit records intact.
 pub(crate) async fn purge_pending_outbox_for_deactivated_user(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "DELETE FROM notification_outbox
+         WHERE recipient_user_id = $1
+           AND status = 'pending'",
+    )
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Delete still-pending outbound notification outbox rows when a user's email address is replaced
+/// so queued messages are never delivered to the old mailbox.
+pub(crate) async fn purge_pending_outbox_for_email_change(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
 ) -> Result<(), ApiError> {

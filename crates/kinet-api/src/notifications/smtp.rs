@@ -60,6 +60,15 @@ impl SmtpSecurity {
             Self::Ssl => "ssl",
         }
     }
+
+    /// Return the relative transport security strength (`none = 0`, `starttls = 1`, `ssl = 2`).
+    pub const fn security_rank(&self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Starttls => 1,
+            Self::Ssl => 2,
+        }
+    }
 }
 
 /// Three-state PATCH field distinguishing omitted keys, explicit JSON `null`, and concrete values.
@@ -891,6 +900,29 @@ fn merge_and_validate_smtp(
         PatchField::Value(val) => PasswordUpdate::Set(val),
     };
 
+    // Guard against credential exfiltration (F40): if a password is stored and would be preserved,
+    // changing the relay target (host, port, username) or weakening transport security requires
+    // re-entering or explicitly clearing the password.
+    let existing_host = non_empty_trimmed(existing.host.as_deref());
+    let existing_username = non_empty_trimmed(existing.username.as_deref());
+    let existing_security = SmtpSecurity::parse(&existing.security).ok();
+    let host_changed = existing_host != host;
+    let port_changed = existing.port != port;
+    let username_changed = existing_username != username;
+    let security_weakened =
+        existing_security.is_some_and(|prev| security.security_rank() < prev.security_rank());
+
+    if existing.password_ciphertext.is_some()
+        && password_update == PasswordUpdate::Keep
+        && (host_changed || port_changed || username_changed || security_weakened)
+    {
+        errors.push(
+            "changing SMTP host, port, username, or weakening transport security requires re-entering or clearing the SMTP password"
+                .to_string(),
+        );
+        push_unique(&mut invalid_fields, "password");
+    }
+
     let has_password = match password_update {
         PasswordUpdate::Keep => existing.password_ciphertext.is_some(),
         PasswordUpdate::Clear => false,
@@ -1339,6 +1371,123 @@ mod tests {
             SMTP_SETTINGS_SINGLETON_ID.to_string(),
             "00000000-0000-0000-0000-000000000001"
         );
+    }
+
+    #[test]
+    fn changing_smtp_target_or_weakening_security_requires_password_reentry_or_clear() {
+        let mut existing = sample_existing();
+        existing.security = "ssl".to_string();
+        existing.port = 465;
+
+        // Changing host while keeping stored password fails.
+        let err = merge_and_validate_smtp(
+            &existing,
+            UpdateSmtpSettingsRequest {
+                host: PatchField::Value("attacker.example".to_string()),
+                ..Default::default()
+            },
+        )
+        .expect_err("changing host with PasswordUpdate::Keep must fail");
+        assert!(matches!(err.0, ApiError::Validation(_)));
+        assert!(err.1.contains(&"password"));
+
+        // Changing port while keeping stored password fails.
+        let err = merge_and_validate_smtp(
+            &existing,
+            UpdateSmtpSettingsRequest {
+                port: Some(2525),
+                ..Default::default()
+            },
+        )
+        .expect_err("changing port with PasswordUpdate::Keep must fail");
+        assert!(err.1.contains(&"password"));
+
+        // Changing username while keeping stored password fails.
+        let err = merge_and_validate_smtp(
+            &existing,
+            UpdateSmtpSettingsRequest {
+                username: PatchField::Value("other-user".to_string()),
+                ..Default::default()
+            },
+        )
+        .expect_err("changing username with PasswordUpdate::Keep must fail");
+        assert!(err.1.contains(&"password"));
+
+        // Weakening security (ssl -> starttls, ssl -> none, starttls -> none) fails.
+        for weaker in [SmtpSecurity::Starttls, SmtpSecurity::None] {
+            let err = merge_and_validate_smtp(
+                &existing,
+                UpdateSmtpSettingsRequest {
+                    security: Some(weaker),
+                    ..Default::default()
+                },
+            )
+            .expect_err("weakening security with PasswordUpdate::Keep must fail");
+            assert!(err.1.contains(&"password"));
+        }
+
+        // Strengthening security (starttls -> ssl) with same host/port/username is allowed.
+        let starttls_existing = sample_existing();
+        let strengthened = merge_and_validate_smtp(
+            &starttls_existing,
+            UpdateSmtpSettingsRequest {
+                security: Some(SmtpSecurity::Ssl),
+                ..Default::default()
+            },
+        )
+        .expect("strengthening security without target change should succeed");
+        assert_eq!(strengthened.security, SmtpSecurity::Ssl);
+        assert_eq!(strengthened.password_update, PasswordUpdate::Keep);
+
+        // Changing host + supplying a fresh password succeeds.
+        let reentered = merge_and_validate_smtp(
+            &existing,
+            UpdateSmtpSettingsRequest {
+                host: PatchField::Value("new-relay.example.com".to_string()),
+                port: Some(587),
+                security: Some(SmtpSecurity::Starttls),
+                username: PatchField::Value("new-mailer".to_string()),
+                password: PatchField::Value("fresh-password".to_string()),
+                ..Default::default()
+            },
+        )
+        .expect("changing target with fresh password should succeed");
+        assert_eq!(reentered.host.as_deref(), Some("new-relay.example.com"));
+        assert_eq!(
+            reentered.password_update,
+            PasswordUpdate::Set("fresh-password".to_string())
+        );
+
+        // Changing host + explicitly clearing password (while disabled or clearing username) succeeds.
+        let cleared = merge_and_validate_smtp(
+            &existing,
+            UpdateSmtpSettingsRequest {
+                host: PatchField::Value("open-relay.internal".to_string()),
+                port: Some(25),
+                security: Some(SmtpSecurity::None),
+                username: PatchField::Null,
+                password: PatchField::Null,
+                ..Default::default()
+            },
+        )
+        .expect("changing target while clearing password should succeed");
+        assert_eq!(cleared.password_update, PasswordUpdate::Clear);
+
+        // When no password is stored, changing host/port/security succeeds without password.
+        let mut no_pw = existing.clone();
+        no_pw.password_ciphertext = None;
+        no_pw.username = None;
+        let ok_no_pw = merge_and_validate_smtp(
+            &no_pw,
+            UpdateSmtpSettingsRequest {
+                host: PatchField::Value("other.example.com".to_string()),
+                port: Some(25),
+                security: Some(SmtpSecurity::None),
+                ..Default::default()
+            },
+        )
+        .expect("changing target with no stored password should succeed");
+        assert_eq!(ok_no_pw.host.as_deref(), Some("other.example.com"));
     }
 
     #[tokio::test]

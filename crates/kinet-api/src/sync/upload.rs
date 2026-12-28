@@ -355,7 +355,7 @@ async fn put_ticket(
                     current_assignee_group_id: assignee_group_id,
                     current_requester_id: requester_id,
                     app_base_url: config.app_base_url.as_deref(),
-                    email_max_attempts: config.email_worker.max_attempts,
+                    email_config: &config.email_worker,
                     max_recipients_per_event: config.notification_max_recipients_per_event,
                 },
                 &TicketNotificationChange {
@@ -583,7 +583,7 @@ async fn patch_ticket(
             current_assignee_group_id: merged.assignee_group_id,
             current_requester_id: merged.requester_id,
             app_base_url: config.app_base_url.as_deref(),
-            email_max_attempts: config.email_worker.max_attempts,
+            email_config: &config.email_worker,
             max_recipients_per_event: config.notification_max_recipients_per_event,
         },
         &TicketNotificationChange {
@@ -906,7 +906,7 @@ async fn put_comment(
                 current_assignee_group_id: ticket.assignee_group_id,
                 current_requester_id: ticket.requester_id,
                 app_base_url: config.app_base_url.as_deref(),
-                email_max_attempts: config.email_worker.max_attempts,
+                email_config: &config.email_worker,
                 max_recipients_per_event: config.notification_max_recipients_per_event,
             },
             &TicketNotificationChange {

@@ -216,6 +216,14 @@ export type ApiResponseManagedUserResponse = {
          */
         email: string;
         /**
+         * Whether the user's current email address has been verified for outbound notification emails.
+         */
+        email_verified: boolean;
+        /**
+         * Timestamp when the user's current email address was verified (`None` when unverified).
+         */
+        email_verified_at?: string | null;
+        /**
          * Unique user identifier (UUIDv7).
          */
         id: string;
@@ -648,6 +656,14 @@ export type ApiResponsePageManagedUserResponse = {
              * Normalized email address.
              */
             email: string;
+            /**
+             * Whether the user's current email address has been verified for outbound notification emails.
+             */
+            email_verified: boolean;
+            /**
+             * Timestamp when the user's current email address was verified (`None` when unverified).
+             */
+            email_verified_at?: string | null;
             /**
              * Unique user identifier (UUIDv7).
              */
@@ -1716,6 +1732,14 @@ export type ApiResponseUserProfileResponse = {
         avatar_updated_at?: string | null;
         display_name: string;
         email: string;
+        /**
+         * Whether the user's current email address has been verified for outbound notification emails.
+         */
+        email_verified: boolean;
+        /**
+         * Timestamp when the user's current email address was verified (`None` when unverified).
+         */
+        email_verified_at?: string | null;
         id: string;
         is_active: boolean;
         role: string;
@@ -1780,6 +1804,33 @@ export type ApiResponseVecResolvedUserName = {
          */
         id: string;
     }>;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseVerifyEmailResponse = {
+    /**
+     * Response payload returned after confirming an email address via `POST /api/v1/auth/verify-email`.
+     */
+    data?: {
+        /**
+         * Always `true` once verification succeeds.
+         */
+        email_verified: boolean;
+        /**
+         * UTC timestamp recorded in `users.email_verified_at`.
+         */
+        email_verified_at: string;
+    };
     error?: null | ApiEnvelopeError;
     /**
      * Per-request timing and correlation metadata.
@@ -2438,6 +2489,14 @@ export type ManagedUserResponse = {
      * Normalized email address.
      */
     email: string;
+    /**
+     * Whether the user's current email address has been verified for outbound notification emails.
+     */
+    email_verified: boolean;
+    /**
+     * Timestamp when the user's current email address was verified (`None` when unverified).
+     */
+    email_verified_at?: string | null;
     /**
      * Unique user identifier (UUIDv7).
      */
@@ -3577,9 +3636,41 @@ export type UserProfileResponse = {
     avatar_updated_at?: string | null;
     display_name: string;
     email: string;
+    /**
+     * Whether the user's current email address has been verified for outbound notification emails.
+     */
+    email_verified: boolean;
+    /**
+     * Timestamp when the user's current email address was verified (`None` when unverified).
+     */
+    email_verified_at?: string | null;
     id: string;
     is_active: boolean;
     role: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/auth/verify-email`.
+ */
+export type VerifyEmailRequest = {
+    /**
+     * Opaque verification token from the emailed confirmation link.
+     */
+    token: string;
+};
+
+/**
+ * Response payload returned after confirming an email address via `POST /api/v1/auth/verify-email`.
+ */
+export type VerifyEmailResponse = {
+    /**
+     * Always `true` once verification succeeds.
+     */
+    email_verified: boolean;
+    /**
+     * UTC timestamp recorded in `users.email_verified_at`.
+     */
+    email_verified_at: string;
 };
 
 export type AuthJwksData = {
@@ -4483,6 +4574,51 @@ export type AuthUploadMyAvatarResponses = {
 
 export type AuthUploadMyAvatarResponse = AuthUploadMyAvatarResponses[keyof AuthUploadMyAvatarResponses];
 
+export type AuthResendVerificationData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/me/resend-verification';
+};
+
+export type AuthResendVerificationErrors = {
+    /**
+     * Outbound email verification is not configured
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Account or tenant is inactive
+     */
+    403: ErrorResponse;
+    /**
+     * Email address is already verified
+     */
+    409: ErrorResponse;
+    /**
+     * Verification email cooldown or daily limit reached
+     */
+    429: ErrorResponse;
+    /**
+     * SMTP relay failed to send the verification email
+     */
+    502: ErrorResponse;
+};
+
+export type AuthResendVerificationError = AuthResendVerificationErrors[keyof AuthResendVerificationErrors];
+
+export type AuthResendVerificationResponses = {
+    /**
+     * Verification email sent
+     */
+    204: void;
+};
+
+export type AuthResendVerificationResponse = AuthResendVerificationResponses[keyof AuthResendVerificationResponses];
+
 export type AuthRefreshData = {
     body?: never;
     path?: never;
@@ -4618,6 +4754,31 @@ export type AuthSelectTenantResponses = {
 };
 
 export type AuthSelectTenantResponse = AuthSelectTenantResponses[keyof AuthSelectTenantResponses];
+
+export type AuthVerifyEmailData = {
+    body: VerifyEmailRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/verify-email';
+};
+
+export type AuthVerifyEmailErrors = {
+    /**
+     * Token is missing, invalid, already used, expired, or no longer matches the account
+     */
+    400: ErrorResponse;
+};
+
+export type AuthVerifyEmailError = AuthVerifyEmailErrors[keyof AuthVerifyEmailErrors];
+
+export type AuthVerifyEmailResponses = {
+    /**
+     * Email address verified
+     */
+    200: ApiResponseVerifyEmailResponse;
+};
+
+export type AuthVerifyEmailResponse = AuthVerifyEmailResponses[keyof AuthVerifyEmailResponses];
 
 export type NotificationsListData = {
     body?: never;

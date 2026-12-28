@@ -13,8 +13,8 @@ use crate::auth::routes::{
     duplicate_email_conflict, is_unique_violation, revoke_all_active_tokens,
 };
 use crate::auth::{
-    link_shadow_tickets_tx, password, validate_and_normalize_email, AdminUser, AvatarStyle,
-    OperatorReader, Role, TENANT_ROLES,
+    email_verification, link_shadow_tickets_tx, normalize_email, password,
+    validate_and_normalize_email, AdminUser, AvatarStyle, OperatorReader, Role, TENANT_ROLES,
 };
 use crate::error::{ApiError, ErrorResponse};
 use crate::query::{
@@ -25,7 +25,7 @@ use crate::AppState;
 
 const MAX_DISPLAY_NAME_CHARS: usize = 200;
 const USER_COLUMNS: &str =
-    "id, display_name, email, role, is_active, avatar_style, avatar_updated_at, created_at, updated_at";
+    "id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at, created_at, updated_at";
 
 /// User fields that the tenant and platform user lists can filter and sort by.
 pub(crate) const USER_LIST: &[ListColumn] = &[
@@ -82,6 +82,10 @@ pub struct ManagedUserResponse {
     pub role: &'static str,
     /// Whether the account is enabled for authentication and active operations.
     pub is_active: bool,
+    /// Whether the user's current email address has been verified for outbound notification emails.
+    pub email_verified: bool,
+    /// Timestamp when the user's current email address was verified (`None` when unverified).
+    pub email_verified_at: Option<DateTime<Utc>>,
     /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
     pub avatar_style: &'static str,
     /// Timestamp when the user's custom avatar image was last updated (`None` when unset).
@@ -142,6 +146,7 @@ struct UserRow {
     email: String,
     role: String,
     is_active: bool,
+    email_verified_at: Option<DateTime<Utc>>,
     avatar_style: String,
     avatar_updated_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
@@ -158,6 +163,8 @@ impl UserRow {
             email: self.email,
             role: role.as_str(),
             is_active: self.is_active,
+            email_verified: self.email_verified_at.is_some(),
+            email_verified_at: self.email_verified_at,
             avatar_style: avatar_style.as_str(),
             avatar_updated_at: self.avatar_updated_at,
             created_at: self.created_at,
@@ -237,6 +244,14 @@ pub async fn create_user(
         req.avatar_style.as_deref(),
     )
     .await?;
+
+    email_verification::send_verification_email_best_effort(
+        &state,
+        admin.tenant_id,
+        created.id,
+        &created.email,
+    )
+    .await;
 
     Ok((StatusCode::CREATED, ApiOk(created)))
 }
@@ -361,6 +376,8 @@ pub async fn update_user(
         }
     }
 
+    let email_changed = normalize_email(&current.email) != normalize_email(&final_email);
+
     let update_sql = format!(
         "UPDATE users
          SET display_name = $2,
@@ -368,6 +385,7 @@ pub async fn update_user(
              role = $4,
              is_active = $5,
              avatar_style = $6,
+             email_verified_at = CASE WHEN $7 THEN NULL ELSE email_verified_at END,
              updated_at = NOW()
          WHERE id = $1
          RETURNING {USER_COLUMNS}"
@@ -379,6 +397,7 @@ pub async fn update_user(
         .bind(final_role.as_str())
         .bind(final_is_active)
         .bind(final_avatar_style.as_str())
+        .bind(email_changed)
         .fetch_one(&mut *tx)
         .await;
 
@@ -392,6 +411,18 @@ pub async fn update_user(
 
     if next_email.is_some() {
         link_shadow_tickets_tx(&mut tx, user_id, &final_email).await?;
+    }
+
+    if email_changed {
+        crate::notifications::emit::purge_pending_outbox_for_email_change(&mut tx, user_id).await?;
+        sqlx::query(
+            "UPDATE email_verification_tokens
+             SET consumed_at = NOW()
+             WHERE user_id = $1 AND consumed_at IS NULL",
+        )
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     }
 
     if !final_role.is_workbench_role() {
@@ -423,6 +454,16 @@ pub async fn update_user(
     }
 
     tx.commit().await?;
+
+    if email_changed && final_is_active {
+        email_verification::send_verification_email_best_effort(
+            &state,
+            admin.tenant_id,
+            user_id,
+            &final_email,
+        )
+        .await;
+    }
 
     Ok(ApiOk(updated.into_response()?))
 }
@@ -537,6 +578,7 @@ async fn create_managed_user_tx(
         role,
         &password_hash,
         avatar_style,
+        false,
     )
     .await?;
     tx.commit().await?;
@@ -544,6 +586,11 @@ async fn create_managed_user_tx(
 }
 
 /// Create a user of a tenant with credentials and shadow-ticket linking, inside a transaction.
+///
+/// Pass `email_verified = true` only when the address has already been proven or trusted (such as
+/// self-service sign-up completion or platform tenant bootstrap). Admin-created tenant users pass
+/// `false` so outbound notification emails remain suppressed until verified.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn insert_managed_user_tx(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     tenant_id: Uuid,
@@ -552,6 +599,7 @@ pub(crate) async fn insert_managed_user_tx(
     role: Role,
     password_hash: &str,
     avatar_style: AvatarStyle,
+    email_verified: bool,
 ) -> Result<ManagedUserResponse, ApiError> {
     let email = validate_and_normalize_email(email)?;
     let display_name = validate_and_trim_display_name(display_name)?;
@@ -568,8 +616,8 @@ pub(crate) async fn insert_managed_user_tx(
 
     let user_id = Uuid::now_v7();
     let insert_sql = format!(
-        "INSERT INTO users (id, display_name, email, role, is_active, avatar_style, tenant_id)
-         VALUES ($1, $2, $3, $4, TRUE, $5, $6)
+        "INSERT INTO users (id, display_name, email, role, is_active, avatar_style, tenant_id, email_verified_at)
+         VALUES ($1, $2, $3, $4, TRUE, $5, $6, CASE WHEN $7 THEN NOW() ELSE NULL END)
          RETURNING {USER_COLUMNS}"
     );
     let user_res: Result<UserRow, sqlx::Error> = sqlx::query_as(&insert_sql)
@@ -579,6 +627,7 @@ pub(crate) async fn insert_managed_user_tx(
         .bind(role.as_str())
         .bind(avatar_style.as_str())
         .bind(tenant_id)
+        .bind(email_verified)
         .fetch_one(&mut **tx)
         .await;
 

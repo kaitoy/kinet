@@ -25,6 +25,7 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
     .unwrap();
 
     for expected in [
+        "email_verification_tokens",
         "login_attempts",
         "notification_outbox",
         "notifications",
@@ -129,6 +130,7 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
            AND tablename = ANY($1)",
     )
     .bind(vec![
+        "email_verification_tokens",
         "login_attempts",
         "notifications",
         "smtp_settings",

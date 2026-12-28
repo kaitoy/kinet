@@ -97,7 +97,7 @@ Startup override rules:
 
 - Overrides are re-applied on every `kinet-api` server startup (after migrations), **not** by `seed-admin`, `seed-operator`, or `kinet-api email-worker`.
 - Only variables that are explicitly set and non-empty after trimming are applied; unset variables preserve whatever is currently saved in the database (including edits made through the UI).
-- If any `SMTP_*` variable is malformed or the merged configuration would be unusable (for example, enabled without a host or `From` address, or a username without a password), `kinet-api` logs a warning listing **only the offending field names (never their values)** and leaves the saved settings untouched so startup continues normally.
+- If any `SMTP_*` variable is malformed, would change `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, or weaken `SMTP_SECURITY` while keeping an already-stored password without supplying `SMTP_PASSWORD`, or the merged configuration would be unusable (for example, enabled without a host or `From` address, or a username without a password), `kinet-api` logs a warning listing **only the offending field names (never their values)** and leaves the saved settings untouched so startup continues normally.
 
 ## Outgoing email queue worker
 
@@ -111,6 +111,11 @@ These variables tune the HA-safe outbound email delivery worker. See [Email deli
 | `EMAIL_QUEUE_POLL_INTERVAL_SECONDS` | `5.0` | `0.5`–`300.0` | Sleep interval between drain passes and standby failover lock retries. |
 | `EMAIL_MAX_ATTEMPTS` | `9` | `1`–`50` | Delivery attempts before temporary failures become **Failed** dead letters. |
 | `EMAIL_SENT_RETENTION_DAYS` | `30` | `1`–`3650` | Days to retain **Sent** delivery records before automatic cleanup. **Failed** dead letters are never auto-purged. |
+| `EMAIL_MAX_PER_TENANT_PER_DAY` | `500` | `1`–`1000000` | Maximum outbound notification and verification emails allowed per tenant in a rolling 24-hour window. |
+| `EMAIL_MAX_PER_RECIPIENT_PER_DAY` | `50` | `1`–`100000` | Maximum outbound notification emails enqueued per recipient address within a tenant in a rolling 24-hour window. |
+| `EMAIL_MAX_PENDING_PER_TENANT` | `500` | `1`–`1000000` | Maximum **Pending** outbound notification emails allowed per tenant at any time. |
+
+The worker claims due messages fairly round-robin across tenants so heavy mail volume in one tenant cannot starve other tenants' deliveries.
 
 ## Decision API (optional)
 

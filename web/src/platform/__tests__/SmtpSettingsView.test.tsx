@@ -116,24 +116,30 @@ describe('SmtpSettingsView', () => {
     expect(passwordInput.placeholder).toBe('Saved');
     expect(screen.getByText(/APP_BASE_URL/)).toBeTruthy();
 
-    // Update security and port, save without typing a password -> omits `password` key.
-    fireEvent.change(screen.getByLabelText(/smtp port/i), { target: { value: '465' } });
+    // Update security (strengthening starttls -> ssl) and from_name without changing host/port/username -> omits `password` key.
+    fireEvent.change(screen.getByLabelText(/from name/i), { target: { value: 'kinet Support' } });
     selectRadixOption(/security/i, 'SSL/TLS');
+    expect(screen.queryByText(/requires re-entering or clearing the saved password/i)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
 
     await waitFor(() => {
       expect(patchBodies).toHaveLength(1);
     });
     expect('password' in patchBodies[0]).toBe(false);
-    expect(patchBodies[0].port).toBe(465);
+    expect(patchBodies[0].from_name).toBe('kinet Support');
     expect(patchBodies[0].security).toBe('ssl');
     expect(await screen.findByRole('status')).toBeTruthy();
 
-    // Check "Clear saved password" -> disables/clears input and sends `password: null`.
+    // Changing port while a password is saved shows the password re-entry reminder until cleared or re-entered.
+    fireEvent.change(screen.getByLabelText(/smtp port/i), { target: { value: '465' } });
+    expect(screen.getByText(/requires re-entering or clearing the saved password/i)).toBeTruthy();
+
+    // Check "Clear saved password" -> disables/clears input, dismisses reminder, and sends `password: null`.
     const clearCheckbox = screen.getByRole('checkbox', { name: /clear saved password/i });
     fireEvent.click(clearCheckbox);
     expect(passwordInput.disabled).toBe(true);
     expect(passwordInput.value).toBe('');
+    expect(screen.queryByText(/requires re-entering or clearing the saved password/i)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
     await waitFor(() => {

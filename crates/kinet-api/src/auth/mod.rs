@@ -1,3 +1,5 @@
+/// Email verification token issuance, confirmation, and resend endpoints.
+pub mod email_verification;
 pub mod jwt;
 pub mod middleware;
 pub mod password;
@@ -247,6 +249,7 @@ pub async fn seed_user_with_role(
                  email = $3,
                  role = $4,
                  is_active = TRUE,
+                 email_verified_at = COALESCE(email_verified_at, NOW()),
                  updated_at = NOW()
              WHERE id = $1",
         )
@@ -275,8 +278,8 @@ pub async fn seed_user_with_role(
     } else {
         let id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO users (id, display_name, email, role, is_active, tenant_id)
-             VALUES ($1, $2, $3, $4, TRUE, $5)",
+            "INSERT INTO users (id, display_name, email, role, is_active, tenant_id, email_verified_at)
+             VALUES ($1, $2, $3, $4, TRUE, $5, NOW())",
         )
         .bind(id)
         .bind(trimmed_name)

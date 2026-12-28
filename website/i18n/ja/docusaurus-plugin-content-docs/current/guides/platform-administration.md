@@ -43,7 +43,7 @@ description: スーパー管理者によるテナントの作成と無効化、�
 - **Enable email notifications**: メール通知のキュー登録と送信を切り替えるマスタースイッチです。無効にしてもアプリ内通知はそのまま動作し、メールのキュー登録と送信のみ停止します。
 - **SMTP Host**・**SMTP Port**: リレーサーバーのホスト名または IP アドレスと TCP ポート（`1`〜`65535`、既定値 `587`）。
 - **Security**: `STARTTLS`（既定）、`SSL/TLS`、`None` から選択します。
-- **SMTP Username**・**SMTP Password**: 任意の SMTP 認証情報です。保存済みパスワードは暗号化されて保管され、ブラウザには返却されません。設定済みの場合は入力欄に `Saved` プレースホルダーが表示され、空欄のまま保存すると既存パスワードが維持されます。認証なしのリレーへ切り替える場合などは **Clear saved password** にチェックを入れて削除します。
+- **SMTP Username**・**SMTP Password**: 任意の SMTP 認証情報です。保存済みパスワードは暗号化されて保管され、ブラウザには返却されません。設定済みの場合は入力欄に `Saved` プレースホルダーが表示され、**From Name** や **Enable email notifications** などのメタデータ変更のみであれば空欄のまま保存して既存パスワードを維持できます。**SMTP Host**・**SMTP Port**・**SMTP Username** を変更する場合、または **Security** を弱める場合（例: `SSL/TLS` から `STARTTLS` や `None` への変更）は、保存済み認証情報が別のサーバーや安全性の低い接続へ送信されるのを防ぐため、パスワードの再入力または **Clear saved password** の選択が必要です。認証なしのリレーへ切り替える場合などは **Clear saved password** にチェックを入れて削除します。
 - **From Address**・**From Name**: 送信元メールアドレス（有効時は必須）と任意の送信者表示名。
 - **`APP_BASE_URL` の案内**: サーバーで `APP_BASE_URL` が未設定の場合、設定されるまで通知メールからチケットへの直接リンクが省略される旨の案内が表示されます。
 - **Save Settings**: 入力内容を検証して即座に保存します。有効時は **SMTP Host**・**From Address** に加え、**SMTP Username** を指定している場合はパスワードが必須です。

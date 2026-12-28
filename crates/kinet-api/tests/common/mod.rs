@@ -235,6 +235,7 @@ pub async fn create_local_user(
 
 /// Like [`create_local_user`], but in the given tenant instead of the default one.
 /// Super admins belong to no tenant, so `tenant_id` is ignored for them.
+/// Marks the user's email address as verified so existing email notification tests work out of the box.
 pub async fn create_tenant_user(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -244,13 +245,38 @@ pub async fn create_tenant_user(
     role: Role,
     is_active: bool,
 ) -> Uuid {
+    create_tenant_user_with_verification(
+        pool,
+        tenant_id,
+        email,
+        display_name,
+        password,
+        role,
+        is_active,
+        true,
+    )
+    .await
+}
+
+/// Like [`create_tenant_user`], but allows creating an unverified user (`email_verified_at = NULL`).
+#[allow(clippy::too_many_arguments)]
+pub async fn create_tenant_user_with_verification(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    email: &str,
+    display_name: &str,
+    password: &str,
+    role: Role,
+    is_active: bool,
+    email_verified: bool,
+) -> Uuid {
     let user_id = Uuid::now_v7();
     let normalized_email = email.trim().to_lowercase();
     let password_hash = hash_password(password).expect("password hash should succeed");
 
     sqlx::query(
-        "INSERT INTO users (id, display_name, email, role, is_active, tenant_id)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO users (id, display_name, email, role, is_active, tenant_id, email_verified_at)
+         VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7 THEN NOW() ELSE NULL END)",
     )
     .bind(user_id)
     .bind(display_name)
@@ -258,6 +284,7 @@ pub async fn create_tenant_user(
     .bind(role.as_str())
     .bind(is_active)
     .bind((role != Role::SuperAdmin).then_some(tenant_id))
+    .bind(email_verified)
     .execute(pool)
     .await
     .expect("insert test user");

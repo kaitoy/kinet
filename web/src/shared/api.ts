@@ -55,6 +55,7 @@ const NO_REFRESH_PATHS = new Set([
   '/api/v1/auth/login',
   '/api/v1/auth/refresh',
   '/api/v1/auth/logout',
+  '/api/v1/auth/verify-email',
 ]);
 
 /** Returns whether a prior sign-out failed to reach the server and still requires revocation. */

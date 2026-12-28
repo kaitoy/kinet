@@ -346,12 +346,12 @@ async fn apply_smtp_env_overrides_partially_applies_and_skips_invalid(pool: PgPo
     let after_noop = get_smtp_settings(&pool, false).await.unwrap();
     assert_eq!(after_noop.updated_at, before.updated_at);
 
-    // Partial apply updates only explicitly provided fields.
+    // Partial apply updates only explicitly provided non-target fields while keeping password.
     apply_smtp_env_overrides(
         &pool,
         &cipher,
         &SmtpEnvOverrides {
-            port: Some("587".to_string()),
+            from_email: Some("env@example.com".to_string()),
             from_name: Some("Env Sender".to_string()),
             ..Default::default()
         },
@@ -360,10 +360,29 @@ async fn apply_smtp_env_overrides_partially_applies_and_skips_invalid(pool: PgPo
     let partial = get_smtp_settings(&pool, false).await.unwrap();
     assert!(!partial.enabled);
     assert_eq!(partial.host.as_deref(), Some("db.relay.local"));
-    assert_eq!(partial.port, 587);
+    assert_eq!(partial.port, 2525);
     assert_eq!(partial.username.as_deref(), Some("db-user"));
-    assert_eq!(partial.from_email.as_deref(), Some("db@example.com"));
+    assert_eq!(partial.from_email.as_deref(), Some("env@example.com"));
     assert_eq!(partial.from_name.as_deref(), Some("Env Sender"));
+    assert_eq!(
+        stored_password_ciphertext(&pool).await.as_deref(),
+        Some(initial_ct.as_str())
+    );
+
+    // Changing port/host via env override without supplying SMTP_PASSWORD is skipped when a password is stored (F40).
+    apply_smtp_env_overrides(
+        &pool,
+        &cipher,
+        &SmtpEnvOverrides {
+            host: Some("attacker.relay.local".to_string()),
+            port: Some("587".to_string()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let after_blocked_target = get_smtp_settings(&pool, false).await.unwrap();
+    assert_eq!(after_blocked_target.host.as_deref(), Some("db.relay.local"));
+    assert_eq!(after_blocked_target.port, 2525);
     assert_eq!(
         stored_password_ciphertext(&pool).await.as_deref(),
         Some(initial_ct.as_str())
@@ -382,7 +401,7 @@ async fn apply_smtp_env_overrides_partially_applies_and_skips_invalid(pool: PgPo
     .await;
     let after_bad_port = get_smtp_settings(&pool, false).await.unwrap();
     assert_eq!(after_bad_port.host.as_deref(), Some("db.relay.local"));
-    assert_eq!(after_bad_port.port, 587);
+    assert_eq!(after_bad_port.port, 2525);
 
     // Invalid security/enabled/email also warn and skip cleanly.
     apply_smtp_env_overrides(
@@ -401,7 +420,7 @@ async fn apply_smtp_env_overrides_partially_applies_and_skips_invalid(pool: PgPo
     assert_eq!(after_bad_enums.security, SmtpSecurity::Starttls);
     assert_eq!(
         after_bad_enums.from_email.as_deref(),
-        Some("db@example.com")
+        Some("env@example.com")
     );
 
     // Merged validation failure (enabling with username and no password) leaves DB untouched.

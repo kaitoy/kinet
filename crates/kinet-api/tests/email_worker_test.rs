@@ -130,6 +130,7 @@ fn worker_config(max_attempts: i32, sent_retention_days: i32) -> EmailWorkerConf
         poll_interval_secs: 0.5,
         max_attempts,
         sent_retention_days,
+        ..Default::default()
     }
 }
 
@@ -576,7 +577,8 @@ async fn send_time_eligibility_guard_blocks_deactivated_demoted_and_deleted_reci
         &pool,
         Some(demoted_user),
         Some(ticket_id),
-        "internal_comment_added"
+        "internal_comment_added",
+        "demoted@example.com"
     )
     .await
     .unwrap());
@@ -584,7 +586,8 @@ async fn send_time_eligibility_guard_blocks_deactivated_demoted_and_deleted_reci
         &pool,
         Some(demoted_user),
         Some(ticket_id),
-        "public_comment_added"
+        "public_comment_added",
+        "demoted@example.com"
     )
     .await
     .unwrap());
@@ -592,15 +595,20 @@ async fn send_time_eligibility_guard_blocks_deactivated_demoted_and_deleted_reci
         &pool,
         Some(deactivated_user),
         Some(ticket_id),
-        "public_comment_added"
+        "public_comment_added",
+        "deactivated@example.com"
     )
     .await
     .unwrap());
-    assert!(
-        !is_outbox_recipient_eligible(&pool, None, Some(ticket_id), "public_comment_added")
-            .await
-            .unwrap()
-    );
+    assert!(!is_outbox_recipient_eligible(
+        &pool,
+        None,
+        Some(ticket_id),
+        "public_comment_added",
+        "deleted@example.com"
+    )
+    .await
+    .unwrap());
 
     let mock = Arc::new(MockEmailSender::new());
     let worker = EmailQueueWorker::new(
@@ -893,22 +901,28 @@ async fn eligibility_guard_checks_portal_ticket_type_and_participant_watcher(poo
         &pool,
         Some(requester_id),
         Some(incident_id),
-        "public_comment_added"
+        "public_comment_added",
+        "req-elig@example.com"
     )
     .await
     .unwrap());
     // Missing ticket_id blocks requester.
-    assert!(
-        !is_outbox_recipient_eligible(&pool, Some(requester_id), None, "public_comment_added")
-            .await
-            .unwrap()
-    );
+    assert!(!is_outbox_recipient_eligible(
+        &pool,
+        Some(requester_id),
+        None,
+        "public_comment_added",
+        "req-elig@example.com"
+    )
+    .await
+    .unwrap());
     // Portal inquiry with participant watcher allows requester.
     assert!(is_outbox_recipient_eligible(
         &pool,
         Some(participant_id),
         Some(inquiry_id),
-        "public_comment_added"
+        "public_comment_added",
+        "participant@example.com"
     )
     .await
     .unwrap());
@@ -918,7 +932,8 @@ async fn eligibility_guard_checks_portal_ticket_type_and_participant_watcher(poo
         &pool,
         Some(participant_id),
         Some(other_inquiry_id),
-        "public_comment_added"
+        "public_comment_added",
+        "participant@example.com"
     )
     .await
     .unwrap());
@@ -1390,5 +1405,208 @@ async fn settle_guards_do_not_overwrite_rows_no_longer_sending(pool: PgPool) {
         assert_eq!(state.attempts, 1);
         assert!(state.last_error.is_none());
         assert!(state.sent_at.is_some());
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn claim_due_batch_fairly_interleaves_tenants_round_robin(pool: PgPool) {
+    let cipher = Arc::new(SecretCipher::for_test_ephemeral());
+    enable_smtp(&pool, &cipher).await;
+
+    let tenant_a = kinet_api::auth::DEFAULT_TENANT_ID;
+    let tenant_b = Uuid::now_v7();
+    sqlx::query("INSERT INTO tenants (id, slug, display_name) VALUES ($1, 'tenant-b', 'Tenant B')")
+        .bind(tenant_b)
+        .execute(&pool)
+        .await
+        .expect("insert tenant b");
+
+    let user_a = common::create_tenant_user(
+        &pool,
+        tenant_a,
+        "flood@tenant-a.example",
+        "Tenant A Op",
+        "password123",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let user_b = common::create_tenant_user(
+        &pool,
+        tenant_b,
+        "urgent@tenant-b.example",
+        "Tenant B Op",
+        "password123",
+        Role::Operator,
+        true,
+    )
+    .await;
+
+    // Insert 20 older due rows for Tenant A, followed by 2 newer due rows for Tenant B.
+    let base = Utc::now() - Duration::minutes(10);
+    for idx in 0..20_i64 {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO notification_outbox (
+                 id, channel, recipient_user_id, notification_type, recipient, subject,
+                 payload, status, attempts, max_attempts, next_attempt_at, created_at, tenant_id
+             ) VALUES ($1, 'email', $2, 'ticket_assigned', 'flood@tenant-a.example', $3,
+                       $4, 'pending', 0, 9, $5, $5, $6)",
+        )
+        .bind(id)
+        .bind(user_a)
+        .bind(format!("[A-{idx}] Flood"))
+        .bind(json!({ "body": "flood" }))
+        .bind(base + Duration::seconds(idx))
+        .bind(tenant_a)
+        .execute(&pool)
+        .await
+        .expect("insert tenant a outbox row");
+    }
+
+    for idx in 0..2_i64 {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO notification_outbox (
+                 id, channel, recipient_user_id, notification_type, recipient, subject,
+                 payload, status, attempts, max_attempts, next_attempt_at, created_at, tenant_id
+             ) VALUES ($1, 'email', $2, 'ticket_assigned', 'urgent@tenant-b.example', $3,
+                       $4, 'pending', 0, 9, $5, $5, $6)",
+        )
+        .bind(id)
+        .bind(user_b)
+        .bind(format!("[B-{idx}] Urgent"))
+        .bind(json!({ "body": "urgent" }))
+        .bind(base + Duration::seconds(100 + idx))
+        .bind(tenant_b)
+        .execute(&pool)
+        .await
+        .expect("insert tenant b outbox row");
+    }
+
+    let mock = Arc::new(MockEmailSender::new());
+    let mut cfg = worker_config(9, 30);
+    cfg.batch_size = 4;
+    let worker = EmailQueueWorker::new(pool.clone(), cfg, cipher, Arc::clone(&mock) as _)
+        .with_pacing_disabled();
+
+    let delivered = worker.run_once().await.expect("run_once should succeed");
+    assert_eq!(delivered, 4);
+
+    let sent = mock.sent_messages();
+    assert_eq!(sent.len(), 4);
+    let tenant_a_sent = sent
+        .iter()
+        .filter(|m| m.message.to == "flood@tenant-a.example")
+        .count();
+    let tenant_b_sent = sent
+        .iter()
+        .filter(|m| m.message.to == "urgent@tenant-b.example")
+        .count();
+    assert_eq!(tenant_a_sent, 2, "expected 2 rows from tenant A: {sent:?}");
+    assert_eq!(tenant_b_sent, 2, "expected 2 rows from tenant B: {sent:?}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn send_time_eligibility_blocks_unverified_and_replaced_email_addresses(pool: PgPool) {
+    let cipher = Arc::new(SecretCipher::for_test_ephemeral());
+    enable_smtp(&pool, &cipher).await;
+
+    let unverified_user = common::create_tenant_user_with_verification(
+        &pool,
+        kinet_api::auth::DEFAULT_TENANT_ID,
+        "unverified@example.com",
+        "Unverified Op",
+        "password123",
+        Role::Operator,
+        true,
+        false,
+    )
+    .await;
+    let moved_user = create_local_user(
+        &pool,
+        "new-mailbox@example.com",
+        "Moved Op",
+        "password123",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let ticket_id = insert_ticket(&pool, "incident", None).await;
+
+    let row_unverified = insert_outbox_row(
+        &pool,
+        Some(ticket_id),
+        Some(unverified_user),
+        "ticket_assigned",
+        "unverified@example.com",
+        "[INC-U] Unverified",
+        json!({ "body": "Should not send" }),
+        "pending",
+        0,
+        9,
+    )
+    .await;
+    let row_stale_email = insert_outbox_row(
+        &pool,
+        Some(ticket_id),
+        Some(moved_user),
+        "internal_comment_added",
+        "old-mailbox@example.com",
+        "[INC-M] Internal note",
+        json!({ "body": "Must not leak to old mailbox" }),
+        "pending",
+        0,
+        9,
+    )
+    .await;
+
+    assert!(!is_outbox_recipient_eligible(
+        &pool,
+        Some(unverified_user),
+        Some(ticket_id),
+        "ticket_assigned",
+        "unverified@example.com"
+    )
+    .await
+    .unwrap());
+    assert!(!is_outbox_recipient_eligible(
+        &pool,
+        Some(moved_user),
+        Some(ticket_id),
+        "internal_comment_added",
+        "old-mailbox@example.com"
+    )
+    .await
+    .unwrap());
+    assert!(is_outbox_recipient_eligible(
+        &pool,
+        Some(moved_user),
+        Some(ticket_id),
+        "internal_comment_added",
+        "new-mailbox@example.com"
+    )
+    .await
+    .unwrap());
+
+    let mock = Arc::new(MockEmailSender::new());
+    let worker = EmailQueueWorker::new(
+        pool.clone(),
+        worker_config(9, 30),
+        cipher,
+        Arc::clone(&mock) as _,
+    )
+    .with_pacing_disabled();
+
+    assert_eq!(worker.run_once().await.unwrap(), 0);
+    assert!(mock.sent_messages().is_empty());
+
+    for row_id in [row_unverified, row_stale_email] {
+        let state = fetch_outbox_state(&pool, row_id).await;
+        assert_eq!(state.status, "failed");
+        assert_eq!(
+            state.last_error.as_deref(),
+            Some("recipient no longer eligible")
+        );
     }
 }

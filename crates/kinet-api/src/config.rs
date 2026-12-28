@@ -211,7 +211,7 @@ impl fmt::Debug for SmtpEnvOverrides {
     }
 }
 
-/// Runtime tunables for the HA-safe outbound email delivery worker.
+/// Runtime tunables for the HA-safe outbound email delivery worker and enqueue quotas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmailWorkerConfig {
     /// Run the email delivery worker inside `kinet-api serve` (`EMAIL_WORKER_IN_PROCESS`, default `true`).
@@ -226,6 +226,12 @@ pub struct EmailWorkerConfig {
     pub max_attempts: i32,
     /// Days to retain `sent` outbox rows before auto-purge (`EMAIL_SENT_RETENTION_DAYS`, `1..=3650`).
     pub sent_retention_days: i32,
+    /// Maximum outbound emails enqueued per tenant in a rolling 24-hour window (`EMAIL_MAX_PER_TENANT_PER_DAY`, `1..=1000000`, default `500`).
+    pub max_per_tenant_per_day: i64,
+    /// Maximum outbound emails enqueued per recipient address in a rolling 24-hour window (`EMAIL_MAX_PER_RECIPIENT_PER_DAY`, `1..=100000`, default `50`).
+    pub max_per_recipient_per_day: i64,
+    /// Maximum `pending` outbox rows allowed per tenant at any time (`EMAIL_MAX_PENDING_PER_TENANT`, `1..=1000000`, default `500`).
+    pub max_pending_per_tenant: i64,
 }
 
 impl Default for EmailWorkerConfig {
@@ -237,6 +243,9 @@ impl Default for EmailWorkerConfig {
             poll_interval_secs: DEFAULT_EMAIL_QUEUE_POLL_INTERVAL_SECONDS,
             max_attempts: DEFAULT_EMAIL_MAX_ATTEMPTS,
             sent_retention_days: DEFAULT_EMAIL_SENT_RETENTION_DAYS,
+            max_per_tenant_per_day: DEFAULT_EMAIL_MAX_PER_TENANT_PER_DAY,
+            max_per_recipient_per_day: DEFAULT_EMAIL_MAX_PER_RECIPIENT_PER_DAY,
+            max_pending_per_tenant: DEFAULT_EMAIL_MAX_PENDING_PER_TENANT,
         }
     }
 }
@@ -261,6 +270,15 @@ pub const DEFAULT_EMAIL_MAX_ATTEMPTS: i32 = 9;
 
 /// Default retention period in days for delivered (`sent`) outbox rows.
 pub const DEFAULT_EMAIL_SENT_RETENTION_DAYS: i32 = 30;
+
+/// Default maximum outbound emails enqueued per tenant in a rolling 24-hour window.
+pub const DEFAULT_EMAIL_MAX_PER_TENANT_PER_DAY: i64 = 500;
+
+/// Default maximum outbound emails enqueued per recipient address in a rolling 24-hour window.
+pub const DEFAULT_EMAIL_MAX_PER_RECIPIENT_PER_DAY: i64 = 50;
+
+/// Default maximum pending outbox rows allowed per tenant at any time.
+pub const DEFAULT_EMAIL_MAX_PENDING_PER_TENANT: i64 = 500;
 
 /// Default maximum operations allowed per `POST /api/v1/sync/upload` batch.
 pub const DEFAULT_SYNC_MAX_OPS_PER_BATCH: usize = 500;
@@ -1202,6 +1220,42 @@ where
         });
     }
 
+    let max_per_tenant_per_day = parse_or_default(
+        lookup,
+        "EMAIL_MAX_PER_TENANT_PER_DAY",
+        DEFAULT_EMAIL_MAX_PER_TENANT_PER_DAY,
+    )?;
+    if !(1..=1_000_000).contains(&max_per_tenant_per_day) {
+        return Err(ConfigError::InvalidValue {
+            name: "EMAIL_MAX_PER_TENANT_PER_DAY",
+            reason: "must be between 1 and 1000000".to_string(),
+        });
+    }
+
+    let max_per_recipient_per_day = parse_or_default(
+        lookup,
+        "EMAIL_MAX_PER_RECIPIENT_PER_DAY",
+        DEFAULT_EMAIL_MAX_PER_RECIPIENT_PER_DAY,
+    )?;
+    if !(1..=100_000).contains(&max_per_recipient_per_day) {
+        return Err(ConfigError::InvalidValue {
+            name: "EMAIL_MAX_PER_RECIPIENT_PER_DAY",
+            reason: "must be between 1 and 100000".to_string(),
+        });
+    }
+
+    let max_pending_per_tenant = parse_or_default(
+        lookup,
+        "EMAIL_MAX_PENDING_PER_TENANT",
+        DEFAULT_EMAIL_MAX_PENDING_PER_TENANT,
+    )?;
+    if !(1..=1_000_000).contains(&max_pending_per_tenant) {
+        return Err(ConfigError::InvalidValue {
+            name: "EMAIL_MAX_PENDING_PER_TENANT",
+            reason: "must be between 1 and 1000000".to_string(),
+        });
+    }
+
     Ok(EmailWorkerConfig {
         in_process,
         rate_per_second,
@@ -1209,6 +1263,9 @@ where
         poll_interval_secs,
         max_attempts,
         sent_retention_days,
+        max_per_tenant_per_day,
+        max_per_recipient_per_day,
+        max_pending_per_tenant,
     })
 }
 
@@ -1819,6 +1876,19 @@ mod tests {
         assert_eq!(defaults.email_worker.poll_interval_secs, 5.0);
         assert_eq!(defaults.email_worker.max_attempts, 9);
         assert_eq!(defaults.email_worker.sent_retention_days, 30);
+        assert_eq!(defaults.email_worker.max_per_tenant_per_day, 500);
+        assert_eq!(defaults.email_worker.max_per_recipient_per_day, 50);
+        assert_eq!(defaults.email_worker.max_pending_per_tenant, 500);
+
+        let custom = Config::from_lookup(lookup_from(&[
+            ("EMAIL_MAX_PER_TENANT_PER_DAY", "100"),
+            ("EMAIL_MAX_PER_RECIPIENT_PER_DAY", "10"),
+            ("EMAIL_MAX_PENDING_PER_TENANT", "25"),
+        ]))
+        .expect("custom email quotas should load");
+        assert_eq!(custom.email_worker.max_per_tenant_per_day, 100);
+        assert_eq!(custom.email_worker.max_per_recipient_per_day, 10);
+        assert_eq!(custom.email_worker.max_pending_per_tenant, 25);
 
         let invalid_cases = [
             ("EMAIL_SEND_RATE_PER_SECOND", "0"),
@@ -1833,6 +1903,12 @@ mod tests {
             ("EMAIL_MAX_ATTEMPTS", "51"),
             ("EMAIL_SENT_RETENTION_DAYS", "0"),
             ("EMAIL_SENT_RETENTION_DAYS", "3651"),
+            ("EMAIL_MAX_PER_TENANT_PER_DAY", "0"),
+            ("EMAIL_MAX_PER_TENANT_PER_DAY", "1000001"),
+            ("EMAIL_MAX_PER_RECIPIENT_PER_DAY", "0"),
+            ("EMAIL_MAX_PER_RECIPIENT_PER_DAY", "100001"),
+            ("EMAIL_MAX_PENDING_PER_TENANT", "0"),
+            ("EMAIL_MAX_PENDING_PER_TENANT", "1000001"),
         ];
         for (name, value) in invalid_cases {
             let err = Config::from_lookup(lookup_from(&[(name, value)]))

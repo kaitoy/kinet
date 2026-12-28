@@ -38,6 +38,34 @@ const SMTP_SECURITY_OPTIONS: ReadonlyArray<{ value: SmtpSecurity; label: string 
   { value: 'none', label: 'None' },
 ];
 
+function smtpSecurityRank(security: SmtpSecurity): number {
+  switch (security) {
+    case 'none':
+      return 0;
+    case 'starttls':
+      return 1;
+    case 'ssl':
+      return 2;
+  }
+}
+
+function draftRequiresPasswordReentry(
+  settings: SmtpSettingsResponse | null,
+  draft: SmtpDraft | null,
+): boolean {
+  if (!settings || !draft || !settings.password_set) {
+    return false;
+  }
+  if (draft.clearPassword || draft.password.length > 0) {
+    return false;
+  }
+  const hostChanged = (draft.host.trim() || null) !== (settings.host?.trim() || null);
+  const portChanged = draft.port.trim() !== String(settings.port);
+  const usernameChanged = (draft.username.trim() || null) !== (settings.username?.trim() || null);
+  const securityWeakened = smtpSecurityRank(draft.security) < smtpSecurityRank(settings.security);
+  return hostChanged || portChanged || usernameChanged || securityWeakened;
+}
+
 interface SmtpDraft {
   enabled: boolean;
   host: string;
@@ -84,6 +112,7 @@ export function SmtpSettingsView() {
   const [smtpReloadTick, setSmtpReloadTick] = useState(0);
   const showSmtpLoading = useDelayedPending(smtpLoading && !draft);
   const smtpAbortRef = useRef<AbortController | null>(null);
+  const requiresPasswordReentry = draftRequiresPasswordReentry(settings, draft);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -411,6 +440,12 @@ export function SmtpSettingsView() {
                       )
                     }
                   />
+                  {requiresPasswordReentry && (
+                    <p className="text-xs text-[var(--color-warning-fg,var(--color-muted-foreground))]">
+                      Changing SMTP host, port, username, or weakening transport security requires
+                      re-entering or clearing the saved password.
+                    </p>
+                  )}
                 </div>
 
                 {settings.password_set && (

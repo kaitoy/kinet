@@ -354,7 +354,7 @@ pub async fn create_ticket(
             current_assignee_group_id: ticket.assignee_group_id,
             current_requester_id: ticket.requester_id,
             app_base_url: state.config.app_base_url.as_deref(),
-            email_max_attempts: state.config.email_worker.max_attempts,
+            email_config: &state.config.email_worker,
             max_recipients_per_event: state.config.notification_max_recipients_per_event,
         },
         &TicketNotificationChange {
@@ -595,7 +595,7 @@ pub async fn add_comment(
             current_assignee_group_id: row.assignee_group_id,
             current_requester_id: row.requester_id,
             app_base_url: state.config.app_base_url.as_deref(),
-            email_max_attempts: state.config.email_worker.max_attempts,
+            email_config: &state.config.email_worker,
             max_recipients_per_event: state.config.notification_max_recipients_per_event,
         },
         &TicketNotificationChange {
@@ -702,7 +702,7 @@ pub async fn cancel_ticket(
             current_assignee_group_id: row.assignee_group_id,
             current_requester_id: row.requester_id,
             app_base_url: state.config.app_base_url.as_deref(),
-            email_max_attempts: state.config.email_worker.max_attempts,
+            email_config: &state.config.email_worker,
             max_recipients_per_event: state.config.notification_max_recipients_per_event,
         },
         &TicketNotificationChange {

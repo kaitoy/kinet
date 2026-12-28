@@ -1613,6 +1613,85 @@
         ]
       }
     },
+    "/api/v1/auth/me/resend-verification": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Request a fresh email verification link for the authenticated user's own unverified address.",
+        "operationId": "auth_resend_verification",
+        "responses": {
+          "204": {
+            "description": "Verification email sent"
+          },
+          "400": {
+            "description": "Outbound email verification is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account or tenant is inactive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Email address is already verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Verification email cooldown or daily limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "SMTP relay failed to send the verification email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/refresh": {
       "post": {
         "tags": [
@@ -1841,6 +1920,47 @@
           },
           "404": {
             "description": "Tenant not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/verify-email": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Confirm a user's email address using a single-use verification token.",
+        "operationId": "auth_verify_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Email address verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_VerifyEmailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Token is missing, invalid, already used, expired, or no longer matches the account",
             "content": {
               "application/json": {
                 "schema": {
@@ -8266,6 +8386,7 @@
               "email",
               "role",
               "is_active",
+              "email_verified",
               "avatar_style",
               "created_at",
               "updated_at"
@@ -8295,6 +8416,18 @@
               "email": {
                 "type": "string",
                 "description": "Normalized email address."
+              },
+              "email_verified": {
+                "type": "boolean",
+                "description": "Whether the user's current email address has been verified for outbound notification emails."
+              },
+              "email_verified_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Timestamp when the user's current email address was verified (`None` when unverified)."
               },
               "id": {
                 "type": "string",
@@ -9037,6 +9170,7 @@
                     "email",
                     "role",
                     "is_active",
+                    "email_verified",
                     "avatar_style",
                     "created_at",
                     "updated_at"
@@ -9066,6 +9200,18 @@
                     "email": {
                       "type": "string",
                       "description": "Normalized email address."
+                    },
+                    "email_verified": {
+                      "type": "boolean",
+                      "description": "Whether the user's current email address has been verified for outbound notification emails."
+                    },
+                    "email_verified_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "Timestamp when the user's current email address was verified (`None` when unverified)."
                     },
                     "id": {
                       "type": "string",
@@ -11270,6 +11416,7 @@
               "email",
               "role",
               "is_active",
+              "email_verified",
               "avatar_style"
             ],
             "properties": {
@@ -11290,6 +11437,18 @@
               },
               "email": {
                 "type": "string"
+              },
+              "email_verified": {
+                "type": "boolean",
+                "description": "Whether the user's current email address has been verified for outbound notification emails."
+              },
+              "email_verified_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Timestamp when the user's current email address was verified (`None` when unverified)."
               },
               "id": {
                 "type": "string",
@@ -11410,6 +11569,49 @@
                   "format": "uuid",
                   "description": "User UUID."
                 }
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_VerifyEmailResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Response payload returned after confirming an email address via `POST /api/v1/auth/verify-email`.",
+            "required": [
+              "email_verified",
+              "email_verified_at"
+            ],
+            "properties": {
+              "email_verified": {
+                "type": "boolean",
+                "description": "Always `true` once verification succeeds."
+              },
+              "email_verified_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "UTC timestamp recorded in `users.email_verified_at`."
               }
             }
           },
@@ -12575,6 +12777,7 @@
           "email",
           "role",
           "is_active",
+          "email_verified",
           "avatar_style",
           "created_at",
           "updated_at"
@@ -12604,6 +12807,18 @@
           "email": {
             "type": "string",
             "description": "Normalized email address."
+          },
+          "email_verified": {
+            "type": "boolean",
+            "description": "Whether the user's current email address has been verified for outbound notification emails."
+          },
+          "email_verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Timestamp when the user's current email address was verified (`None` when unverified)."
           },
           "id": {
             "type": "string",
@@ -14524,6 +14739,7 @@
           "email",
           "role",
           "is_active",
+          "email_verified",
           "avatar_style"
         ],
         "properties": {
@@ -14545,6 +14761,18 @@
           "email": {
             "type": "string"
           },
+          "email_verified": {
+            "type": "boolean",
+            "description": "Whether the user's current email address has been verified for outbound notification emails."
+          },
+          "email_verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Timestamp when the user's current email address was verified (`None` when unverified)."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -14554,6 +14782,38 @@
           },
           "role": {
             "type": "string"
+          }
+        }
+      },
+      "VerifyEmailRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/auth/verify-email`.",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Opaque verification token from the emailed confirmation link."
+          }
+        }
+      },
+      "VerifyEmailResponse": {
+        "type": "object",
+        "description": "Response payload returned after confirming an email address via `POST /api/v1/auth/verify-email`.",
+        "required": [
+          "email_verified",
+          "email_verified_at"
+        ],
+        "properties": {
+          "email_verified": {
+            "type": "boolean",
+            "description": "Always `true` once verification succeeds."
+          },
+          "email_verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp recorded in `users.email_verified_at`."
           }
         }
       }

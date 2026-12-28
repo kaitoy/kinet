@@ -41,6 +41,7 @@ struct UserProfileRow {
     email: String,
     role: String,
     is_active: bool,
+    email_verified_at: Option<DateTime<Utc>>,
     avatar_style: String,
     avatar_updated_at: Option<DateTime<Utc>>,
 }
@@ -55,6 +56,8 @@ impl UserProfileRow {
             email: self.email,
             role: role.as_str(),
             is_active: self.is_active,
+            email_verified: self.email_verified_at.is_some(),
+            email_verified_at: self.email_verified_at,
             avatar_style: avatar_style.as_str(),
             avatar_updated_at: self.avatar_updated_at,
         })
@@ -201,7 +204,7 @@ pub async fn upload_my_avatar(
          SET avatar_updated_at = NOW(),
              updated_at = NOW()
          WHERE id = $1
-         RETURNING id, display_name, email, role, is_active, avatar_style, avatar_updated_at",
+         RETURNING id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at",
     )
     .bind(auth.user_id)
     .fetch_one(&mut *tx)
@@ -250,7 +253,7 @@ pub async fn delete_my_avatar(
          SET avatar_updated_at = NULL,
              updated_at = NOW()
          WHERE id = $1
-         RETURNING id, display_name, email, role, is_active, avatar_style, avatar_updated_at",
+         RETURNING id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at",
     )
     .bind(auth.user_id)
     .fetch_one(&mut *tx)

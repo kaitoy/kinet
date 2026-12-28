@@ -41,6 +41,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me).patch(update_me))
+        .merge(crate::auth::email_verification::router())
 }
 
 /// Public RSA JSON Web Key entry (RFC 7517) published by `GET /.well-known/jwks.json`.
@@ -118,6 +119,10 @@ pub struct UserProfileResponse {
     pub email: String,
     pub role: &'static str,
     pub is_active: bool,
+    /// Whether the user's current email address has been verified for outbound notification emails.
+    pub email_verified: bool,
+    /// Timestamp when the user's current email address was verified (`None` when unverified).
+    pub email_verified_at: Option<DateTime<Utc>>,
     /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
     pub avatar_style: &'static str,
     /// Timestamp when the user's custom avatar image was last updated (`None` when using a generated avatar).
@@ -146,6 +151,7 @@ pub(crate) struct UserRow {
     pub(crate) email: String,
     pub(crate) role: String,
     pub(crate) is_active: bool,
+    pub(crate) email_verified_at: Option<DateTime<Utc>>,
     pub(crate) avatar_style: String,
     pub(crate) avatar_updated_at: Option<DateTime<Utc>>,
     pub(crate) token_version: i64,
@@ -279,7 +285,7 @@ pub(crate) async fn open_session(
 ) -> Result<Response, ApiError> {
     let user: Option<UserRow> = sqlx::query_as(
         "SELECT u.id, u.display_name, u.email, u.role, u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
-                u.avatar_style, u.avatar_updated_at, u.tenant_id, u.token_version
+                u.email_verified_at, u.avatar_style, u.avatar_updated_at, u.tenant_id, u.token_version
          FROM users u
          LEFT JOIN tenants t ON t.id = u.tenant_id
          WHERE u.id = $1
@@ -372,7 +378,7 @@ pub async fn me(
     auth: AuthUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let row: Option<UserRow> = sqlx::query_as(
-        "SELECT id, tenant_id, display_name, email, role, is_active, avatar_style, avatar_updated_at, token_version
+        "SELECT id, tenant_id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at, token_version
          FROM users
          WHERE id = $1",
     )
@@ -392,6 +398,8 @@ pub async fn me(
         email: row.email,
         role: role.as_str(),
         is_active: row.is_active,
+        email_verified: row.email_verified_at.is_some(),
+        email_verified_at: row.email_verified_at,
         avatar_style: avatar_style.as_str(),
         avatar_updated_at: row.avatar_updated_at,
     }))
@@ -425,7 +433,7 @@ pub async fn update_me(
              updated_at = NOW()
          WHERE id = $2
            AND is_active = TRUE
-         RETURNING id, tenant_id, display_name, email, role, is_active, avatar_style, avatar_updated_at, token_version",
+         RETURNING id, tenant_id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at, token_version",
     )
     .bind(next_style.as_str())
     .bind(auth.user_id)
@@ -452,6 +460,8 @@ pub async fn update_me(
         email: row.email,
         role: role.as_str(),
         is_active: row.is_active,
+        email_verified: row.email_verified_at.is_some(),
+        email_verified_at: row.email_verified_at,
         avatar_style: avatar_style.as_str(),
         avatar_updated_at: row.avatar_updated_at,
     }))
