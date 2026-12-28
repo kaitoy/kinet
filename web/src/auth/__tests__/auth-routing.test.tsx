@@ -3,6 +3,14 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
 import { clearAuthSession, getAccessToken, refreshSession } from '../../shared/api';
+import {
+  LEGACY_OPS_DB_FILENAME,
+  getOpsDbFilename,
+  getSessionIdentityKey,
+  readOpsStorageOwner,
+  recordOpsStorageOwner,
+} from '../../shared/opsStorage';
+import { AUTH_SESSION_CHANNEL_NAME } from '../../shared/sessionBroadcast';
 import { jsonResponse } from '@/test-utils/apiResponse';
 
 describe('AuthContext, LoginPage, and role-based route guards', () => {
@@ -453,5 +461,244 @@ describe('AuthContext, LoginPage, and role-based route guards', () => {
     );
     expect(requestedUrls).not.toContain('/demo.json');
     expect(screen.queryByRole('complementary', { name: /demo accounts/i })).toBeNull();
+  });
+
+  it('clears cached workbench OPFS databases on sign-out from /portal and /platform and on requester login', async () => {
+    const opKey = getSessionIdentityKey(
+      { id: '01950000-0000-7000-8000-000000000010', role: 'operator' },
+      { id: '01950000-0000-7000-8000-000000000001' },
+    );
+    const opFile = getOpsDbFilename(opKey);
+    const opfsEntries = new Set<string>([opFile, `${opFile}-wal`, LEGACY_OPS_DB_FILENAME]);
+    const originalStorage = navigator.storage;
+
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: {
+        getDirectory: vi.fn(async () => ({
+          entries: async function* () {
+            for (const name of Array.from(opfsEntries)) {
+              yield [name, { kind: 'file', name }] as [string, unknown];
+            }
+          },
+          removeEntry: vi.fn(async (name: string) => {
+            if (!opfsEntries.has(name)) {
+              throw new DOMException('Not found', 'NotFoundError');
+            }
+            opfsEntries.delete(name);
+          }),
+        })),
+      },
+    });
+
+    try {
+      // 1. Requester signs in on /login after an operator left cached OPFS data behind.
+      recordOpsStorageOwner(opKey, opFile);
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/v1/auth/refresh') {
+          return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
+        }
+        if (url === '/api/v1/auth/login') {
+          return jsonResponse({
+            access_token: 'req-login-token',
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: {
+              id: '01950000-0000-7000-8000-000000000030',
+              display_name: 'Bob Requester',
+              email: 'bob@kinet.local',
+              role: 'requester',
+              avatar_style: 'emblem',
+            },
+            tenant: { id: '01950000-0000-7000-8000-000000000001', slug: 'acme', display_name: 'Acme' },
+          });
+        }
+        if (url === '/api/v1/auth/logout') {
+          return new Response(null, { status: 204 });
+        }
+        return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+      }) as typeof fetch;
+
+      render(
+        <MemoryRouter initialEntries={['/login']}>
+          <App />
+        </MemoryRouter>,
+      );
+
+      fireEvent.change(await screen.findByLabelText(/email/i), {
+        target: { value: 'bob@kinet.local' },
+      });
+      fireEvent.change(screen.getByLabelText(/^password$/i), {
+        target: { value: 'correct-horse-battery' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+      await screen.findByRole('heading', { name: /requester portal/i });
+      expect(opfsEntries.size).toBe(0);
+      expect(readOpsStorageOwner()).toBeNull();
+
+      // 2. Re-seed OPFS and verify Sign Out from /portal removes it too.
+      opfsEntries.add(opFile);
+      opfsEntries.add(LEGACY_OPS_DB_FILENAME);
+      recordOpsStorageOwner(opKey, opFile);
+
+      fireEvent.keyDown(screen.getByTestId('user-menu-button'), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: /sign out/i }));
+
+      await screen.findByRole('heading', { name: /sign in/i });
+      expect(opfsEntries.size).toBe(0);
+      expect(readOpsStorageOwner()).toBeNull();
+    } finally {
+      Object.defineProperty(navigator, 'storage', {
+        configurable: true,
+        value: originalStorage,
+      });
+      window.localStorage.clear();
+    }
+  });
+
+  it('invalidates a stale tab session and clears its OPFS DB when another tab broadcasts sign-out or identity switch', async () => {
+    const channels = new Map<string, Set<MockBroadcastChannel>>();
+    class MockBroadcastChannel {
+      readonly name: string;
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      private listeners = new Set<(event: MessageEvent<unknown>) => void>();
+
+      constructor(name: string) {
+        this.name = name;
+        let set = channels.get(name);
+        if (!set) {
+          set = new Set();
+          channels.set(name, set);
+        }
+        set.add(this);
+      }
+
+      addEventListener(type: string, listener: (event: MessageEvent<unknown>) => void): void {
+        if (type === 'message') {
+          this.listeners.add(listener);
+        }
+      }
+
+      removeEventListener(type: string, listener: (event: MessageEvent<unknown>) => void): void {
+        if (type === 'message') {
+          this.listeners.delete(listener);
+        }
+      }
+
+      postMessage(data: unknown): void {
+        const set = channels.get(this.name);
+        if (!set) {
+          return;
+        }
+        for (const peer of Array.from(set)) {
+          if (peer === this) {
+            continue;
+          }
+          const event = { data } as MessageEvent<unknown>;
+          peer.onmessage?.(event);
+          for (const listener of Array.from(peer.listeners)) {
+            listener(event);
+          }
+        }
+      }
+
+      close(): void {
+        channels.get(this.name)?.delete(this);
+      }
+    }
+
+    const originalBroadcastChannel = globalThis.BroadcastChannel;
+    const originalStorage = navigator.storage;
+    const keyTenantA = getSessionIdentityKey(
+      { id: '01950000-0000-7000-8000-000000000010', role: 'operator' },
+      { id: '01950000-0000-7000-8000-000000000001' },
+    );
+    const keyTenantB = getSessionIdentityKey(
+      { id: '01950000-0000-7000-8000-000000000020', role: 'operator' },
+      { id: '01950000-0000-7000-8000-000000000002' },
+    );
+    const fileTenantA = getOpsDbFilename(keyTenantA);
+    const fileTenantB = getOpsDbFilename(keyTenantB);
+    const opfsEntries = new Set<string>([fileTenantA, `${fileTenantA}-wal`]);
+
+    globalThis.BroadcastChannel = MockBroadcastChannel as unknown as typeof BroadcastChannel;
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: {
+        getDirectory: vi.fn(async () => ({
+          entries: async function* () {
+            for (const name of Array.from(opfsEntries)) {
+              yield [name, { kind: 'file', name }] as [string, unknown];
+            }
+          },
+          removeEntry: vi.fn(async (name: string) => {
+            if (!opfsEntries.has(name)) {
+              throw new DOMException('Not found', 'NotFoundError');
+            }
+            opfsEntries.delete(name);
+          }),
+        })),
+      },
+    });
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'tenant-a-token',
+          token_type: 'Bearer',
+          expires_in: 900,
+          user: {
+            id: '01950000-0000-7000-8000-000000000010',
+            display_name: 'Tenant A Operator',
+            email: 'ops-a@kinet.local',
+            role: 'operator',
+            avatar_style: 'emblem',
+          },
+          tenant: { id: '01950000-0000-7000-8000-000000000001', slug: 'alpha', display_name: 'Alpha' },
+        });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/ops']}>
+          <App />
+        </MemoryRouter>,
+      );
+
+      await screen.findByTestId('user-menu-button');
+      expect(getAccessToken()).toBe('tenant-a-token');
+
+      // Simulate Tab 2 signing in to Tenant B, creating its own OPFS DB, and broadcasting the switch.
+      opfsEntries.add(fileTenantB);
+      const otherTabChannel = new MockBroadcastChannel(AUTH_SESSION_CHANNEL_NAME);
+      otherTabChannel.postMessage({
+        type: 'session_changed',
+        senderId: 'other-tab-id',
+        identityKey: keyTenantB,
+        preserveFilename: fileTenantB,
+      });
+      otherTabChannel.close();
+
+      await screen.findByRole('heading', { name: /sign in/i });
+      expect(getAccessToken()).toBeNull();
+      await waitFor(() => {
+        expect(opfsEntries.has(fileTenantA)).toBe(false);
+        expect(opfsEntries.has(`${fileTenantA}-wal`)).toBe(false);
+        // Tenant B's own database must remain intact.
+        expect(opfsEntries.has(fileTenantB)).toBe(true);
+      });
+    } finally {
+      globalThis.BroadcastChannel = originalBroadcastChannel;
+      Object.defineProperty(navigator, 'storage', {
+        configurable: true,
+        value: originalStorage,
+      });
+      window.localStorage.clear();
+    }
   });
 });

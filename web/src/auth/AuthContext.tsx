@@ -20,6 +20,16 @@ import {
   subscribeAuthSession,
   updateCurrentUser,
 } from '../shared/api';
+import {
+  clearOpsOpfsDatabases,
+  getAuthSessionIdentityKey,
+  getPreservedOpsFilenameForSession,
+} from '../shared/opsStorage';
+import {
+  broadcastSessionChanged,
+  broadcastSignedOut,
+  subscribeSessionBroadcast,
+} from '../shared/sessionBroadcast';
 import type {
   AuthSessionResponse,
   AvatarStyle,
@@ -59,6 +69,18 @@ export interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+async function finalizeSessionSwitch(nextSession: AuthSessionResponse | null): Promise<void> {
+  if (!nextSession) {
+    broadcastSignedOut();
+    await clearOpsOpfsDatabases().catch(() => undefined);
+    return;
+  }
+  const identityKey = getAuthSessionIdentityKey(nextSession);
+  const preserveFilename = getPreservedOpsFilenameForSession(nextSession);
+  broadcastSessionChanged(identityKey, preserveFilename);
+  await clearOpsOpfsDatabases({ preserveFilename }).catch(() => undefined);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSessionResponse | null>(() => getAuthSession());
   const user = session?.user ?? null;
@@ -71,6 +93,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
 
     const unsubscribe = subscribeAuthSession(setSession);
+    const unsubscribeBroadcast = subscribeSessionBroadcast((message) => {
+      if (message.type === 'signed_out') {
+        if (getAuthSession() !== null) {
+          clearAuthSession();
+        }
+        void clearOpsOpfsDatabases().catch(() => undefined);
+        return;
+      }
+
+      const current = getAuthSession();
+      if (current !== null && getAuthSessionIdentityKey(current) !== message.identityKey) {
+        clearAuthSession();
+        void clearOpsOpfsDatabases({ preserveFilename: message.preserveFilename }).catch(
+          () => undefined,
+        );
+      }
+    });
     setSession(getAuthSession());
 
     void refreshSession()
@@ -84,29 +123,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
       unsubscribe();
+      unsubscribeBroadcast();
     };
   }, []);
 
   const login = useCallback(async (tenant: string, email: string, password: string): Promise<CurrentUser> => {
-    const session = await apiFetch<AuthSessionResponse>('/api/v1/auth/login', {
+    const nextSession = await apiFetch<AuthSessionResponse>('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({ tenant, email, password }),
     });
-    applyAuthSession(session);
+    const identityKey = getAuthSessionIdentityKey(nextSession);
+    const preserveFilename = getPreservedOpsFilenameForSession(nextSession);
+    broadcastSessionChanged(identityKey, preserveFilename);
+    await clearOpsOpfsDatabases({ preserveFilename }).catch(() => undefined);
+    applyAuthSession(nextSession);
     rememberTenant(tenant);
-    return session.user;
+    return nextSession.user;
   }, []);
 
   const completeSignup = useCallback(async (token: string, password: string): Promise<void> => {
     await changeSession('/api/v1/auth/signup/complete', { token, password });
-    const tenant = getCurrentTenant();
-    if (tenant) {
-      rememberTenant(tenant.slug);
+    await finalizeSessionSwitch(getAuthSession());
+    const nextTenant = getCurrentTenant();
+    if (nextTenant) {
+      rememberTenant(nextTenant.slug);
     }
   }, []);
 
   const logout = useCallback(async (): Promise<void> => {
     clearAuthSession();
+    broadcastSignedOut();
+    await clearOpsOpfsDatabases().catch(() => undefined);
     await apiFetch<void>('/api/v1/auth/logout', { method: 'POST' });
   }, []);
 
@@ -153,18 +200,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return updated;
   }, []);
 
-  const selectTenant = useCallback(
-    (tenantId: string | null) => changeSession('/api/v1/auth/tenant', { tenant_id: tenantId }),
-    [],
-  );
-  const impersonate = useCallback(
-    (userId: string) => changeSession('/api/v1/auth/impersonate', { user_id: userId }),
-    [],
-  );
-  const stopImpersonating = useCallback(
-    () => changeSession('/api/v1/auth/impersonate/stop'),
-    [],
-  );
+  const selectTenant = useCallback(async (tenantId: string | null) => {
+    await changeSession('/api/v1/auth/tenant', { tenant_id: tenantId });
+    await finalizeSessionSwitch(getAuthSession());
+  }, []);
+  const impersonate = useCallback(async (userId: string) => {
+    await changeSession('/api/v1/auth/impersonate', { user_id: userId });
+    await finalizeSessionSwitch(getAuthSession());
+  }, []);
+  const stopImpersonating = useCallback(async () => {
+    await changeSession('/api/v1/auth/impersonate/stop');
+    await finalizeSessionSwitch(getAuthSession());
+  }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({

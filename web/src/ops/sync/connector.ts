@@ -9,9 +9,11 @@ import {
   parseErrorEnvelope,
   ensureFreshToken as defaultEnsureFreshToken,
   getAccessToken,
+  getAuthSession,
   getSessionEpoch,
   refreshSession,
 } from '../../shared/api';
+import { getAuthSessionIdentityKey } from '../../shared/opsStorage';
 import type { FieldConflict } from '../../shared/types';
 import { generateUuidV7 } from '../../shared/uuid';
 
@@ -40,6 +42,7 @@ export interface UploadRequestPayload {
   ops: UploadCrudOp[];
 }
 
+/** Configuration options for {@link KinetPowerSyncConnector}. */
 export interface KinetPowerSyncConnectorOptions {
   ensureFreshToken?: () => Promise<string>;
   refreshToken?: () => Promise<string>;
@@ -47,6 +50,14 @@ export interface KinetPowerSyncConnectorOptions {
   uploadUrl?: string;
   onSyncError?: SyncErrorListener;
   fetchImpl?: typeof fetch;
+  /**
+   * Canonical session identity key (see {@link getAuthSessionIdentityKey}) that owns the local
+   * database attached to this connector. When set, every credential fetch and upload verifies
+   * the currently active session still matches before sending data.
+   */
+  expectedSessionKey?: string;
+  /** Optional resolver for the active session identity key (defaults to reading `getAuthSession`). */
+  getActiveSessionKey?: () => string | null;
 }
 
 /**
@@ -127,12 +138,19 @@ async function forceRefreshSharedToken(tokenUsed: string, startEpoch: number): P
   return session.access_token;
 }
 
+function defaultGetActiveSessionKey(): string | null {
+  const session = getAuthSession();
+  return session ? getAuthSessionIdentityKey(session) : null;
+}
+
 export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
   private readonly ensureFreshTokenFn: () => Promise<string>;
   private readonly refreshTokenFn?: () => Promise<string>;
   private readonly powersyncUrl: string;
   private readonly uploadUrl: string;
   private readonly fetchFn: typeof fetch;
+  private readonly expectedSessionKey?: string;
+  private readonly getActiveSessionKeyFn: () => string | null;
   private readonly syncErrorListeners = new Set<SyncErrorListener>();
 
   constructor(options: KinetPowerSyncConnectorOptions = {}) {
@@ -141,8 +159,23 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
     this.powersyncUrl = options.powersyncUrl ?? getDefaultPowerSyncUrl();
     this.uploadUrl = options.uploadUrl ?? '/api/v1/sync/upload';
     this.fetchFn = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+    this.expectedSessionKey = options.expectedSessionKey;
+    this.getActiveSessionKeyFn = options.getActiveSessionKey ?? defaultGetActiveSessionKey;
     if (options.onSyncError) {
       this.syncErrorListeners.add(options.onSyncError);
+    }
+  }
+
+  private assertBoundSessionMatches(): void {
+    if (!this.expectedSessionKey) {
+      return;
+    }
+    if (this.getActiveSessionKeyFn() !== this.expectedSessionKey) {
+      throw new ApiClientError({
+        status: 401,
+        code: 'unauthorized',
+        message: 'Active session identity does not match workbench database owner',
+      });
     }
   }
 
@@ -165,11 +198,13 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
 
   async fetchCredentials(): Promise<PowerSyncCredentials | null> {
     try {
+      this.assertBoundSessionMatches();
       const startEpoch = getSessionEpoch();
       const token = await this.ensureFreshTokenFn();
       if (getSessionEpoch() !== startEpoch) {
         return null;
       }
+      this.assertBoundSessionMatches();
       return {
         endpoint: this.powersyncUrl,
         token,
@@ -184,6 +219,7 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
 
   async uploadData(database: CommonPowerSyncDatabase): Promise<void> {
     while (true) {
+      this.assertBoundSessionMatches();
       const tx = await database.getNextCrudTransaction();
       if (!tx) {
         return;
@@ -202,6 +238,7 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
       };
       const serializedBody = JSON.stringify(payload);
 
+      this.assertBoundSessionMatches();
       const startEpoch = getSessionEpoch();
       const initialToken = await this.ensureFreshTokenFn();
       if (getSessionEpoch() !== startEpoch) {
@@ -211,6 +248,7 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
           message: 'Session changed',
         });
       }
+      this.assertBoundSessionMatches();
       let response = await this.postUploadBatch(serializedBody, initialToken, requestId);
 
       if (response.status === 401) {
@@ -221,6 +259,7 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
             message: 'Session changed',
           });
         }
+        this.assertBoundSessionMatches();
         const nextToken = await this.acquireRetryToken(initialToken, startEpoch);
         if (getSessionEpoch() !== startEpoch) {
           throw new ApiClientError({
@@ -229,6 +268,7 @@ export class KinetPowerSyncConnector implements PowerSyncBackendConnector {
             message: 'Session changed while refreshing upload token',
           });
         }
+        this.assertBoundSessionMatches();
         response = await this.postUploadBatch(serializedBody, nextToken, requestId);
       }
 
