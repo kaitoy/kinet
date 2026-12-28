@@ -5,3 +5,4 @@
 //! IPv6-capable HTTPS API (`https://api.resend.com/emails`).
 
 pub mod mime;
+pub mod resend;
