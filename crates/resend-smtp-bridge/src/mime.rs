@@ -197,10 +197,9 @@ pub fn parse_message_to_resend(
         .filter(|val| !val.is_empty());
 
     let mut custom_headers = BTreeMap::new();
-    for (lookup_key, canonical_name) in [
-        ("in-reply-to", "In-Reply-To"),
-        ("references", "References"),
-    ] {
+    for (lookup_key, canonical_name) in
+        [("in-reply-to", "In-Reply-To"), ("references", "References")]
+    {
         if let Some(val) = headers_map
             .get(lookup_key)
             .map(|v| v.trim())
@@ -453,8 +452,9 @@ mod tests {
 
     #[test]
     fn rejects_empty_sender_or_recipients() {
-        let err = parse_message_to_resend("", &["a@example.com".to_string()], b"Subject: x\r\n\r\nhi")
-            .expect_err("missing sender should fail");
+        let err =
+            parse_message_to_resend("", &["a@example.com".to_string()], b"Subject: x\r\n\r\nhi")
+                .expect_err("missing sender should fail");
         assert!(err.0.contains("sender"));
 
         let err = parse_message_to_resend("a@example.com", &[], b"Subject: x\r\n\r\nhi")

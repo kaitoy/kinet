@@ -81,7 +81,11 @@ impl ResendClient {
                 } else {
                     "Resend API transport error"
                 };
-                warn!(timeout = err.is_timeout(), connect = err.is_connect(), "Resend API request failed");
+                warn!(
+                    timeout = err.is_timeout(),
+                    connect = err.is_connect(),
+                    "Resend API request failed"
+                );
                 return SmtpResponse {
                     code: 451,
                     enhanced: "4.4.1",
@@ -95,9 +99,17 @@ impl ResendClient {
         let mapped = map_http_status(status, &body);
 
         if status.is_success() {
-            info!(status = status.as_u16(), recipients = payload.to.len(), "delivered email via Resend API");
+            info!(
+                status = status.as_u16(),
+                recipients = payload.to.len(),
+                "delivered email via Resend API"
+            );
         } else {
-            warn!(status = status.as_u16(), smtp_code = mapped.code, "Resend API rejected email");
+            warn!(
+                status = status.as_u16(),
+                smtp_code = mapped.code,
+                "Resend API rejected email"
+            );
         }
 
         mapped
@@ -303,7 +315,9 @@ mod tests {
 
         let client = ResendClient::new(format!("http://{addr}/emails"), Duration::from_secs(2))
             .expect("client");
-        let resp = client.send("re_secret_should_not_leak", &sample_payload()).await;
+        let resp = client
+            .send("re_secret_should_not_leak", &sample_payload())
+            .await;
 
         assert_eq!(resp.code, 451);
         assert_eq!(resp.enhanced, "4.4.1");

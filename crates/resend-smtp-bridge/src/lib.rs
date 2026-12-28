@@ -6,3 +6,4 @@
 
 pub mod mime;
 pub mod resend;
+pub mod smtp;
