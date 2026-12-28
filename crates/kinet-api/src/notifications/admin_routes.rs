@@ -630,6 +630,7 @@ pub async fn admin_retry_notification_outbox_item(
         row.recipient_user_id,
         row.ticket_id,
         &row.notification_type,
+        &row.recipient,
     )
     .await?;
     if !eligible {

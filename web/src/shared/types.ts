@@ -455,6 +455,10 @@ export interface ManagedUserRecord {
   email: string;
   role: UserRole;
   is_active: boolean;
+  /** Whether the user's current email address has been verified for outbound notification emails. */
+  email_verified?: boolean;
+  /** ISO-8601 UTC timestamp when the user's current email address was verified (`null` when unverified). */
+  email_verified_at?: string | null;
   /** Persisted seed-avatar variant. */
   avatar_style: AvatarStyle;
   /** Timestamp when the user's custom avatar image was last updated (`null` when unset). */
@@ -478,10 +482,22 @@ export interface CurrentUser {
   email: string;
   role: UserRole;
   is_active?: boolean;
+  /** Whether the user's current email address has been verified for outbound notification emails. */
+  email_verified?: boolean;
+  /** ISO-8601 UTC timestamp when the user's current email address was verified (`null` when unverified). */
+  email_verified_at?: string | null;
   /** Persisted seed-avatar variant of the signed-in user. */
   avatar_style: AvatarStyle;
   /** Timestamp when the signed-in user's custom avatar image was last updated (`null` when unset). */
   avatar_updated_at?: string | null;
+}
+
+/** Response returned by `POST /api/v1/auth/verify-email`. */
+export interface VerifyEmailResponse {
+  /** Always `true` once email verification succeeds. */
+  email_verified: boolean;
+  /** ISO-8601 UTC timestamp recorded when the address was verified. */
+  email_verified_at: string;
 }
 
 /** Tenant of the current session. */

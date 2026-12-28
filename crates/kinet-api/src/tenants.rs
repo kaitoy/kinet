@@ -339,6 +339,7 @@ pub(crate) async fn create_tenant_tx(
         Role::Admin,
         &new.admin_password_hash,
         Default::default(),
+        true,
     )
     .await?;
     Ok(CreatedTenant {

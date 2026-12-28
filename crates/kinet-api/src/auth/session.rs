@@ -352,7 +352,7 @@ async fn load_active_user(
     let user: Option<UserRow> = sqlx::query_as(
         "SELECT u.id, u.tenant_id, u.display_name, u.email, u.role,
                 u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
-                u.avatar_style, u.avatar_updated_at
+                u.email_verified_at, u.avatar_style, u.avatar_updated_at
          FROM users u
          LEFT JOIN tenants t ON t.id = u.tenant_id
          WHERE u.id = $1",

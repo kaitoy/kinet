@@ -20,8 +20,8 @@ Open **Administration → Users** (`USR`) to provision and maintain accounts acr
 
 ### Creating, editing, and deactivating users
 
-- **New User**: Enter **Display Name** (1–200 characters), **Email** (unique, normalized to lowercase), **Role**, **Avatar Style** (**Kinet Emblem** or **Kinetic Critter**, with a live preview), and an **Initial Password** (at least 8 characters, 8–1024 UTF-8 bytes). Any existing shadow-requester tickets matching the email address are linked automatically.
-- **Edit**: Update a user's display name, email address (automatically links matching shadow tickets), role, or **Avatar Style** (with a live preview; updating only the avatar style does not sign the user out).
+- **New User**: Enter **Display Name** (1–200 characters), **Email** (unique, normalized to lowercase), **Role**, **Avatar Style** (**Kinet Emblem** or **Kinetic Critter**, with a live preview), and an **Initial Password** (at least 8 characters, 8–1024 UTF-8 bytes). Any existing shadow-requester tickets matching the email address are linked automatically. Newly created accounts start with an unverified email address for outbound notifications; when SMTP and `APP_BASE_URL` are configured, kinet emails a confirmation link so the owner can verify their address before receiving notification emails.
+- **Edit**: Update a user's display name, email address (automatically links matching shadow tickets, resets email verification until confirmed again, cancels any pending outbound emails addressed to the previous mailbox, and sends a fresh verification link when configured), role, or **Avatar Style** (with a live preview; updating only the avatar style does not sign the user out).
 - **Deactivate / Activate**: Disables or re-enables sign-in for an account without deleting historical ticket references.
 - **Reset Password**: Sets a new Argon2id-hashed password for the user.
 
@@ -104,7 +104,7 @@ Open **Administration → Delivery Queue** (`EML`) to monitor your own tenant's 
 - **Status summary filters**: Click **All**, **Failed**, **Pending**, **Sending**, or **Sent** filter buttons (each showing its live count) to focus the table.
 - **Columns and filtering**: View **Status**, **Event Type**, **Recipient**, **Subject**, **Attempts** (`attempts / max_attempts`), **Created / Sent**, and **Actions**. Sort column headers or filter by **Event Type** and **Recipient**.
 - **Inspect**: Opens a **Delivery Record Details** dialog showing metadata, delivery error details (if any), **Headers & Links** (`Message-ID`, `In-Reply-To`, `References`, and **Deep Link**), and the rendered plain-text **Message Body**.
-- **Retry**: Shown on **Failed** records (dead letters). Resets the delivery back to **Pending** with a fresh retry budget. If the recipient account has been deleted, deactivated, or is no longer eligible for that event or ticket, the retry is rejected so internal data can never be leaked.
+- **Retry**: Shown on **Failed** records (dead letters). Resets the delivery back to **Pending** with a fresh retry budget. If the recipient account has been deleted, deactivated, has an unverified or replaced email address, or is no longer eligible for that event or ticket, the retry is rejected so internal data can never be leaked.
 - **Delete**: Shown on **Sent** and **Failed** records. Opens a confirmation dialog before permanently deleting the delivery record. Active **Pending** and **Sending** records cannot be deleted.
 
 For details on event types, threading, retries, and user preferences, see [Notifications](./notifications.md#outbound-email-notifications).

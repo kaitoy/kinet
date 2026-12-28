@@ -49,14 +49,20 @@ pub fn backoff_delay_secs(attempts: i32, jitter_sample_0_to_1: f64) -> f64 {
 struct EligibilityRow {
     role: String,
     is_active: bool,
+    email_verified: bool,
+    email_matches: bool,
     portal_accessible: bool,
 }
 
-/// Check whether an outbox recipient is currently eligible to receive the given notification type.
+/// Check whether an outbox recipient is currently eligible to receive the given notification type
+/// at the stored `expected_recipient` email address.
 ///
 /// Rules:
 /// - `recipient_user_id == None` (deleted account) is never eligible.
 /// - Missing or deactivated (`is_active = FALSE`) users, and users of a disabled tenant, are never eligible.
+/// - Unverified accounts (`email_verified_at IS NULL`) are never eligible for outbound email.
+/// - Accounts whose current `users.email` no longer matches `expected_recipient` (case-insensitive, trimmed)
+///   are never eligible, preventing stale queued or dead-letter mail from reaching a replaced mailbox.
 /// - Invalid roles/notification types or event types disallowed for the user's role are rejected.
 /// - For `requester` recipients, `ticket_id` must be `Some` and satisfy `portal_access_predicate`.
 ///
@@ -66,6 +72,7 @@ pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
     recipient_user_id: Option<Uuid>,
     ticket_id: Option<Uuid>,
     notification_type: &str,
+    expected_recipient: &str,
 ) -> Result<bool, sqlx::Error> {
     let Some(user_id) = recipient_user_id else {
         return Ok(false);
@@ -73,12 +80,18 @@ pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
     let Ok(parsed_type) = NotificationType::parse(notification_type) else {
         return Ok(false);
     };
+    let normalized_expected = expected_recipient.trim();
+    if normalized_expected.is_empty() {
+        return Ok(false);
+    }
 
     let portal_predicate = portal_access_predicate("t", 1);
     let query = format!(
         "SELECT
              u.role,
              u.is_active AND tn.is_active AS is_active,
+             u.email_verified_at IS NOT NULL AS email_verified,
+             lower(trim(u.email)) = lower(trim($3)) AS email_matches,
              CASE
                  WHEN $2::uuid IS NULL THEN FALSE
                  ELSE EXISTS (
@@ -96,13 +109,14 @@ pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
     let Some(row) = sqlx::query_as::<_, EligibilityRow>(&query)
         .bind(user_id)
         .bind(ticket_id)
+        .bind(normalized_expected)
         .fetch_optional(executor)
         .await?
     else {
         return Ok(false);
     };
 
-    if !row.is_active {
+    if !row.is_active || !row.email_verified || !row.email_matches {
         return Ok(false);
     }
 
@@ -133,6 +147,7 @@ struct ClaimedOutboxRow {
     max_attempts: i32,
     next_attempt_at: DateTime<Utc>,
     created_at: DateTime<Utc>,
+    tenant_rank: i64,
 }
 
 /// Single-sender HA-safe worker that drains `notification_outbox` (`channel = 'email'`).
@@ -207,7 +222,7 @@ impl EmailQueueWorker {
         }
 
         let mut last_lease_renewal = tokio::time::Instant::now();
-        claimed.sort_by_key(|row| (row.next_attempt_at, row.created_at, row.id));
+        claimed.sort_by_key(|row| (row.tenant_rank, row.next_attempt_at, row.created_at, row.id));
 
         let mut eligible = Vec::with_capacity(claimed.len());
         let mut claimed_iter = claimed.into_iter();
@@ -226,6 +241,7 @@ impl EmailQueueWorker {
                 row.recipient_user_id,
                 row.ticket_id,
                 &row.notification_type,
+                &row.recipient,
             )
             .await?;
             if is_eligible {
@@ -301,6 +317,7 @@ impl EmailQueueWorker {
                     eligible[idx].recipient_user_id,
                     eligible[idx].ticket_id,
                     &eligible[idx].notification_type,
+                    &eligible[idx].recipient,
                 )
                 .await?;
                 if !still_eligible {
@@ -492,15 +509,30 @@ impl EmailQueueWorker {
     async fn claim_due_batch(&self) -> Result<Vec<ClaimedOutboxRow>, sqlx::Error> {
         let batch_size = self.config.batch_size.clamp(1, 500);
         sqlx::query_as::<_, ClaimedOutboxRow>(
-            "WITH due AS (
-                 SELECT id
+            "WITH ranked AS (
+                 SELECT
+                     id,
+                     ROW_NUMBER() OVER (
+                         PARTITION BY tenant_id
+                         ORDER BY next_attempt_at ASC, created_at ASC, id ASC
+                     ) AS tenant_rank,
+                     next_attempt_at,
+                     created_at
                  FROM notification_outbox
                  WHERE channel = 'email'
                    AND status = 'pending'
                    AND next_attempt_at <= NOW()
-                 ORDER BY next_attempt_at ASC, created_at ASC
+             ),
+             due AS (
+                 SELECT o.id, r.tenant_rank
+                 FROM ranked r
+                 JOIN notification_outbox o ON o.id = r.id
+                 WHERE o.channel = 'email'
+                   AND o.status = 'pending'
+                   AND o.next_attempt_at <= NOW()
+                 ORDER BY r.tenant_rank ASC, r.next_attempt_at ASC, r.created_at ASC, r.id ASC
                  LIMIT $1
-                 FOR UPDATE SKIP LOCKED
+                 FOR UPDATE OF o SKIP LOCKED
              )
              UPDATE notification_outbox o
              SET status = 'sending',
@@ -519,7 +551,8 @@ impl EmailQueueWorker {
                  o.attempts,
                  o.max_attempts,
                  o.next_attempt_at,
-                 o.created_at",
+                 o.created_at,
+                 due.tenant_rank",
         )
         .bind(batch_size)
         .bind(EMAIL_OUTBOX_LEASE_SECS)

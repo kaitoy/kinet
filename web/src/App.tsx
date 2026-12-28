@@ -13,6 +13,7 @@ import { AuthProvider, useAuth } from './auth/AuthContext';
 import LoginPage from './auth/LoginPage';
 import SignupPage from './auth/SignupPage';
 import SignupVerifyPage from './auth/SignupVerifyPage';
+import VerifyEmailPage from './auth/VerifyEmailPage';
 
 const OpsApp = lazy(() => import('./ops/OpsApp'));
 const PlatformApp = lazy(() => import('./platform/PlatformApp'));
@@ -207,6 +208,7 @@ export function AppRoutes() {
       {/* Open to signed-in users too: a sign-up link's page sends them here to start over. */}
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/signup/verify" element={<SignupVerifyPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route
         path="/ops/*"
         element={

@@ -634,12 +634,98 @@ async fn outgoing_emails_stay_inside_the_tenant(pool: PgPool) {
             .execute(&pool)
             .await
             .unwrap();
-        let eligible =
-            is_outbox_recipient_eligible(&pool, Some(a.admin), Some(ticket), "ticket_created")
-                .await
-                .unwrap();
+        let eligible = is_outbox_recipient_eligible(
+            &pool,
+            Some(a.admin),
+            Some(ticket),
+            "ticket_created",
+            "admin@example.com",
+        )
+        .await
+        .unwrap();
         assert_eq!(eligible, active);
     }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn email_verification_tokens_stay_scoped_to_their_tenant(pool: PgPool) {
+    let mut config = kinet_api::config::Config::for_test("postgres://unused");
+    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let mail = std::sync::Arc::new(common::MockEmailSender::new());
+    let (app, state) = common::test_app_with_email_sender(pool.clone(), config, mail.clone());
+    common::enable_smtp(&pool).await;
+
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+
+    // Both tenants create an operator with the exact same email address.
+    let create_payload = json!({
+        "display_name": "Shared Email Op",
+        "email": "shared-verify@example.com",
+        "role": "operator",
+        "password": "SharedPassword123!"
+    });
+    let (st_a, user_a) = call(
+        &app,
+        Method::POST,
+        "/api/v1/users",
+        Some(create_payload.clone()),
+        &a.admin_auth,
+    )
+    .await;
+    assert_eq!(st_a, StatusCode::CREATED, "{user_a}");
+    assert_eq!(user_a["email_verified"], false);
+    let user_a_id = uuid_of(&user_a["id"]);
+
+    let (st_b, user_b) = call(
+        &app,
+        Method::POST,
+        "/api/v1/users",
+        Some(create_payload),
+        &b.admin_auth,
+    )
+    .await;
+    assert_eq!(st_b, StatusCode::CREATED, "{user_b}");
+    assert_eq!(user_b["email_verified"], false);
+    let user_b_id = uuid_of(&user_b["id"]);
+
+    let sent = mail.sent_messages();
+    assert_eq!(sent.len(), 2, "expected one verification email per tenant");
+    let token_a = sent[0]
+        .message
+        .body
+        .lines()
+        .find_map(|line| line.strip_prefix("https://kinet.example.com/verify-email?token="))
+        .expect("token a in email")
+        .to_string();
+
+    // Redeeming tenant A's token verifies ONLY tenant A's user, never tenant B's user.
+    let resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/verify-email",
+        Some(json!({ "token": token_a })),
+        None,
+        None,
+    )
+    .await;
+    let (status, _, body) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let a_verified: bool =
+        sqlx::query_scalar("SELECT email_verified_at IS NOT NULL FROM users WHERE id = $1")
+            .bind(user_a_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let b_verified: bool =
+        sqlx::query_scalar("SELECT email_verified_at IS NOT NULL FROM users WHERE id = $1")
+            .bind(user_b_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(a_verified);
+    assert!(!b_verified);
 }
 
 /// While another transaction holds the `incident` counter, an upload that lists `request` first
