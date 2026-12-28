@@ -164,10 +164,13 @@ async fn main() -> anyhow::Result<()> {
 
             tracing::info!(%addr, "kinet-api listening");
 
-            let serve_result = axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
-                .await
-                .context("server terminated with error");
+            let serve_result = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown_signal())
+            .await
+            .context("server terminated with error");
 
             if let Some((shutdown_tx, handle)) = email_worker {
                 let _ = shutdown_tx.send(true);

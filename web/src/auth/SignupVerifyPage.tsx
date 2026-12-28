@@ -48,7 +48,7 @@ export default function SignupVerifyPage() {
     return (
       <AuthCard
         title="Your workspace is ready"
-        description="You need this tenant name each time you sign in. It is also in your confirmation email."
+        description="Save this tenant name — you need it each time you sign in."
       >
         <dl className="rounded-[var(--radius-control)] border border-border bg-muted p-3.5">
           <dt className="text-xs text-muted-foreground">Tenant name</dt>

@@ -1629,6 +1629,7 @@
           "auth"
         ],
         "summary": "Store a sign-up form and mail its confirmation link. Nothing else is created yet.",
+        "description": "Enforces global and per-IP hourly limits, canonicalized per-address resend cooldown and daily\ncompletion limits (returning `204 No Content` when per-address throttling suppresses delivery\nto prevent address enumeration), and replaces the oldest active pending link once an address\nreaches its active pending cap.",
         "operationId": "auth_signup",
         "requestBody": {
           "content": {
@@ -1642,7 +1643,7 @@
         },
         "responses": {
           "204": {
-            "description": "Confirmation email sent"
+            "description": "Sign-up request accepted (confirmation email sent unless suppressed by per-address throttling)"
           },
           "400": {
             "description": "Validation error",
@@ -1675,7 +1676,7 @@
             }
           },
           "429": {
-            "description": "A confirmation was just sent to this address, or too many were",
+            "description": "Global or per-IP hourly sign-up rate limit reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -1703,7 +1704,7 @@
           "auth"
         ],
         "summary": "Create the tenant and admin a confirmation link stands for, and sign the admin in.",
-        "description": "Ends the session the request's refresh cookie stands for, as the new one replaces it.",
+        "description": "Marks the pending sign-up row as completed rather than deleting it so resend cooldowns and\nper-address daily completion caps remain enforced. Ends the session the request's refresh\ncookie stands for, as the new one replaces it.",
         "operationId": "auth_complete_signup",
         "requestBody": {
           "content": {
@@ -1748,6 +1749,16 @@
           },
           "409": {
             "description": "The tenant limit is reached; the link stays valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Daily completed sign-up limit reached for this email address",
             "content": {
               "application/json": {
                 "schema": {

@@ -46,6 +46,15 @@ pub struct Config {
     /// Most tenants the deployment may hold, counting inactive ones and the default one
     /// (`MAX_TENANTS`, `None` is no limit).
     pub max_tenants: Option<i64>,
+    /// Maximum sign-up confirmation emails sent across the deployment per hour
+    /// (`SIGNUP_MAX_EMAILS_PER_HOUR`, default `60`).
+    pub signup_max_emails_per_hour: i64,
+    /// Maximum sign-up confirmation emails sent per client IP per hour
+    /// (`SIGNUP_MAX_PER_IP_PER_HOUR`, default `10`).
+    pub signup_max_per_ip_per_hour: i64,
+    /// Maximum completed self-service sign-ups per canonical email address per 24 hours
+    /// (`SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY`, default `3`).
+    pub signup_max_completed_per_email_per_day: i64,
     /// Optional primary AES-256-GCM key from `SECRET_ENCRYPTION_KEY` (redacted in `Debug` output).
     pub secret_encryption_key: Option<String>,
     /// Path to the persistent master key file (`SECRET_KEY_FILE`, default `.secret_key`).
@@ -87,6 +96,18 @@ impl fmt::Debug for Config {
             .field("app_base_url", &self.app_base_url)
             .field("signup_enabled", &self.signup_enabled)
             .field("max_tenants", &self.max_tenants)
+            .field(
+                "signup_max_emails_per_hour",
+                &self.signup_max_emails_per_hour,
+            )
+            .field(
+                "signup_max_per_ip_per_hour",
+                &self.signup_max_per_ip_per_hour,
+            )
+            .field(
+                "signup_max_completed_per_email_per_day",
+                &self.signup_max_completed_per_email_per_day,
+            )
             .field(
                 "secret_encryption_key",
                 &self.secret_encryption_key.as_ref().map(|_| "[REDACTED]"),
@@ -237,6 +258,15 @@ pub const ATTACHMENT_MAX_PARTS: u64 = 10_000;
 
 /// Default maximum number of concurrent attachment upload requests.
 pub const DEFAULT_ATTACHMENT_UPLOAD_CONCURRENCY: usize = 4;
+
+/// Default maximum sign-up confirmation emails sent across the deployment per hour.
+pub const DEFAULT_SIGNUP_MAX_EMAILS_PER_HOUR: i64 = 60;
+
+/// Default maximum sign-up confirmation emails sent per client IP per hour.
+pub const DEFAULT_SIGNUP_MAX_PER_IP_PER_HOUR: i64 = 10;
+
+/// Default maximum completed self-service sign-ups per canonical email address per 24 hours.
+pub const DEFAULT_SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY: i64 = 3;
 
 /// Supported Jev-compatible Decision API providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -423,6 +453,39 @@ impl Config {
                 reason: "must be at least 1".to_string(),
             });
         }
+        let signup_max_emails_per_hour = parse_or_default(
+            &lookup,
+            "SIGNUP_MAX_EMAILS_PER_HOUR",
+            DEFAULT_SIGNUP_MAX_EMAILS_PER_HOUR,
+        )?;
+        if signup_max_emails_per_hour < 1 {
+            return Err(ConfigError::InvalidValue {
+                name: "SIGNUP_MAX_EMAILS_PER_HOUR",
+                reason: "must be at least 1".to_string(),
+            });
+        }
+        let signup_max_per_ip_per_hour = parse_or_default(
+            &lookup,
+            "SIGNUP_MAX_PER_IP_PER_HOUR",
+            DEFAULT_SIGNUP_MAX_PER_IP_PER_HOUR,
+        )?;
+        if signup_max_per_ip_per_hour < 1 {
+            return Err(ConfigError::InvalidValue {
+                name: "SIGNUP_MAX_PER_IP_PER_HOUR",
+                reason: "must be at least 1".to_string(),
+            });
+        }
+        let signup_max_completed_per_email_per_day = parse_or_default(
+            &lookup,
+            "SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY",
+            DEFAULT_SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY,
+        )?;
+        if signup_max_completed_per_email_per_day < 1 {
+            return Err(ConfigError::InvalidValue {
+                name: "SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY",
+                reason: "must be at least 1".to_string(),
+            });
+        }
         let secret_encryption_key = optional_non_empty(&lookup, "SECRET_ENCRYPTION_KEY");
         let secret_key_file = optional_non_empty(&lookup, "SECRET_KEY_FILE")
             .map(PathBuf::from)
@@ -473,6 +536,9 @@ impl Config {
             app_base_url,
             signup_enabled,
             max_tenants,
+            signup_max_emails_per_hour,
+            signup_max_per_ip_per_hour,
+            signup_max_completed_per_email_per_day,
             secret_encryption_key,
             secret_key_file,
             secret_encryption_key_fallbacks,
@@ -504,6 +570,9 @@ impl Config {
             app_base_url: None,
             signup_enabled: false,
             max_tenants: None,
+            signup_max_emails_per_hour: DEFAULT_SIGNUP_MAX_EMAILS_PER_HOUR,
+            signup_max_per_ip_per_hour: DEFAULT_SIGNUP_MAX_PER_IP_PER_HOUR,
+            signup_max_completed_per_email_per_day: DEFAULT_SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY,
             secret_encryption_key: None,
             secret_key_file: PathBuf::from(DEFAULT_SECRET_KEY_FILE),
             secret_encryption_key_fallbacks: Vec::new(),
@@ -1330,13 +1399,42 @@ mod tests {
         let config = load(&[("SIGNUP_ENABLED", ""), ("MAX_TENANTS", "")]).unwrap();
         assert!(!config.signup_enabled);
         assert_eq!(config.max_tenants, None);
+        assert_eq!(
+            config.signup_max_emails_per_hour,
+            DEFAULT_SIGNUP_MAX_EMAILS_PER_HOUR
+        );
+        assert_eq!(
+            config.signup_max_per_ip_per_hour,
+            DEFAULT_SIGNUP_MAX_PER_IP_PER_HOUR
+        );
+        assert_eq!(
+            config.signup_max_completed_per_email_per_day,
+            DEFAULT_SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY
+        );
 
-        let config = load(&[("SIGNUP_ENABLED", "true"), ("MAX_TENANTS", "50")]).unwrap();
+        let config = load(&[
+            ("SIGNUP_ENABLED", "true"),
+            ("MAX_TENANTS", "50"),
+            ("SIGNUP_MAX_EMAILS_PER_HOUR", "120"),
+            ("SIGNUP_MAX_PER_IP_PER_HOUR", "5"),
+            ("SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY", "2"),
+        ])
+        .unwrap();
         assert!(config.signup_enabled);
         assert_eq!(config.max_tenants, Some(50));
+        assert_eq!(config.signup_max_emails_per_hour, 120);
+        assert_eq!(config.signup_max_per_ip_per_hour, 5);
+        assert_eq!(config.signup_max_completed_per_email_per_day, 2);
 
-        for bad in ["0", "-1", "many"] {
-            assert!(load(&[("MAX_TENANTS", bad)]).is_err(), "{bad}");
+        for name in [
+            "MAX_TENANTS",
+            "SIGNUP_MAX_EMAILS_PER_HOUR",
+            "SIGNUP_MAX_PER_IP_PER_HOUR",
+            "SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY",
+        ] {
+            for bad in ["0", "-1", "many"] {
+                assert!(load(&[(name, bad)]).is_err(), "{name}={bad}");
+            }
         }
     }
 

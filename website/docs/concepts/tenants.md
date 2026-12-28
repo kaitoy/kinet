@@ -24,9 +24,9 @@ If your operator has turned on sign-up, the sign-in page at the main address sho
 2. Open the link in the confirmation email within 24 hours, choose a password, and select **Complete sign-up**. Nothing is created before that.
 3. kinet creates the tenant, signs you in as its admin, and shows the tenant name.
 
-The tenant name is made from the organization name and a random ending, such as `acme-3fa9c1`. A name without Latin letters or digits gives `tenant-3fa9c1`. You need it each time you sign in, so keep the confirmation email, which also contains it.
+The tenant name is made from the organization name and a random ending, such as `acme-3fa9c1`. A name without Latin letters or digits gives `tenant-3fa9c1`. Save it when kinet displays it after you complete sign-up — you need it each time you sign in (the confirmation email omits it so unverified requests cannot send user-chosen text).
 
-If no email arrives, check the address and your spam folder, then try again after a minute. An address can have at most 10 unused links at a time; each expires after 24 hours.
+If no email arrives, check the address and your spam folder, then try again after a minute. An address can have at most 10 active unused links at a time (each expires after 24 hours, and a newer request replaces the oldest unused link) and can complete a limited number of sign-ups per 24 hours (ignoring `+tag` aliases).
 
 If you are already signed in when you complete a sign-up, that browser is signed out of the earlier account.
 

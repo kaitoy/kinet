@@ -26,6 +26,9 @@ This page collects every environment variable and configuration file setting acr
 | `APP_BASE_URL` | *(unset)* | `http://` or `https://` origin only (no path, query, fragment, or userinfo; single trailing `/` stripped) | Main public address. Tenants' own addresses are [subdomains](./deployment.md#tenant-subdomains) of it. Also used for clickable ticket deep links (`/ops/tickets/{id}`, `/portal/tickets/{id}`) and email threading header domains. Invalid values fail startup. When unset, emails omit links. |
 | `SIGNUP_ENABLED` | `false` | `true` or `false` | Lets visitors [create their own tenant](../concepts/tenants.md#sign-up). Also needs `APP_BASE_URL` and working SMTP settings; until all three are in place, the sign-in page does not offer it. |
 | `MAX_TENANTS` | *(unset)* | Integer of at least `1` | Most tenants the deployment may hold, counting `default` and inactive ones. At the limit, sign-up is no longer offered and super admins cannot add tenants. Existing tenants are unaffected. Unset means no limit. Set it when you open sign-up to the public. |
+| `SIGNUP_MAX_EMAILS_PER_HOUR` | `60` | Integer `>= 1` | Maximum self-service sign-up confirmation emails sent across the deployment per rolling hour. |
+| `SIGNUP_MAX_PER_IP_PER_HOUR` | `10` | Integer `>= 1` | Maximum self-service sign-up confirmation emails sent per client IP address per rolling hour. |
+| `SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY` | `3` | Integer `>= 1` | Maximum completed self-service sign-ups per canonical email address (with local-part `+tag` aliases stripped) per rolling 24 hours. |
 | `RUST_LOG` | `kinet_api=info,tower_http=info` | Tracing filter syntax | Controls structured log verbosity. |
 
 ## Secret encryption
