@@ -1,14 +1,21 @@
 # Local development & E2E compose stack.
 # Defaults below are strictly for local development/testing — override credentials
 # and supply JWT_PRIVATE_KEY_PEM via environment or .env in non-local deployments.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:17
+    logging: *default-logging
     environment:
-      # Local development defaults only
+      # Local development defaults only — override POSTGRES_PASSWORD via environment or .env
       POSTGRES_DB: kinet
       POSTGRES_USER: kinet
-      POSTGRES_PASSWORD: kinet
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-kinet}"
     command:
       - postgres
       - -c
@@ -18,7 +25,7 @@ services:
       - -c
       - max_wal_senders=10
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/postgres/init-replication.sql:/docker-entrypoint-initdb.d/init-replication.sql:ro
@@ -30,11 +37,12 @@ services:
 
   postgres-powersync-storage:
     image: postgres:17
+    logging: *default-logging
     environment:
-      # Local development defaults only
+      # Local development defaults only — override POWERSYNC_STORAGE_PASSWORD via environment or .env
       POSTGRES_DB: powersync_storage
       POSTGRES_USER: powersync
-      POSTGRES_PASSWORD: powersync
+      POSTGRES_PASSWORD: "${POWERSYNC_STORAGE_PASSWORD:-powersync}"
     volumes:
       - powersync_storage_data:/var/lib/postgresql/data
     healthcheck:
@@ -48,6 +56,7 @@ services:
   # STORAGE_* at AWS S3, Cloudflare R2, or a self-hosted MinIO for real deployments.
   object-storage:
     image: adobe/s3mock:latest
+    logging: *default-logging
     environment:
       COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: kinet-attachments
       # /home/cnb is owned by the image's non-root user, so the named volume inherits write access.
@@ -67,11 +76,12 @@ services:
       context: ./crates/kinet-api
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     ports:
-      - "${KINET_API_PORT:-8080}:8080"
+      - "127.0.0.1:${KINET_API_PORT:-8080}:8080"
     environment:
       # Local development defaults only — override in production
-      DATABASE_URL: "${KINET_DATABASE_URL:-postgres://kinet:kinet@postgres:5432/kinet}"
+      DATABASE_URL: "${KINET_DATABASE_URL:-postgres://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet}"
       HOST: "0.0.0.0"
       PORT: "8080"
       JWT_ISSUER: "${JWT_ISSUER:-kinet-api}"
@@ -139,14 +149,17 @@ services:
   powersync:
     image: journeyapps/powersync-service:latest
     restart: unless-stopped
+    logging: *default-logging
     command: ["start", "-r", "unified"]
     ports:
-      - "${POWERSYNC_PORT:-8081}:8080"
+      - "127.0.0.1:${POWERSYNC_PORT:-8081}:8080"
     volumes:
       - ./infra/powersync/powersync.yaml:/config/powersync.yaml:ro
       - ./infra/powersync/sync-rules.yaml:/config/sync-rules.yaml:ro
     environment:
       POWERSYNC_CONFIG_PATH: /config/powersync.yaml
+      PS_REPL_URI: "${PS_REPL_URI:-postgresql://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet}"
+      PS_STORAGE_URI: "${PS_STORAGE_URI:-postgresql://powersync:${POWERSYNC_STORAGE_PASSWORD:-powersync}@postgres-powersync-storage:5432/powersync_storage}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -166,8 +179,9 @@ services:
       context: .
       dockerfile: web/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     ports:
-      - "${KINET_WEB_PORT:-3000}:80"
+      - "127.0.0.1:${KINET_WEB_PORT:-3000}:80"
     depends_on:
       kinet-api:
         condition: service_healthy

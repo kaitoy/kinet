@@ -2,10 +2,17 @@
 # memory-tuned PostgreSQL 17 container hosting both kinet and powersync_storage).
 # Rendered and managed on EC2 at /opt/kinet by infra/aws/deploy.sh.
 # No image build stages run on the 1 GB instance.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:17
     restart: unless-stopped
+    logging: *default-logging
     mem_limit: 256m
     shm_size: 96m
     environment:
@@ -60,6 +67,7 @@ services:
   db-init:
     image: postgres:17
     restart: "no"
+    logging: *default-logging
     mem_limit: 64m
     environment:
       PGHOST: "${DB_HOST:-postgres}"
@@ -88,6 +96,7 @@ services:
   kinet-api:
     image: "${DOCKERHUB_NAMESPACE}/kinet-api:${IMAGE_TAG}"
     restart: unless-stopped
+    logging: *default-logging
     mem_limit: 192m
     env_file:
       - ./jwt.env
@@ -166,6 +175,7 @@ services:
   powersync:
     image: "journeyapps/powersync-service:${POWERSYNC_TAG:-latest}"
     restart: unless-stopped
+    logging: *default-logging
     mem_limit: 384m
     command: ["start", "-r", "unified"]
     environment:
@@ -191,6 +201,7 @@ services:
   kinet-web:
     image: "${DOCKERHUB_NAMESPACE}/kinet-web:${IMAGE_TAG}"
     restart: unless-stopped
+    logging: *default-logging
     mem_limit: 64m
     ports:
       - "80:80"

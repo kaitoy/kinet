@@ -122,11 +122,15 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 
 | 変数名 | デフォルト | 説明 |
 |---|---|---|
-| `KINET_WEB_PORT` | `3000` | `kinet-web`（Nginx）に割り当てるホストポート。 |
-| `KINET_API_PORT` | `8080` | `kinet-api` に割り当てるホストポート。 |
-| `POWERSYNC_PORT` | `8081` | `powersync` に割り当てるホストポート。 |
-| `POSTGRES_PORT` | `5432` | プライマリ `postgres` に割り当てるホストポート。 |
-| `KINET_DATABASE_URL` | `postgres://kinet:kinet@postgres:5432/kinet` | Compose 内で `kinet-api` に渡す `DATABASE_URL` を上書き。 |
+| `KINET_WEB_PORT` | `3000` | `kinet-web`（Nginx）に割り当てるループバック（`127.0.0.1`）ホストポート。 |
+| `KINET_API_PORT` | `8080` | `kinet-api` に割り当てるループバック（`127.0.0.1`）ホストポート。 |
+| `POWERSYNC_PORT` | `8081` | `powersync` に割り当てるループバック（`127.0.0.1`）ホストポート。 |
+| `POSTGRES_PORT` | `5432` | プライマリ `postgres` に割り当てるループバック（`127.0.0.1`）ホストポート。 |
+| `POSTGRES_PASSWORD` | `kinet` | プライマリ `postgres` のパスワード（`kinet-api` および `powersync` の `PS_REPL_URI` に自動反映）。 |
+| `POWERSYNC_STORAGE_PASSWORD` | `powersync` | `postgres-powersync-storage` のパスワード（`powersync` の `PS_STORAGE_URI` に自動反映）。 |
+| `KINET_DATABASE_URL` | `postgres://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet` | Compose 内で `kinet-api` に渡す `DATABASE_URL` を上書き。 |
+| `PS_REPL_URI` | `postgresql://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet` | `powersync` が読み込むプライマリレプリケーション URI を上書き。 |
+| `PS_STORAGE_URI` | `postgresql://powersync:${POWERSYNC_STORAGE_PASSWORD:-powersync}@postgres-powersync-storage:5432/powersync_storage` | `powersync` が読み込むバケットストレージ URI を上書き。 |
 | `STORAGE_*`、`ATTACHMENT_MAX_BYTES`、`ATTACHMENT_UPLOAD_CONCURRENCY` | 同梱の `object-storage` サービス | ローカル環境で別のバケットを使う場合に上書き。`STORAGE_BUCKET=`（空）で添付ファイルを無効化。 |
 | `APP_BASE_URL` | *(空)* | メール内ディープリンク用に `kinet-api` へ渡す公開オリジン（`infra/aws/docker-compose.yml` では `${APP_URL}` が既定値）。 |
 | `SIGNUP_ENABLED`、`MAX_TENANTS` | *(空)* | セルフサインアップとテナント数の上限の設定として `kinet-api` へ渡します。 |
@@ -140,8 +144,8 @@ PowerSync は `POWERSYNC_CONFIG_PATH`（Compose では `/config/powersync.yaml`�
 
 | キー | ローカル Compose 値 | 用途 |
 |---|---|---|
-| `replication.connections[0]` | `postgresql://kinet:kinet@postgres:5432/kinet` | プライマリ PostgreSQL 17 論理レプリケーション元。 |
-| `storage` | `postgresql://powersync:powersync@postgres-powersync-storage:5432/powersync_storage` | PowerSync バケットストレージ用の専用 PostgreSQL DB。 |
+| `replication.connections[0]` | `!env PS_REPL_URI`（既定 `postgresql://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet`） | プライマリ PostgreSQL 17 論理レプリケーション元。 |
+| `storage` | `!env PS_STORAGE_URI`（既定 `postgresql://powersync:${POWERSYNC_STORAGE_PASSWORD:-powersync}@postgres-powersync-storage:5432/powersync_storage`） | PowerSync バケットストレージ用の専用 PostgreSQL DB。 |
 | `port` | `8080` | 内部 HTTP / WebSocket リッスンポート。 |
 | `sync_config.path` | `/config/sync-rules.yaml` | PowerSync 同期ルールファイルのパス。 |
 | `client_auth.jwks_uri` | `http://kinet-api:8080/.well-known/jwks.json` | オペレーターの RS256 トークン検証用 JWKS URL。 |

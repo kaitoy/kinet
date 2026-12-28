@@ -51,8 +51,8 @@ rm -f "$SEED_SCRIPT"
 if [ "$SEED_DEMO" -eq 1 ]; then
   log "Seeding public demo accounts and demo tickets against ${APP_URL}..."
   ADMIN_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/admin/password")"
-  DEMO_OPERATOR_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/demo/operator-password")"
-  DEMO_REQUESTER_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/demo/requester-password")"
+  DEMO_OPERATOR_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/demo/operator-password-v2")"
+  DEMO_REQUESTER_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/demo/requester-password-v2")"
 
   KINET_WEB_URL="$APP_URL" \
   KINET_ADMIN_EMAIL="$ADMIN_EMAIL" \

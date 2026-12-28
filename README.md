@@ -95,7 +95,9 @@ Defaults in [docker-compose.yml](docker-compose.yml) are intended for local deve
 
 | Variable | Default (Compose / `kinet-api`) | Description |
 |---|---|---|
-| `DATABASE_URL` | `postgres://kinet:kinet@postgres:5432/kinet` | PostgreSQL connection URL (required by `kinet-api`; overridden in Compose via `KINET_DATABASE_URL`) |
+| `POSTGRES_PASSWORD` | `kinet` | Primary PostgreSQL password in Compose (propagated to `postgres`, `kinet-api`, and `powersync`) |
+| `POWERSYNC_STORAGE_PASSWORD` | `powersync` | PowerSync storage PostgreSQL password in Compose (propagated to `postgres-powersync-storage` and `powersync`) |
+| `DATABASE_URL` | `postgres://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet` | PostgreSQL connection URL (required by `kinet-api`; overridden in Compose via `KINET_DATABASE_URL`) |
 | `JWT_PRIVATE_KEY_PEM` | *(unset — ephemeral dev keypair)* | PKCS#8 PEM private key for RS256 JWT signing; required across restarts and multi-node deployments |
 | `JWT_PUBLIC_KEY_PEM` | *(derived from private key)* | Optional PEM public key sanity-checked against `JWT_PRIVATE_KEY_PEM` |
 | `JWT_SECONDARY_PUBLIC_KEY_PEM` | *(unset)* | Previous RS256 public key published alongside the active key in JWKS for zero-downtime key rotation |
@@ -110,7 +112,7 @@ Defaults in [docker-compose.yml](docker-compose.yml) are intended for local deve
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Comma-separated allowed origins (wildcard `*` is rejected because credentials are enabled) |
 | `STORAGE_BUCKET` / `STORAGE_ENDPOINT` / `STORAGE_REGION` / `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` | Bundled local `object-storage` service in Compose; *(unset — attachments disabled)* in `kinet-api` | S3-compatible attachment storage; see the [configuration reference](https://kaitoy.github.io/kinet/docs/operations/configuration#attachment-storage-optional) |
 | `ATTACHMENT_MAX_BYTES` | `26214400` (25 MiB) | Maximum attachment size |
-| `KINET_WEB_PORT` / `KINET_API_PORT` / `POWERSYNC_PORT` / `POSTGRES_PORT` | `3000` / `8080` / `8081` / `5432` | Host port bindings for Docker Compose services |
+| `KINET_WEB_PORT` / `KINET_API_PORT` / `POWERSYNC_PORT` / `POSTGRES_PORT` | `3000` / `8080` / `8081` / `5432` | Loopback (`127.0.0.1`) host port bindings for Docker Compose services |
 
 ## Documentation
 
