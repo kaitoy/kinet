@@ -91,7 +91,7 @@ The repository includes a self-contained CloudFormation and Docker Compose deplo
 - **EC2 Auto Scaling Group + stable IPv6 origin** (single-node `Desired=1` Auto Scaling Group in a single AZ running Amazon Linux 2023 with 2 GB swap, using `MixedInstancesPolicy` (`price-capacity-optimized`) over candidate x86_64 Spot types `t3.micro` / `t3a.micro` / `t2.micro` by default or On-Demand via `USE_SPOT=false`, auto-attaching a network interface with a stable IPv6 address and self-bootstrapping from a private deploy S3 bucket on Spot replacement, and managed via AWS Systems Manager Session Manager with no SSH port exposed) runs `kinet-web`, `kinet-api`, `powersync`, and a memory-tuned **PostgreSQL 17** container (logical replication enabled, hosting both `kinet` and `powersync_storage`) via Docker Compose.
 - **Amazon S3** provides a private, encrypted attachment bucket managed by CloudFormation and accessed through the EC2 instance role (zero static access keys), supporting up to 1 GiB file uploads with a 2-day lifecycle rule, daily reset cleanup, and automatic bucket emptying during `teardown.sh`.
 
-Because the instance has no public IPv4 address, any external service you configure, such as a custom Decision API or storage endpoint, must be reachable over IPv6.
+Because the instance has no public IPv4 address, any external service you configure, such as a custom Decision API, storage endpoint, or direct SMTP relay, must be reachable over IPv6. For Resend (whose SMTP endpoint is IPv4-only), set `SMTP_RESEND_BRIDGE=true` in `infra/aws/demo.env` to enable the optional local Rust sidecar that relays SMTP traffic over IPv6 to Resend's HTTPS API.
 
 The deployment scripts follow a repeatable lifecycle (`infra/aws/README.md` has the step-by-step commands):
 

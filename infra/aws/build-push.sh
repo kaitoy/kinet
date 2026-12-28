@@ -22,10 +22,12 @@ fi
 
 API_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-api"
 WEB_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-web"
+BRIDGE_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-resend-smtp-bridge"
 
 log "Building and pushing linux/amd64 images with tag '${TAG}' (and 'latest')"
-log "  API: ${API_IMAGE}:${TAG}"
-log "  WEB: ${WEB_IMAGE}:${TAG}"
+log "  API:    ${API_IMAGE}:${TAG}"
+log "  WEB:    ${WEB_IMAGE}:${TAG}"
+log "  BRIDGE: ${BRIDGE_IMAGE}:${TAG}"
 
 docker buildx build \
   --platform linux/amd64 \
@@ -43,5 +45,13 @@ docker buildx build \
   --push \
   "${REPO_ROOT}"
 
-log "Pushed ${API_IMAGE}:${TAG} and ${WEB_IMAGE}:${TAG} successfully."
+docker buildx build \
+  --platform linux/amd64 \
+  --file "${REPO_ROOT}/crates/resend-smtp-bridge/Dockerfile" \
+  --tag "${BRIDGE_IMAGE}:${TAG}" \
+  --tag "${BRIDGE_IMAGE}:latest" \
+  --push \
+  "${REPO_ROOT}/crates/resend-smtp-bridge"
+
+log "Pushed ${API_IMAGE}:${TAG}, ${WEB_IMAGE}:${TAG}, and ${BRIDGE_IMAGE}:${TAG} successfully."
 log "Next: bash infra/aws/deploy.sh ${TAG}"

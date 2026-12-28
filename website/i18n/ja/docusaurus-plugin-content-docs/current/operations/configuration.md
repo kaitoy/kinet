@@ -181,6 +181,7 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `SIGNUP_ENABLED`、`MAX_TENANTS` | *(空)* | セルフサインアップとテナント数の上限の設定として `kinet-api` へ渡します。 |
 | `SECRET_ENCRYPTION_KEY`、`SECRET_KEY_FILE`、`SECRET_ENCRYPTION_KEY_FALLBACKS` | *(空)* | シークレット暗号化および鍵ローテーション用に `kinet-api` へ渡す変数。 |
 | `SMTP_*` | *(空 — 無効)* | 送信メール（SMTP）設定の起動時上書き（任意）。 |
+| `SMTP_RESEND_BRIDGE` | `false`（`infra/aws/`） | `infra/aws/demo.env` で `true` にするとローカルの軽量 Rust サイドカー（`smtp-bridge`）を起動し、IPv6 専用 AWS 環境から `SMTP_PASSWORD` の Resend API キーを使って Resend HTTPS API（`https://api.resend.com/emails`）経由でメール送信できるようにします。`kinet-api` 側の SMTP ホスト・ポート・セキュリティ・ユーザー名・有効フラグも自動で配線されます。 |
 | `EMAIL_*` | *(空 — 組み込み既定値)* | 送信メール配信ワーカーの調整パラメータ（任意）。 |
 
 ## PowerSync 設定 (`powersync.yaml`) {#powersync-configuration-powersyncyaml}

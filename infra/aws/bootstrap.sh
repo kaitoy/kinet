@@ -120,7 +120,26 @@ smtp_password = get_param("smtp/password", required=False)
 def env_escape(val):
     return val.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
+smtp_resend_bridge = os.environ.get("SMTP_RESEND_BRIDGE", "false").strip().lower() == "true"
+smtp_enabled = os.environ.get("SMTP_ENABLED", "")
+smtp_host = os.environ.get("SMTP_HOST", "")
+smtp_port = os.environ.get("SMTP_PORT", "")
+smtp_security = os.environ.get("SMTP_SECURITY", "")
+smtp_username = os.environ.get("SMTP_USERNAME", "")
+compose_profiles = ""
+
+if smtp_resend_bridge:
+    compose_profiles = "resend-bridge"
+    if not smtp_enabled.strip():
+        smtp_enabled = "true"
+    smtp_host = "smtp-bridge"
+    smtp_port = "2525"
+    smtp_security = "none"
+    if not smtp_username.strip():
+        smtp_username = "resend"
+
 env_lines = [
+    f'COMPOSE_PROFILES="{env_escape(compose_profiles)}"',
     f'DOCKERHUB_NAMESPACE="{env_escape(os.environ["DOCKERHUB_NAMESPACE"])}"',
     f'IMAGE_TAG="{env_escape(os.environ["IMAGE_TAG"])}"',
     f'POWERSYNC_TAG="{env_escape(os.environ["POWERSYNC_TAG"])}"',
@@ -154,11 +173,11 @@ env_lines = [
     f'ATTACHMENT_UPLOAD_CONCURRENCY="{env_escape(os.environ.get("ATTACHMENT_UPLOAD_CONCURRENCY", "2"))}"',
     f'SIGNUP_ENABLED="{env_escape(os.environ.get("SIGNUP_ENABLED", ""))}"',
     f'MAX_TENANTS="{env_escape(os.environ.get("MAX_TENANTS", ""))}"',
-    f'SMTP_ENABLED="{env_escape(os.environ.get("SMTP_ENABLED", ""))}"',
-    f'SMTP_HOST="{env_escape(os.environ.get("SMTP_HOST", ""))}"',
-    f'SMTP_PORT="{env_escape(os.environ.get("SMTP_PORT", ""))}"',
-    f'SMTP_SECURITY="{env_escape(os.environ.get("SMTP_SECURITY", ""))}"',
-    f'SMTP_USERNAME="{env_escape(os.environ.get("SMTP_USERNAME", ""))}"',
+    f'SMTP_ENABLED="{env_escape(smtp_enabled)}"',
+    f'SMTP_HOST="{env_escape(smtp_host)}"',
+    f'SMTP_PORT="{env_escape(smtp_port)}"',
+    f'SMTP_SECURITY="{env_escape(smtp_security)}"',
+    f'SMTP_USERNAME="{env_escape(smtp_username)}"',
     f'SMTP_FROM_EMAIL="{env_escape(os.environ.get("SMTP_FROM_EMAIL", ""))}"',
     f'SMTP_FROM_NAME="{env_escape(os.environ.get("SMTP_FROM_NAME", ""))}"',
 ]

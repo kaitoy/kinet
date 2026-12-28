@@ -23,6 +23,12 @@ COMPOSE_VERSION="v2.32.4"
 TAG="${1:-${IMAGE_TAG:-latest}}"
 API_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-api:${TAG}"
 WEB_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-web:${TAG}"
+BRIDGE_IMAGE="${DOCKERHUB_NAMESPACE}/kinet-resend-smtp-bridge:${TAG}"
+
+case "$SMTP_RESEND_BRIDGE" in
+  true|false) ;;
+  *) die "SMTP_RESEND_BRIDGE must be 'true' or 'false' (got: '${SMTP_RESEND_BRIDGE}')" ;;
+esac
 
 # Validate local domain/certificate configuration before making any AWS or Docker calls.
 if [ -n "${CUSTOM_DOMAIN:-}" ]; then
@@ -40,6 +46,10 @@ log "AWS Account: ${ACCOUNT_ID} | Region: ${AWS_REGION} | Stack: ${PROJECT_NAME}
 log "Verifying Docker Hub images exist: ${API_IMAGE} and ${WEB_IMAGE}"
 docker manifest inspect "$API_IMAGE" >/dev/null || die "Image not found on Docker Hub: ${API_IMAGE}. Run build-push.sh first."
 docker manifest inspect "$WEB_IMAGE" >/dev/null || die "Image not found on Docker Hub: ${WEB_IMAGE}. Run build-push.sh first."
+if [ "$SMTP_RESEND_BRIDGE" = "true" ]; then
+  log "Verifying Docker Hub image exists: ${BRIDGE_IMAGE}"
+  docker manifest inspect "$BRIDGE_IMAGE" >/dev/null || die "Image not found on Docker Hub: ${BRIDGE_IMAGE}. Run build-push.sh first."
+fi
 
 log "=== Phase 2/6: Ensuring SSM Parameter Store secrets under ${SSM_PREFIX} ==="
 ensure_ssm_secret "${SSM_PREFIX}/db/master-password" "$(generate_random_password)" "PostgreSQL superuser password for kinet_master"
@@ -186,6 +196,7 @@ ATTACHMENT_MAX_BYTES="$ATTACHMENT_MAX_BYTES" \
 ATTACHMENT_UPLOAD_CONCURRENCY="$ATTACHMENT_UPLOAD_CONCURRENCY" \
 SIGNUP_ENABLED="$SIGNUP_ENABLED" \
 MAX_TENANTS="$MAX_TENANTS" \
+SMTP_RESEND_BRIDGE="$SMTP_RESEND_BRIDGE" \
 SMTP_ENABLED="$SMTP_ENABLED" \
 SMTP_HOST="$SMTP_HOST" \
 SMTP_PORT="$SMTP_PORT" \
@@ -223,6 +234,7 @@ AUTO_SEED_DEMO="$AUTO_SEED_DEMO" \
       "ATTACHMENT_UPLOAD_CONCURRENCY",
       "SIGNUP_ENABLED",
       "MAX_TENANTS",
+      "SMTP_RESEND_BRIDGE",
       "SMTP_ENABLED",
       "SMTP_HOST",
       "SMTP_PORT",
