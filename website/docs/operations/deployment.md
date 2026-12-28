@@ -23,8 +23,29 @@ Before exposing kinet to users outside `localhost`:
    - When serving the SPA and API behind the single-origin Nginx proxy (`kinet-web`), browsers make same-origin requests. If you also allow cross-origin clients, list explicit origins separated by commas (wildcard `*` is rejected because credentialed requests are enabled).
 5. **Preserve streaming headers on any outer proxy/CDN**:
    - Ensure `/powersync/*` disables response buffering and permits long-lived HTTP/1.1 streaming and WebSocket upgrades (the bundled Nginx config sets `proxy_buffering off` and `3600s` timeouts).
+   - Forward the client IP in `X-Forwarded-For` from a trusted proxy hop so the [built-in Nginx rate and connection limits](#proxy-limits) apply per client rather than to the proxy itself.
 6. **Seed the initial administrator**:
    - Run `kinet-api seed-admin` once after the first deployment to create your initial `admin` account.
+
+## Reverse proxy rate, connection, and body size limits {#proxy-limits}
+
+The bundled `kinet-web` Nginx proxy enforces per-client-IP rate limits, concurrent connection limits (returning `429 Too Many Requests`), short request body/header timeouts (`15s`), and route-specific body size caps out of the box:
+
+| Route group | Body size limit | Concurrency / rate limit (per client IP) |
+|---|---|---|
+| `/api/v1/auth/login` | `64 KB` | Up to 10 concurrent connections; `30 req/min` (burst `25`) |
+| `/api/v1/auth/signup`, `/api/v1/auth/signup/complete` | `64 KB` | Up to 10 concurrent connections; `10 req/min` (burst `5`) |
+| Other `/api/v1/auth/*` routes | `64 KB` | Up to 10 concurrent connections; `60 req/min` (burst `30`) |
+| `/api/v1/auth/me/avatar` | `3 MB` | Up to 32 concurrent connections; `30 req/s` (burst `60`) |
+| Single-POST and chunked attachment upload routes | `6 MB` | Up to 32 concurrent connections; `30 req/s` (burst `60`); chunked part uploads stream unbuffered |
+| General `/api/*` routes | `2 MB` | Up to 32 concurrent connections; `30 req/s` (burst `60`) |
+| `/powersync/*` streaming sync | `256 KB` | Up to 16 concurrent streams |
+
+Operational notes:
+
+- **Trusted proxy headers**: `kinet-web` resolves the client IP recursively from `X-Forwarded-For` only when the upstream peer is on loopback or a private network (`127.0.0.1/32`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128`, `fc00::/7`), ignoring spoofed headers from untrusted direct clients. If an outer proxy or CDN connects from a public IP range without a local proxy hop, add its CIDR to `set_real_ip_from` in `infra/nginx/default.conf` or enforce equivalent limits at the edge (for example, CloudFront WAF).
+- **Shared office NATs**: If many operators share a single egress IP address, raise the `/powersync/` connection limit (`powersync_conn`) or `/api/v1/auth/login` burst to match your team size.
+- **Isolating Nginx temp storage**: On single-node deployments where `kinet-web` shares a disk with PostgreSQL, mount `/var/cache/nginx` on a size-limited `tmpfs` (for example `64m`) so buffered upload bodies can never compete for database disk space.
 
 ## Generating an RS256 signing key
 

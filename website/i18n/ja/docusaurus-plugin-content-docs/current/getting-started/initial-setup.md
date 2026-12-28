@@ -75,4 +75,4 @@ docker compose exec kinet-api kinet-api seed-super-admin \
 1. `APP_BASE_URL` にメインの公開アドレス、`SIGNUP_ENABLED` に `true` を設定します。一般公開する環境では `MAX_TENANTS` で上限も設定します。設定後、`kinet-api` を再起動します。
 2. 確認リンクを届けるため、[送信メールを設定](../guides/platform-administration.md)します。
 
-確認メールの送信は 1 つのアドレスにつき 1 分に 1 通まで、未使用のリンクは 24 時間で 10 件までですが、接続元ごとの制限はありません。一般公開する環境では、リバースプロキシで `/api/v1/auth/` にレート制限を設定してください。訪問者側の手順は[サインアップでテナントを作成する](../concepts/tenants.md#sign-up)を参照してください。
+確認メールの送信は 1 つのアドレスにつき 1 分に 1 通まで、未使用のリンクは 24 時間で 10 件までに制限されており、同梱の `kinet-web` Nginx プロキシも `/api/v1/auth/`（`/api/v1/auth/signup` を含む）に対してクライアント IP ごとのレート制限と同時接続数制限を適用します。CDN や外部ロードバランサーの配下で一般公開する場合は、クライアント IP が正しく引き継がれるよう[リバースプロキシのレート・接続数・ボディサイズ制限](../operations/deployment.md#proxy-limits)を確認し、必要に応じて前段 WAF でも制限を重ねてください。訪問者側の手順は[サインアップでテナントを作成する](../concepts/tenants.md#sign-up)を参照してください。
