@@ -20,16 +20,30 @@ set +a
 
 echo "[demo-reset] Starting daily demo reset ($(date -u '+%Y-%m-%dT%H:%M:%SZ'))"
 
-# 1. Wipe ticket rows and non-demo users via DELETE (PowerSync-safe)
-docker compose exec -T \
-  -e PGPASSWORD="${DB_APP_PASSWORD}" \
-  postgres \
-  psql -h 127.0.0.1 -p "${DB_PORT:-5432}" -U kinet_app -d kinet \
-    -v ON_ERROR_STOP=1 \
-    -v "admin_email=${ADMIN_EMAIL}" \
-    -v "demo_operator_email=${DEMO_OPERATOR_EMAIL}" \
-    -v "demo_requester_email=${DEMO_REQUESTER_EMAIL}" \
-    -f - < "${APP_DIR}/demo-reset.sql"
+# 1. Wipe ticket rows and non-demo users via DELETE (PowerSync-safe).
+# Retry on transient lock timeouts or deadlocks against concurrent API writes.
+SQL_RESET_OK=0
+for attempt in 1 2 3 4 5; do
+  if docker compose exec -T \
+    -e PGPASSWORD="${DB_APP_PASSWORD}" \
+    postgres \
+    psql -h 127.0.0.1 -p "${DB_PORT:-5432}" -U kinet_app -d kinet \
+      -v ON_ERROR_STOP=1 \
+      -v "admin_email=${ADMIN_EMAIL}" \
+      -v "demo_operator_email=${DEMO_OPERATOR_EMAIL}" \
+      -v "demo_requester_email=${DEMO_REQUESTER_EMAIL}" \
+      -f - < "${APP_DIR}/demo-reset.sql"; then
+    SQL_RESET_OK=1
+    break
+  fi
+  echo "[demo-reset] WARNING: SQL reset attempt ${attempt}/5 failed; retrying in 5s..." >&2
+  sleep 5
+done
+
+if [ "$SQL_RESET_OK" -ne 1 ]; then
+  echo "[demo-reset] ERROR: SQL reset failed after 5 attempts" >&2
+  exit 1
+fi
 
 # 2. Purge attachment objects and abort incomplete multipart uploads in S3 (when configured)
 if [ -n "${STORAGE_BUCKET:-}" ]; then

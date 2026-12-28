@@ -328,6 +328,64 @@ delete_managed_acm_certs() {
   done < <(printf '%s\n' "$raw_arns" | tr '\t' '\n')
 }
 
+# Write a SecureString parameter via a mode-0600 temporary JSON payload so the
+# secret never appears in external process command-line arguments or environments.
+put_ssm_secret() {
+  local name="$1"
+  local value="$2"
+  local description="$3"
+  local overwrite="${4:-false}"
+
+  local payload_file
+  payload_file="$(
+    umask 077
+    mktemp
+  )"
+  chmod 600 "$payload_file"
+
+  local payload_uri
+  if command -v cygpath >/dev/null 2>&1; then
+    payload_uri="file://$(cygpath -m "$payload_file")"
+  else
+    payload_uri="file://${payload_file}"
+  fi
+
+  local rc=0
+  (
+    trap 'rm -f "$payload_file"' EXIT
+    # Pass metadata and secret NUL-delimited over stdin so secrets never appear in
+    # argv or child environments, and MSYS2 on Windows never rewrites leading '/'
+    # in SSM parameter names.
+    printf '%s\0%s\0%s\0%s\0%s' "$name" "$description" "$overwrite" "$PROJECT_NAME" "$value" | \
+      SSM_PAYLOAD_FILE="$payload_file" \
+      node -e '
+        const fs = require("node:fs");
+        const parts = fs.readFileSync(0, "utf8").split("\0");
+        const [paramName, description, overwrite, projectName, value] = parts;
+        const payload = {
+          Name: paramName,
+          Description: description,
+          Type: "SecureString",
+          Value: value,
+        };
+        if (overwrite === "true") {
+          payload.Overwrite = true;
+        } else {
+          payload.Tags = [{ Key: "Project", Value: projectName }];
+        }
+        fs.writeFileSync(
+          process.env.SSM_PAYLOAD_FILE,
+          JSON.stringify(payload),
+          { encoding: "utf8", mode: 0o600 },
+        );
+      '
+    aws_cli ssm put-parameter --cli-input-json "$payload_uri" >/dev/null
+  ) || rc=$?
+
+  rm -f "$payload_file"
+  return "$rc"
+}
+
 # Create an SSM SecureString parameter only if it does not already exist.
 ensure_ssm_secret() {
   local name="$1"
@@ -339,12 +397,7 @@ ensure_ssm_secret() {
     return 0
   fi
 
-  aws_cli ssm put-parameter \
-    --name "$name" \
-    --description "$description" \
-    --type SecureString \
-    --value "$value" \
-    --tags "Key=Project,Value=${PROJECT_NAME}" >/dev/null
+  put_ssm_secret "$name" "$value" "$description" "false"
   log "Created SSM SecureString: ${name}"
 }
 
@@ -355,22 +408,12 @@ upsert_ssm_secret() {
   local description="$3"
 
   if aws_cli ssm get-parameter --name "$name" --query 'Parameter.Name' --output text >/dev/null 2>&1; then
-    aws_cli ssm put-parameter \
-      --name "$name" \
-      --description "$description" \
-      --type SecureString \
-      --value "$value" \
-      --overwrite >/dev/null
+    put_ssm_secret "$name" "$value" "$description" "true"
     log "Updated SSM SecureString: ${name}"
     return 0
   fi
 
-  aws_cli ssm put-parameter \
-    --name "$name" \
-    --description "$description" \
-    --type SecureString \
-    --value "$value" \
-    --tags "Key=Project,Value=${PROJECT_NAME}" >/dev/null
+  put_ssm_secret "$name" "$value" "$description" "false"
   log "Created SSM SecureString: ${name}"
 }
 

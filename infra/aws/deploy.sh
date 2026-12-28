@@ -47,14 +47,11 @@ ensure_ssm_secret "${SSM_PREFIX}/db/app-password" "$(generate_random_password)" 
 ensure_ssm_secret "${SSM_PREFIX}/db/replication-password" "$(generate_random_password)" "PostgreSQL password for powersync_repl"
 ensure_ssm_secret "${SSM_PREFIX}/db/storage-password" "$(generate_random_password)" "PostgreSQL password for powersync_storage"
 ensure_ssm_secret "${SSM_PREFIX}/admin/password" "$(generate_random_password)" "Initial kinet administrator password"
-ensure_ssm_secret "${SSM_PREFIX}/demo/operator-password" "$(generate_random_password)" "Public demo operator password"
-ensure_ssm_secret "${SSM_PREFIX}/demo/requester-password" "$(generate_random_password)" "Public demo requester password"
+ensure_ssm_secret "${SSM_PREFIX}/demo/operator-password-v2" "$(generate_random_password)" "Public demo operator password (rotated)"
+ensure_ssm_secret "${SSM_PREFIX}/demo/requester-password-v2" "$(generate_random_password)" "Public demo requester password (rotated)"
 
 if ! aws_cli ssm get-parameter --name "${SSM_PREFIX}/jwt/private-key-pem" --query 'Parameter.Name' --output text >/dev/null 2>&1; then
-  TMP_PEM="$(mktemp)"
-  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$TMP_PEM" 2>/dev/null
-  PEM_CONTENT="$(cat "$TMP_PEM")"
-  rm -f "$TMP_PEM"
+  PEM_CONTENT="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)"
   ensure_ssm_secret "${SSM_PREFIX}/jwt/private-key-pem" "$PEM_CONTENT" "Persistent RS256 private key PEM for kinet-api"
 else
   log "SSM parameter already exists (keeping current value): ${SSM_PREFIX}/jwt/private-key-pem"
@@ -336,6 +333,17 @@ EOF
 
 run_ssm_script "$INSTANCE_ID" "Deploy kinet stack (${TAG})" "$ROLLOUT_SCRIPT"
 rm -f "$ROLLOUT_SCRIPT"
+
+# Remove legacy pre-rotation demo password parameters (previously exposed via /demo.json)
+# once the host has rolled over to the v2 parameters and re-seeded the demo accounts.
+for legacy_param in \
+  "${SSM_PREFIX}/demo/operator-password" \
+  "${SSM_PREFIX}/demo/requester-password"; do
+  if aws_cli ssm get-parameter --name "$legacy_param" --query 'Parameter.Name' --output text >/dev/null 2>&1; then
+    aws_cli ssm delete-parameter --name "$legacy_param" >/dev/null
+    log "Deleted legacy SSM parameter: ${legacy_param}"
+  fi
+done
 
 log "=== Phase 6/6: Waiting for ${APP_URL}/readyz via CloudFront ==="
 READY=0

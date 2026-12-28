@@ -1,12 +1,12 @@
 replication:
   connections:
     - type: postgresql
-      uri: postgresql://kinet:kinet@postgres:5432/kinet
+      uri: !env PS_REPL_URI
       sslmode: disable
 
 storage:
   type: postgresql
-  uri: postgresql://powersync:powersync@postgres-powersync-storage:5432/powersync_storage
+  uri: !env PS_STORAGE_URI
   sslmode: disable
 
 port: 8080

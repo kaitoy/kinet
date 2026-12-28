@@ -109,8 +109,8 @@ repl_pw = get_param("db/replication-password")
 storage_pw = get_param("db/storage-password")
 jwt_pem = get_param("jwt/private-key-pem")
 admin_pw = get_param("admin/password")
-demo_op_pw = get_param("demo/operator-password")
-demo_req_pw = get_param("demo/requester-password")
+demo_op_pw = get_param("demo/operator-password-v2")
+demo_req_pw = get_param("demo/requester-password-v2")
 dockerhub_token = get_param("dockerhub/token", required=False)
 decision_api_key = get_param("decision-api/key", required=False)
 storage_access_key_id = get_param("storage/access-key-id", required=False)
@@ -207,10 +207,14 @@ cat > /etc/systemd/system/kinet-demo-reset.service <<'UNIT'
 Description=kinet public demo daily data reset
 After=docker.service
 Requires=docker.service
+StartLimitIntervalSec=300
+StartLimitBurst=3
 
 [Service]
 Type=oneshot
 ExecStart=/opt/kinet/demo-reset.sh
+Restart=on-failure
+RestartSec=10
 UNIT
 
 cat > /etc/systemd/system/kinet-demo-reset.timer <<TIMER

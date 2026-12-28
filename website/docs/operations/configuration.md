@@ -122,11 +122,15 @@ When someone clicks a download icon, the browser receives a link that is valid f
 
 | Variable | Default | Description |
 |---|---|---|
-| `KINET_WEB_PORT` | `3000` | Host port bound to `kinet-web` (Nginx). |
-| `KINET_API_PORT` | `8080` | Host port bound to `kinet-api`. |
-| `POWERSYNC_PORT` | `8081` | Host port bound to `powersync`. |
-| `POSTGRES_PORT` | `5432` | Host port bound to primary `postgres`. |
-| `KINET_DATABASE_URL` | `postgres://kinet:kinet@postgres:5432/kinet` | Overrides `DATABASE_URL` passed to `kinet-api` in Compose. |
+| `KINET_WEB_PORT` | `3000` | Loopback (`127.0.0.1`) host port bound to `kinet-web` (Nginx). |
+| `KINET_API_PORT` | `8080` | Loopback (`127.0.0.1`) host port bound to `kinet-api`. |
+| `POWERSYNC_PORT` | `8081` | Loopback (`127.0.0.1`) host port bound to `powersync`. |
+| `POSTGRES_PORT` | `5432` | Loopback (`127.0.0.1`) host port bound to primary `postgres`. |
+| `POSTGRES_PASSWORD` | `kinet` | Password for primary `postgres`, propagated to `kinet-api` and `powersync` (`PS_REPL_URI`). |
+| `POWERSYNC_STORAGE_PASSWORD` | `powersync` | Password for `postgres-powersync-storage`, propagated to `powersync` (`PS_STORAGE_URI`). |
+| `KINET_DATABASE_URL` | `postgres://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet` | Overrides `DATABASE_URL` passed to `kinet-api` in Compose. |
+| `PS_REPL_URI` | `postgresql://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet` | Overrides the primary replication URI read by `powersync`. |
+| `PS_STORAGE_URI` | `postgresql://powersync:${POWERSYNC_STORAGE_PASSWORD:-powersync}@postgres-powersync-storage:5432/powersync_storage` | Overrides the bucket storage URI read by `powersync`. |
 | `STORAGE_*`, `ATTACHMENT_MAX_BYTES`, `ATTACHMENT_UPLOAD_CONCURRENCY` | Bundled `object-storage` service | Override to point the local stack at another bucket; set `STORAGE_BUCKET=` (empty) to disable attachments. |
 | `APP_BASE_URL` | *(empty)* | Passed through to `kinet-api` for email deep links (defaults to `${APP_URL}` in `infra/aws/docker-compose.yml`). |
 | `SIGNUP_ENABLED`, `MAX_TENANTS` | *(empty)* | Passed through to `kinet-api` for self-service sign-up and the tenant limit. |
@@ -140,8 +144,8 @@ PowerSync loads its YAML config from `POWERSYNC_CONFIG_PATH` (`/config/powersync
 
 | Key | Local Compose Value | Purpose |
 |---|---|---|
-| `replication.connections[0]` | `postgresql://kinet:kinet@postgres:5432/kinet` | Primary PostgreSQL 17 logical replication source. |
-| `storage` | `postgresql://powersync:powersync@postgres-powersync-storage:5432/powersync_storage` | Dedicated PostgreSQL database for PowerSync bucket storage. |
+| `replication.connections[0]` | `!env PS_REPL_URI` (default `postgresql://kinet:${POSTGRES_PASSWORD:-kinet}@postgres:5432/kinet`) | Primary PostgreSQL 17 logical replication source. |
+| `storage` | `!env PS_STORAGE_URI` (default `postgresql://powersync:${POWERSYNC_STORAGE_PASSWORD:-powersync}@postgres-powersync-storage:5432/powersync_storage`) | Dedicated PostgreSQL database for PowerSync bucket storage. |
 | `port` | `8080` | Internal HTTP/WebSocket listen port. |
 | `sync_config.path` | `/config/sync-rules.yaml` | Path to the PowerSync sync rules file. |
 | `client_auth.jwks_uri` | `http://kinet-api:8080/.well-known/jwks.json` | JWKS URL used to verify operator RS256 tokens. |

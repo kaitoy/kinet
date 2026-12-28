@@ -27,7 +27,7 @@ curl -fsS "${APP_URL}/.well-known/jwks.json" | grep -q '"RS256"' || die "JWKS ch
 log "HTTP probe checks passed."
 
 ADMIN_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/admin/password")"
-DEMO_OPERATOR_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/demo/operator-password")"
+DEMO_OPERATOR_PASSWORD="$(get_ssm_param "${SSM_PREFIX}/demo/operator-password-v2")"
 
 if [[ "$APP_HOST" != *.cloudfront.net ]]; then
   SUBDOMAIN_URL="https://default.${APP_HOST}"
@@ -51,15 +51,18 @@ if [[ "$APP_HOST" != *.cloudfront.net ]]; then
     }
   ' "$SUB_OPTIONS" || die "Subdomain /api/v1/auth/login-options check failed"
 
-  LOGIN_PAYLOAD="$(node -e 'console.log(JSON.stringify({ email: process.argv[1], password: process.argv[2] }))' "$DEMO_OPERATOR_EMAIL" "$DEMO_OPERATOR_PASSWORD")"
-  SUB_LOGIN="$(curl -fsS -X POST -H 'Content-Type: application/json' -d "$LOGIN_PAYLOAD" "${SUBDOMAIN_URL}/api/v1/auth/login")"
-  node -e '
-    const body = JSON.parse(process.argv[1]);
-    if (!body?.data?.access_token) {
-      console.error("Expected access_token from subdomain login without tenant field, got:", process.argv[1]);
-      process.exit(1);
-    }
-  ' "$SUB_LOGIN" || die "Subdomain login without tenant field failed at ${SUBDOMAIN_URL}"
+  DEMO_OPERATOR_EMAIL="$DEMO_OPERATOR_EMAIL" \
+  DEMO_OPERATOR_PASSWORD="$DEMO_OPERATOR_PASSWORD" \
+    node -e 'process.stdout.write(JSON.stringify({ email: process.env.DEMO_OPERATOR_EMAIL, password: process.env.DEMO_OPERATOR_PASSWORD }))' \
+    | curl -fsS -X POST -H 'Content-Type: application/json' --data-binary @- "${SUBDOMAIN_URL}/api/v1/auth/login" \
+    | node -e '
+        const fs = require("node:fs");
+        const body = JSON.parse(fs.readFileSync(0, "utf8"));
+        if (!body?.data?.access_token) {
+          console.error("Expected access_token from subdomain login without tenant field (error:", body?.error?.code ?? "unknown", ")");
+          process.exit(1);
+        }
+      ' || die "Subdomain login without tenant field failed at ${SUBDOMAIN_URL}"
   log "Wildcard tenant subdomain checks passed."
 fi
 
@@ -80,6 +83,6 @@ log "  - Open ${APP_URL}/login and confirm the sign-in form loads without any De
 if [[ "$APP_HOST" != *.cloudfront.net ]]; then
   log "  - Open https://default.${APP_HOST}/login and confirm the Tenant input is hidden and sign-in targets 'default'."
 fi
-log "  - Sign in as ${DEMO_OPERATOR_EMAIL} (password from SSM ${SSM_PREFIX}/demo/operator-password) and confirm /ops loads and syncs tickets via OPFS + PowerSync."
-log "  - Sign out, sign in as ${DEMO_REQUESTER_EMAIL} (password from SSM ${SSM_PREFIX}/demo/requester-password), and confirm /portal shows the seeded requests/inquiries."
+log "  - Sign in as ${DEMO_OPERATOR_EMAIL} (password from SSM ${SSM_PREFIX}/demo/operator-password-v2) and confirm /ops loads and syncs tickets via OPFS + PowerSync."
+log "  - Sign out, sign in as ${DEMO_REQUESTER_EMAIL} (password from SSM ${SSM_PREFIX}/demo/requester-password-v2), and confirm /portal shows the seeded requests/inquiries."
 log "  - Note: e2e-verify.mjs creates test users/tickets; run a demo reset to restore a clean public demo."

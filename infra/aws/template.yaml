@@ -574,7 +574,17 @@ Resources:
               sleep 5
             done
             mkdir -p /etc/docker
-            echo '{"experimental": true, "ip6tables": true}' > /etc/docker/daemon.json
+            cat > /etc/docker/daemon.json <<'DOCKERDAEMON'
+            {
+              "experimental": true,
+              "ip6tables": true,
+              "log-driver": "json-file",
+              "log-opts": {
+                "max-size": "10m",
+                "max-file": "3"
+              }
+            }
+            DOCKERDAEMON
             systemctl enable --now docker
 
             # 4. Persist stack metadata for bootstrap.sh

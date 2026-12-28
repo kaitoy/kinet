@@ -12,6 +12,37 @@
 
 BEGIN;
 
+-- Prevent concurrent inserts (for example into user_groups, users, or tickets) from
+-- racing between DELETE statements and rolling back the reset on a foreign-key violation.
+SET LOCAL lock_timeout = '30s';
+LOCK TABLE
+  ticket_audit_logs,
+  ticket_links,
+  ticket_watchers,
+  attachment_upload_sessions,
+  ticket_attachments,
+  ticket_comments,
+  notifications,
+  notification_outbox,
+  user_notification_preferences,
+  ticket_queues,
+  user_group_members,
+  ticket_counters,
+  schema_audit_logs,
+  ticket_field_options,
+  refresh_tokens,
+  impersonation_events,
+  user_identities,
+  user_credentials,
+  user_avatars,
+  pending_signups,
+  tickets,
+  user_groups,
+  ticket_field_definitions,
+  users,
+  tenants
+IN ACCESS EXCLUSIVE MODE;
+
 -- 1. Delete ticket-scoped rows in FK-safe order
 DELETE FROM ticket_audit_logs;
 DELETE FROM ticket_links;
