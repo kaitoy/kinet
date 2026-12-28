@@ -91,7 +91,7 @@ openssl pkey -in jwt-private.pem -pubout -out jwt-public.pem
 - **EC2 Auto Scaling Group + 固定 IPv6 オリジン**（単一 AZ・単一ノード `Desired=1` の Auto Scaling Group、Amazon Linux 2023 + 2 GB スワップ、デフォルトでは `MixedInstancesPolicy`（`price-capacity-optimized`）で `t3.micro` / `t3a.micro` / `t2.micro` の候補から最適なスポットインスタンスを選択し `USE_SPOT=false` でオンデマンド切替可、中断時は別タイプで自動再起動して固定 IPv6 アドレスを持つネットワークインターフェイスのアタッチおよびデプロイ用 S3 バケットからの自動起動・初期データ投入まで完結、SSH ポート非公開・AWS Systems Manager Session Manager で管理）上で Docker Compose により `kinet-web`、`kinet-api`、`powersync`、および省メモリ調整済みの **PostgreSQL 17** コンテナ（論理レプリケーション有効、`kinet` と `powersync_storage` を同居）を稼働させます。
 - **Amazon S3** が CloudFormation 管理のプライベート暗号化バケットとして添付ファイル（最大 1 GiB）を保存し、EC2 インスタンスロール経由で認証します（静的アクセスキー不要）。2 日のライフサイクルルール、日次リセット時のクリーンアップ、および `teardown.sh` 実行時の自動空化が含まれます。
 
-インスタンスはパブリック IPv4 アドレスを持たないため、独自の Decision API やストレージエンドポイントなど、設定する外部サービスには IPv6 で接続できる必要があります。
+インスタンスはパブリック IPv4 アドレスを持たないため、独自の Decision API・ストレージエンドポイント・直接接続する SMTP リレーなど、設定する外部サービスには IPv6 で接続できる必要があります。Resend（SMTP エンドポイントが IPv4 のみ）を使う場合は、`infra/aws/demo.env` に `SMTP_RESEND_BRIDGE=true` を設定すると、ローカルの軽量 Rust サイドカーが起動して IPv6 経由で Resend の HTTPS API へ中継します。
 
 デプロイスクリプトは再現可能なライフサイクルで実行できます（詳細手順は `infra/aws/README.md` を参照）。
 

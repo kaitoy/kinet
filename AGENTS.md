@@ -7,7 +7,8 @@ A fast, local-first ITSM ticket management application built with a Rust (`Axum`
 ```text
 kinet/
 ├── crates/
-│   └── kinet-api/     # Rust API server (Axum, SQLx, RS256 JWT/JWKS, sync upload, portal, archive search)
+│   ├── kinet-api/          # Rust API server (Axum, SQLx, RS256 JWT/JWKS, sync upload, portal, archive search)
+│   └── resend-smtp-bridge/ # Lightweight Rust SMTP-to-Resend HTTPS bridge sidecar for IPv6-only AWS deployments
 ├── web/               # Single-origin React 19 + TypeScript + Tailwind CSS v4 + Vite SPA (pnpm)
 │   └── src/
 │       ├── auth/      # Login UI and AuthContext session provider
@@ -38,7 +39,7 @@ Current pinned toolchains and container base images across the repository:
 
 | Component | Current pin | Source file(s) |
 |---|---|---|
-| Rust | `rust:1-bookworm` builder (`debian:bookworm-slim` runtime), `edition = "2021"` | `crates/kinet-api/Dockerfile`, `crates/kinet-api/Cargo.toml` |
+| Rust | `rust:1-bookworm` builder (`debian:bookworm-slim` runtime), `edition = "2021"` | `crates/kinet-api/Dockerfile`, `crates/kinet-api/Cargo.toml`, `crates/resend-smtp-bridge/Dockerfile`, `crates/resend-smtp-bridge/Cargo.toml` |
 | Node.js | `node:26-alpine` builder, `26.14.0` locally via `mise` (`@types/node ^26.6.12`) | `mise.toml`, `web/Dockerfile`, `web/package.json`, `.github/workflows/pages.yml`, `infra/aws/bootstrap.sh`, `infra/aws/demo-reset.sh` |
 | Frontend package manager | `pnpm` (`12.26.0`, managed locally via `mise` and in Docker via `ghcr.io/pnpm/pnpm:12.26.0-alpine`; `pnpm install --frozen-lockfile` with `web/pnpm-lock.yaml` and `website/pnpm-lock.yaml`) | `mise.toml`, `web/Dockerfile`, `web/package.json`, `web/pnpm-lock.yaml`, `web/pnpm-workspace.yaml`, `website/package.json`, `website/pnpm-lock.yaml`, `website/pnpm-workspace.yaml`, `.github/workflows/pages.yml` |
 | Frontend styling | Tailwind CSS v4 (`tailwindcss ^4.3.5`, `@tailwindcss/vite ^4.3.5`, `tw-animate-css ^1.5.0`) | `web/package.json`, `web/vite.config.ts`, `web/src/styles.css` |
@@ -54,7 +55,7 @@ When bumping any toolchain or runtime image version, update every file that pins
 
 | Tool / runtime | Files to update together |
 |---|---|
-| Rust | `crates/kinet-api/Dockerfile` (`rust:...` builder tag), `crates/kinet-api/Cargo.toml` (`edition` / `rust-version` if set), `mise.toml` (when pinned), and CI workflows (when present) |
+| Rust | `crates/kinet-api/Dockerfile` (`rust:...` builder tag), `crates/kinet-api/Cargo.toml` (`edition` / `rust-version` if set), `crates/resend-smtp-bridge/Dockerfile`, `crates/resend-smtp-bridge/Cargo.toml`, `mise.toml` (when pinned), and CI workflows (when present) |
 | Node.js | `mise.toml`, `web/Dockerfile` (`node:...` builder tag), `web/package.json` (`@types/node` / `engines` if set), `website/package.json` (when present), `.github/workflows/pages.yml`, `infra/aws/bootstrap.sh`, and `infra/aws/demo-reset.sh` |
 | pnpm / dependencies | `mise.toml`, `web/Dockerfile` (`ghcr.io/pnpm/pnpm:...` stage tag), `web/package.json` (`packageManager`), `web/pnpm-lock.yaml`, `web/pnpm-workspace.yaml` (required by `pnpm install --frozen-lockfile` in `web/Dockerfile`), `web/components.json` (when UI library settings change), `website/package.json`, `website/pnpm-lock.yaml`, `website/pnpm-workspace.yaml`, and `.github/workflows/pages.yml` |
 | PostgreSQL | `docker-compose.yml` (both `postgres` and `postgres-powersync-storage` image tags), `infra/aws/docker-compose.yml` (`postgres` and `db-init` image tags), and `infra/postgres/init-replication.sql` / `infra/aws/db-init.sql` if logical replication settings change |

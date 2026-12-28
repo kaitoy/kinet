@@ -217,6 +217,29 @@ services:
       retries: 10
       start_period: 5s
 
+  # Opt-in local SMTP-to-Resend HTTPS bridge for IPv6-only outbound email
+  # (activated via COMPOSE_PROFILES=resend-bridge when SMTP_RESEND_BRIDGE=true).
+  smtp-bridge:
+    image: "${DOCKERHUB_NAMESPACE}/kinet-resend-smtp-bridge:${IMAGE_TAG}"
+    profiles: ["resend-bridge"]
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 24m
+    environment:
+      BRIDGE_BIND: "0.0.0.0:2525"
+      RUST_LOG: "${RUST_LOG:-resend_smtp_bridge=info}"
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_MMAP_THRESHOLD_: "131072"
+    networks:
+      - default
+      - egress
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/resend-smtp-bridge", "--healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
 networks:
   # IPv6 internet access for the Decision API (the host has no public IPv4).
   # Kept off kinet-web so its published port 80 stays on Docker's userland proxy,

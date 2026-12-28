@@ -181,6 +181,7 @@ When someone clicks a download icon, the browser receives a link that is valid f
 | `SIGNUP_ENABLED`, `MAX_TENANTS` | *(empty)* | Passed through to `kinet-api` for self-service sign-up and the tenant limit. |
 | `SECRET_ENCRYPTION_KEY`, `SECRET_KEY_FILE`, `SECRET_ENCRYPTION_KEY_FALLBACKS` | *(empty)* | Passed through to `kinet-api` for secret encryption and key rotation. |
 | `SMTP_*` | *(empty — disabled)* | Optional startup overrides for outbound SMTP email settings. |
+| `SMTP_RESEND_BRIDGE` | `false` (`infra/aws/`) | When `true` in `infra/aws/demo.env`, starts the local Rust `smtp-bridge` sidecar so the IPv6-only AWS deployment can deliver mail via Resend's HTTPS API (`https://api.resend.com/emails`) using the Resend API key stored in `SMTP_PASSWORD`, and automatically wires `kinet-api`'s SMTP host, port, security, username, and enabled flag to it. |
 | `EMAIL_*` | *(empty — built-in defaults)* | Optional tuning variables for the outbound email delivery worker. |
 
 ## PowerSync configuration (`powersync.yaml`)
