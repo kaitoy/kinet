@@ -18,7 +18,7 @@ description: kinet-api、シークレット暗号化、送信メール通知、�
 | `JWT_ACCESS_TTL_SECS` | `900` | `1`–`900` | アクセストークンの有効期間（秒、最大 15 分）。 |
 | `REFRESH_TTL_DAYS` | `30` | `>= 1` | リフレッシュトークンおよび `kinet_refresh` Cookie の有効期間（日）。 |
 | `ARCHIVE_AFTER_DAYS` | `90` | `>= 1` | クローズ日時（`closed_at`）から日次ジョブでアーカイブ対象となるまでの日数。 |
-| `DB_STATEMENT_TIMEOUT_MS` | `15000` | `0`–`600000` | API の各コネクションプール接続に適用する PostgreSQL の `statement_timeout`（ミリ秒、`0` で無効化）。 |
+| `DB_STATEMENT_TIMEOUT_MS` | `15000` | `0`–`600000` | API の各コネクションプール接続に適用する PostgreSQL の `statement_timeout`（ミリ秒、`0` で無効化）。日次アーカイブジョブは、大量の更新が完了できるよう自身のトランザクション内のみこのタイムアウトを解除します。 |
 | `SYNC_MAX_OPS_PER_BATCH` | `500` | `1`–`10000` | 1 回の同期アップロードリクエストで受け付ける CRUD 操作数の上限。 |
 | `TENANT_MAX_TICKETS` | `50000` | `>= 1` | 1 テナントあたり保存できるチケット数（アクティブおよびアーカイブ済み合計）の上限。 |
 | `TENANT_MAX_COMMENTS_PER_TICKET` | `2000` | `>= 1` | 1 チケットあたり投稿できるコメント数の上限。 |
