@@ -3,6 +3,7 @@ mod common;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use axum::response::Response;
+use common::Session;
 use http_body_util::BodyExt;
 use kinet_api::auth::Role;
 use kinet_api::config::Config;
@@ -578,21 +579,20 @@ async fn storage_disabled_returns_503(pool: PgPool) {
     let ops_auth = common::bearer_for(&state, f.ops_id, Role::Operator);
 
     // Login (and refresh) sessions tell clients whether attachments are available.
-    let login = |app: axum::Router, email: &'static str, password: &'static str| async move {
-        let resp = common::send_request(
-            &app,
-            Method::POST,
-            "/api/v1/auth/login",
-            Some(json!({ "tenant": "default", "email": email, "password": password })),
-            None,
-            None,
-        )
-        .await;
-        common::read_response_json(resp).await.2
-    };
-    let disabled = login(app_disabled.clone(), "ops@example.com", "OpsPassword123!").await;
+    let disabled = Session::login(
+        &app_disabled,
+        "default",
+        "ops@example.com",
+        "OpsPassword123!",
+    )
+    .await
+    .unwrap()
+    .body;
     assert_eq!(disabled["attachments"]["enabled"], false);
-    let enabled = login(f.app.clone(), "alice@example.com", "AlicePassword123!").await;
+    let enabled = Session::login(&f.app, "default", "alice@example.com", "AlicePassword123!")
+        .await
+        .unwrap()
+        .body;
     assert_eq!(enabled["attachments"]["enabled"], true);
     assert_eq!(
         enabled["attachments"]["max_bytes"],
@@ -895,16 +895,10 @@ async fn single_upload_caps_at_part_bytes_even_when_max_bytes_is_larger(pool: Pg
     config.attachment_max_bytes = 1024;
     let f = fixture(&pool, Some(config)).await;
 
-    let resp = common::send_request(
-        &f.app,
-        Method::POST,
-        "/api/v1/auth/login",
-        Some(json!({ "tenant": "default", "email": "alice@example.com", "password": "AlicePassword123!" })),
-        None,
-        None,
-    )
-    .await;
-    let (_, _, login) = common::read_response_json(resp).await;
+    let login = Session::login(&f.app, "default", "alice@example.com", "AlicePassword123!")
+        .await
+        .unwrap()
+        .body;
     assert_eq!(login["attachments"]["enabled"], true);
     assert_eq!(login["attachments"]["max_bytes"], 1024);
     assert_eq!(login["attachments"]["part_bytes"], 128);

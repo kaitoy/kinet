@@ -3,6 +3,7 @@ mod common;
 use std::collections::HashSet;
 
 use axum::http::{Method, StatusCode};
+use common::Session;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use kinet_api::auth::jwt::JwtService;
 use kinet_api::auth::{seed_admin, seed_operator, Role, DEFAULT_TENANT_ID};
@@ -1037,20 +1038,10 @@ async fn custom_avatar_upload_fetch_visibility_and_delete(pool: sqlx::PgPool) {
     let login = |email: &'static str, password: &'static str| {
         let app = app.clone();
         async move {
-            let resp = common::send_request(
-                &app,
-                Method::POST,
-                "/api/v1/auth/login",
-                Some(json!({ "tenant": "default", "email": email, "password": password })),
-                None,
-                None,
-            )
-            .await;
-            let (st, headers, body) = common::read_response_json(resp).await;
-            assert_eq!(st, StatusCode::OK, "login {email}: {body}");
-            let token = format!("Bearer {}", body["access_token"].as_str().unwrap());
-            let cookie = common::extract_cookie_value(&headers, "kinet_refresh").unwrap();
-            (token, cookie, body)
+            let session = Session::login(&app, "default", email, password)
+                .await
+                .expect("login should succeed");
+            (session.bearer, session.cookie, session.body)
         }
     };
 
@@ -1864,18 +1855,10 @@ async fn deactivated_demoted_or_password_reset_access_tokens_are_rejected_immedi
     let login = |email: &'static str, password: &'static str| {
         let app = app.clone();
         async move {
-            let resp = common::send_request(
-                &app,
-                Method::POST,
-                "/api/v1/auth/login",
-                Some(json!({ "tenant": "default", "email": email, "password": password })),
-                None,
-                None,
-            )
-            .await;
-            let (status, _, body) = common::read_response_json(resp).await;
-            assert_eq!(status, StatusCode::OK, "login {email}: {body}");
-            format!("Bearer {}", body["access_token"].as_str().unwrap())
+            Session::login(&app, "default", email, password)
+                .await
+                .expect("login should succeed")
+                .bearer
         }
     };
 
@@ -1993,6 +1976,93 @@ async fn deactivated_demoted_or_password_reset_access_tokens_are_rejected_immedi
     )
     .await;
     assert_eq!(fresh_portal, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn changing_own_password_keeps_only_the_returned_session(pool: sqlx::PgPool) {
+    const OLD: &str = "OldPassword123!";
+    const NEW: &str = "NewPassword123!";
+    const URI: &str = "/api/v1/auth/me/password";
+    let (app, _state) = common::test_app(pool.clone());
+    common::create_local_user(
+        &pool,
+        "self@example.com",
+        "Self",
+        OLD,
+        Role::Requester,
+        true,
+    )
+    .await;
+
+    let login =
+        |password: &'static str| Session::login(&app, "default", "self@example.com", password);
+    let this_client = login(OLD).await.unwrap();
+    let mut other_client = login(OLD).await.unwrap();
+
+    for (current, new) in [("WrongPassword1!", NEW), (OLD, "short")] {
+        let body = json!({ "current_password": current, "new_password": new });
+        let (status, _) = this_client.call(&app, Method::POST, URI, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, _) = this_client
+        .call(&app, Method::GET, "/api/v1/auth/me", None)
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a rejected change keeps the session"
+    );
+
+    let body = json!({ "current_password": OLD, "new_password": NEW });
+    let auth = Some(this_client.bearer.as_str());
+    let resp = common::send_request(&app, Method::POST, URI, Some(body), auth, None).await;
+    let mut changed = Session::read(resp).await.unwrap();
+
+    for (session, expected) in [
+        (&this_client, StatusCode::UNAUTHORIZED),
+        (&other_client, StatusCode::UNAUTHORIZED),
+        (&changed, StatusCode::OK),
+    ] {
+        let (status, _) = session
+            .call(&app, Method::GET, "/api/v1/auth/me", None)
+            .await;
+        assert_eq!(status, expected);
+    }
+    // The signed-out browser still holds its cookie; using it must not end the new session.
+    assert_eq!(
+        other_client.change(&app, "refresh", None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(changed.change(&app, "refresh", None).await, StatusCode::OK);
+    assert_eq!(login(OLD).await.err(), Some(StatusCode::UNAUTHORIZED));
+    assert!(login(NEW).await.is_ok());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn wrong_current_passwords_count_as_failed_sign_ins(pool: sqlx::PgPool) {
+    const PASSWORD: &str = "RightPassword1!";
+    let (app, state) = common::test_app(pool.clone());
+    common::create_local_user(
+        &pool,
+        "guess@example.com",
+        "Guess",
+        PASSWORD,
+        Role::Operator,
+        true,
+    )
+    .await;
+    let login = || Session::login(&app, "default", "guess@example.com", PASSWORD);
+    let session = login().await.unwrap();
+
+    let change = |current: &'static str| {
+        let body = json!({ "current_password": current, "new_password": "AnotherPass123!" });
+        session.call(&app, Method::POST, "/api/v1/auth/me/password", Some(body))
+    };
+    for _ in 0..state.config.login_rate_limit.account_max_attempts {
+        assert_eq!(change("WrongPassword1!").await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(change(PASSWORD).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(login().await.err(), Some(StatusCode::TOO_MANY_REQUESTS));
 }
 
 // F13: Login in flight during a password reset must re-check password_hash under the users row lock.

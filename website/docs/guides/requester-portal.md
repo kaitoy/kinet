@@ -71,6 +71,7 @@ While one of your own tickets is still in its initial status (`New` by default),
 Click your avatar button in the top header bar to open the account menu:
 
 - Click **your name** to open the **Profile** page (`/portal/profile`), where you can upload a custom avatar image (`PNG`, `JPEG`, `WebP`, or `GIF` up to 2 MiB; automatically resized to fit within 256×256 pixels and stripped of EXIF and other embedded metadata), remove a custom image to return to the generated avatar, or switch your generated **Avatar style** between **Kinet Emblem** (the default geometric crest) and **Kinetic Critter** (a blocky geometric creature). Changes update immediately across the portal and your comments.
+- To change your password, open the **Profile** page, enter your current password and the new one twice under **Password**, and click **Change password**. You stay signed in in this browser and are signed out everywhere else. If you have forgotten your current password, ask an administrator to reset it.
 - Click the centered **LIGHT / DARK** pill toggle to switch between light and dark appearance.
 - Click **Sign Out** to end your session.
 

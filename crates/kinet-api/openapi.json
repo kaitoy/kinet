@@ -1643,6 +1643,93 @@
         ]
       }
     },
+    "/api/v1/auth/me/password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change the caller's own password, end all their sessions, and start a new one for this client.",
+        "description": "Wrong current passwords count as failed sign-ins, so a stolen session cannot be used to guess\nthe password. They yield `400`, because `401` tells clients that the session itself is invalid.",
+        "operationId": "auth_change_my_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeMyPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Password changed; all earlier sessions are revoked and replaced by this one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AuthTokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Current password is incorrect or new password is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed while impersonating",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Password hashing capacity temporarily exhausted; see Retry-After header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/me/resend-verification": {
       "post": {
         "tags": [
@@ -12244,6 +12331,24 @@
             "type": "string",
             "format": "binary",
             "description": "Image file (`image/png`, `image/jpeg`, `image/webp`, or `image/gif`, up to 2 MiB)."
+          }
+        }
+      },
+      "ChangeMyPasswordRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/auth/me/password`.",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "description": "The password the account has now."
+          },
+          "new_password": {
+            "type": "string",
+            "description": "Replacement password (at least 8 characters, at most 1024 UTF-8 bytes)."
           }
         }
       },

@@ -398,6 +398,65 @@ pub async fn call(
     (status, body)
 }
 
+/// A signed-in browser: its refresh cookie, current access token, and last session response.
+pub struct Session {
+    pub cookie: String,
+    pub bearer: String,
+    pub body: Value,
+}
+
+impl Session {
+    /// Signs in, or returns the status of the rejection.
+    pub async fn login(
+        app: &Router,
+        tenant: &str,
+        email: &str,
+        password: &str,
+    ) -> Result<Session, StatusCode> {
+        let body = json!({ "tenant": tenant, "email": email, "password": password });
+        let uri = "/api/v1/auth/login";
+        Self::read(send_request(app, Method::POST, uri, Some(body), None, None).await).await
+    }
+
+    /// Reads the response of an endpoint that starts a session.
+    pub async fn read(resp: Response) -> Result<Session, StatusCode> {
+        let (status, headers, body) = read_response_json(resp).await;
+        if status != StatusCode::OK {
+            return Err(status);
+        }
+        Ok(Session {
+            cookie: extract_cookie_value(&headers, "kinet_refresh").unwrap(),
+            bearer: format!("Bearer {}", body["access_token"].as_str().unwrap()),
+            body,
+        })
+    }
+
+    /// Posts to a session endpoint with the cookie, moving to the rotated session on success.
+    pub async fn change(&mut self, app: &Router, path: &str, body: Option<Value>) -> StatusCode {
+        let cookie = format!("kinet_refresh={}", self.cookie);
+        let uri = format!("/api/v1/auth/{path}");
+        let resp = send_request(app, Method::POST, &uri, body, None, Some(&cookie)).await;
+        match Self::read(resp).await {
+            Ok(next) => {
+                *self = next;
+                StatusCode::OK
+            }
+            Err(status) => status,
+        }
+    }
+
+    /// Sends a request authenticated by the access token.
+    pub async fn call(
+        &self,
+        app: &Router,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        call(app, method, uri, body, &self.bearer).await
+    }
+}
+
 /// Uploads a single sync operation.
 pub async fn upload(app: &Router, auth: &str, op: Value) -> (StatusCode, Value) {
     let body = json!({ "ops": [op] });

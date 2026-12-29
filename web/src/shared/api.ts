@@ -242,13 +242,15 @@ async function parseSuccessBody<T>(response: Response): Promise<T> {
 /**
  * Posts to an endpoint that rotates the refresh cookie, holding the refresh slot meanwhile, and
  * hands the returned session to `commit`. Signs out on a status in `clearOn`. Returns `null` if
- * the session changed (e.g. logout or login) while the request was in flight.
+ * the session changed (e.g. logout or login) while the request was in flight. These endpoints
+ * authenticate by the cookie; pass `token` for one that needs the access token instead.
  */
 async function rotateSession(
   path: string,
   clearOn: readonly number[],
   commit: (session: AuthSessionResponse) => void,
   body?: unknown,
+  token: string | null = null,
 ): Promise<AuthSessionResponse | null> {
   const startEpoch = sessionEpoch;
   const rotation = (async () => {
@@ -256,7 +258,7 @@ async function rotateSession(
       path,
       buildRequestInit(
         { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) },
-        null,
+        token,
       ),
     );
     if (sessionEpoch !== startEpoch) {
@@ -361,11 +363,19 @@ export async function retryPendingLogout(): Promise<void> {
 }
 
 /**
+ * Waits until no refresh is in flight. Call it before {@link rotateSession}, so that no two
+ * requests present the same cookie: the server treats a reused refresh token as stolen and ends
+ * every session of the user.
+ */
+async function waitForRefreshSlot(): Promise<void> {
+  while (refreshInFlight) {
+    await refreshInFlight.catch(() => undefined);
+  }
+}
+
+/**
  * Posts to an endpoint that replaces the refresh cookie with a different session (tenant
  * selection, impersonation, or a completed sign-up) and switches to the returned session.
- *
- * It takes the refresh slot, so no refresh can present the cookie it is replacing: the server
- * treats a reused refresh token as stolen and ends every session of the user.
  */
 export async function changeSession(
   path:
@@ -375,11 +385,44 @@ export async function changeSession(
     | '/api/v1/auth/signup/complete',
   body?: unknown,
 ): Promise<void> {
-  while (refreshInFlight) {
-    await refreshInFlight.catch(() => undefined);
-  }
+  await waitForRefreshSlot();
   // 403 only means that the user is not a super admin, so it does not end the session.
   await rotateSession(path, [401], applyAuthSession, body);
+}
+
+/**
+ * Changes the signed-in user's own password via `POST /api/v1/auth/me/password`. The server ends
+ * all of the user's sessions and returns a new one for this browser, which replaces the current
+ * one without counting as a session change, so queued local edits survive.
+ *
+ * A rejected access token (e.g. after a role change, or a password change in another tab) is
+ * refreshed once and the request retried, but only for the same user.
+ */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await waitForRefreshSlot();
+  const token = await ensureFreshToken();
+  const userId = getCurrentUser()?.id;
+  // A 401 only rejects the access token here; whether the session is over is up to the refresh.
+  const send = (accessToken: string) =>
+    rotateSession(
+      '/api/v1/auth/me/password',
+      [],
+      commitRefreshedSession,
+      { current_password: currentPassword, new_password: newPassword },
+      accessToken,
+    );
+  try {
+    await send(token);
+  } catch (err) {
+    if (!(err instanceof ApiClientError) || err.status !== 401) {
+      throw err;
+    }
+    const session = await refreshSession();
+    if (!session || session.user.id !== userId) {
+      throw err;
+    }
+    await send(session.access_token);
+  }
 }
 
 export async function ensureFreshToken(): Promise<string> {

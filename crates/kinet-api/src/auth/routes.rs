@@ -1,3 +1,5 @@
+use std::net::IpAddr;
+
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -41,6 +43,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me).patch(update_me))
+        .route("/api/v1/auth/me/password", post(change_my_password))
         .merge(crate::auth::email_verification::router())
 }
 
@@ -136,6 +139,22 @@ pub struct UserProfileResponse {
 pub struct UpdateMyProfileRequest {
     /// Selected seed-avatar variant (`"emblem"` or `"critter"`).
     pub avatar_style: String,
+}
+
+/// Request payload for `POST /api/v1/auth/me/password`.
+#[derive(Deserialize, ToSchema)]
+pub struct ChangeMyPasswordRequest {
+    /// The password the account has now.
+    pub current_password: String,
+    /// Replacement password (at least 8 characters, at most 1024 UTF-8 bytes).
+    pub new_password: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct OwnCredentialsRow {
+    email: String,
+    tenant_slug: String,
+    password_hash: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -247,43 +266,70 @@ pub async fn login(
     .fetch_optional(&state.pool)
     .await?;
 
-    // Verify even without an account, or the faster response would reveal that there is none.
-    let (user_id, password_hash) = match creds {
-        Some(creds) => (Some(creds.id), creds.password_hash),
-        None => (None, password::dummy_password_hash().to_string()),
-    };
-    let valid_password = password::verify_password_async_with_limiter(
+    let valid_password = verify_password_counting_failures(
+        &state,
+        &tenant,
+        &email,
+        client_ip,
         req.password,
-        password_hash.clone(),
-        &state.password_limiter,
+        creds.as_ref().map(|creds| creds.password_hash.as_str()),
     )
     .await?;
-    let Some(user_id) = user_id.filter(|_| valid_password) else {
-        rate_limit::record_login_failure(
-            &state.pool,
-            &state.config.login_rate_limit,
-            &tenant,
-            &email,
-            client_ip,
-        )
-        .await?;
+    let Some(creds) = creds.filter(|_| valid_password) else {
         return Err(ApiError::Unauthorized);
     };
 
     let mut tx = state.pool.begin().await?;
     rate_limit::clear_account_failures_tx(&mut tx, &tenant, &email).await?;
-    open_session(&state, tx, user_id, Some(&password_hash)).await
+    open_session(&state, tx, creds.id, Some(&creds.password_hash), None).await
+}
+
+/// Verify `password`, recording a failed sign-in for the account and client IP when it is wrong.
+/// Call `rate_limit::check_login_allowed` first.
+///
+/// Without an account (`password_hash` is `None`) it still spends the time of a verification, or
+/// the faster response would reveal that there is none, and always fails.
+async fn verify_password_counting_failures(
+    state: &AppState,
+    tenant: &str,
+    email: &str,
+    client_ip: Option<IpAddr>,
+    password: String,
+    password_hash: Option<&str>,
+) -> Result<bool, ApiError> {
+    let matches = password::verify_password_async_with_limiter(
+        password,
+        password_hash
+            .unwrap_or_else(|| password::dummy_password_hash())
+            .to_string(),
+        &state.password_limiter,
+    )
+    .await?;
+    let valid = matches && password_hash.is_some();
+    if !valid {
+        rate_limit::record_login_failure(
+            &state.pool,
+            &state.config.login_rate_limit,
+            tenant,
+            email,
+            client_ip,
+        )
+        .await?;
+    }
+    Ok(valid)
 }
 
 /// Sign `user_id` in, commit `tx`, and return the session response with its refresh cookie.
 ///
 /// When `expected_password_hash` is provided, re-verifies under the user's `FOR UPDATE` row lock
 /// that `user_credentials.password_hash` has not changed since password verification ran.
+/// `selected_tenant_id` is the tenant a super admin keeps browsing; it is ignored for other users.
 pub(crate) async fn open_session(
     state: &AppState,
     mut tx: Transaction<'_, Postgres>,
     user_id: Uuid,
     expected_password_hash: Option<&str>,
+    selected_tenant_id: Option<Uuid>,
 ) -> Result<Response, ApiError> {
     let user: Option<UserRow> = sqlx::query_as(
         "SELECT u.id, u.display_name, u.email, u.role, u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
@@ -317,10 +363,16 @@ pub(crate) async fn open_session(
     }
 
     link_shadow_tickets_tx(&mut tx, user.id, &normalize_email(&user.email)).await?;
-    let raw_refresh =
-        session::insert_refresh_token(&mut tx, user.id, state.config.refresh_ttl_days, None, None)
-            .await?;
-    let tenant = session::load_tenant(&mut *tx, user.tenant_id).await?;
+    let selected_tenant_id = selected_tenant_id.filter(|_| user.tenant_id.is_none());
+    let raw_refresh = session::insert_refresh_token(
+        &mut tx,
+        user.id,
+        state.config.refresh_ttl_days,
+        selected_tenant_id,
+        None,
+    )
+    .await?;
+    let tenant = session::load_tenant(&mut *tx, user.tenant_id.or(selected_tenant_id)).await?;
     let session = session::SessionIdentity::new(user, tenant, None, None)?;
     tx.commit().await?;
 
@@ -469,6 +521,89 @@ pub async fn update_me(
     }))
 }
 
+/// Change the caller's own password, end all their sessions, and start a new one for this client.
+///
+/// Wrong current passwords count as failed sign-ins, so a stolen session cannot be used to guess
+/// the password. They yield `400`, because `401` tells clients that the session itself is invalid.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/me/password",
+    operation_id = "auth_change_my_password",
+    tag = "auth",
+    security(("bearer_auth" = [])),
+    request_body = ChangeMyPasswordRequest,
+    responses(
+        (status = 200, description = "Password changed; all earlier sessions are revoked and replaced by this one", body = ApiResponse<AuthTokenResponse>),
+        (status = 400, description = "Current password is incorrect or new password is invalid", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Not allowed while impersonating", body = ErrorResponse),
+        (status = 429, description = "Too many failed attempts; see Retry-After header", body = ErrorResponse),
+        (status = 503, description = "Password hashing capacity temporarily exhausted; see Retry-After header", body = ErrorResponse),
+    )
+)]
+pub async fn change_my_password(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    ClientIp(client_ip): ClientIp,
+    Json(req): Json<ChangeMyPasswordRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    if auth.impersonation_event_id.is_some() {
+        return Err(ApiError::Forbidden);
+    }
+    password::validate_password_input(&req.new_password)?;
+
+    let account: OwnCredentialsRow = sqlx::query_as(
+        "SELECT u.email, COALESCE(t.slug, '') AS tenant_slug, c.password_hash
+         FROM users u
+         JOIN user_credentials c ON c.user_id = u.id
+         LEFT JOIN tenants t ON t.id = u.tenant_id
+         WHERE u.id = $1",
+    )
+    .bind(auth.user_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(ApiError::Unauthorized)?;
+    let email = normalize_email(&account.email);
+
+    rate_limit::check_login_allowed(&state.pool, &account.tenant_slug, &email, client_ip).await?;
+    let valid_password = verify_password_counting_failures(
+        &state,
+        &account.tenant_slug,
+        &email,
+        client_ip,
+        req.current_password,
+        Some(&account.password_hash),
+    )
+    .await?;
+    if !valid_password {
+        return Err(ApiError::Validation(
+            "current password is incorrect".to_string(),
+        ));
+    }
+    let new_hash =
+        password::hash_password_async_with_limiter(req.new_password, &state.password_limiter)
+            .await?;
+
+    let mut tx = state.pool.begin().await?;
+    rate_limit::clear_account_failures_tx(&mut tx, &account.tenant_slug, &email).await?;
+    // Locks the user row, so the password cannot change between the check below and the commit.
+    revoke_all_active_tokens(&mut tx, &[auth.user_id]).await?;
+    let updated = sqlx::query(
+        "UPDATE user_credentials SET password_hash = $1, updated_at = NOW()
+         WHERE user_id = $2 AND password_hash = $3",
+    )
+    .bind(&new_hash)
+    .bind(auth.user_id)
+    .bind(&account.password_hash)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        // The password was reset after it was verified above, which also ended this session.
+        return Err(ApiError::Unauthorized);
+    }
+    open_session(&state, tx, auth.user_id, None, auth.tenant_id).await
+}
+
 pub(crate) fn issue_session_response(
     state: &AppState,
     session: session::SessionIdentity,
@@ -507,20 +642,6 @@ pub(crate) fn issue_session_response(
         .into_response())
 }
 
-/// SQL revoking the active refresh tokens that match `condition`, and ending the impersonations
-/// they carried.
-fn revoke_tokens_sql(condition: &'static str) -> String {
-    format!(
-        "WITH revoked AS (
-             UPDATE refresh_tokens SET revoked_at = NOW()
-             WHERE {condition} AND revoked_at IS NULL
-             RETURNING impersonation_event_id
-         )
-         UPDATE impersonation_events SET ended_at = NOW()
-         WHERE ended_at IS NULL AND id IN (SELECT impersonation_event_id FROM revoked)"
-    )
-}
-
 /// Revoke the session of one raw refresh token, ending any impersonation it was carrying out.
 ///
 /// Acquires locks in `users` -> `refresh_tokens` order to serialize with concurrent rotations.
@@ -557,39 +678,60 @@ pub(crate) async fn revoke_token(
     };
 
     if revoked_at.is_some() {
-        revoke_all_active_tokens(tx, user_id).await?;
+        revoke_all_active_tokens(tx, &[user_id]).await?;
     } else {
-        sqlx::query(&revoke_tokens_sql("token_hash = $1"))
-            .bind(&token_hash)
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(
+            "WITH revoked AS (
+                 UPDATE refresh_tokens SET revoked_at = NOW()
+                 WHERE token_hash = $1 AND revoked_at IS NULL
+                 RETURNING impersonation_event_id
+             )
+             UPDATE impersonation_events SET ended_at = NOW()
+             WHERE ended_at IS NULL AND id IN (SELECT impersonation_event_id FROM revoked)",
+        )
+        .bind(&token_hash)
+        .execute(&mut **tx)
+        .await?;
     }
     Ok(())
 }
 
-/// Revoke every active session of a user, bump `users.token_version` so existing access tokens
-/// are rejected immediately, and end any impersonations they were carrying out or targeted by.
+/// Revoke every active session of the given users, bump `users.token_version` so existing access
+/// tokens are rejected immediately, and end any impersonations they were carrying out or targeted
+/// by.
+///
+/// Locks the users in id order, so that concurrent calls cannot deadlock.
+///
+/// Deletes the refresh tokens instead of marking them revoked: presenting a revoked one counts as
+/// token theft, so a browser signed out here would later end the sessions the user starts next.
 pub(crate) async fn revoke_all_active_tokens(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    user_id: Uuid,
+    user_ids: &[Uuid],
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
-        .bind(user_id)
+    sqlx::query("SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE")
+        .bind(user_ids)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("UPDATE users SET token_version = token_version + 1 WHERE id = $1")
-        .bind(user_id)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query(&revoke_tokens_sql("user_id = $1"))
-        .bind(user_id)
+    sqlx::query("UPDATE users SET token_version = token_version + 1 WHERE id = ANY($1)")
+        .bind(user_ids)
         .execute(&mut **tx)
         .await?;
     sqlx::query(
-        "UPDATE impersonation_events SET ended_at = NOW()
-         WHERE ended_at IS NULL AND target_user_id = $1",
+        "WITH deleted AS (
+             DELETE FROM refresh_tokens WHERE user_id = ANY($1)
+             RETURNING impersonation_event_id
+         )
+         UPDATE impersonation_events SET ended_at = NOW()
+         WHERE ended_at IS NULL AND id IN (SELECT impersonation_event_id FROM deleted)",
     )
-    .bind(user_id)
+    .bind(user_ids)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE impersonation_events SET ended_at = NOW()
+         WHERE ended_at IS NULL AND target_user_id = ANY($1)",
+    )
+    .bind(user_ids)
     .execute(&mut **tx)
     .await?;
     Ok(())

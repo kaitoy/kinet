@@ -17,6 +17,7 @@ import {
   UserStatusBadge,
   WorkspaceViewHeader,
 } from './DesignPrimitives';
+import { ChangePasswordCard } from './ChangePasswordCard';
 import { UserAvatar } from './UserAvatar';
 import { getErrorMessage } from './api';
 import { normalizeAvatarStyle } from './avatarGenerator';
@@ -67,11 +68,11 @@ export interface ProfileViewProps {
  * Signed-in user profile view shared by the Operator Workbench and Requester Portal.
  * Displays read-only account attributes and lets the user upload or remove a custom
  * avatar image, choose their generated fallback avatar style (`Kinet Emblem` or
- * `Kinetic Critter`), and manage email notification preferences via the embedded
+ * `Kinetic Critter`), change their password via {@link ChangePasswordCard}, and manage email notification preferences via the embedded
  * {@link NotificationPreferencesCard}. Zero PowerSync/WASM imports.
  */
 export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProps) {
-  const { user, updateAvatarStyle, uploadAvatar, deleteAvatar } = useAuth();
+  const { user, impersonatedBy, updateAvatarStyle, uploadAvatar, deleteAvatar } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadHintId = useId();
   const styleHeadingId = useId();
@@ -454,6 +455,9 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
           </div>
         </CardContent>
       </Card>
+
+      {/* The server rejects password changes while impersonating. */}
+      {!impersonatedBy && <ChangePasswordCard />}
 
       {/* Super admins receive no ticket notifications. */}
       {user.role !== 'super_admin' && <NotificationPreferencesCard />}

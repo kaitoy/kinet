@@ -1,31 +1,10 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
+use common::Session;
 use kinet_api::auth::Role;
 use serde_json::json;
 use uuid::Uuid;
-
-async fn login_and_get_refresh_cookie(
-    app: &axum::Router,
-    email: &str,
-    password: &str,
-) -> (StatusCode, Option<String>, serde_json::Value) {
-    let resp = common::send_request(
-        app,
-        Method::POST,
-        "/api/v1/auth/login",
-        Some(json!({
-            "tenant": "default", "email": email,
-            "password": password,
-        })),
-        None,
-        None,
-    )
-    .await;
-    let (status, headers, body) = common::read_response_json(resp).await;
-    let cookie = common::extract_cookie_value(&headers, "kinet_refresh");
-    (status, cookie, body)
-}
 
 async fn count_active_refresh_tokens(pool: &sqlx::PgPool, user_id: Uuid) -> i64 {
     sqlx::query_scalar(
@@ -559,14 +538,10 @@ async fn create_user_hashes_password_links_shadow_tickets_and_enforces_validatio
         }
 
         // Verify login succeeds with created credentials
-        let (login_status, _, login_body) =
-            login_and_get_refresh_cookie(&app, email.trim(), password).await;
-        assert_eq!(
-            login_status,
-            StatusCode::OK,
-            "login for created {role}: {login_body}"
-        );
-        assert_eq!(login_body["user"]["role"], role);
+        let session = Session::login(&app, "default", email.trim(), password)
+            .await
+            .unwrap_or_else(|status| panic!("login for created {role}: {status}"));
+        assert_eq!(session.body["user"]["role"], role);
     }
 
     // Shadow ticket must be linked to the newly created requester
@@ -1001,10 +976,10 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     let admin_auth = common::bearer_for(&state, primary_admin, Role::Admin);
 
     // 1. Deactivating user revokes active refresh tokens and blocks login; re-activating allows login
-    let (s1, cookie_ops_1, _) =
-        login_and_get_refresh_cookie(&app, "ops-revoke@example.com", "OpsPass123!").await;
-    assert_eq!(s1, StatusCode::OK);
-    let cookie_ops_1 = cookie_ops_1.unwrap();
+    let mut session_ops_1 =
+        Session::login(&app, "default", "ops-revoke@example.com", "OpsPass123!")
+            .await
+            .unwrap();
     assert_eq!(count_active_refresh_tokens(&pool, ops_user).await, 1);
 
     let deact_resp = common::send_request(
@@ -1019,20 +994,12 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     assert_eq!(deact_resp.status(), StatusCode::OK);
     assert_eq!(count_active_refresh_tokens(&pool, ops_user).await, 0);
 
-    let refresh_after_deact = common::send_request(
-        &app,
-        Method::POST,
-        "/api/v1/auth/refresh",
-        None,
-        None,
-        Some(&format!("kinet_refresh={cookie_ops_1}")),
-    )
-    .await;
-    assert_eq!(refresh_after_deact.status(), StatusCode::UNAUTHORIZED);
+    let refresh_after_deact = session_ops_1.change(&app, "refresh", None).await;
+    assert_eq!(refresh_after_deact, StatusCode::UNAUTHORIZED);
 
-    let (login_while_inactive, _, _) =
-        login_and_get_refresh_cookie(&app, "ops-revoke@example.com", "OpsPass123!").await;
-    assert_eq!(login_while_inactive, StatusCode::FORBIDDEN);
+    let login_while_inactive =
+        Session::login(&app, "default", "ops-revoke@example.com", "OpsPass123!").await;
+    assert_eq!(login_while_inactive.err(), Some(StatusCode::FORBIDDEN));
 
     let react_resp = common::send_request(
         &app,
@@ -1045,17 +1012,20 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     .await;
     assert_eq!(react_resp.status(), StatusCode::OK);
 
-    let (login_after_react, cookie_ops_2, _) =
-        login_and_get_refresh_cookie(&app, "ops-revoke@example.com", "OpsPass123!").await;
-    assert_eq!(login_after_react, StatusCode::OK);
-    let cookie_ops_2 = cookie_ops_2.unwrap();
+    let mut session_ops_2 =
+        Session::login(&app, "default", "ops-revoke@example.com", "OpsPass123!")
+            .await
+            .unwrap();
 
     // 2. Downgrading admin -> operator and operator -> requester revokes active refresh tokens
-    let (s2, cookie_sec_admin, _) =
-        login_and_get_refresh_cookie(&app, "secondary-admin@example.com", "SecondaryPass123!")
-            .await;
-    assert_eq!(s2, StatusCode::OK);
-    let cookie_sec_admin = cookie_sec_admin.unwrap();
+    let mut session_sec_admin = Session::login(
+        &app,
+        "default",
+        "secondary-admin@example.com",
+        "SecondaryPass123!",
+    )
+    .await
+    .unwrap();
 
     let downgrade_admin = common::send_request(
         &app,
@@ -1069,16 +1039,8 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     assert_eq!(downgrade_admin.status(), StatusCode::OK);
     assert_eq!(count_active_refresh_tokens(&pool, secondary_admin).await, 0);
 
-    let sec_refresh = common::send_request(
-        &app,
-        Method::POST,
-        "/api/v1/auth/refresh",
-        None,
-        None,
-        Some(&format!("kinet_refresh={cookie_sec_admin}")),
-    )
-    .await;
-    assert_eq!(sec_refresh.status(), StatusCode::UNAUTHORIZED);
+    let sec_refresh = session_sec_admin.change(&app, "refresh", None).await;
+    assert_eq!(sec_refresh, StatusCode::UNAUTHORIZED);
 
     let downgrade_ops = common::send_request(
         &app,
@@ -1092,22 +1054,13 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     assert_eq!(downgrade_ops.status(), StatusCode::OK);
     assert_eq!(count_active_refresh_tokens(&pool, ops_user).await, 0);
 
-    let ops_refresh = common::send_request(
-        &app,
-        Method::POST,
-        "/api/v1/auth/refresh",
-        None,
-        None,
-        Some(&format!("kinet_refresh={cookie_ops_2}")),
-    )
-    .await;
-    assert_eq!(ops_refresh.status(), StatusCode::UNAUTHORIZED);
+    let ops_refresh = session_ops_2.change(&app, "refresh", None).await;
+    assert_eq!(ops_refresh, StatusCode::UNAUTHORIZED);
 
     // Upgrading requester -> operator preserves existing refresh token
-    let (s3, cookie_req, _) =
-        login_and_get_refresh_cookie(&app, "req-upgrade@example.com", "ReqPass123!").await;
-    assert_eq!(s3, StatusCode::OK);
-    let cookie_req = cookie_req.unwrap();
+    let mut session_req = Session::login(&app, "default", "req-upgrade@example.com", "ReqPass123!")
+        .await
+        .unwrap();
 
     let upgrade_req = common::send_request(
         &app,
@@ -1121,21 +1074,11 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     assert_eq!(upgrade_req.status(), StatusCode::OK);
     assert_eq!(count_active_refresh_tokens(&pool, req_user).await, 1);
 
-    let req_refresh = common::send_request(
-        &app,
-        Method::POST,
-        "/api/v1/auth/refresh",
-        None,
-        None,
-        Some(&format!("kinet_refresh={cookie_req}")),
-    )
-    .await;
-    let (req_ref_status, req_ref_headers, req_ref_body) =
-        common::read_response_json(req_refresh).await;
-    assert_eq!(req_ref_status, StatusCode::OK, "body: {req_ref_body}");
-    assert_eq!(req_ref_body["user"]["role"], "operator");
-    let cookie_req_rotated =
-        common::extract_cookie_value(&req_ref_headers, "kinet_refresh").unwrap();
+    assert_eq!(
+        session_req.change(&app, "refresh", None).await,
+        StatusCode::OK
+    );
+    assert_eq!(session_req.body["user"]["role"], "operator");
 
     // 3. Resetting password returns 204, revokes active refresh tokens, invalidates old password, enables new password
     let reset_ok = common::send_request(
@@ -1150,25 +1093,27 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     assert_eq!(reset_ok.status(), StatusCode::NO_CONTENT);
     assert_eq!(count_active_refresh_tokens(&pool, req_user).await, 0);
 
-    let refresh_after_reset = common::send_request(
+    let refresh_after_reset = session_req.change(&app, "refresh", None).await;
+    assert_eq!(refresh_after_reset, StatusCode::UNAUTHORIZED);
+
+    let old_pw_login =
+        Session::login(&app, "default", "req-upgrade@example.com", "ReqPass123!").await;
+    assert_eq!(old_pw_login.err(), Some(StatusCode::UNAUTHORIZED));
+
+    let new_pw = Session::login(
         &app,
-        Method::POST,
-        "/api/v1/auth/refresh",
-        None,
-        None,
-        Some(&format!("kinet_refresh={cookie_req_rotated}")),
+        "default",
+        "req-upgrade@example.com",
+        "BrandNewPassword123!",
     )
-    .await;
-    assert_eq!(refresh_after_reset.status(), StatusCode::UNAUTHORIZED);
+    .await
+    .unwrap();
+    assert_eq!(new_pw.body["user"]["id"], req_user.to_string());
 
-    let (old_pw_status, _, _) =
-        login_and_get_refresh_cookie(&app, "req-upgrade@example.com", "ReqPass123!").await;
-    assert_eq!(old_pw_status, StatusCode::UNAUTHORIZED);
-
-    let (new_pw_status, _, new_pw_body) =
-        login_and_get_refresh_cookie(&app, "req-upgrade@example.com", "BrandNewPassword123!").await;
-    assert_eq!(new_pw_status, StatusCode::OK);
-    assert_eq!(new_pw_body["user"]["id"], req_user.to_string());
+    // Another browser still holding a cookie from before the reset must not end the new session.
+    let stale_refresh = session_req.change(&app, "refresh", None).await;
+    assert_eq!(stale_refresh, StatusCode::UNAUTHORIZED);
+    assert_eq!(count_active_refresh_tokens(&pool, req_user).await, 1);
 
     // Rejects < 8-char password (400), > 1024-byte password (400), and unknown UUID (404)
     let short_reset = common::send_request(
@@ -1226,10 +1171,15 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     .await;
     assert_eq!(no_cred_reset.status(), StatusCode::NO_CONTENT);
 
-    let (no_cred_login, _, no_cred_body) =
-        login_and_get_refresh_cookie(&app, "oidc-only@example.com", "ProvisionedPass123!").await;
-    assert_eq!(no_cred_login, StatusCode::OK);
-    assert_eq!(no_cred_body["user"]["id"], no_cred_user.to_string());
+    let no_cred = Session::login(
+        &app,
+        "default",
+        "oidc-only@example.com",
+        "ProvisionedPass123!",
+    )
+    .await
+    .unwrap();
+    assert_eq!(no_cred.body["user"]["id"], no_cred_user.to_string());
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -1440,9 +1390,14 @@ async fn admin_create_update_and_resolve_users_with_avatar_style(pool: sqlx::PgP
     let target_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
 
     // Sign in as target user so an active refresh token exists
-    let (login_st, _, _) =
-        login_and_get_refresh_cookie(&app, "critter-ops@example.com", "StrongPassword123!").await;
-    assert_eq!(login_st, StatusCode::OK);
+    Session::login(
+        &app,
+        "default",
+        "critter-ops@example.com",
+        "StrongPassword123!",
+    )
+    .await
+    .unwrap();
     assert_eq!(count_active_refresh_tokens(&pool, target_id).await, 1);
 
     // Review Focus #2: PATCH with only avatar_style succeeds without revoking refresh tokens

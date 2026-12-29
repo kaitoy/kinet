@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::routes::is_unique_violation;
+use crate::auth::routes::{is_unique_violation, revoke_all_active_tokens};
 use crate::auth::{Role, SuperAdminUser};
 use crate::error::{ApiError, ErrorResponse};
 use crate::groups::{validate_name, validate_slug};
@@ -398,41 +398,23 @@ pub async fn update_tenant(
     .await?;
 
     if was_active && !tenant.is_active {
-        // Lock tenant users in a deterministic order before revoking their refresh tokens so
-        // concurrent per-user rotations/revocations cannot deadlock or miss tokens.
-        sqlx::query("SELECT id FROM users WHERE tenant_id = $1 ORDER BY id FOR UPDATE")
+        // The tenant row lock above keeps users from being added meanwhile.
+        let user_ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE tenant_id = $1")
             .bind(id)
-            .execute(&mut *tx)
+            .fetch_all(&mut *tx)
             .await?;
-        sqlx::query("UPDATE users SET token_version = token_version + 1 WHERE tenant_id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        revoke_all_active_tokens(&mut tx, &user_ids).await?;
+        // Detach the impersonations this ended (and any read-only browse selection of this
+        // tenant) from active super-admin tokens.
         sqlx::query(
             "UPDATE refresh_tokens
-             SET revoked_at = NOW()
-             WHERE revoked_at IS NULL
-               AND user_id IN (SELECT id FROM users WHERE tenant_id = $1)",
-        )
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        // End all in-progress impersonations targeting users of this tenant and detach them
-        // (and any read-only browse selection of this tenant) from active super-admin tokens.
-        sqlx::query(
-            "WITH ended AS (
-                 UPDATE impersonation_events
-                 SET ended_at = NOW()
-                 WHERE ended_at IS NULL
-                   AND target_user_id IN (SELECT id FROM users WHERE tenant_id = $1)
-                 RETURNING id
-             )
-             UPDATE refresh_tokens
              SET impersonation_event_id = NULL
              WHERE revoked_at IS NULL
-               AND impersonation_event_id IN (SELECT id FROM ended)",
+               AND impersonation_event_id IN (
+                   SELECT id FROM impersonation_events WHERE target_user_id = ANY($1)
+               )",
         )
-        .bind(id)
+        .bind(&user_ids)
         .execute(&mut *tx)
         .await?;
         sqlx::query(

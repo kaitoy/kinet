@@ -458,7 +458,7 @@ pub async fn update_user(
     }
     let downgraded = final_role.privilege_rank() < current_role.privilege_rank();
     if deactivated || downgraded {
-        revoke_all_active_tokens(&mut tx, user_id).await?;
+        revoke_all_active_tokens(&mut tx, &[user_id]).await?;
     }
 
     tx.commit().await?;
@@ -534,7 +534,7 @@ pub async fn reset_user_password(
         .execute(&mut *tx)
         .await?;
 
-    revoke_all_active_tokens(&mut tx, user_id).await?;
+    revoke_all_active_tokens(&mut tx, &[user_id]).await?;
     tx.commit().await?;
 
     Ok(StatusCode::NO_CONTENT)

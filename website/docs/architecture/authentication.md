@@ -20,7 +20,7 @@ Passwords for local accounts are hashed with **Argon2id**.
 
 To protect accounts against online password guessing and prevent unauthenticated sign-in bursts from exhausting memory:
 
-- **Failed sign-in lockout**: `kinet-api` tracks failed sign-in attempts per account (tenant and email) and per client IP address. Once the configured threshold is reached (default `5` failures per account or `20` per IP within 15 minutes), further attempts are blocked with HTTP `429 Too Many Requests` and a `Retry-After` header. Continued failures within the window double the lockout duration progressively up to the configured cap (default 1 hour). A successful sign-in clears that account's failure counter. Lockouts apply identically for nonexistent accounts and tenants so responses do not disclose whether an account exists.
+- **Failed sign-in lockout**: `kinet-api` tracks failed sign-in attempts per account (tenant and email) and per client IP address. Once the configured threshold is reached (default `5` failures per account or `20` per IP within 15 minutes), further attempts are blocked with HTTP `429 Too Many Requests` and a `Retry-After` header. Continued failures within the window double the lockout duration progressively up to the configured cap (default 1 hour). A successful sign-in clears that account's failure counter. Entering a wrong current password when changing your own password counts as a failed sign-in too. Lockouts apply identically for nonexistent accounts and tenants so responses do not disclose whether an account exists.
 - **Bounded Argon2id concurrency**: Simultaneous Argon2id hashing and verification operations are capped (default `4`). If all slots remain busy past the configured wait timeout, requests fail fast with HTTP `503 Service Unavailable` and a `Retry-After` header.
 
 See [Sign-in rate limiting and password hashing](../operations/configuration.md#sign-in-rate-limiting) for all tunable environment variables, including `TRUSTED_PROXY_HOPS` when running behind a reverse proxy or CDN.
@@ -40,6 +40,8 @@ Active refresh tokens and API access tokens are also revoked immediately wheneve
 - Resets a user's password
 - Disables a tenant (which also ends active impersonations of that tenant's users)
 - Runs a `seed-*` command for an existing account
+
+When users change their own password on the **Profile** page, all their sessions and access tokens are revoked in the same way, and the browser that made the change receives a new session. The current password is required, and the change is rejected during an impersonation.
 
 ```mermaid
 sequenceDiagram

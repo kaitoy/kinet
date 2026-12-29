@@ -2162,6 +2162,20 @@ export type AvatarUploadForm = {
 };
 
 /**
+ * Request payload for `POST /api/v1/auth/me/password`.
+ */
+export type ChangeMyPasswordRequest = {
+    /**
+     * The password the account has now.
+     */
+    current_password: string;
+    /**
+     * Replacement password (at least 8 characters, at most 1024 UTF-8 bytes).
+     */
+    new_password: string;
+};
+
+/**
  * Audience visibility of a ticket comment (immutable once created).
  */
 export const CommentVisibility = { PUBLIC: 'public', INTERNAL: 'internal' } as const;
@@ -4855,6 +4869,47 @@ export type AuthUploadMyAvatarResponses = {
 };
 
 export type AuthUploadMyAvatarResponse = AuthUploadMyAvatarResponses[keyof AuthUploadMyAvatarResponses];
+
+export type AuthChangeMyPasswordData = {
+    body: ChangeMyPasswordRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/me/password';
+};
+
+export type AuthChangeMyPasswordErrors = {
+    /**
+     * Current password is incorrect or new password is invalid
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Not allowed while impersonating
+     */
+    403: ErrorResponse;
+    /**
+     * Too many failed attempts; see Retry-After header
+     */
+    429: ErrorResponse;
+    /**
+     * Password hashing capacity temporarily exhausted; see Retry-After header
+     */
+    503: ErrorResponse;
+};
+
+export type AuthChangeMyPasswordError = AuthChangeMyPasswordErrors[keyof AuthChangeMyPasswordErrors];
+
+export type AuthChangeMyPasswordResponses = {
+    /**
+     * Password changed; all earlier sessions are revoked and replaced by this one
+     */
+    200: ApiResponseAuthTokenResponse;
+};
+
+export type AuthChangeMyPasswordResponse = AuthChangeMyPasswordResponses[keyof AuthChangeMyPasswordResponses];
 
 export type AuthResendVerificationData = {
     body?: never;

@@ -228,6 +228,18 @@ export function OpsWorkspaceShell(props: OpsWorkspaceShellProps) {
   );
 }
 
+type OpsView =
+  | 'tickets'
+  | 'archive'
+  | 'notifications'
+  | 'profile'
+  | 'users'
+  | 'groups'
+  | 'queues'
+  | 'fields'
+  | 'deliveryQueue';
+
+const OPS_PROFILE_PATH = '/ops/profile';
 const OPS_TICKET_DEEP_LINK_RE = /^\/ops\/tickets\/([^/]+)$/;
 
 function parseOpsTicketDeepLink(pathname: string): string | null {
@@ -296,17 +308,21 @@ function OpsWorkspaceShellContent({
   const [pendingDeepLinkTicketId, setPendingDeepLinkTicketId] = useState<string | null>(() =>
     parseOpsTicketDeepLink(location.pathname),
   );
-  const [activeView, setActiveView] = useState<
-    | 'tickets'
-    | 'archive'
-    | 'notifications'
-    | 'profile'
-    | 'users'
-    | 'groups'
-    | 'queues'
-    | 'fields'
-    | 'deliveryQueue'
-  >('tickets');
+  // The profile is the one view with its own URL; the others are component state under `/ops`.
+  const [view, setView] = useState<Exclude<OpsView, 'profile'>>('tickets');
+  const profileOpen = location.pathname.replace(/\/$/, '') === OPS_PROFILE_PATH;
+  const activeView: OpsView = profileOpen ? 'profile' : view;
+  const setActiveView = useCallback(
+    (next: OpsView) => {
+      if (next !== 'profile') {
+        setView(next);
+      }
+      if ((next === 'profile') !== profileOpen) {
+        navigate(next === 'profile' ? OPS_PROFILE_PATH : '/ops');
+      }
+    },
+    [navigate, profileOpen],
+  );
   const [archiveTargetRequest, setArchiveTargetRequest] = useState<{
     ticketId: string;
     seq: number;
@@ -320,26 +336,15 @@ function OpsWorkspaceShellContent({
   }, [location.pathname]);
 
   const navigateToView = useCallback(
-    (
-      view:
-        | 'tickets'
-        | 'archive'
-        | 'notifications'
-        | 'profile'
-        | 'users'
-        | 'groups'
-        | 'queues'
-        | 'fields'
-        | 'deliveryQueue',
-    ) => {
+    (next: OpsView) => {
       notificationNavSeqRef.current += 1;
       setPendingDeepLinkTicketId(null);
-      if (view !== 'archive') {
+      if (next !== 'archive') {
         setArchiveTargetRequest(null);
       }
-      setActiveView(view);
+      setActiveView(next);
     },
-    [],
+    [setActiveView],
   );
   const [queueView, setQueueView] = useState<SidebarQueueView | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -467,7 +472,7 @@ function OpsWorkspaceShellContent({
       setOpenTabIds((prev) => (prev.includes(ticketId) ? prev : [...prev, ticketId]));
       setActiveTabId(ticketId);
     },
-    [detail.ticket, tickets],
+    [detail.ticket, setActiveView, tickets],
   );
 
   const handleOpenNotificationTicket = useCallback(
@@ -508,7 +513,7 @@ function OpsWorkspaceShellContent({
       }));
       setActiveView('archive');
     },
-    [db, openTicketTab, tickets],
+    [db, openTicketTab, setActiveView, tickets],
   );
 
   useEffect(() => {
@@ -569,7 +574,15 @@ function OpsWorkspaceShellContent({
     return () => {
       cancelled = true;
     };
-  }, [db, navigate, openTicketTab, pendingDeepLinkTicketId, status.hasSynced, tickets]);
+  }, [
+    db,
+    navigate,
+    openTicketTab,
+    pendingDeepLinkTicketId,
+    setActiveView,
+    status.hasSynced,
+    tickets,
+  ]);
 
   const closeTicketTab = useCallback(
     (ticketId: string, options?: { focusAdjacent?: boolean }) => {

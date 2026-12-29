@@ -272,7 +272,7 @@ pub async fn seed_user_with_role(
         .execute(&mut *tx)
         .await?;
 
-        routes::revoke_all_active_tokens(&mut tx, id).await?;
+        routes::revoke_all_active_tokens(&mut tx, &[id]).await?;
 
         id
     } else {

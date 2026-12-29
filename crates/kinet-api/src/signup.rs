@@ -569,7 +569,7 @@ pub async fn complete_signup(
     if let Some(old_session) = extract_cookie(&headers, REFRESH_COOKIE_NAME) {
         revoke_token(&mut tx, &old_session).await?;
     }
-    open_session(&state, tx, created.admin_id, None).await
+    open_session(&state, tx, created.admin_id, None, None).await
 }
 
 #[cfg(test)]

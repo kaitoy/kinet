@@ -1,7 +1,7 @@
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { PowerSyncContext } from '@powersync/react';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, setAccessToken } from '@/shared/api';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
@@ -191,7 +191,12 @@ function makeMockDb(sqliteIds: string[]): CommonPowerSyncDatabase {
   } as unknown as CommonPowerSyncDatabase;
 }
 
-describe('OpsWorkspaceShell /ops/tickets/:ticketId deep-link handling', () => {
+function BackButton() {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate(-1)}>Browser back</button>;
+}
+
+describe('OpsWorkspaceShell deep-link handling', () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
@@ -223,6 +228,31 @@ describe('OpsWorkspaceShell /ops/tickets/:ticketId deep-link handling', () => {
     clearAuthSession();
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
+  });
+
+  it('opens the profile at /ops/profile and keeps the URL in step with the view', async () => {
+    render(
+      <MemoryRouter initialEntries={['/ops/profile']}>
+        <LocationProbe />
+        <BackButton />
+        <PowerSyncContext.Provider value={makeMockDb([])}>
+          <OpsWorkspaceShell onSignOut={vi.fn(async () => undefined)} />
+        </PowerSyncContext.Provider>
+      </MemoryRouter>,
+    );
+    const location = () => screen.getByTestId('ops-location').textContent;
+    const profileHeading = () => screen.queryByRole('heading', { name: 'Profile' });
+
+    expect(await screen.findByRole('heading', { name: 'Profile' })).toBeTruthy();
+    expect(location()).toBe('/ops/profile');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Active Queue' }));
+    await waitFor(() => expect(location()).toBe('/ops'));
+    expect(profileHeading()).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
+    await waitFor(() => expect(profileHeading()).toBeTruthy());
+    expect(location()).toBe('/ops/profile');
   });
 
   it('opens the ticket tab immediately when found in local SQLite and replaces URL to /ops', async () => {

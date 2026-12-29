@@ -29,6 +29,7 @@ To make changes, or to see exactly what one person sees, open the tenant and sel
 - Once an impersonation ends, no more changes can be made through it, not even from another browser tab.
 - Signing out also ends the impersonation. So does disabling the user or their tenant, within 15 minutes.
 - Super admins cannot be impersonated.
+- You cannot change the impersonated user's password.
 
 Leaving a tenant or an impersonation removes the tenant's data from your browser.
 

@@ -51,7 +51,7 @@ This page collects every environment variable and configuration file setting acr
 | `LOGIN_ATTEMPT_WINDOW_SECS` | `900` | `60`–`86400` | Window in seconds for counting failed sign-in attempts and resetting backoff after inactivity (default 15 minutes). |
 | `LOGIN_LOCKOUT_BASE_SECS` | `60` | `1`–`86400` | Initial lockout duration in seconds once a failure threshold is reached. Subsequent failures within the window double the duration up to `LOGIN_LOCKOUT_MAX_SECS`. |
 | `LOGIN_LOCKOUT_MAX_SECS` | `3600` | `LOGIN_LOCKOUT_BASE_SECS`–`86400` | Maximum progressive lockout duration in seconds (default 1 hour). |
-| `TRUSTED_PROXY_HOPS` | `0` | `0`–`10` | Number of trusted reverse proxies in front of `kinet-api`. `0` ignores `X-Forwarded-For` and `X-Real-IP` and uses the direct peer address. Set to `1` behind a single reverse proxy (such as the bundled Nginx) or `2` behind a CDN and reverse proxy so client IPs are read right-to-left without trusting client-spoofed headers. |
+| `TRUSTED_PROXY_HOPS` | `0` | `0`–`10` | Number of trusted reverse proxies in front of `kinet-api`. `0` ignores `X-Forwarded-For` and `X-Real-IP` and uses the direct peer address. Set to `1` behind a single reverse proxy (such as the bundled Nginx) or `2` behind a CDN and reverse proxy so client IPs are read right-to-left without trusting client-spoofed headers. The bundled Compose files already set it: `1` for the local stack, `2` for the AWS demo. |
 
 ## Input and query limits
 
