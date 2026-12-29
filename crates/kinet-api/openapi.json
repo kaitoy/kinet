@@ -928,6 +928,16 @@
               }
             }
           },
+          "429": {
+            "description": "Another part of this session is still being received, or too many concurrent uploads; retry later",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Attachment storage is not configured or upload capacity is temporarily exhausted",
             "content": {
@@ -3329,6 +3339,16 @@
           },
           "413": {
             "description": "Part exceeds the configured part size limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Another part of this session is still being received, or too many concurrent uploads; retry later",
             "content": {
               "application/json": {
                 "schema": {

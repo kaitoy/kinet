@@ -867,7 +867,7 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
     ]);
   });
 
-  it('auto-retries transient failures, resyncs via GET, and skips already-committed part 2', async () => {
+  it('auto-retries a part rejected because the session is busy, resyncs via GET, and skips already-committed part 2', async () => {
     const calls: string[] = [];
     let part2Attempts = 0;
 
@@ -884,7 +884,7 @@ describe('useAttachmentUploadQueue and AttachmentUploadList', () => {
       }
       if (method === 'PUT' && url === '/api/v1/attachments/uploads/upload-1/parts/2') {
         part2Attempts += 1;
-        return jsonResponse({ code: 'service_unavailable', message: 'busy' }, 503);
+        return jsonResponse({ code: 'too_many_requests', message: 'busy' }, 429);
       }
       if (method === 'GET' && url === '/api/v1/attachments/uploads/upload-1') {
         return jsonResponse(makeUploadSession({ next_part_number: 3, uploaded_bytes: 200 }));
