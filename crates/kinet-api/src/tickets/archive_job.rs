@@ -20,11 +20,22 @@ pub struct ArchiveStats {
 
 /// Archive tickets closed longer than `retention_days`, along with their comments, attachments,
 /// watchers, and fully-archived links, inside one transaction guarded by a PostgreSQL advisory lock.
+///
+/// Clears PostgreSQL's `statement_timeout` locally for the duration of the sweep transaction
+/// (`SET LOCAL statement_timeout = 0`) so large multi-tenant sweeps are not canceled by
+/// `DB_STATEMENT_TIMEOUT_MS`, while leaving the pooled connection's session timeout intact once
+/// the transaction commits or rolls back.
 pub async fn run_archive_sweep(
     pool: &PgPool,
     retention_days: i64,
 ) -> Result<ArchiveStats, sqlx::Error> {
     let mut tx = pool.begin().await?;
+
+    // Override the pool's session statement_timeout for this transaction only so large archive
+    // passes finish instead of timing out and rolling back on every scheduled run.
+    sqlx::query("SET LOCAL statement_timeout = 0")
+        .execute(&mut *tx)
+        .await?;
 
     let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
         .bind(ARCHIVE_ADVISORY_LOCK_ID)

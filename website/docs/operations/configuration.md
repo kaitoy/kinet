@@ -18,7 +18,7 @@ This page collects every environment variable and configuration file setting acr
 | `JWT_ACCESS_TTL_SECS` | `900` | `1`–`900` | Access token lifetime in seconds (maximum 15 minutes). |
 | `REFRESH_TTL_DAYS` | `30` | `>= 1` | Refresh token and `kinet_refresh` cookie lifetime in days. |
 | `ARCHIVE_AFTER_DAYS` | `90` | `>= 1` | Days after `closed_at` before the daily archive job archives closed tickets, comments, and eligible links. |
-| `DB_STATEMENT_TIMEOUT_MS` | `15000` | `0`–`600000` | PostgreSQL `statement_timeout` in milliseconds applied to every API pool connection (`0` disables the timeout). |
+| `DB_STATEMENT_TIMEOUT_MS` | `15000` | `0`–`600000` | PostgreSQL `statement_timeout` in milliseconds applied to every API pool connection (`0` disables the timeout). The daily archive sweep clears this timeout for its own transaction so large sweeps can finish. |
 | `SYNC_MAX_OPS_PER_BATCH` | `500` | `1`–`10000` | Maximum number of CRUD operations accepted in a single sync upload request. |
 | `TENANT_MAX_TICKETS` | `50000` | `>= 1` | Maximum number of tickets (active and archived) a single tenant may store. |
 | `TENANT_MAX_COMMENTS_PER_TICKET` | `2000` | `>= 1` | Maximum number of comments allowed on a single ticket. |

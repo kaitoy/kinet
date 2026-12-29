@@ -2015,3 +2015,158 @@ async fn ticket_detail_and_audit_logs_include_author_and_actor_avatar_styles(poo
     assert_eq!(aud_st, StatusCode::OK, "audit: {aud_body}");
     assert_eq!(aud_body["items"][0]["actor_avatar_style"], "critter");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn archive_sweep_overrides_pool_statement_timeout_locally(pool: sqlx::PgPool) {
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops-timeout@example.com",
+        "Ops Timeout",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+
+    let ticket_id = insert_ticket(
+        &pool,
+        SeedTicket {
+            ticket_key: "INC-952",
+            ticket_type: "incident",
+            title: "Slow archive sweep ticket",
+            description: "Simulates a sweep statement exceeding DB_STATEMENT_TIMEOUT_MS",
+            status: "closed",
+            priority: "medium",
+            requester_id: ops_id,
+            assignee_id: Some(ops_id),
+            closed_days_ago: Some(95),
+            is_archived: false,
+        },
+    )
+    .await;
+    let comment_id = insert_comment(
+        &pool,
+        ticket_id,
+        ops_id,
+        "internal",
+        "Archived alongside ticket",
+        false,
+        0,
+    )
+    .await;
+
+    // Make archiving a ticket exceed the 100ms pool statement_timeout deterministically.
+    sqlx::query(
+        "CREATE FUNCTION slow_archive_update_for_test() RETURNS TRIGGER AS $$
+         BEGIN
+             IF NEW.is_archived = TRUE AND OLD.is_archived = FALSE THEN
+                 PERFORM pg_sleep(0.25);
+             END IF;
+             RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER trg_slow_archive_update_for_test
+         BEFORE UPDATE ON tickets
+         FOR EACH ROW
+         EXECUTE FUNCTION slow_archive_update_for_test()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Build a single-connection pool with a tight statement_timeout (100ms), mirroring
+    // DB_STATEMENT_TIMEOUT_MS on the shared API pool.
+    let timeout_opts = (*pool.connect_options())
+        .clone()
+        .options([("statement_timeout", "100")]);
+    let timeout_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(timeout_opts)
+        .await
+        .unwrap();
+
+    let before_timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&timeout_pool)
+        .await
+        .unwrap();
+    assert_eq!(before_timeout, "100ms");
+
+    // Skipping when the advisory lock is held must also leave the session timeout intact.
+    let mut lock_tx = pool.begin().await.unwrap();
+    let got_lock: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(7739836486043099506)")
+            .fetch_one(&mut *lock_tx)
+            .await
+            .unwrap();
+    assert!(got_lock);
+
+    let skipped = run_archive_sweep(&timeout_pool, 90)
+        .await
+        .expect("skipped sweep must succeed");
+    assert!(!skipped.acquired_lock);
+    lock_tx.rollback().await.unwrap();
+
+    let after_skip_timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&timeout_pool)
+        .await
+        .unwrap();
+    assert_eq!(after_skip_timeout, "100ms");
+
+    // The actual sweep takes >250ms on the UPDATE tickets statement and must still complete.
+    let stats = run_archive_sweep(&timeout_pool, 90)
+        .await
+        .expect("archive sweep must not be canceled by pool statement_timeout");
+    assert_eq!(
+        stats,
+        ArchiveStats {
+            acquired_lock: true,
+            archived_tickets: 1,
+            archived_comments: 1,
+            archived_links: 0,
+            archived_attachments: 0,
+            archived_watchers: 0,
+        }
+    );
+
+    let ticket_archived: bool = sqlx::query_scalar("SELECT is_archived FROM tickets WHERE id = $1")
+        .bind(ticket_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let comment_archived: bool =
+        sqlx::query_scalar("SELECT is_archived FROM ticket_comments WHERE id = $1")
+            .bind(comment_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(ticket_archived);
+    assert!(comment_archived);
+
+    // The same pooled connection must still enforce the 100ms statement_timeout afterward.
+    let after_sweep_timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(&timeout_pool)
+        .await
+        .unwrap();
+    assert_eq!(after_sweep_timeout, "100ms");
+
+    let sleep_err = sqlx::query("SELECT pg_sleep(0.3)")
+        .execute(&timeout_pool)
+        .await
+        .expect_err("subsequent slow query on the same connection must still time out");
+    let sqlstate = sleep_err
+        .as_database_error()
+        .and_then(|e| e.code())
+        .map(|c| c.into_owned());
+    assert_eq!(
+        sqlstate.as_deref(),
+        Some("57014"),
+        "expected PostgreSQL query_canceled (57014), got: {sleep_err:?}"
+    );
+
+    timeout_pool.close().await;
+}
