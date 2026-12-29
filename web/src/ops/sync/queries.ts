@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { normalizeAvatarStyle } from '../../shared/avatarGenerator';
@@ -78,10 +78,22 @@ export interface TicketLinkWithPeer extends TicketLinkRecord {
   peer_status?: string;
 }
 
+/** Reactive page-by-page view of the active tickets matching the list filters. */
 export interface ActiveTicketsResult {
+  /** Loaded tickets: the first rows in sort order, up to the current limit. */
   tickets: TicketRecord[];
+  /** Number of all matching tickets, loaded or not. */
+  total: number;
+  /**
+   * Loads the next step of rows; does nothing while a step is loading, after a failed one, or when
+   * no rows are left.
+   */
+  loadMore: () => void;
   isLoading: boolean;
+  /** Why the last query failed; `tickets` may then hold older rows. Unset while a query runs. */
   error?: Error;
+  /** Runs a failed query again. */
+  retry: () => void;
 }
 
 export interface TicketDetailResult {
@@ -306,10 +318,11 @@ export function mapUserRow(row: SqliteUserRow): UserRecord {
   };
 }
 
-/** Default maximum number of active tickets projected by {@link buildActiveTicketsQuery}. */
+/**
+ * Default row limit of {@link buildActiveTicketsQuery}, and the number of rows
+ * {@link useActiveTickets} starts with.
+ */
 export const DEFAULT_ACTIVE_TICKETS_LIMIT = 1000;
-
-const MAX_ACTIVE_TICKETS_LIMIT = 5000;
 
 /**
  * Columns projected for the workbench ticket list. Intentionally omits `t.description` so large
@@ -631,46 +644,36 @@ export function buildActiveTicketsQuery(
     }
   }
 
-  const effectiveLimit = Math.max(
-    1,
-    Math.min(Math.trunc(limit) || DEFAULT_ACTIVE_TICKETS_LIMIT, MAX_ACTIVE_TICKETS_LIMIT),
-  );
-
   return {
-    sql: `SELECT ${QUALIFIED_TICKET_LIST_COLUMNS} FROM tickets t${joinClause}${whereClause} ORDER BY ${orderExpr} LIMIT ${effectiveLimit}`,
+    sql: `SELECT ${QUALIFIED_TICKET_LIST_COLUMNS} FROM tickets t${joinClause}${whereClause} ORDER BY ${orderExpr} LIMIT ${limit}`,
     params,
   };
 }
 
 /**
  * Subscribes reactively to local SQLite active tickets matching `filters` and `schema`.
+ * Starts with {@link DEFAULT_ACTIVE_TICKETS_LIMIT} rows and doubles the limit with each `loadMore`;
+ * any change to the filters or sort starts over.
  */
 export function useActiveTickets(
   filters: TicketListFilters = {},
   schema: TicketSchemaBundle = DEFAULT_TICKET_SCHEMA,
 ): ActiveTicketsResult {
-  const customFiltersKey = JSON.stringify(filters.customFilters ?? null);
-  const sortKey = filters.sort ? `${filters.sort.field}:${filters.sort.direction}` : '';
+  const filtersKey = JSON.stringify(filters);
+  const [page, setPage] = useState({ filtersKey, limit: DEFAULT_ACTIVE_TICKETS_LIMIT });
+  if (page.filtersKey !== filtersKey) {
+    setPage({ filtersKey, limit: DEFAULT_ACTIVE_TICKETS_LIMIT });
+  }
+  const { limit } = page;
 
   const { sql, params } = useMemo(
-    () => buildActiveTicketsQuery(filters, schema),
+    () => buildActiveTicketsQuery(filters, schema, { limit }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      filters.ticketType,
-      filters.status,
-      filters.priority,
-      filters.assigneeId,
-      JSON.stringify(filters.assigneeGroupId ?? null),
-      filters.watcherId,
-      filters.search,
-      filters.ticketKey,
-      filters.title,
-      filters.requester,
-      customFiltersKey,
-      sortKey,
-      schema,
-    ],
+    [filtersKey, schema, limit],
   );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const countFilterSets = useMemo(() => [filters], [filtersKey]);
+  const [count] = useTicketCounts(countFilterSets, schema);
 
   const result = useQuery<SqliteTicketRow>(sql, params, {
     rowComparator: TICKET_ROW_COMPARATOR,
@@ -678,10 +681,27 @@ export function useActiveTickets(
 
   const tickets = useMemo(() => result.data.map(mapTicketRow), [result.data]);
 
+  const loaded = tickets.length;
+  // Until a changed query has its first result, PowerSync keeps returning the previous query's rows.
+  const isStale = result.fetchReason === 'settings-changed';
+  const loadMore = useCallback(() => {
+    // A full page means there may be more. Every step reads all rows again, so double the limit to
+    // keep the total work linear.
+    if (!isStale && !result.error && loaded === limit) {
+      setPage({ filtersKey, limit: limit * 2 });
+    }
+  }, [filtersKey, isStale, limit, loaded, result.error]);
+  // PowerSync runs a failed query again only when its SQL changes, so ask for one more row.
+  const retry = useCallback(() => setPage({ filtersKey, limit: limit + 1 }), [filtersKey, limit]);
+
   return {
     tickets,
+    total: Math.max(count, loaded),
+    loadMore,
     isLoading: result.isLoading,
-    error: result.error,
+    // PowerSync keeps the old error until a query succeeds.
+    error: result.isFetching ? undefined : result.error,
+    retry,
   };
 }
 

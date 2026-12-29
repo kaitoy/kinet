@@ -116,6 +116,8 @@ vi.mock('../sync/queries', async (importOriginal) => {
     }),
     useActiveTickets: () => ({
       tickets: storeActiveTickets,
+      total: storeActiveTickets.length,
+      loadMore: () => {},
       isLoading: false,
     }),
     useActiveTicketCountsByType: () => {

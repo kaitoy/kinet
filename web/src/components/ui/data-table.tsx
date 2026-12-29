@@ -134,6 +134,16 @@ export interface DataTableProps<T> {
   estimatedRowHeight?: number;
   /** Optional ref populated with a `scrollToIndex(index)` helper when `virtualize` is true. */
   scrollToIndexRef?: MutableRefObject<((index: number) => void) | null>;
+  /**
+   * Number of all matching rows when `rows` holds only the first part of them.
+   * Used for `aria-rowcount` and sort announcements.
+   */
+  totalRows?: number;
+  /**
+   * Called when `virtualize` is true and the rendered rows come close to the end of `rows`, so the
+   * caller can load more. May be called repeatedly; the caller ignores calls it does not need.
+   */
+  onEndReached?: () => void;
   /** Optional class names merged onto the scrollable table region container. */
   containerClassName?: string;
   /** Optional class names merged onto the `<table>` element. */
@@ -142,6 +152,8 @@ export interface DataTableProps<T> {
 
 const SKELETON_WIDTHS = ['w-24', 'w-32', 'w-20', 'w-28', 'w-16'];
 const MIN_WIDTH = 60;
+/** Distance from the last row, in rows, at which `onEndReached` fires. */
+const END_REACHED_THRESHOLD = 200;
 /** Horizontal padding of a header cell (`px-3.5` = 14px * 2). */
 const TH_PADDING_X = 28;
 /** Clearance for the right-edge resize strip. */
@@ -260,6 +272,8 @@ export function DataTable<T>({
   virtualize = false,
   estimatedRowHeight = 40,
   scrollToIndexRef,
+  totalRows,
+  onEndReached,
   containerClassName,
   tableClassName,
 }: DataTableProps<T>) {
@@ -403,6 +417,7 @@ export function DataTable<T>({
     [widths],
   );
 
+  const announcedRowCount = totalRows ?? rows.length;
   const handleColumnSort = useCallback(
     (col: DataTableColumnDef<T>, direction: 'asc' | 'desc' | null) => {
       if (!onSortChange || !col.sortKey) {
@@ -411,13 +426,13 @@ export function DataTable<T>({
       onSortChange(direction ? { field: col.sortKey, direction } : null);
       if (direction) {
         setSortAnnouncement(
-          `Sorted by ${col.header}, ${direction === 'asc' ? 'ascending' : 'descending'}, ${rows.length} ${rows.length === 1 ? 'row' : 'rows'}`,
+          `Sorted by ${col.header}, ${direction === 'asc' ? 'ascending' : 'descending'}, ${announcedRowCount} ${announcedRowCount === 1 ? 'row' : 'rows'}`,
         );
       } else {
         setSortAnnouncement(`Cleared sort on ${col.header}`);
       }
     },
-    [onSortChange, rows.length],
+    [announcedRowCount, onSortChange],
   );
 
   const virtualizer = useVirtualizer({
@@ -461,6 +476,13 @@ export function DataTable<T>({
   }, [scrollToIndexRef, virtualize, virtualizer]);
 
   const virtualItems = virtualize ? virtualizer.getVirtualItems() : [];
+  const lastVirtualIndex = virtualItems[virtualItems.length - 1]?.index;
+  useEffect(() => {
+    if (lastVirtualIndex !== undefined && lastVirtualIndex >= rows.length - END_REACHED_THRESHOLD) {
+      onEndReached?.();
+    }
+  }, [lastVirtualIndex, onEndReached, rows.length]);
+
   const totalVirtualHeight = virtualize ? virtualizer.getTotalSize() : 0;
   const paddingTop = virtualize && virtualItems.length > 0 ? virtualItems[0].start : 0;
   const paddingBottom =
@@ -511,6 +533,7 @@ export function DataTable<T>({
 
         <table
           data-slot="data-table"
+          aria-rowcount={totalRows === undefined ? undefined : totalRows + 1}
           className={cn(
             'w-full border-separate border-spacing-0 text-[0.8125rem] leading-[1.3846]',
             widths ? 'table-fixed' : 'table-auto',
@@ -695,6 +718,7 @@ export function DataTable<T>({
                     <tr
                       key={key}
                       data-index={index}
+                      aria-rowindex={totalRows === undefined ? undefined : index + 2}
                       data-row-key={key}
                       data-testid="data-table-row"
                       data-state={isSelected ? 'selected' : undefined}

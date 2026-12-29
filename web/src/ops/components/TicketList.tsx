@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/data-table';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RetryAlert } from '@/components/ui/retry-alert';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
 import { getStatusOptions } from '@/shared/ticketSchema';
 import type {
@@ -33,7 +34,16 @@ import { useReadOnly } from '../readOnly';
 
 /** Props for {@link TicketList}. */
 export interface TicketListProps {
+  /** Loaded tickets, in list order. */
   tickets: TicketRecord[];
+  /** Number of all matching tickets, loaded or not. Defaults to `tickets.length`. */
+  totalCount?: number;
+  /** Called when scrolling or j/k navigation comes close to the last loaded ticket. */
+  onLoadMore?: () => void;
+  /** Message shown below the table when loading tickets failed. */
+  error?: string | null;
+  /** Loads the tickets again after `error`. */
+  onRetry?: () => void;
   /** Currently highlighted ticket ID in the virtualized list. */
   selectedTicketId: string | null;
   /** Called when a ticket row is highlighted via j/k (or clicked when `onOpenTicket` is omitted). */
@@ -77,6 +87,10 @@ function isInteractiveKeyboardControl(target: EventTarget | null): boolean {
  */
 export function TicketList({
   tickets,
+  totalCount = tickets.length,
+  onLoadMore,
+  error,
+  onRetry,
   selectedTicketId,
   onSelectTicket,
   onOpenTicket,
@@ -268,6 +282,12 @@ export function TicketList({
       filters.sort,
   );
 
+  // Changed filters or sort reload the list from its first rows, so show those.
+  const filtersKey = JSON.stringify(filters);
+  useEffect(() => {
+    scrollToIndexRef.current?.(0);
+  }, [filtersKey]);
+
   useEffect(() => {
     if (!keyboardNavigationEnabled || tickets.length === 0) {
       return;
@@ -353,7 +373,7 @@ export function TicketList({
               </h2>
             )}
             <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
-              {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
+              {totalCount} {totalCount === 1 ? 'ticket' : 'tickets'}
             </span>
           </div>
           <span className="font-mono text-[0.71875rem] font-medium text-muted-foreground">
@@ -423,7 +443,9 @@ export function TicketList({
         getRowKey={(ticket) => ticket.id}
         loading={isLoading && tickets.length === 0}
         loadingLabel="Loading tickets"
-        emptyMessage="No active tickets match the current filters."
+        emptyMessage={
+          error ? 'Tickets are unavailable.' : 'No active tickets match the current filters.'
+        }
         sort={filters.sort ?? null}
         onSortChange={handleSortChange}
         filters={tableFilters}
@@ -433,8 +455,15 @@ export function TicketList({
         virtualize={true}
         estimatedRowHeight={40}
         scrollToIndexRef={scrollToIndexRef}
+        totalRows={totalCount}
+        onEndReached={onLoadMore}
         containerClassName="min-h-0 flex-1 max-[900px]:min-h-64 max-[900px]:max-h-[calc(100dvh-18rem)]"
       />
+      {error ? (
+        <div className="shrink-0 border-t border-border p-3">
+          <RetryAlert message={error} onRetry={onRetry} size="compact" />
+        </div>
+      ) : null}
     </section>
   );
 }

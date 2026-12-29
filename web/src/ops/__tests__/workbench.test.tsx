@@ -117,7 +117,7 @@ vi.mock('../sync/queries', async (importOriginal) => {
         }
         return true;
       });
-      return { tickets: filtered, isLoading: false };
+      return { tickets: filtered, total: filtered.length, loadMore: () => {}, isLoading: false };
     },
     useActiveTicketCountsByType: () => {
       useStoreSnapshot();
