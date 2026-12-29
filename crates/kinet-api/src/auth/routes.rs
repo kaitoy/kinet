@@ -105,6 +105,8 @@ pub struct AuthTokenResponse {
     pub user: AuthUserSummary,
     /// The user's tenant, or the one a super admin is browsing read-only.
     pub tenant: Option<session::TenantSummary>,
+    /// Origin of the tenant's own subdomain address, or `None` when none applies.
+    pub tenant_url: Option<String>,
     /// The super admin acting as `user`, if any.
     pub impersonated_by: Option<session::ImpersonatorSummary>,
     /// Attachment availability and size limit for the signed-in client.
@@ -483,6 +485,11 @@ pub(crate) fn issue_session_response(
     let cookie =
         build_refresh_cookie_header(raw_refresh_token, max_age_secs, state.config.cookie_secure)?;
 
+    let tenant_url = session
+        .tenant
+        .as_ref()
+        .and_then(|tenant| state.config.tenant_origin(&tenant.slug));
+
     Ok((
         StatusCode::OK,
         [(header::SET_COOKIE, cookie)],
@@ -492,6 +499,7 @@ pub(crate) fn issue_session_response(
             expires_in: state.config.jwt_access_ttl_secs,
             user: session.user,
             tenant: session.tenant,
+            tenant_url,
             impersonated_by: session.impersonated_by,
             attachments: crate::attachments::AttachmentSettings::from_state(state),
         }),

@@ -185,6 +185,10 @@ async fn a_visitor_becomes_admin_of_a_new_tenant(pool: PgPool) {
     assert_eq!(session["tenant"]["display_name"], "Acme, Inc.");
     let slug = session["tenant"]["slug"].as_str().unwrap();
     assert!(slug.starts_with("acme-inc-"), "{slug}");
+    assert_eq!(
+        session["tenant_url"],
+        format!("https://{slug}.kinet.example.com")
+    );
     // F37: pre-verification confirmation mail must never include the visitor-derived slug.
     assert!(
         !sent.body.contains(slug) && !sent.body.contains("acme-inc"),
@@ -798,4 +802,62 @@ async fn the_tenant_limit_holds_for_everyone(pool: PgPool) {
     let bearer = common::bearer_for(&raised.state, root, Role::SuperAdmin);
     let (status, _) = common::call(&raised.app, Method::POST, uri, Some(tenant), &bearer).await;
     assert_eq!(status, StatusCode::CREATED);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn signup_complete_returns_null_tenant_url_for_ip_base_url_and_super_admin(pool: PgPool) {
+    let env = setup(&pool, |c| {
+        c.app_base_url = Some("http://127.0.0.1:3000".to_string());
+    })
+    .await;
+
+    assert_eq!(
+        env.post(SIGNUP, form("ip@example.com"), "127.0.0.1:3000")
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    let sent = env.mail.sent_messages();
+    let token = sent
+        .last()
+        .unwrap()
+        .message
+        .body
+        .lines()
+        .find_map(|line| line.strip_prefix("http://127.0.0.1:3000/signup/verify#"))
+        .expect("link in email")
+        .to_string();
+
+    let (status, session) = env
+        .post(
+            COMPLETE,
+            json!({ "token": token, "password": PASSWORD }),
+            "127.0.0.1:3000",
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    assert!(session["tenant_url"].is_null(), "{session}");
+
+    // A super admin session has no tenant, so tenant_url is null even with a domain APP_BASE_URL.
+    let domain_env = setup(&pool, |_| {}).await;
+    common::create_tenant_user(
+        &pool,
+        DEFAULT_TENANT_ID,
+        "root-url@example.com",
+        "Root",
+        PASSWORD,
+        Role::SuperAdmin,
+        true,
+    )
+    .await;
+    let (status, root_session) = domain_env
+        .post(
+            "/api/v1/auth/login",
+            json!({ "email": "root-url@example.com", "password": PASSWORD }),
+            "kinet.example.com",
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{root_session}");
+    assert!(root_session["tenant"].is_null(), "{root_session}");
+    assert!(root_session["tenant_url"].is_null(), "{root_session}");
 }

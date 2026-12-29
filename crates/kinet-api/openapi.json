@@ -8238,6 +8238,13 @@
                   }
                 ]
               },
+              "tenant_url": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Origin of the tenant's own subdomain address, or `None` when none applies."
+              },
               "token_type": {
                 "type": "string"
               },
@@ -12163,6 +12170,13 @@
                 "description": "The user's tenant, or the one a super admin is browsing read-only."
               }
             ]
+          },
+          "tenant_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Origin of the tenant's own subdomain address, or `None` when none applies."
           },
           "token_type": {
             "type": "string"

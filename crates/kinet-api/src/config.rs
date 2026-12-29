@@ -1258,7 +1258,32 @@ fn parse_decision_context_field(raw: &str) -> Result<DecisionContextField, Confi
     }
 }
 
+fn is_ip_host(host: &str) -> bool {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+        .is_ok()
+}
+
 impl Config {
+    /// Return the origin of a tenant's own address, `<scheme>://<slug>.<APP_BASE_URL host>[:<port>]`.
+    ///
+    /// Returns `None` when `APP_BASE_URL` is unset, its host is an IP literal (which has no
+    /// subdomains), or `slug` is not a valid non-reserved tenant slug.
+    pub fn tenant_origin(&self, slug: &str) -> Option<String> {
+        let slug = crate::tenants::validate_tenant_slug(slug).ok()?;
+        let base = self.app_base_url.as_deref()?.parse::<Uri>().ok()?;
+        let scheme = base.scheme_str()?;
+        let base_host = base.host()?.to_ascii_lowercase();
+        if is_ip_host(&base_host) {
+            return None;
+        }
+        match base.port_u16() {
+            Some(port) => Some(format!("{scheme}://{slug}.{base_host}:{port}")),
+            None => Some(format!("{scheme}://{slug}.{base_host}")),
+        }
+    }
+
     /// Return the tenant name of a tenant's own address, `<tenant>.<APP_BASE_URL host>`.
     ///
     /// `host` is a `Host` header value; its port is ignored. The name is returned whether or not
@@ -1267,7 +1292,7 @@ impl Config {
     pub fn tenant_from_host(&self, host: &str) -> Option<String> {
         let base = self.app_base_url.as_deref()?.parse::<Uri>().ok()?;
         let base_host = base.host()?.to_ascii_lowercase();
-        if base_host.parse::<std::net::Ipv4Addr>().is_ok() {
+        if is_ip_host(&base_host) {
             return None;
         }
         let host = host.to_ascii_lowercase();
@@ -2027,6 +2052,49 @@ mod tests {
         );
         let unset = Config::for_test("postgres://localhost/kinet");
         assert_eq!(unset.tenant_from_host("acme.localhost"), None);
+    }
+
+    #[test]
+    fn tenant_origin_builds_subdomain_origin_for_valid_slugs_and_non_ip_hosts() {
+        let config = |base: &str| {
+            let mut config = Config::for_test("postgres://localhost/kinet");
+            config.app_base_url = Some(base.to_string());
+            config
+        };
+
+        let https = config("https://Kinet.example.com");
+        assert_eq!(
+            https.tenant_origin("acme-3fa9c1").as_deref(),
+            Some("https://acme-3fa9c1.kinet.example.com")
+        );
+        assert_eq!(
+            config("https://Kinet.example.com:8443")
+                .tenant_origin("acme")
+                .as_deref(),
+            Some("https://acme.kinet.example.com:8443")
+        );
+        assert_eq!(
+            config("http://localhost:3000")
+                .tenant_origin("default")
+                .as_deref(),
+            Some("http://default.localhost:3000")
+        );
+
+        let long_slug = "a".repeat(64);
+        for invalid in ["www", "admin", "evil.example/", "-acme", "", &long_slug] {
+            assert_eq!(https.tenant_origin(invalid), None, "{invalid}");
+        }
+
+        for ip_base in [
+            "http://10.0.0.1",
+            "http://127.0.0.1:3000",
+            "http://[::1]:3000",
+        ] {
+            assert_eq!(config(ip_base).tenant_origin("acme"), None, "{ip_base}");
+        }
+
+        let unset = Config::for_test("postgres://localhost/kinet");
+        assert_eq!(unset.tenant_origin("acme"), None);
     }
 
     #[test]
