@@ -5,13 +5,14 @@ import App from '../../App';
 import { clearAuthSession, getAccessToken } from '../../shared/api';
 import { jsonResponse } from '@/test-utils/apiResponse';
 
-function session(email: string, slug: string) {
+function session(email: string, slug: string, tenantUrl: string | null = null) {
   return {
     access_token: `token-${slug}`,
     token_type: 'Bearer',
     expires_in: 900,
     user: { id: `user-${slug}`, display_name: 'Ann', email, role: 'admin' },
     tenant: { id: `tenant-${slug}`, slug, display_name: slug },
+    tenant_url: tenantUrl,
   };
 }
 
@@ -106,9 +107,12 @@ describe('Self-service sign-up', () => {
     );
   });
 
-  it('completes with the chosen password, shows the tenant name, and remembers it', async () => {
+  it('completes with the chosen password, shows the tenant address, and links to the tenant subdomain', async () => {
     const sent = open('/signup/verify#the-token', {
-      'signup/complete': () => jsonResponse(session('ann@example.com', 'acme-3fa9c1')),
+      'signup/complete': () =>
+        jsonResponse(
+          session('ann@example.com', 'acme-3fa9c1', 'https://acme-3fa9c1.kinet.example.com'),
+        ),
     });
     const button = await screen.findByRole('button', { name: 'Complete sign-up' });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
@@ -116,11 +120,27 @@ describe('Self-service sign-up', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'long-enough' } });
     fireEvent.click(button);
     await screen.findByText('acme-3fa9c1');
+    expect(screen.getByText('https://acme-3fa9c1.kinet.example.com')).toBeTruthy();
     expect(sent('signup/complete')).toEqual([
       { token: 'the-token', password: 'long-enough' },
     ]);
     expect(getAccessToken()).toBe('token-acme-3fa9c1');
     expect(window.localStorage.getItem('kinet.lastTenant')).toBe('acme-3fa9c1');
+    expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe(
+      'https://acme-3fa9c1.kinet.example.com',
+    );
+  });
+
+  it('falls back to opening the workspace when the tenant has no address of its own', async () => {
+    open('/signup/verify#the-token', {
+      'signup/complete': () => jsonResponse(session('ann@example.com', 'acme-3fa9c1', null)),
+    });
+    const button = await screen.findByRole('button', { name: 'Complete sign-up' });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'long-enough' } });
+    fireEvent.click(button);
+    await screen.findByText('acme-3fa9c1');
+    expect(screen.queryByText('Tenant address')).toBeNull();
     expect(screen.getByRole('link', { name: 'Open workspace' }).getAttribute('href')).toBe('/ops');
   });
 

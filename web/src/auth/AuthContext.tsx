@@ -51,6 +51,8 @@ export interface AuthContextValue {
   user: CurrentUser | null;
   /** The user's tenant, or the one a super admin is browsing read-only. */
   tenant: TenantSummary | null;
+  /** Origin of the tenant's own subdomain address, or `null` when none applies. */
+  tenantUrl: string | null;
   /** The super admin acting as `user`, if any. */
   impersonatedBy: ImpersonatorSummary | null;
   accessToken: string | null;
@@ -99,6 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSessionResponse | null>(() => getAuthSession());
   const user = session?.user ?? null;
   const tenant = session?.tenant ?? null;
+  const tenantUrl = session?.tenant_url ?? null;
   const impersonatedBy = session?.impersonated_by ?? null;
   const accessToken = session?.access_token ?? null;
   const [loading, setLoading] = useState<boolean>(true);
@@ -285,6 +288,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       tenant,
+      tenantUrl,
       impersonatedBy,
       accessToken,
       loading,
@@ -305,6 +309,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       user,
       tenant,
+      tenantUrl,
       impersonatedBy,
       accessToken,
       loading,

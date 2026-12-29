@@ -93,6 +93,10 @@ export type ApiResponseAuthTokenResponse = {
         expires_in: number;
         impersonated_by?: null | ImpersonatorSummary;
         tenant?: null | TenantSummary;
+        /**
+         * Origin of the tenant's own subdomain address, or `None` when none applies.
+         */
+        tenant_url?: string | null;
         token_type: string;
         /**
          * The effective user: the impersonated one while an impersonation is active.
@@ -2108,6 +2112,10 @@ export type AuthTokenResponse = {
     expires_in: number;
     impersonated_by?: null | ImpersonatorSummary;
     tenant?: null | TenantSummary;
+    /**
+     * Origin of the tenant's own subdomain address, or `None` when none applies.
+     */
+    tenant_url?: string | null;
     token_type: string;
     /**
      * The effective user: the impersonated one while an impersonation is active.

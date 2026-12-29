@@ -12,11 +12,15 @@ import { signupErrorMessage } from './signupError';
  * Page behind the link in the sign-up email (`/signup/verify#<token>`), where the owner of the
  * address chooses the password. Opening the link alone does nothing, so a mail scanner cannot use
  * it up.
+ *
+ * Once sign-up completes, the primary link points to the tenant's own subdomain address when
+ * available (where the admin signs in because the main host's session does not cross subdomains),
+ * falling back to `/ops` on the current host otherwise.
  */
 export default function SignupVerifyPage() {
   useWorkspaceTheme('portal');
 
-  const { completeSignup, loading, tenant, user } = useAuth();
+  const { completeSignup, loading, tenant, tenantUrl, user } = useAuth();
   const token = useLocation().hash.slice(1);
   const [password, setPassword] = useState('');
   const [completed, setCompleted] = useState(false);
@@ -48,16 +52,30 @@ export default function SignupVerifyPage() {
     return (
       <AuthCard
         title="Your workspace is ready"
-        description="Save this tenant name — you need it each time you sign in."
+        description={
+          tenantUrl
+            ? "Save your tenant name and address. Sign in at your tenant's address to open your workspace."
+            : 'Save this tenant name — you need it each time you sign in.'
+        }
       >
-        <dl className="rounded-[var(--radius-control)] border border-border bg-muted p-3.5">
-          <dt className="text-xs text-muted-foreground">Tenant name</dt>
-          <dd className="font-mono text-sm font-semibold break-all text-foreground">
-            {tenant.slug}
-          </dd>
+        <dl className="space-y-2.5 rounded-[var(--radius-control)] border border-border bg-muted p-3.5">
+          <div>
+            <dt className="text-xs text-muted-foreground">Tenant name</dt>
+            <dd className="font-mono text-sm font-semibold break-all text-foreground">
+              {tenant.slug}
+            </dd>
+          </div>
+          {tenantUrl && (
+            <div>
+              <dt className="text-xs text-muted-foreground">Tenant address</dt>
+              <dd className="font-mono text-sm font-semibold break-all text-foreground">
+                {tenantUrl}
+              </dd>
+            </div>
+          )}
         </dl>
         <Button asChild className="w-full">
-          <Link to="/ops">Open workspace</Link>
+          {tenantUrl ? <a href={tenantUrl}>Sign in</a> : <Link to="/ops">Open workspace</Link>}
         </Button>
       </AuthCard>
     );

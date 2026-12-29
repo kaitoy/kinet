@@ -587,6 +587,8 @@ export interface AuthSessionResponse {
   user: CurrentUser;
   /** The user's tenant, or the one a super admin is browsing read-only. */
   tenant?: TenantSummary | null;
+  /** Origin of the tenant's own subdomain address, or `null` when none applies. */
+  tenant_url?: string | null;
   /** The super admin acting as `user`, if any. */
   impersonated_by?: ImpersonatorSummary | null;
   /** Attachment availability and size limit configured on the server. */
