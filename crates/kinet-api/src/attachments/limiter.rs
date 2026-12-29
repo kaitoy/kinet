@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::config::Config;
@@ -16,8 +17,10 @@ use crate::error::ApiError;
 
 #[derive(Default)]
 struct SlotTracker {
-    tenant_counts: HashMap<Uuid, usize>,
-    user_counts: HashMap<Uuid, usize>,
+    /// One FIFO semaphore per tenant with an active or waiting upload.
+    tenants: HashMap<Uuid, Arc<Semaphore>>,
+    /// One FIFO semaphore per user with an active or waiting upload.
+    users: HashMap<Uuid, Arc<Semaphore>>,
     active_sessions: HashSet<Uuid>,
 }
 
@@ -27,29 +30,35 @@ struct ScopedSlotGuard {
     tenant_id: Uuid,
     user_id: Uuid,
     session_id: Option<Uuid>,
+    user_permit: Option<OwnedSemaphorePermit>,
+    tenant_permit: Option<OwnedSemaphorePermit>,
 }
 
 impl Drop for ScopedSlotGuard {
     fn drop(&mut self) {
+        // Permits hold a reference to their semaphore, so release them before pruning.
+        self.tenant_permit = None;
+        self.user_permit = None;
         let mut guard = self
             .tracker
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        decrement_entry(&mut guard.tenant_counts, self.tenant_id);
-        decrement_entry(&mut guard.user_counts, self.user_id);
+        remove_if_unused(&mut guard.tenants, self.tenant_id);
+        remove_if_unused(&mut guard.users, self.user_id);
         if let Some(session_id) = self.session_id {
             guard.active_sessions.remove(&session_id);
         }
     }
 }
 
-fn decrement_entry(map: &mut HashMap<Uuid, usize>, key: Uuid) {
-    if let Some(count) = map.get_mut(&key) {
-        if *count <= 1 {
-            map.remove(&key);
-        } else {
-            *count -= 1;
-        }
+/// Drop a semaphore that no permit or waiter refers to. References are only taken from the map
+/// while the tracker is locked, so a count of one cannot grow concurrently.
+fn remove_if_unused(map: &mut HashMap<Uuid, Arc<Semaphore>>, key: Uuid) {
+    if map
+        .get(&key)
+        .is_some_and(|slots| Arc::strong_count(slots) == 1)
+    {
+        map.remove(&key);
     }
 }
 
@@ -92,9 +101,9 @@ impl UploadConcurrencyLimiter {
 
     /// Acquire scoped (session/user/tenant) and global upload permits.
     ///
-    /// Per-session, per-user, and per-tenant caps are checked immediately before waiting on the
-    /// global semaphore so a single noisy caller fails fast instead of queuing behind global
-    /// capacity.
+    /// A busy session is rejected immediately. User, tenant, and global slots are then awaited in
+    /// that order, each first come first served, within one shared `wait_timeout`. The user cap
+    /// comes first so that one user can never fill the tenant's queue.
     pub async fn acquire(
         &self,
         tenant_id: Uuid,
@@ -102,13 +111,15 @@ impl UploadConcurrencyLimiter {
         session_id: Option<Uuid>,
         wait_timeout: Duration,
     ) -> Result<UploadPermit, ApiError> {
-        let scoped = {
+        let deadline = Instant::now() + wait_timeout;
+        // `scoped` comes first so that it is dropped last and can prune the semaphores.
+        let (mut scoped, user_slots, tenant_slots) = {
             let mut guard = self
                 .tracker
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(id) = session_id {
-                if guard.active_sessions.contains(&id) {
+                if !guard.active_sessions.insert(id) {
                     // Retryable, unlike a 409: after a network drop the interrupted request keeps
                     // the session busy until its idle timeout, while the client already retries.
                     return Err(ApiError::TooManyRequests(
@@ -117,49 +128,69 @@ impl UploadConcurrencyLimiter {
                     ));
                 }
             }
-            let user_active = guard.user_counts.get(&user_id).copied().unwrap_or(0);
-            if user_active >= self.max_per_user {
-                return Err(ApiError::TooManyRequests(
-                    "too many concurrent attachment uploads for this user; please retry"
-                        .to_string(),
-                ));
-            }
-            let tenant_active = guard.tenant_counts.get(&tenant_id).copied().unwrap_or(0);
-            if tenant_active >= self.max_per_tenant {
-                return Err(ApiError::TooManyRequests(
-                    "too many concurrent attachment uploads for this tenant; please retry"
-                        .to_string(),
-                ));
-            }
-
-            *guard.user_counts.entry(user_id).or_insert(0) += 1;
-            *guard.tenant_counts.entry(tenant_id).or_insert(0) += 1;
-            if let Some(id) = session_id {
-                guard.active_sessions.insert(id);
-            }
-
-            ScopedSlotGuard {
+            let user_slots = guard
+                .users
+                .entry(user_id)
+                .or_insert_with(|| Arc::new(Semaphore::new(self.max_per_user)));
+            let user_slots = Arc::clone(user_slots);
+            let tenant_slots = guard
+                .tenants
+                .entry(tenant_id)
+                .or_insert_with(|| Arc::new(Semaphore::new(self.max_per_tenant)));
+            let tenant_slots = Arc::clone(tenant_slots);
+            let scoped = ScopedSlotGuard {
                 tracker: Arc::clone(&self.tracker),
                 tenant_id,
                 user_id,
                 session_id,
-            }
+                user_permit: None,
+                tenant_permit: None,
+            };
+            (scoped, user_slots, tenant_slots)
         };
 
-        let global = tokio::time::timeout(wait_timeout, Arc::clone(&self.global).acquire_owned())
-            .await
-            .map_err(|_| {
-                ApiError::ServiceUnavailable(
-                    "upload capacity temporarily exhausted; please retry".to_string(),
+        scoped.user_permit = Some(
+            acquire_slot(user_slots, deadline, || {
+                ApiError::TooManyRequests(
+                    "too many concurrent attachment uploads for this user; please retry"
+                        .to_string(),
                 )
-            })?
-            .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?;
+            })
+            .await?,
+        );
+        scoped.tenant_permit = Some(
+            acquire_slot(tenant_slots, deadline, || {
+                ApiError::TooManyRequests(
+                    "too many concurrent attachment uploads for this tenant; please retry"
+                        .to_string(),
+                )
+            })
+            .await?,
+        );
+        let global = acquire_slot(Arc::clone(&self.global), deadline, || {
+            ApiError::ServiceUnavailable(
+                "upload capacity temporarily exhausted; please retry".to_string(),
+            )
+        })
+        .await?;
 
         Ok(UploadPermit {
             _global: global,
             _scoped: scoped,
         })
     }
+}
+
+/// Wait for a slot until `deadline`, failing with `on_timeout` when none is released in time.
+async fn acquire_slot(
+    slots: Arc<Semaphore>,
+    deadline: Instant,
+    on_timeout: impl FnOnce() -> ApiError,
+) -> Result<OwnedSemaphorePermit, ApiError> {
+    tokio::time::timeout_at(deadline, slots.acquire_owned())
+        .await
+        .map_err(|_| on_timeout())?
+        .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))
 }
 
 #[cfg(test)]
@@ -206,7 +237,7 @@ mod tests {
             .await
             .expect("second tenant A user permit");
 
-        // Third user in tenant A fails immediately with 429 (per-tenant max 2).
+        // Third user in tenant A times out with 429 (per-tenant max 2).
         let tenant_err = limiter
             .acquire(tenant_a, user_a3, None, wait)
             .await
@@ -233,8 +264,8 @@ mod tests {
         // Verify tenant C's scoped slot was cleaned up after global timeout.
         {
             let guard = limiter.tracker.lock().unwrap();
-            assert!(!guard.tenant_counts.contains_key(&tenant_c));
-            assert!(!guard.user_counts.contains_key(&user_c1));
+            assert!(!guard.tenants.contains_key(&tenant_c));
+            assert!(!guard.users.contains_key(&user_c1));
         }
 
         drop(p1);
@@ -244,13 +275,64 @@ mod tests {
         // After dropping all permits, all internal maps are empty and session can be re-acquired.
         {
             let guard = limiter.tracker.lock().unwrap();
-            assert!(guard.tenant_counts.is_empty());
-            assert!(guard.user_counts.is_empty());
+            assert!(guard.tenants.is_empty());
+            assert!(guard.users.is_empty());
             assert!(guard.active_sessions.is_empty());
         }
         let _reacquired = limiter
             .acquire(tenant_a, user_a1, Some(session_1), wait)
             .await
             .expect("permit should be acquirable after release");
+    }
+
+    #[tokio::test]
+    async fn queued_upload_gets_the_next_tenant_slot_before_the_previous_holder_returns() {
+        let limiter = Arc::new(UploadConcurrencyLimiter::new(4, 1, 2));
+        let tenant = Uuid::now_v7();
+        let (busy_user, waiting_user) = (Uuid::now_v7(), Uuid::now_v7());
+        let wait = Duration::from_secs(5);
+
+        let held = limiter
+            .acquire(tenant, busy_user, None, wait)
+            .await
+            .expect("first permit");
+        let mut waiting = tokio::spawn({
+            let limiter = Arc::clone(&limiter);
+            async move { limiter.acquire(tenant, waiting_user, None, wait).await }
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut waiting)
+                .await
+                .is_err(),
+            "a full tenant must queue the upload instead of rejecting it"
+        );
+
+        // A multipart uploader asks for its next part's slot as soon as it releases the last one.
+        drop(held);
+        let mut next_part = Box::pin(limiter.acquire(tenant, busy_user, None, wait));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut next_part)
+                .await
+                .is_err(),
+            "the queued upload must be served first"
+        );
+        let permit = waiting.await.unwrap().expect("queued upload gets the slot");
+        drop(permit);
+        drop(next_part.await.expect("slot is passed on"));
+
+        // A waiter that gives up leaves nothing behind.
+        let held = limiter
+            .acquire(tenant, busy_user, None, wait)
+            .await
+            .expect("slot is free again");
+        let cancelled = limiter.acquire(tenant, waiting_user, Some(Uuid::now_v7()), wait);
+        assert!(tokio::time::timeout(Duration::from_millis(20), cancelled)
+            .await
+            .is_err());
+        drop(held);
+        let guard = limiter.tracker.lock().unwrap();
+        assert!(guard.tenants.is_empty());
+        assert!(guard.users.is_empty());
+        assert!(guard.active_sessions.is_empty());
     }
 }
