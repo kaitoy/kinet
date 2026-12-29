@@ -92,6 +92,10 @@ pub struct AuthUserSummary {
     pub display_name: String,
     pub email: String,
     pub role: &'static str,
+    /// Whether the user's current email address has been verified for outbound notification emails.
+    pub email_verified: bool,
+    /// Timestamp when the user's current email address was verified (`None` when unverified).
+    pub email_verified_at: Option<DateTime<Utc>>,
     /// Persisted seed-avatar variant (`"emblem"` or `"critter"`).
     pub avatar_style: &'static str,
     /// Timestamp when the user's custom avatar image was last updated (`None` when using a generated avatar).

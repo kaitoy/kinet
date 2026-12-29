@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  EmailVerificationBadge,
   InternalLockIcon,
   KineticLogoMark,
   PriorityBadge,
@@ -232,6 +233,8 @@ describe('shared semantic badges, icons, and delayed pending hook', () => {
         <RoleBadge role="requester" />
         <UserStatusBadge isActive={true} />
         <UserStatusBadge isActive={false} />
+        <EmailVerificationBadge verified={true} />
+        <EmailVerificationBadge verified={false} />
       </div>,
     );
 
@@ -310,6 +313,14 @@ describe('shared semantic badges, icons, and delayed pending hook', () => {
     const inactiveBadge = container.querySelector('[data-user-status="inactive"]');
     expect(inactiveBadge?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     expect(inactiveBadge?.querySelector('.badge-label')?.textContent).toBe('Inactive');
+
+    // EmailVerificationBadge
+    const verifiedBadge = container.querySelector('[data-email-verification="verified"]');
+    expect(verifiedBadge?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    expect(verifiedBadge?.querySelector('.badge-label')?.textContent).toBe('Verified');
+    const unverifiedBadge = container.querySelector('[data-email-verification="unverified"]');
+    expect(unverifiedBadge?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    expect(unverifiedBadge?.querySelector('.badge-label')?.textContent).toBe('Unverified');
   });
 
   it('delays pending indicator by 200ms and suppresses flicker for fast requests', () => {

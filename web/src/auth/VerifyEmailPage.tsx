@@ -15,7 +15,7 @@ import { useAuth } from './AuthContext';
 export default function VerifyEmailPage() {
   useWorkspaceTheme('portal');
 
-  const { user } = useAuth();
+  const { user, refreshProfile } = useAuth();
   const location = useLocation();
   const queryToken = new URLSearchParams(location.search).get('token')?.trim() ?? '';
   const hashToken = location.hash.startsWith('#') ? location.hash.slice(1).trim() : '';
@@ -41,6 +41,9 @@ export default function VerifyEmailPage() {
         method: 'POST',
         body: JSON.stringify({ token }),
       });
+      if (user && typeof refreshProfile === 'function') {
+        void refreshProfile().catch(() => undefined);
+      }
       setVerified(true);
     } catch (error) {
       setSubmitError(

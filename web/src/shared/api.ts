@@ -527,6 +527,14 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return parseSuccessBody<T>(await apiFetchResponse(path, init));
 }
 
+/**
+ * Requests a fresh email verification link for the signed-in user via
+ * `POST /api/v1/auth/me/resend-verification`.
+ */
+export async function resendVerificationEmail(): Promise<void> {
+  await apiFetch<void>('/api/v1/auth/me/resend-verification', { method: 'POST' });
+}
+
 /** Downloads an authenticated binary payload (e.g. an attachment) as a `Blob`. */
 export async function apiFetchBlob(path: string, init?: RequestInit): Promise<Blob> {
   return (await apiFetchResponse(path, init)).blob();

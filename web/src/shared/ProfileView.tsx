@@ -1,7 +1,15 @@
-import { AlertCircle, CheckCircle2, ImagePlus, Trash2, Upload } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ImagePlus,
+  MailWarning,
+  Send,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { type ChangeEvent, useEffect, useId, useRef, useState } from 'react';
 import { useAuth } from '@/auth/AuthContext';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -13,13 +21,20 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 import {
+  EmailVerificationBadge,
   RoleBadge,
   UserStatusBadge,
   WorkspaceViewHeader,
 } from './DesignPrimitives';
 import { ChangePasswordCard } from './ChangePasswordCard';
 import { UserAvatar } from './UserAvatar';
-import { getErrorMessage } from './api';
+import {
+  ApiClientError,
+  getErrorMessage,
+  getSessionEpoch,
+  resendVerificationEmail,
+  updateCurrentUser,
+} from './api';
 import { normalizeAvatarStyle } from './avatarGenerator';
 import { NotificationPreferencesCard } from './notifications/NotificationPreferencesCard';
 import {
@@ -66,16 +81,20 @@ export interface ProfileViewProps {
 
 /**
  * Signed-in user profile view shared by the Operator Workbench and Requester Portal.
- * Displays read-only account attributes and lets the user upload or remove a custom
- * avatar image, choose their generated fallback avatar style (`Kinet Emblem` or
- * `Kinetic Critter`), change their password via {@link ChangePasswordCard}, and manage email notification preferences via the embedded
- * {@link NotificationPreferencesCard}. Zero PowerSync/WASM imports.
+ * Displays read-only account attributes (including email verification state and a
+ * resend action for unverified tenant accounts) and lets the user upload or remove a
+ * custom avatar image, choose their generated fallback avatar style (`Kinet Emblem` or
+ * `Kinetic Critter`), change their password via {@link ChangePasswordCard}, and manage
+ * email notification preferences via the embedded {@link NotificationPreferencesCard}.
+ * Zero PowerSync/WASM imports.
  */
 export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProps) {
-  const { user, impersonatedBy, updateAvatarStyle, uploadAvatar, deleteAvatar } = useAuth();
+  const { user, impersonatedBy, refreshProfile, updateAvatarStyle, uploadAvatar, deleteAvatar } =
+    useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadHintId = useId();
   const styleHeadingId = useId();
+  const verificationHeadingId = useId();
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -84,6 +103,14 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
   const [savingStyle, setSavingStyle] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [resendingVerification, setResendingVerification] = useState(false);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
+  const [verificationStatus, setVerificationStatus] = useState<string | null>(null);
+
+  const userId = user?.id ?? null;
+  const userEmail = user?.email ?? null;
+  const userRole = user?.role ?? null;
+  const emailVerified = user?.email_verified;
 
   useEffect(() => {
     const previousTitle = document.title;
@@ -92,6 +119,33 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
       document.title = previousTitle;
     };
   }, []);
+
+  useEffect(() => {
+    if (!userId || typeof refreshProfile !== 'function') {
+      return;
+    }
+    void refreshProfile().catch(() => undefined);
+  }, [userId, refreshProfile]);
+
+  useEffect(() => {
+    setVerificationError(null);
+    setVerificationStatus(null);
+  }, [userId, userEmail]);
+
+  useEffect(() => {
+    if (!userId || userRole === 'super_admin' || emailVerified !== false) {
+      return;
+    }
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible' && typeof refreshProfile === 'function') {
+        void refreshProfile().catch(() => undefined);
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [userId, userRole, emailVerified, refreshProfile]);
 
   useEffect(() => {
     if (!previewUrl) {
@@ -111,6 +165,55 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
   const currentStyle = normalizeAvatarStyle(user.avatar_style);
   const hasCustomImage = Boolean(user.avatar_updated_at);
   const busy = uploading || removing || savingStyle;
+  const showEmailVerification = user.role !== 'super_admin';
+  const isEmailUnverified = showEmailVerification && user.email_verified === false;
+
+  async function handleResendVerification() {
+    if (!user || resendingVerification || !isEmailUnverified) {
+      return;
+    }
+    const epoch = getSessionEpoch();
+    const targetEmail = user.email;
+    setResendingVerification(true);
+    setVerificationError(null);
+    setVerificationStatus(null);
+    try {
+      await resendVerificationEmail();
+      if (epoch !== getSessionEpoch()) {
+        return;
+      }
+      setVerificationStatus(
+        `Verification email sent to ${targetEmail}. Open the link within 24 hours to verify your address.`,
+      );
+    } catch (err) {
+      if (epoch !== getSessionEpoch()) {
+        return;
+      }
+      if (err instanceof ApiClientError && err.status === 409) {
+        try {
+          const refreshed =
+            typeof refreshProfile === 'function' ? await refreshProfile() : null;
+          if (epoch !== getSessionEpoch()) {
+            return;
+          }
+          if (!refreshed?.email_verified) {
+            updateCurrentUser({ email_verified: true }, epoch);
+          }
+        } catch {
+          updateCurrentUser({ email_verified: true }, epoch);
+        }
+        if (epoch === getSessionEpoch()) {
+          setVerificationStatus('Your email address is already verified.');
+        }
+        return;
+      }
+      setVerificationError(getErrorMessage(err, 'Unable to send verification email.'));
+    } finally {
+      if (epoch === getSessionEpoch()) {
+        setResendingVerification(false);
+      }
+    }
+  }
 
   function clearSelectedFile() {
     setSelectedFile(null);
@@ -253,7 +356,7 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
 
         <Separator />
 
-        <CardContent className="px-5 py-0">
+        <CardContent className="flex flex-col gap-4 px-5 py-0">
           <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
             <div>
               <dt className="text-xs font-semibold text-muted-foreground">Display Name</dt>
@@ -261,7 +364,12 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
             </div>
             <div>
               <dt className="text-xs font-semibold text-muted-foreground">Email</dt>
-              <dd className="mt-0.5 break-all font-mono text-xs text-foreground">{user.email}</dd>
+              <dd className="mt-0.5 flex flex-wrap items-center gap-2 break-all font-mono text-xs text-foreground">
+                <span>{user.email}</span>
+                {showEmailVerification && user.email_verified !== undefined && (
+                  <EmailVerificationBadge verified={user.email_verified} />
+                )}
+              </dd>
             </div>
             <div>
               <dt className="text-xs font-semibold text-muted-foreground">Role</dt>
@@ -274,6 +382,55 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
               </div>
             )}
           </dl>
+
+          {isEmailUnverified && (
+            <Alert
+              role="region"
+              aria-labelledby={verificationHeadingId}
+              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+            >
+              <MailWarning aria-hidden="true" focusable="false" />
+              <AlertTitle id={verificationHeadingId}>Email address not verified</AlertTitle>
+              <AlertDescription className="w-full gap-3">
+                <p>
+                  Notification emails are paused until you verify your email address. In-app
+                  notifications continue as usual.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={resendingVerification}
+                    onClick={() => void handleResendVerification()}
+                    className="min-w-48 bg-card text-foreground"
+                  >
+                    <Send className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                    <span>
+                      {resendingVerification ? 'Sending...' : 'Resend verification email'}
+                    </span>
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {verificationError && (
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden="true" focusable="false" />
+              <AlertDescription>{verificationError}</AlertDescription>
+            </Alert>
+          )}
+
+          {verificationStatus && !verificationError && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] px-3 py-2 text-sm text-[var(--color-resolved-fg)]"
+            >
+              <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" focusable="false" />
+              <span>{verificationStatus}</span>
+            </div>
+          )}
         </CardContent>
       </Card>
 

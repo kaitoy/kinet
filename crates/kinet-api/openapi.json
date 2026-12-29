@@ -12302,6 +12302,7 @@
           "display_name",
           "email",
           "role",
+          "email_verified",
           "avatar_style"
         ],
         "properties": {
@@ -12322,6 +12323,18 @@
           },
           "email": {
             "type": "string"
+          },
+          "email_verified": {
+            "type": "boolean",
+            "description": "Whether the user's current email address has been verified for outbound notification emails."
+          },
+          "email_verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Timestamp when the user's current email address was verified (`None` when unverified)."
           },
           "id": {
             "type": "string",
