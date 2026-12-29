@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/data-table';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RetryAlert } from '@/components/ui/retry-alert';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
 import { getStatusOptions } from '@/shared/ticketSchema';
 import type {
@@ -39,6 +40,10 @@ export interface TicketListProps {
   totalCount?: number;
   /** Called when scrolling or j/k navigation comes close to the last loaded ticket. */
   onLoadMore?: () => void;
+  /** Message shown below the table when loading tickets failed. */
+  error?: string | null;
+  /** Loads the tickets again after `error`. */
+  onRetry?: () => void;
   /** Currently highlighted ticket ID in the virtualized list. */
   selectedTicketId: string | null;
   /** Called when a ticket row is highlighted via j/k (or clicked when `onOpenTicket` is omitted). */
@@ -84,6 +89,8 @@ export function TicketList({
   tickets,
   totalCount = tickets.length,
   onLoadMore,
+  error,
+  onRetry,
   selectedTicketId,
   onSelectTicket,
   onOpenTicket,
@@ -436,7 +443,9 @@ export function TicketList({
         getRowKey={(ticket) => ticket.id}
         loading={isLoading && tickets.length === 0}
         loadingLabel="Loading tickets"
-        emptyMessage="No active tickets match the current filters."
+        emptyMessage={
+          error ? 'Tickets are unavailable.' : 'No active tickets match the current filters.'
+        }
         sort={filters.sort ?? null}
         onSortChange={handleSortChange}
         filters={tableFilters}
@@ -450,6 +459,11 @@ export function TicketList({
         onEndReached={onLoadMore}
         containerClassName="min-h-0 flex-1 max-[900px]:min-h-64 max-[900px]:max-h-[calc(100dvh-18rem)]"
       />
+      {error ? (
+        <div className="shrink-0 border-t border-border p-3">
+          <RetryAlert message={error} onRetry={onRetry} size="compact" />
+        </div>
+      ) : null}
     </section>
   );
 }

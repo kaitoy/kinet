@@ -76,7 +76,7 @@ Each table column header provides interactive controls:
 - **Status indicator**: The right edge of each column header displays an arrow when sorted, a funnel when filtered, or an arrow with a dot when both sorted and filtered.
 - **Resizable columns & overflow tooltips**: Drag the divider on the right edge of any column header to resize it. Single-line cells clipped with an ellipsis reveal their full text in a tooltip on hover or focus.
 
-The table body is virtualized so scrolling through thousands of active tickets stays smooth at `0ms` local SQLite latency. The count above the table covers every matching ticket. The list starts with the first 1,000 and loads the rest automatically as you scroll or press `j` toward the end. Each user's avatar appears next to their name in the **Assignee** and **Requester** columns, in ticket comments, and in **Audit History** so you can recognize owners and contributors at a glance (unassigned tickets show no avatar).
+The table body is virtualized so scrolling through thousands of active tickets stays smooth at `0ms` local SQLite latency. The count above the table covers every matching ticket. The list starts with the first 1,000 and loads the rest automatically as you scroll or press `j` toward the end. If loading fails, **Could not load tickets.** appears below the table; select **Retry** to try again. Each user's avatar appears next to their name in the **Assignee** and **Requester** columns, in ticket comments, and in **Audit History** so you can recognize owners and contributors at a glance (unassigned tickets show no avatar).
 
 ## Editing cells inline {#editing-cells-inline}
 

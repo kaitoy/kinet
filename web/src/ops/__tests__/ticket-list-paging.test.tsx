@@ -1,4 +1,4 @@
-import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DataTable } from '../../components/ui/data-table';
 import { TicketList } from '../components/TicketList';
@@ -8,6 +8,8 @@ import { useActiveTickets, type TicketListFilters } from '../sync/queries';
 let matching = 0;
 /** While set, list queries keep returning this many rows, like a query that is still running. */
 let staleRows: number | null = null;
+/** While set, list queries fail and keep the previous rows, like PowerSync does. */
+let failing = false;
 let lastLimit = 0;
 const cache = new Map<number, { id: string; ticket_type: string }[]>();
 
@@ -31,7 +33,9 @@ vi.mock('@powersync/react', async (importOriginal) => ({
     return {
       data: fakeRows(staleRows ?? Math.min(matching, lastLimit)),
       isLoading: false,
-      fetchReason: staleRows === null ? undefined : 'settings-changed',
+      isFetching: staleRows !== null && !failing,
+      error: failing ? new Error('disk I/O error') : undefined,
+      fetchReason: failing || staleRows === null ? undefined : 'settings-changed',
     };
   },
 }));
@@ -39,6 +43,7 @@ vi.mock('@powersync/react', async (importOriginal) => ({
 beforeEach(() => {
   matching = 0;
   staleRows = null;
+  failing = false;
 });
 afterEach(cleanup);
 
@@ -85,6 +90,42 @@ describe('useActiveTickets paging', () => {
     expect(lastLimit).toBe(2000);
   });
 
+  it('reports a failed step and runs the query again on retry', () => {
+    matching = 5400;
+    const { result } = renderList();
+    failing = true;
+    staleRows = 1000;
+    act(() => result.current.loadMore());
+    expect(result.current.tickets).toHaveLength(1000);
+    expect(result.current.error?.message).toBe('disk I/O error');
+    const failedLimit = lastLimit;
+    act(() => result.current.loadMore());
+    expect(lastLimit).toBe(failedLimit);
+
+    failing = false;
+    staleRows = null;
+    act(() => result.current.retry());
+    // PowerSync runs a query again only when its SQL changes.
+    expect(lastLimit).toBeGreaterThan(failedLimit);
+    expect(result.current.error).toBeUndefined();
+    for (let i = 0; i < 3; i += 1) {
+      act(() => result.current.loadMore());
+    }
+    expect(result.current.tickets).toHaveLength(5400);
+  });
+
+  it('does not load more from old rows after a changed sort failed', () => {
+    matching = 5000;
+    const { result, rerender } = renderList();
+    failing = true;
+    staleRows = 1000;
+    rerender({ sort: { field: 'title', direction: 'asc' } });
+    act(() => result.current.loadMore());
+    expect(lastLimit).toBe(1000);
+    act(() => result.current.retry());
+    expect(lastLimit).toBeGreaterThan(1000);
+  });
+
   it('starts over at 1,000 rows when filters or sort change, also when they change back', () => {
     matching = 5000;
     const { result, rerender } = renderList();
@@ -120,6 +161,27 @@ describe('paged ticket table', () => {
     expect(screen.getByRole('table').getAttribute('aria-rowcount')).toBe('1401');
     rerender(table(100));
     expect(onEndReached).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a load error with a Retry button', () => {
+    const onRetry = vi.fn();
+    render(
+      <TicketList
+        tickets={[]}
+        error="Could not load tickets."
+        onRetry={onRetry}
+        selectedTicketId={null}
+        onSelectTicket={vi.fn()}
+        filters={{}}
+        onFiltersChange={vi.fn()}
+        operators={[]}
+        usersById={new Map()}
+      />,
+    );
+    expect(screen.getByRole('alert').textContent).toContain('Could not load tickets.');
+    expect(screen.queryByText(/No active tickets match/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it('shows the total instead of the loaded row count in the header', () => {

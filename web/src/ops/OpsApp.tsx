@@ -375,6 +375,8 @@ function OpsWorkspaceShellContent({
     total: totalListTickets,
     loadMore: loadMoreTickets,
     isLoading: listLoading,
+    error: listError,
+    retry: retryTickets,
   } = useActiveTickets(listFilters, ticketSchema);
 
   useEffect(() => {
@@ -976,6 +978,8 @@ function OpsWorkspaceShellContent({
                         tickets={tickets}
                         totalCount={totalListTickets}
                         onLoadMore={loadMoreTickets}
+                        error={listError ? 'Could not load tickets.' : null}
+                        onRetry={retryTickets}
                         selectedTicketId={highlightedTicketId}
                         onSelectTicket={(id) => setHighlightedTicketId(id)}
                         onOpenTicket={(id) => openTicketTab(id)}

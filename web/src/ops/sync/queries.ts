@@ -84,10 +84,16 @@ export interface ActiveTicketsResult {
   tickets: TicketRecord[];
   /** Number of all matching tickets, loaded or not. */
   total: number;
-  /** Loads the next step of rows; does nothing while a step is loading or when no rows are left. */
+  /**
+   * Loads the next step of rows; does nothing while a step is loading, after a failed one, or when
+   * no rows are left.
+   */
   loadMore: () => void;
   isLoading: boolean;
+  /** Why the last query failed; `tickets` may then hold older rows. Unset while a query runs. */
   error?: Error;
+  /** Runs a failed query again. */
+  retry: () => void;
 }
 
 export interface TicketDetailResult {
@@ -681,17 +687,21 @@ export function useActiveTickets(
   const loadMore = useCallback(() => {
     // A full page means there may be more. Every step reads all rows again, so double the limit to
     // keep the total work linear.
-    if (!isStale && loaded === limit) {
+    if (!isStale && !result.error && loaded === limit) {
       setPage({ filtersKey, limit: limit * 2 });
     }
-  }, [filtersKey, isStale, limit, loaded]);
+  }, [filtersKey, isStale, limit, loaded, result.error]);
+  // PowerSync runs a failed query again only when its SQL changes, so ask for one more row.
+  const retry = useCallback(() => setPage({ filtersKey, limit: limit + 1 }), [filtersKey, limit]);
 
   return {
     tickets,
     total: Math.max(count, loaded),
     loadMore,
     isLoading: result.isLoading,
-    error: result.error,
+    // PowerSync keeps the old error until a query succeeds.
+    error: result.isFetching ? undefined : result.error,
+    retry,
   };
 }
 
