@@ -652,3 +652,152 @@ async fn f40_smtp_update_rejects_target_or_security_downgrade_without_password_r
     assert_eq!(updated["security"], "starttls");
     assert_eq!(updated["password_set"], true);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn unverified_user_sees_status_in_auth_session_and_can_resend_once_smtp_is_enabled(
+    pool: PgPool,
+) {
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let mail = Arc::new(common::MockEmailSender::new());
+    let (app, state) = common::test_app_with_email_sender(pool.clone(), config, mail.clone());
+
+    let admin_id = common::create_local_user(
+        &pool,
+        "admin-resend@example.com",
+        "Admin Resend",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let admin_auth = common::bearer_for(&state, admin_id, Role::Admin);
+
+    // 1. Admin creates a user before SMTP is enabled: no verification link can be sent yet.
+    let (create_st, created) = common::call(
+        &app,
+        Method::POST,
+        "/api/v1/users",
+        Some(json!({
+            "display_name": "Pending User",
+            "email": "pending@example.com",
+            "role": "requester",
+            "password": "PendingPassword123!"
+        })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(create_st, StatusCode::CREATED, "{created}");
+    assert_eq!(created["email_verified"], false);
+    assert!(created["email_verified_at"].is_null());
+    assert!(mail.sent_messages().is_empty());
+
+    // 2. Login and refresh both report email_verified = false on AuthUserSummary.
+    let login_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({
+            "tenant": "default",
+            "email": "pending@example.com",
+            "password": "PendingPassword123!"
+        })),
+        None,
+        None,
+    )
+    .await;
+    let (login_st, login_headers, login_body) = common::read_response_json(login_resp).await;
+    assert_eq!(login_st, StatusCode::OK, "{login_body}");
+    assert_eq!(login_body["user"]["email_verified"], false);
+    assert!(login_body["user"]["email_verified_at"].is_null());
+
+    let access_token = login_body["access_token"].as_str().unwrap().to_string();
+    let bearer = format!("Bearer {access_token}");
+    let cookie_1 = common::extract_cookie_value(&login_headers, "kinet_refresh").unwrap();
+
+    let refresh_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={cookie_1}")),
+    )
+    .await;
+    let (refresh_st, refresh_headers, refresh_body) =
+        common::read_response_json(refresh_resp).await;
+    assert_eq!(refresh_st, StatusCode::OK, "{refresh_body}");
+    assert_eq!(refresh_body["user"]["email_verified"], false);
+    assert!(refresh_body["user"]["email_verified_at"].is_null());
+    let cookie_2 = common::extract_cookie_value(&refresh_headers, "kinet_refresh").unwrap();
+
+    // 3. Resending before SMTP is enabled fails cleanly with 400.
+    let (before_smtp_st, _) = common::call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/me/resend-verification",
+        None,
+        &bearer,
+    )
+    .await;
+    assert_eq!(before_smtp_st, StatusCode::BAD_REQUEST);
+
+    // 4. Enable SMTP later; user can now request a verification link from Profile.
+    common::enable_smtp(&pool).await;
+    let (resend_st, _) = common::call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/me/resend-verification",
+        None,
+        &bearer,
+    )
+    .await;
+    assert_eq!(resend_st, StatusCode::NO_CONTENT);
+
+    let sent = mail.sent_messages();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].message.to, "pending@example.com");
+    let token = extract_verify_token(&sent[0].message.body);
+
+    // 5. Confirming the link updates both GET /auth/me and subsequent POST /auth/refresh.
+    let verify_resp = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/verify-email",
+        Some(json!({ "token": token })),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(verify_resp.status(), StatusCode::OK);
+
+    let (me_st, me_body) = common::call(&app, Method::GET, "/api/v1/auth/me", None, &bearer).await;
+    assert_eq!(me_st, StatusCode::OK, "{me_body}");
+    assert_eq!(me_body["email_verified"], true);
+    assert!(me_body["email_verified_at"].is_string());
+
+    let refresh_after = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={cookie_2}")),
+    )
+    .await;
+    let (refresh_after_st, _, refresh_after_body) = common::read_response_json(refresh_after).await;
+    assert_eq!(refresh_after_st, StatusCode::OK, "{refresh_after_body}");
+    assert_eq!(refresh_after_body["user"]["email_verified"], true);
+    assert!(refresh_after_body["user"]["email_verified_at"].is_string());
+
+    // 6. Calling resend again once verified returns 409 Conflict.
+    let (already_verified_st, _) = common::call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/me/resend-verification",
+        None,
+        &bearer,
+    )
+    .await;
+    assert_eq!(already_verified_st, StatusCode::CONFLICT);
+}

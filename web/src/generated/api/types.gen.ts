@@ -2137,6 +2137,14 @@ export type AuthUserSummary = {
     avatar_updated_at?: string | null;
     display_name: string;
     email: string;
+    /**
+     * Whether the user's current email address has been verified for outbound notification emails.
+     */
+    email_verified: boolean;
+    /**
+     * Timestamp when the user's current email address was verified (`None` when unverified).
+     */
+    email_verified_at?: string | null;
     id: string;
     role: string;
 };

@@ -54,6 +54,7 @@ vi.mock('../../auth/AuthContext', () => ({
   useAuth: () => ({
     user: mockAuthUser,
     logout: vi.fn(async () => undefined),
+    refreshProfile: vi.fn(async () => mockAuthUser),
     updateAvatarStyle: vi.fn(async (style) => ({ ...mockAuthUser, avatar_style: style })),
     ensureFreshToken: vi.fn(async () => 'ops-token'),
   }),

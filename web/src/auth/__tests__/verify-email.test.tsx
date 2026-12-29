@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { jsonResponse } from '@/test-utils/apiResponse';
 import App from '../../App';
-import { clearAuthSession } from '../../shared/api';
+import { clearAuthSession, getCurrentUser } from '../../shared/api';
 
 describe('Email verification page', () => {
   const originalFetch = globalThis.fetch;
@@ -77,5 +77,49 @@ describe('Email verification page', () => {
     open('/verify-email', {});
     await screen.findByText(/verification link is incomplete/i);
     expect(screen.queryByRole('button', { name: 'Verify email address' })).toBeNull();
+  });
+
+  it('refreshes the signed-in user profile after verification succeeds', async () => {
+    const user = {
+      id: '01950000-0000-7000-8000-000000000010',
+      display_name: 'Aoi Sato',
+      email: 'aoi@kinet.local',
+      role: 'operator' as const,
+      is_active: true,
+      email_verified: false,
+      email_verified_at: null,
+      avatar_style: 'emblem' as const,
+      avatar_updated_at: null,
+    };
+    const verifiedAt = '2026-12-28T05:00:00Z';
+
+    open('/verify-email?token=verify-tok-signed-in', {
+      refresh: () =>
+        jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+          user,
+        }),
+      'verify-email': () =>
+        jsonResponse({ email_verified: true, email_verified_at: verifiedAt }),
+      me: () =>
+        jsonResponse({
+          ...user,
+          email_verified: true,
+          email_verified_at: verifiedAt,
+        }),
+    });
+
+    const button = await screen.findByRole('button', { name: 'Verify email address' });
+    fireEvent.click(button);
+
+    await screen.findByRole('heading', { name: 'Email address verified' });
+    await waitFor(() => {
+      expect(getCurrentUser()?.email_verified).toBe(true);
+    });
+    expect(getCurrentUser()?.email_verified_at).toBe(verifiedAt);
+    expect(screen.getByRole('link', { name: 'Return to kinet' }).getAttribute('href')).toBe('/');
   });
 });

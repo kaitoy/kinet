@@ -39,13 +39,21 @@ describe('ProfileView', () => {
     vi.restoreAllMocks();
   });
 
-  function seedUser(overrides?: { avatar_style?: 'emblem' | 'critter'; avatar_updated_at?: string | null }) {
+  function seedUser(overrides?: {
+    role?: 'super_admin' | 'admin' | 'operator' | 'requester';
+    email_verified?: boolean;
+    email_verified_at?: string | null;
+    avatar_style?: 'emblem' | 'critter';
+    avatar_updated_at?: string | null;
+  }) {
     const user = {
       id: '01950000-0000-7000-8000-000000000010',
       display_name: 'Aoi Sato',
       email: 'aoi@kinet.local',
-      role: 'operator' as const,
+      role: overrides?.role ?? ('operator' as const),
       is_active: true,
+      email_verified: overrides?.email_verified,
+      email_verified_at: overrides?.email_verified_at,
       avatar_style: overrides?.avatar_style ?? ('emblem' as const),
       avatar_updated_at: overrides?.avatar_updated_at ?? null,
     };
@@ -286,5 +294,305 @@ describe('ProfileView', () => {
 
     expect(getCurrentUser()?.id).toBe('01950000-0000-7000-8000-000000000020');
     expect(getCurrentUser()?.avatar_style).toBe('emblem');
+  });
+
+  it('shows unverified email warning and lets the user resend a verification email', async () => {
+    const user = seedUser({ email_verified: false, email_verified_at: null });
+    let resendCalls = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          user,
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(user);
+      }
+      if (url === '/api/v1/auth/me/resend-verification' && init?.method === 'POST') {
+        resendCalls += 1;
+        return new Response(null, { status: 204 });
+      }
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <AuthProvider>
+        <ProfileView workspaceKey="ops" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('Unverified')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Email address not verified' })).toBeTruthy();
+
+    const resendBtn = screen.getByRole('button', { name: /Resend verification email/i });
+    fireEvent.click(resendBtn);
+
+    await waitFor(() => {
+      expect(resendCalls).toBe(1);
+    });
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('aoi@kinet.local');
+  });
+
+  it('shows Verified badge without unverified warning for verified users', async () => {
+    const user = seedUser({
+      email_verified: true,
+      email_verified_at: '2026-12-28T05:00:00Z',
+    });
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          user,
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(user);
+      }
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <AuthProvider>
+        <ProfileView workspaceKey="portal" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('Verified')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Email address not verified' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Resend verification email/i })).toBeNull();
+  });
+
+  it('omits email verification status and resend controls for super admins', async () => {
+    const user = seedUser({
+      role: 'super_admin',
+      email_verified: false,
+      email_verified_at: null,
+    });
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          user,
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(user);
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <AuthProvider>
+        <ProfileView workspaceKey="ops" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { name: /^Profile$/i })).toBeTruthy();
+    expect(screen.queryByText('Unverified')).toBeNull();
+    expect(screen.queryByText('Verified')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Resend verification email/i })).toBeNull();
+  });
+
+  it('displays server errors when resending fails (400, 429, 502)', async () => {
+    const user = seedUser({ email_verified: false, email_verified_at: null });
+    const responses = [
+      jsonResponse(
+        {
+          code: 'validation_error',
+          message: 'outbound email verification is not configured on this server',
+        },
+        400,
+      ),
+      jsonResponse(
+        {
+          code: 'too_many_requests',
+          message: 'a verification email was just sent; please wait a minute before requesting another',
+        },
+        429,
+      ),
+      jsonResponse(
+        {
+          code: 'bad_gateway',
+          message: 'the verification email could not be sent',
+        },
+        502,
+      ),
+    ];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          user,
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(user);
+      }
+      if (url === '/api/v1/auth/me/resend-verification' && init?.method === 'POST') {
+        return responses.shift() ?? jsonResponse({ code: 'internal_error', message: 'boom' }, 500);
+      }
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <AuthProvider>
+        <ProfileView workspaceKey="ops" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    const resendBtn = await screen.findByRole('button', { name: /Resend verification email/i });
+
+    fireEvent.click(resendBtn);
+    expect((await screen.findByRole('alert')).textContent).toContain('not configured on this server');
+
+    fireEvent.click(resendBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('wait a minute');
+    });
+
+    fireEvent.click(resendBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('could not be sent');
+    });
+  });
+
+  it('refreshes user state cleanly when resend returns 409 already verified', async () => {
+    const user = seedUser({ email_verified: false, email_verified_at: null });
+    const verifiedAt = '2026-12-28T09:30:00Z';
+    let serverVerified = false;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          user: serverVerified
+            ? { ...user, email_verified: true, email_verified_at: verifiedAt }
+            : user,
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(
+          serverVerified
+            ? { ...user, email_verified: true, email_verified_at: verifiedAt }
+            : user,
+        );
+      }
+      if (url === '/api/v1/auth/me/resend-verification' && init?.method === 'POST') {
+        serverVerified = true;
+        return jsonResponse(
+          {
+            code: 'conflict',
+            message: 'email address is already verified',
+          },
+          409,
+        );
+      }
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <AuthProvider>
+        <ProfileView workspaceKey="ops" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    const resendBtn = await screen.findByRole('button', { name: /Resend verification email/i });
+    fireEvent.click(resendBtn);
+
+    await waitFor(() => {
+      expect(getCurrentUser()?.email_verified).toBe(true);
+    });
+    expect(getCurrentUser()?.email_verified_at).toBe(verifiedAt);
+    expect(await screen.findByText('Verified')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Resend verification email/i })).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('already verified');
+  });
+
+  it('reconciles email verification status when returning to the Profile tab', async () => {
+    const user = seedUser({ email_verified: false, email_verified_at: null });
+    let serverVerified = false;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          user,
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(
+          serverVerified
+            ? { ...user, email_verified: true, email_verified_at: '2026-12-28T10:00:00Z' }
+            : user,
+        );
+      }
+      if (url === '/api/v1/notifications/preferences') {
+        return jsonResponse({ email_delivery_enabled: true, items: [] });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <AuthProvider>
+        <ProfileView workspaceKey="ops" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('Unverified')).toBeTruthy();
+
+    serverVerified = true;
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    });
+    fireEvent(document, new Event('visibilitychange'));
+
+    await waitFor(() => {
+      expect(getCurrentUser()?.email_verified).toBe(true);
+    });
+    expect(await screen.findByText('Verified')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Resend verification email/i })).toBeNull();
   });
 });

@@ -68,6 +68,8 @@ export interface AuthContextValue {
   logout: () => Promise<void>;
   /** Retry a pending server-side sign-out after a prior failure. */
   retryLogout: () => Promise<void>;
+  /** Fetch the signed-in user's latest profile from `GET /api/v1/auth/me` and merge it into the session. */
+  refreshProfile: () => Promise<CurrentUser | null>;
   /** Persist a new seed-avatar style for the signed-in user via `PATCH /api/v1/auth/me`. */
   updateAvatarStyle: (style: AvatarStyle) => Promise<CurrentUser>;
   /** Upload or replace the signed-in user's custom avatar image via `PUT /api/v1/auth/me/avatar`. */
@@ -228,6 +230,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshProfile = useCallback(async (): Promise<CurrentUser | null> => {
+    const epoch = getSessionEpoch();
+    if (!getAuthSession()) {
+      return null;
+    }
+    const profile = await apiFetch<CurrentUser>('/api/v1/auth/me');
+    updateCurrentUser(
+      {
+        display_name: profile.display_name,
+        email: profile.email,
+        is_active: profile.is_active,
+        email_verified: profile.email_verified,
+        email_verified_at: profile.email_verified_at ?? null,
+        avatar_style: profile.avatar_style,
+        avatar_updated_at: profile.avatar_updated_at ?? null,
+      },
+      epoch,
+    );
+    return profile;
+  }, []);
+
   const updateAvatarStyle = useCallback(async (style: AvatarStyle): Promise<CurrentUser> => {
     const epoch = getSessionEpoch();
     const updated = await apiFetch<CurrentUser>('/api/v1/auth/me', {
@@ -298,6 +321,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeSignup,
       logout,
       retryLogout,
+      refreshProfile,
       updateAvatarStyle,
       uploadAvatar,
       deleteAvatar,
@@ -319,6 +343,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeSignup,
       logout,
       retryLogout,
+      refreshProfile,
       updateAvatarStyle,
       uploadAvatar,
       deleteAvatar,

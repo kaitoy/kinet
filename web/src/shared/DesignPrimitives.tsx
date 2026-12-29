@@ -15,6 +15,8 @@ import {
   Globe,
   Inbox,
   Lock,
+  MailCheck,
+  MailWarning,
   Minus,
   Monitor,
   Moon,
@@ -178,6 +180,7 @@ interface DomainBadgeShellProps {
   'data-ticket-type'?: TicketType;
   'data-role'?: UserRole;
   'data-user-status'?: 'active' | 'inactive';
+  'data-email-verification'?: 'verified' | 'unverified';
 }
 
 function DomainBadgeShell({ icon, label, className, ...rest }: DomainBadgeShellProps) {
@@ -490,6 +493,30 @@ export function UserStatusBadge({ isActive }: UserStatusBadgeProps) {
       label={label}
       className={classes}
       data-user-status={isActive ? 'active' : 'inactive'}
+      title={label}
+    />
+  );
+}
+
+/** Props for {@link EmailVerificationBadge}. */
+export interface EmailVerificationBadgeProps {
+  /** Whether the user's current email address has been verified. */
+  verified: boolean;
+}
+
+/** Email verification status pill pairing emerald `MailCheck` + `Verified` or amber `MailWarning` + `Unverified`. */
+export function EmailVerificationBadge({ verified }: EmailVerificationBadgeProps) {
+  const label = verified ? 'Verified' : 'Unverified';
+  const classes = verified
+    ? 'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]'
+    : 'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]';
+
+  return (
+    <DomainBadgeShell
+      icon={renderBadgeLucideIcon(verified ? MailCheck : MailWarning)}
+      label={label}
+      className={classes}
+      data-email-verification={verified ? 'verified' : 'unverified'}
       title={label}
     />
   );

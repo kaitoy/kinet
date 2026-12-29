@@ -50,7 +50,7 @@ Requester notifications and emails never include internal notes (`internal_comme
   5. **Priority escalated** (`priority_escalated`)
   6. **Status changed** (`ticket_status_changed`)
 - **Personal visibility**: Notifications are strictly per-user; you only see your own.
-- **Verified accounts only**: Outbound notification emails are sent only to active registered kinet accounts whose email address has been verified, never to unverified or arbitrary email addresses. Accounts seeded from the command line or created through self-service sign-up are verified automatically. When an administrator creates a user account or changes a user's email address, kinet sends a verification link (when SMTP and `APP_BASE_URL` are configured) and suppresses outbound notification emails until the mailbox owner confirms the address at `/verify-email`. In-app notifications continue uninterrupted while an address is unverified.
+- **Verified accounts only**: Outbound notification emails are sent only to active registered kinet accounts whose email address has been verified, never to unverified or arbitrary email addresses. Accounts seeded from the command line or created through self-service sign-up are verified automatically. When an administrator creates a user account or changes a user's email address, kinet sends a verification link (valid for 24 hours, when SMTP and `APP_BASE_URL` are configured) and suppresses outbound notification emails until the mailbox owner confirms the address at `/verify-email`. In-app notifications continue uninterrupted while an address is unverified. On the **Profile** page (`/ops/profile` or `/portal/profile`), your email address displays a **Verified** or **Unverified** badge; if verification is still pending (for example, if email delivery was enabled after your account was created or the initial 24-hour link expired), click **Resend verification email** to request a new confirmation link (up to once per minute).
 - **Role changes, deactivation, and email changes**: If an administrator changes an `Admin` or `Operator` account's role to `Requester`, workbench-only notifications and notifications for tickets outside the Requester Portal are removed automatically, and pending outbound emails for those events are cancelled. Deactivating an account or replacing its email address also cancels pending outbound emails so messages are never delivered to deactivated users or replaced mailboxes.
 
 ## Outbound email notifications
@@ -75,7 +75,7 @@ Every user controls which role-eligible event types send email notifications:
    - `Requester` accounts see the 3 portal event types (`Ticket created`, `Status changed`, and `Public comment`).
 3. Changes save immediately. All role-eligible event types default to **enabled**.
 
-If an administrator has disabled outbound email delivery globally, the card displays an informational notice—your choices are still saved and take effect as soon as email delivery is enabled.
+If an administrator has disabled outbound email delivery globally, the card displays an informational notice—your choices are still saved and take effect as soon as email delivery is enabled. If your own email address is marked **Unverified** at the top of **Profile**, outbound notification emails remain paused until you verify it using the link sent via **Resend verification email**.
 
 ## Notification bell and unread dropdown
 

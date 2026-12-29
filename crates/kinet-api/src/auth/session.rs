@@ -72,6 +72,8 @@ impl SessionIdentity {
                 display_name: user.display_name,
                 email: user.email,
                 role: role.as_str(),
+                email_verified: user.email_verified_at.is_some(),
+                email_verified_at: user.email_verified_at,
                 avatar_style: AvatarStyle::parse(&user.avatar_style)?.as_str(),
                 avatar_updated_at: user.avatar_updated_at,
             },
