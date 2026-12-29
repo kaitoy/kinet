@@ -109,8 +109,11 @@ impl UploadConcurrencyLimiter {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(id) = session_id {
                 if guard.active_sessions.contains(&id) {
-                    return Err(ApiError::BusinessConflict(
-                        "another part upload is already in progress for this session".to_string(),
+                    // Retryable, unlike a 409: after a network drop the interrupted request keeps
+                    // the session busy until its idle timeout, while the client already retries.
+                    return Err(ApiError::TooManyRequests(
+                        "another part upload is already in progress for this session; please retry"
+                            .to_string(),
                     ));
                 }
             }
@@ -180,13 +183,14 @@ mod tests {
             .await
             .expect("first permit");
 
-        // Duplicate parallel part upload for the same session -> 409 Conflict.
+        // Duplicate parallel part upload for the same session -> retryable 429, because the holder may be a
+        // dropped connection the server has not timed out yet.
         let dup_err = limiter
             .acquire(tenant_a, user_a1, Some(session_1), wait)
             .await
             .err()
             .expect("duplicate session must fail");
-        assert!(matches!(dup_err, ApiError::BusinessConflict(_)));
+        assert!(matches!(dup_err, ApiError::TooManyRequests(_)));
 
         // Same user with another upload -> 429 Too Many Requests (per-user max 1).
         let user_err = limiter

@@ -2155,9 +2155,9 @@ async fn per_user_per_tenant_and_session_upload_limits_prevent_cross_tenant_star
     // Wait briefly so the in-flight request has acquired its upload permit.
     tokio::time::sleep(std::time::Duration::from_millis(80)).await;
 
-    // 1. Duplicate parallel part upload for the same session -> 409 Conflict.
+    // 1. Duplicate parallel part upload for the same session -> retryable 429 Too Many Requests.
     let (status, dup_body) = put_part(&app, &part_uri_a1, &auth_a1, &[1u8; 128]).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{dup_body}");
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{dup_body}");
 
     // 2. Same user (A1) trying a single-POST upload -> 429 Too Many Requests.
     let (status, user_cap_body) = upload(

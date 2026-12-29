@@ -4457,6 +4457,10 @@ export type AttachmentsUploadPartErrors = {
      */
     413: ErrorResponse;
     /**
+     * Another part of this session is still being received, or too many concurrent uploads; retry later
+     */
+    429: ErrorResponse;
+    /**
      * Attachment storage is not configured or upload capacity is temporarily exhausted
      */
     503: ErrorResponse;
@@ -5771,6 +5775,10 @@ export type PortalUploadAttachmentPartErrors = {
      * Part exceeds the configured part size limit
      */
     413: ErrorResponse;
+    /**
+     * Another part of this session is still being received, or too many concurrent uploads; retry later
+     */
+    429: ErrorResponse;
     /**
      * Attachment storage is not configured or upload capacity is temporarily exhausted
      */

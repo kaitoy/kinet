@@ -264,6 +264,7 @@ pub async fn get_upload_session(
         (status = 404, description = "Upload session not found or expired", body = ErrorResponse),
         (status = 409, description = "Out-of-order part or conflicting retry payload", body = ErrorResponse),
         (status = 413, description = "Part exceeds the configured part size limit", body = ErrorResponse),
+        (status = 429, description = "Another part of this session is still being received, or too many concurrent uploads; retry later", body = ErrorResponse),
         (status = 503, description = "Attachment storage is not configured or upload capacity is temporarily exhausted", body = ErrorResponse),
     )
 )]
@@ -429,6 +430,7 @@ pub async fn portal_get_upload_session(
         (status = 404, description = "Upload session not found or expired", body = ErrorResponse),
         (status = 409, description = "Out-of-order part or conflicting retry payload", body = ErrorResponse),
         (status = 413, description = "Part exceeds the configured part size limit", body = ErrorResponse),
+        (status = 429, description = "Another part of this session is still being received, or too many concurrent uploads; retry later", body = ErrorResponse),
         (status = 503, description = "Attachment storage is not configured or upload capacity is temporarily exhausted", body = ErrorResponse),
     )
 )]
