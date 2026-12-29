@@ -43,4 +43,4 @@ Operators frequently log tickets on behalf of colleagues or external contacts wh
 ## Session and privilege safeguards
 
 - **Last-admin protection**: kinet blocks deactivating or demoting the last active `admin` user of a tenant so it cannot lock itself out of administration.
-- **Immediate session revocation**: Deactivating a user, downgrading a user's role, or resetting their password immediately revokes all active refresh tokens for that account. If an administrator triggers a self-revoking change, the workbench signs them out right away.
+- **Immediate session revocation**: Deactivating a user, downgrading a user's role, or resetting their password immediately revokes all active refresh tokens for that account. If an administrator triggers a self-revoking change, the workbench signs them out right away. Users who change their own password on the **Profile** page stay signed in in that browser and are signed out everywhere else.

@@ -5,7 +5,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use axum::Router;
-use common::{call, upload};
+use common::{call, upload, Session};
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
 use kinet_api::notifications::worker::is_outbox_recipient_eligible;
 use kinet_api::AppState;
@@ -861,4 +861,29 @@ async fn admin_role_lock_contention_is_scoped_per_tenant(pool: PgPool) {
     let (status_a, body_a) = patch_a.await.unwrap();
     assert_eq!(status_a, StatusCode::OK, "tenant A patch: {body_a}");
     assert_eq!(body_a["is_active"], false);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn changing_a_password_leaves_the_same_email_in_another_tenant_alone(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/me/password",
+        Some(json!({ "current_password": PASSWORD, "new_password": "OnlyInTenantA123!" })),
+        &a.operator_auth,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(uuid_of(&body["tenant"]["id"]), a.id);
+
+    let (status, _) = call(&app, Method::GET, "/api/v1/auth/me", None, &b.operator_auth).await;
+    assert_eq!(status, StatusCode::OK);
+    for (slug, expected) in [("default", Some(StatusCode::UNAUTHORIZED)), ("acme", None)] {
+        let login = Session::login(&app, slug, "operator@example.com", PASSWORD).await;
+        assert_eq!(login.err(), expected, "{slug}");
+    }
 }

@@ -261,7 +261,7 @@ async fn rotate_session(
 
     // Reuse detection: presenting an already-revoked token compromises the family -> revoke all active tokens.
     if token.revoked_at.is_some() {
-        revoke_all_active_tokens(&mut tx, token.user_id).await?;
+        revoke_all_active_tokens(&mut tx, &[token.user_id]).await?;
         tx.commit().await?;
         return Err(ApiError::Unauthorized);
     }
@@ -269,7 +269,7 @@ async fn rotate_session(
         return Err(ApiError::Unauthorized);
     }
     let Some(owner) = load_active_user(&mut tx, token.user_id).await? else {
-        revoke_all_active_tokens(&mut tx, token.user_id).await?;
+        revoke_all_active_tokens(&mut tx, &[token.user_id]).await?;
         tx.commit().await?;
         return Err(ApiError::Unauthorized);
     };

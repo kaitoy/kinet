@@ -4,6 +4,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use axum::Router;
+use common::Session;
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
 use kinet_api::AppState;
 use serde_json::{json, Value};
@@ -12,63 +13,10 @@ use uuid::Uuid;
 
 const PASSWORD: &str = "PlatformPass123!";
 
-/// A browser: its refresh cookie and the current access token.
-struct Session {
-    cookie: String,
-    bearer: String,
-    body: Value,
-}
-
-impl Session {
-    async fn login(app: &Router, tenant: &str, email: &str) -> Session {
-        let body = json!({ "tenant": tenant, "email": email, "password": PASSWORD });
-        let resp = common::send_request(
-            app,
-            Method::POST,
-            "/api/v1/auth/login",
-            Some(body),
-            None,
-            None,
-        )
-        .await;
-        Self::read(resp).await.expect("login should succeed")
-    }
-
-    async fn read(resp: axum::response::Response) -> Result<Session, StatusCode> {
-        let (status, headers, body) = common::read_response_json(resp).await;
-        if status != StatusCode::OK {
-            return Err(status);
-        }
-        Ok(Session {
-            cookie: common::extract_cookie_value(&headers, "kinet_refresh").unwrap(),
-            bearer: format!("Bearer {}", body["access_token"].as_str().unwrap()),
-            body,
-        })
-    }
-
-    /// Posts to a session endpoint with the cookie, moving to the rotated session on success.
-    async fn change(&mut self, app: &Router, path: &str, body: Option<Value>) -> StatusCode {
-        let cookie = format!("kinet_refresh={}", self.cookie);
-        let uri = format!("/api/v1/auth/{path}");
-        let resp = common::send_request(app, Method::POST, &uri, body, None, Some(&cookie)).await;
-        match Self::read(resp).await {
-            Ok(next) => {
-                *self = next;
-                StatusCode::OK
-            }
-            Err(status) => status,
-        }
-    }
-
-    async fn call(
-        &self,
-        app: &Router,
-        method: Method,
-        uri: &str,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
-        common::call(app, method, uri, body, &self.bearer).await
-    }
+async fn login(app: &Router, tenant: &str, email: &str) -> Session {
+    Session::login(app, tenant, email, PASSWORD)
+        .await
+        .expect("login should succeed")
 }
 
 async fn setup(pool: &PgPool) -> (Router, AppState, Session) {
@@ -80,7 +28,7 @@ async fn setup(pool: &PgPool) -> (Router, AppState, Session) {
     ] {
         common::create_local_user(pool, email, email, PASSWORD, role, true).await;
     }
-    let root = Session::login(&app, "", "root@example.com").await;
+    let root = login(&app, "", "root@example.com").await;
     (app, state, root)
 }
 
@@ -119,7 +67,7 @@ async fn super_admins_manage_tenants_and_nobody_else_does(pool: PgPool) {
     let acme = create_acme(&app, &root).await;
 
     // The new tenant is usable right away: its admin signs in and has the built-in fields.
-    let admin = Session::login(&app, "acme", "admin@example.com").await;
+    let admin = login(&app, "acme", "admin@example.com").await;
     assert_eq!(admin.body["tenant"]["display_name"], "Acme Inc.");
     let (_, schema) = admin.call(&app, Method::GET, "/api/v1/schema", None).await;
     assert_eq!(schema["fields"].as_array().unwrap().len(), 31);
@@ -413,6 +361,56 @@ async fn reseeding_a_super_admin_signs_out_existing_sessions(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn own_password_can_be_changed_except_while_impersonating(pool: PgPool) {
+    let (app, _, mut root) = setup(&pool).await;
+    let requester = user_id(&pool, DEFAULT_TENANT_ID, "requester@example.com").await;
+    let uri = "/api/v1/auth/me/password";
+    let body = json!({ "current_password": PASSWORD, "new_password": "ChangedPass123!" });
+
+    let start = Some(json!({ "user_id": requester }));
+    assert_eq!(
+        root.change(&app, "impersonate", start).await,
+        StatusCode::OK
+    );
+    let (status, _) = root.call(&app, Method::POST, uri, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    login(&app, "default", "requester@example.com").await;
+
+    assert_eq!(
+        root.change(&app, "impersonate/stop", None).await,
+        StatusCode::OK
+    );
+    let (status, session) = root.call(&app, Method::POST, uri, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    assert_eq!(session["user"]["role"], "super_admin");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn changing_the_password_keeps_the_selected_tenant(pool: PgPool) {
+    let (app, _, mut root) = setup(&pool).await;
+    let acme = create_acme(&app, &root).await;
+    let select = Some(json!({ "tenant_id": acme }));
+    assert_eq!(root.change(&app, "tenant", select).await, StatusCode::OK);
+
+    let body = json!({ "current_password": PASSWORD, "new_password": "ChangedPass123!" });
+    let (status, session) = root
+        .call(&app, Method::POST, "/api/v1/auth/me/password", Some(body))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    assert_eq!(session["tenant"]["id"], json!(acme));
+
+    // The next refresh keeps it too.
+    let selected: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT t.selected_tenant_id FROM refresh_tokens t JOIN users u ON u.id = t.user_id
+         WHERE u.email = 'root@example.com' AND t.revoked_at IS NULL",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(selected, [Some(acme)]);
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn a_forced_sign_out_ends_the_impersonation(pool: PgPool) {
     let (app, _, mut root) = setup(&pool).await;
     let requester = user_id(&pool, DEFAULT_TENANT_ID, "requester@example.com").await;
@@ -466,7 +464,7 @@ async fn platform_lists_are_paged_filtered_and_sorted(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    let mut other = Session::login(&app, "", "root@example.com").await;
+    let mut other = login(&app, "", "root@example.com").await;
     assert_eq!(
         other.change(&app, "impersonate", start(acme_admin)).await,
         StatusCode::OK
@@ -550,11 +548,11 @@ async fn disabling_and_reenabling_tenant_keeps_prior_sessions_and_impersonations
     let acme = create_acme(&app, &root).await;
     let acme_admin_id = user_id(&pool, acme, "admin@example.com").await;
 
-    let mut acme_admin = Session::login(&app, "acme", "admin@example.com").await;
+    let mut acme_admin = login(&app, "acme", "admin@example.com").await;
     let old_access = acme_admin.bearer.clone();
 
     // Another super-admin browser starts impersonating the Acme admin.
-    let mut imp_root = Session::login(&app, "", "root@example.com").await;
+    let mut imp_root = login(&app, "", "root@example.com").await;
     assert_eq!(
         imp_root
             .change(
@@ -596,10 +594,16 @@ async fn disabling_and_reenabling_tenant_keeps_prior_sessions_and_impersonations
         .await;
     assert_eq!(enable_status, StatusCode::OK);
 
-    // Pre-disablement refresh cookie and access token must STILL fail after re-enabling.
+    // Pre-disablement refresh cookie and access token must STILL fail after re-enabling, without
+    // ending a session started since.
+    let mut fresh_admin = login(&app, "acme", "admin@example.com").await;
     assert_eq!(
         acme_admin.change(&app, "refresh", None).await,
         StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        fresh_admin.change(&app, "refresh", None).await,
+        StatusCode::OK
     );
     let (stale_me, _) = common::call(&app, Method::GET, "/api/v1/auth/me", None, &old_access).await;
     assert_eq!(stale_me, StatusCode::UNAUTHORIZED);

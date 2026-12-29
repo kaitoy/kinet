@@ -1,6 +1,7 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
+use common::Session;
 use kinet_api::auth::Role;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -938,24 +939,10 @@ async fn portal_validates_inputs_handles_open_closed_states_and_forbids_deletes(
         true,
     )
     .await;
-    let login_resp = common::send_request(
-        &app,
-        Method::POST,
-        "/api/v1/auth/login",
-        Some(json!({
-            "tenant": "default", "email": "shadowuser@example.com",
-            "password": "ShadowPass123!"
-        })),
-        None,
-        None,
-    )
-    .await;
-    let (login_status, _, login_body) = common::read_response_json(login_resp).await;
-    assert_eq!(login_status, StatusCode::OK);
-    let shadow_auth = format!(
-        "Bearer {}",
-        login_body["access_token"].as_str().expect("access token")
-    );
+    let shadow_auth = Session::login(&app, "default", "shadowuser@example.com", "ShadowPass123!")
+        .await
+        .unwrap()
+        .bearer;
 
     let shadow_detail = common::send_request(
         &app,

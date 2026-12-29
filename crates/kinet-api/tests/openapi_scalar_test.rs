@@ -47,6 +47,7 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
     }
     for required_op in [
         "auth_update_me",
+        "auth_change_my_password",
         "auth_verify_email",
         "auth_resend_verification",
         "auth_signup",
@@ -70,8 +71,8 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         );
     }
     assert_eq!(
-        op_count, 102,
-        "expected all 102 REST operations in OpenAPI spec"
+        op_count, 103,
+        "expected all 103 REST operations in OpenAPI spec"
     );
 
     // PortalTicketRecord must omit internal operator assignment fields.

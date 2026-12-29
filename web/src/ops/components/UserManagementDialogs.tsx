@@ -1,4 +1,4 @@
-import { AlertCircle, AlertTriangle, Eye, EyeOff, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
@@ -30,6 +30,13 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import {
+  MAX_PASSWORD_BYTES,
+  MIN_PASSWORD_CHARS,
+  PasswordInputWithToggle,
+  validateConfirmPassword,
+  validateNewPassword,
+} from '@/shared/PasswordFields';
 import { UserAvatar } from '@/shared/UserAvatar';
 import { ApiClientError, apiFetch, updateCurrentUser } from '@/shared/api';
 import { normalizeAvatarStyle } from '@/shared/avatarGenerator';
@@ -43,8 +50,6 @@ import {
   type UserRole,
 } from '@/shared/types';
 
-const MIN_PASSWORD_CHARS = 8;
-const MAX_PASSWORD_BYTES = 1024;
 const MAX_DISPLAY_NAME_CHARS = 200;
 
 const ROLE_PRIVILEGE_RANK: Record<UserRole, number> = {
@@ -53,8 +58,6 @@ const ROLE_PRIVILEGE_RANK: Record<UserRole, number> = {
   operator: 1,
   admin: 2,
 };
-
-const utf8Encoder = new TextEncoder();
 
 function validateDisplayName(raw: string): string | null {
   const trimmed = raw.trim();
@@ -80,29 +83,6 @@ function validateEmail(raw: string): string | null {
   return null;
 }
 
-function validateNewPassword(password: string): string | null {
-  if (!password) {
-    return 'Password is required.';
-  }
-  if (Array.from(password).length < MIN_PASSWORD_CHARS) {
-    return `Password must be at least ${MIN_PASSWORD_CHARS} characters.`;
-  }
-  if (utf8Encoder.encode(password).length > MAX_PASSWORD_BYTES) {
-    return `Password must be at most ${MAX_PASSWORD_BYTES} bytes.`;
-  }
-  return null;
-}
-
-function validateConfirmPassword(password: string, confirm: string): string | null {
-  if (!confirm) {
-    return 'Please confirm the new password.';
-  }
-  if (confirm !== password) {
-    return 'Passwords do not match.';
-  }
-  return null;
-}
-
 function formatMutationError(error: unknown, fallback: string): string {
   if (error instanceof ApiClientError) {
     if (error.status === 409) {
@@ -121,11 +101,6 @@ function formatMutationError(error: unknown, fallback: string): string {
     return error.message;
   }
   return fallback;
-}
-
-function joinDescribedBy(...ids: Array<string | null | undefined | false>): string | undefined {
-  const filtered = ids.filter((id): id is string => Boolean(id));
-  return filtered.length > 0 ? filtered.join(' ') : undefined;
 }
 
 interface UserDialogFrameProps {
@@ -233,103 +208,6 @@ function useDialogSubmissionGuard(activeKey: string | null) {
   };
 
   return { begin };
-}
-
-interface PasswordInputWithToggleProps {
-  id: string;
-  label: string;
-  value: string;
-  showPassword: boolean;
-  onToggleShowPassword?: () => void;
-  controlsIds?: string;
-  hint?: string;
-  error: string | null;
-  inputRef?: RefObject<HTMLInputElement | null>;
-  onChange: (value: string) => void;
-  onBlur: () => void;
-}
-
-function PasswordInputWithToggle({
-  id,
-  label,
-  value,
-  showPassword,
-  onToggleShowPassword,
-  controlsIds,
-  hint,
-  error,
-  inputRef,
-  onChange,
-  onBlur,
-}: PasswordInputWithToggleProps) {
-  const hintId = `${id}-hint`;
-  const errorId = `${id}-error`;
-  const toggleWarningId = `${id}-toggle-warning`;
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label
-        htmlFor={id}
-        className="gap-1 text-[0.78125rem] font-semibold text-muted-foreground"
-      >
-        <span>{label}</span>
-        <span className="text-[var(--color-critical-fg)]" aria-hidden="true">
-          *
-        </span>
-      </Label>
-      {hint && (
-        <p id={hintId} className="text-xs text-muted-foreground">
-          {hint}
-        </p>
-      )}
-      <div className="relative">
-        <Input
-          ref={inputRef}
-          id={id}
-          name={id}
-          type={showPassword ? 'text' : 'password'}
-          autoComplete="new-password"
-          minLength={MIN_PASSWORD_CHARS}
-          required
-          aria-invalid={error ? 'true' : 'false'}
-          aria-describedby={joinDescribedBy(hint ? hintId : null, error ? errorId : null)}
-          className={onToggleShowPassword ? 'pe-10' : undefined}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          onBlur={onBlur}
-        />
-        {onToggleShowPassword && (
-          <>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-              aria-pressed={showPassword}
-              aria-controls={controlsIds ?? id}
-              aria-describedby={toggleWarningId}
-              onClick={onToggleShowPassword}
-              className="absolute inset-y-0 end-0 h-[var(--control-height)] w-[var(--control-height)] text-muted-foreground hover:bg-transparent hover:text-foreground"
-            >
-              {showPassword ? (
-                <EyeOff className="size-4" aria-hidden="true" focusable="false" />
-              ) : (
-                <Eye className="size-4" aria-hidden="true" focusable="false" />
-              )}
-            </Button>
-            <span id={toggleWarningId} className="sr-only">
-              Warning: this will display your password on the screen.
-            </span>
-          </>
-        )}
-      </div>
-      {error && (
-        <p id={errorId} className="text-xs font-medium text-[var(--color-critical-fg)]">
-          {error}
-        </p>
-      )}
-    </div>
-  );
 }
 
 /** Props for {@link CreateUserDialog}. */
