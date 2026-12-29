@@ -2453,4 +2453,257 @@ mod tests {
             ));
         }
     }
+
+    fn collect_all_config_env_vars() -> std::collections::BTreeSet<String> {
+        let seen = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        let lookup = |key: &str| {
+            seen.borrow_mut().insert(key.to_string());
+            match key {
+                "DATABASE_URL" => Some("postgres://kinet:kinet@localhost:5432/kinet".to_string()),
+                "DECISION_API_PROVIDER" => Some("jev".to_string()),
+                "STORAGE_BUCKET" => Some("kinet-attachments".to_string()),
+                _ => None,
+            }
+        };
+        Config::from_lookup(lookup).expect("probe config should load");
+        seen.into_inner()
+    }
+
+    fn parse_kinet_api_compose_env(
+        path: &std::path::Path,
+    ) -> std::collections::BTreeMap<String, String> {
+        let content = std::fs::read_to_string(path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+        let mut in_services = false;
+        let mut in_kinet_api = false;
+        let mut in_environment = false;
+        let mut env_indent = 0usize;
+        let mut env_vars = std::collections::BTreeMap::new();
+
+        for raw_line in content.lines() {
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let indent = raw_line.len() - raw_line.trim_start_matches(' ').len();
+
+            if indent == 0 {
+                in_services = trimmed == "services:";
+                in_kinet_api = false;
+                in_environment = false;
+                continue;
+            }
+            if !in_services {
+                continue;
+            }
+            if indent == 2 {
+                in_kinet_api = trimmed == "kinet-api:";
+                in_environment = false;
+                continue;
+            }
+            if !in_kinet_api {
+                continue;
+            }
+            if in_environment {
+                if indent <= env_indent {
+                    in_environment = false;
+                } else if let Some((key, value)) = trimmed.split_once(':') {
+                    let value = value.trim().trim_matches('"').trim_matches('\'');
+                    env_vars.insert(key.trim().to_string(), value.to_string());
+                }
+            }
+            if !in_environment && trimmed == "environment:" {
+                in_environment = true;
+                env_indent = indent;
+            }
+        }
+
+        assert!(
+            !env_vars.is_empty(),
+            "failed to parse kinet-api environment map from {}",
+            path.display()
+        );
+        env_vars
+    }
+
+    #[test]
+    fn empty_and_blank_optional_env_vars_fall_back_to_defaults() {
+        let all_vars = collect_all_config_env_vars();
+        assert!(
+            all_vars.len() >= 70,
+            "expected at least 70 config env vars, found {}",
+            all_vars.len()
+        );
+
+        let unset = Config::from_lookup(lookup_from(&[])).expect("unset defaults should load");
+        for empty_val in ["", "   "] {
+            let pairs: Vec<(&str, &str)> = all_vars
+                .iter()
+                .filter(|name| name.as_str() != "DATABASE_URL")
+                .map(|name| (name.as_str(), empty_val))
+                .collect();
+            let loaded = Config::from_lookup(lookup_from(&pairs)).unwrap_or_else(|err| {
+                panic!("empty value '{empty_val}' must load defaults: {err}")
+            });
+
+            assert_eq!(loaded.host, unset.host);
+            assert_eq!(loaded.port, unset.port);
+            assert_eq!(loaded.jwt_issuer, unset.jwt_issuer);
+            assert_eq!(loaded.jwt_access_ttl_secs, unset.jwt_access_ttl_secs);
+            assert_eq!(loaded.refresh_ttl_days, unset.refresh_ttl_days);
+            assert_eq!(loaded.jwt_private_key_pem, unset.jwt_private_key_pem);
+            assert_eq!(loaded.jwt_public_key_pem, unset.jwt_public_key_pem);
+            assert_eq!(
+                loaded.jwt_secondary_public_key_pem,
+                unset.jwt_secondary_public_key_pem
+            );
+            assert_eq!(loaded.cookie_secure, unset.cookie_secure);
+            assert_eq!(loaded.archive_after_days, unset.archive_after_days);
+            assert_eq!(loaded.cors_allowed_origins, unset.cors_allowed_origins);
+            assert_eq!(loaded.decision_api, unset.decision_api);
+            assert_eq!(
+                loaded.suggestions_max_per_tenant_per_minute,
+                unset.suggestions_max_per_tenant_per_minute
+            );
+            assert_eq!(loaded.storage, unset.storage);
+            assert_eq!(loaded.attachment_max_bytes, unset.attachment_max_bytes);
+            assert_eq!(
+                loaded.attachment_upload_concurrency,
+                unset.attachment_upload_concurrency
+            );
+            assert_eq!(
+                loaded.attachment_upload_per_user_concurrency,
+                unset.attachment_upload_per_user_concurrency
+            );
+            assert_eq!(
+                loaded.attachment_upload_per_tenant_concurrency,
+                unset.attachment_upload_per_tenant_concurrency
+            );
+            assert_eq!(
+                loaded.attachment_upload_idle_timeout,
+                unset.attachment_upload_idle_timeout
+            );
+            assert_eq!(
+                loaded.attachment_upload_total_timeout,
+                unset.attachment_upload_total_timeout
+            );
+            assert_eq!(
+                loaded.tenant_max_attachment_bytes,
+                unset.tenant_max_attachment_bytes
+            );
+            assert_eq!(
+                loaded.max_open_upload_sessions_per_user,
+                unset.max_open_upload_sessions_per_user
+            );
+            assert_eq!(
+                loaded.password_hash_max_concurrent,
+                unset.password_hash_max_concurrent
+            );
+            assert_eq!(
+                loaded.password_hash_acquire_timeout_ms,
+                unset.password_hash_acquire_timeout_ms
+            );
+            assert_eq!(loaded.login_rate_limit, unset.login_rate_limit);
+            assert_eq!(loaded.app_base_url, unset.app_base_url);
+            assert_eq!(loaded.signup_enabled, unset.signup_enabled);
+            assert_eq!(loaded.max_tenants, unset.max_tenants);
+            assert_eq!(
+                loaded.signup_max_emails_per_hour,
+                unset.signup_max_emails_per_hour
+            );
+            assert_eq!(
+                loaded.signup_max_per_ip_per_hour,
+                unset.signup_max_per_ip_per_hour
+            );
+            assert_eq!(
+                loaded.signup_max_completed_per_email_per_day,
+                unset.signup_max_completed_per_email_per_day
+            );
+            assert_eq!(loaded.secret_encryption_key, unset.secret_encryption_key);
+            assert_eq!(loaded.secret_key_file, unset.secret_key_file);
+            assert_eq!(
+                loaded.secret_encryption_key_fallbacks,
+                unset.secret_encryption_key_fallbacks
+            );
+            assert_eq!(loaded.smtp_overrides, unset.smtp_overrides);
+            assert_eq!(loaded.email_worker, unset.email_worker);
+            assert_eq!(loaded.sync_max_ops_per_batch, unset.sync_max_ops_per_batch);
+            assert_eq!(loaded.tenant_max_tickets, unset.tenant_max_tickets);
+            assert_eq!(
+                loaded.tenant_max_comments_per_ticket,
+                unset.tenant_max_comments_per_ticket
+            );
+            assert_eq!(loaded.tenant_max_users, unset.tenant_max_users);
+            assert_eq!(
+                loaded.db_statement_timeout_ms,
+                unset.db_statement_timeout_ms
+            );
+            assert_eq!(
+                loaded.notification_max_recipients_per_event,
+                unset.notification_max_recipients_per_event
+            );
+            assert_eq!(
+                loaded.notification_retention_days,
+                unset.notification_retention_days
+            );
+        }
+    }
+
+    #[test]
+    fn compose_files_pass_through_all_config_env_vars() {
+        let all_vars = collect_all_config_env_vars();
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
+
+        // AWS Compose loads secrets from env_file (*.env) and uses a single SSM-managed RSA keypair.
+        const AWS_ENV_FILE_OR_FIXED_EXEMPTIONS: &[&str] = &[
+            "JWT_PRIVATE_KEY_PEM",
+            "JWT_PUBLIC_KEY_PEM",
+            "JWT_SECONDARY_PUBLIC_KEY_PEM",
+            "DECISION_API_KEY",
+            "STORAGE_ACCESS_KEY_ID",
+            "STORAGE_SECRET_ACCESS_KEY",
+            "SMTP_PASSWORD",
+        ];
+
+        for (rel_path, exemptions) in [
+            ("docker-compose.yml", &[][..]),
+            (
+                "infra/aws/docker-compose.yml",
+                AWS_ENV_FILE_OR_FIXED_EXEMPTIONS,
+            ),
+        ] {
+            let compose_path = repo_root.join(rel_path);
+            let env_map = parse_kinet_api_compose_env(&compose_path);
+
+            let missing: Vec<&str> = all_vars
+                .iter()
+                .map(String::as_str)
+                .filter(|name| !exemptions.contains(name) && !env_map.contains_key(*name))
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "{rel_path} is missing kinet-api environment variables: {missing:?}"
+            );
+
+            // Guard against copy-paste typos in `${VAR:-...}` interpolations.
+            for (key, value) in &env_map {
+                if let Some(rest) = value.strip_prefix("${") {
+                    if let Some(inner) = rest.strip_suffix('}') {
+                        let ref_var = inner.split([':', '-']).next().unwrap_or_default();
+                        if !matches!(
+                            key.as_str(),
+                            "DATABASE_URL" | "CORS_ALLOWED_ORIGINS" | "APP_BASE_URL"
+                        ) {
+                            assert_eq!(
+                                ref_var, key,
+                                "{rel_path}: {key} references unexpected variable '{ref_var}' in '{value}'"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
