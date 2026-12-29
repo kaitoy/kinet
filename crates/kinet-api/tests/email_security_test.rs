@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 fn extract_verify_token(body: &str) -> String {
     body.lines()
-        .find_map(|line| line.strip_prefix("https://kinet.example.com/verify-email?token="))
+        .find_map(|line| line.strip_prefix("https://kinet.example.com/verify-email#"))
         .expect("verification link in email body")
         .to_string()
 }

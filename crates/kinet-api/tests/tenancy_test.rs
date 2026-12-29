@@ -709,7 +709,7 @@ async fn email_verification_tokens_stay_scoped_to_their_tenant(pool: PgPool) {
         .message
         .body
         .lines()
-        .find_map(|line| line.strip_prefix("https://kinet.example.com/verify-email?token="))
+        .find_map(|line| line.strip_prefix("https://kinet.example.com/verify-email#"))
         .expect("token a in email")
         .to_string();
 

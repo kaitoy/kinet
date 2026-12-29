@@ -8,7 +8,8 @@ import { AuthCard, AuthLink } from './AuthCard';
 import { useAuth } from './AuthContext';
 
 /**
- * Page behind the link in an email verification message (`/verify-email?token=<token>`).
+ * Page behind the link in an email verification message (`/verify-email#<token>`). Links from older
+ * messages (`/verify-email?token=<token>`) are accepted too.
  * Opening the link alone does nothing so automated mail scanners cannot consume the token before
  * the recipient clicks the confirmation button.
  */

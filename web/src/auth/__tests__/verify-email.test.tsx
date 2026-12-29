@@ -36,7 +36,7 @@ describe('Email verification page', () => {
   }
 
   it('verifies token only after the user clicks the confirmation button', async () => {
-    const sent = open('/verify-email?token=verify-tok-123', {
+    const sent = open('/verify-email#verify-tok-123', {
       'verify-email': () =>
         jsonResponse({ email_verified: true, email_verified_at: '2026-12-28T05:00:00Z' }),
     });
@@ -51,6 +51,7 @@ describe('Email verification page', () => {
     expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('/login');
   });
 
+  // Links sent before tokens moved to the fragment still use the query string.
   it('shows server validation error for invalid or expired tokens', async () => {
     open('/verify-email?token=expired-tok', {
       'verify-email': () =>
@@ -93,7 +94,7 @@ describe('Email verification page', () => {
     };
     const verifiedAt = '2026-12-28T05:00:00Z';
 
-    open('/verify-email?token=verify-tok-signed-in', {
+    open('/verify-email#verify-tok-signed-in', {
       refresh: () =>
         jsonResponse({
           access_token: 'token-a',
