@@ -25,6 +25,7 @@ import {
   getPriorityOptions,
   getStatusOptions,
 } from '@/shared/ticketSchema';
+import { validateTicketTitleLength } from '@/shared/ticketTextLimits';
 import {
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
@@ -307,7 +308,17 @@ export function buildTicketColumns({
         editCell(ticket, ticket.title, {
           field: 'title',
           value: ticket.title,
-          toPatch: (title) => ({ title }),
+          toPatch: (title) => {
+            const trimmed = title.trim();
+            if (!trimmed) {
+              throw new Error('Ticket title must not be empty');
+            }
+            const lengthError = validateTicketTitleLength(trimmed);
+            if (lengthError) {
+              throw new Error(lengthError);
+            }
+            return { title: trimmed };
+          },
         }),
     },
     {
@@ -586,7 +597,7 @@ export function buildTicketColumns({
             if (error) {
               throw new Error(error);
             }
-            return { details: { ...details, ...changed } };
+            return { details: { ...details, ...changed }, ticket_type: ticket.ticket_type };
           },
           options:
             rowField.field_kind === 'boolean' || rowField.field_kind === 'select'

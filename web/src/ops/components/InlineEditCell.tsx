@@ -1,5 +1,5 @@
 import { ChevronDown, CircleAlert, Pencil } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
@@ -37,11 +37,11 @@ export interface InlineEditCellProps {
   options?: () => readonly FieldSelectOption[];
 }
 
-function ErrorMark({ message }: { message: string }) {
+function ErrorMark({ id, message }: { id: string; message: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span role="alert" className="inline-flex shrink-0 text-destructive">
+        <span id={id} role="alert" className="inline-flex shrink-0 text-destructive">
           <CircleAlert className="size-3.5" aria-hidden="true" focusable="false" />
           <span className="sr-only">{message}</span>
         </span>
@@ -61,6 +61,7 @@ function ErrorMark({ message }: { message: string }) {
  * open and shows the message beside it.
  */
 export function InlineEditCell({ label, value, display, onCommit, options }: InlineEditCellProps) {
+  const errorId = useId();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -156,6 +157,7 @@ export function InlineEditCell({ label, value, display, onCommit, options }: Inl
         aria-haspopup="listbox"
         aria-label={label}
         aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
         onClick={startEditing}
         onKeyDown={handleTriggerKeyDown}
         className={cn(
@@ -177,6 +179,7 @@ export function InlineEditCell({ label, value, display, onCommit, options }: Inl
         autoFocus
         aria-label={label}
         aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
@@ -227,7 +230,7 @@ export function InlineEditCell({ label, value, display, onCommit, options }: Inl
   return (
     <div className={cn('flex min-w-0 items-center gap-1', !options && 'group/cell')}>
       {control}
-      {error && <ErrorMark message={error} />}
+      {error && <ErrorMark id={errorId} message={error} />}
     </div>
   );
 }

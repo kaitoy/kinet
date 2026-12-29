@@ -6,6 +6,13 @@ import {
   isClosedStatusFromSchema,
 } from '../../shared/ticketSchema';
 import {
+  validateCommentBodyLength,
+  validateDetailTextLength,
+  validateDetailsJsonSize,
+  validateTicketDescriptionLength,
+  validateTicketTitleLength,
+} from '../../shared/ticketTextLimits';
+import {
   TICKET_KEY_PREFIXES,
   type CommentVisibility,
   type LinkType,
@@ -75,6 +82,51 @@ function normalizeOptionalTrimmed(value: string | null | undefined): string | nu
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function validateDetailsForLocalWrite(
+  details: Record<string, unknown>,
+  schema: TicketSchemaBundle,
+  ticketType?: TicketType,
+): void {
+  for (const [key, value] of Object.entries(details)) {
+    if (typeof value !== 'string') {
+      continue;
+    }
+    const matchingFields = schema.fields.filter(
+      (field) =>
+        field.storage_kind === 'detail' &&
+        field.field_key === key &&
+        (ticketType === undefined || field.scope === 'global' || field.scope === ticketType),
+    );
+    if (matchingFields.length === 0) {
+      continue;
+    }
+    const allText = matchingFields.every((field) => field.field_kind === 'text');
+    const allTextOrTextarea = matchingFields.every(
+      (field) => field.field_kind === 'text' || field.field_kind === 'textarea',
+    );
+    if (allText) {
+      const err = validateDetailTextLength(matchingFields[0].label, 'text', value);
+      if (err) {
+        throw new Error(err);
+      }
+    } else if (allTextOrTextarea) {
+      const err = validateDetailTextLength(matchingFields[0].label, 'textarea', value);
+      if (err) {
+        throw new Error(err);
+      }
+    }
+  }
+
+  const sizeError = validateDetailsJsonSize(details);
+  if (sizeError) {
+    throw new Error(sizeError);
+  }
+}
+
+/**
+ * Optimistically inserts a new ticket row into local OPFS SQLite after validating required
+ * fields and backend text/JSON size limits so invalid writes never enter the sync queue.
+ */
 export async function createTicketOptimistic<T extends TicketType>(
   db: CommonPowerSyncDatabase,
   input: CreateTicketInput<T>,
@@ -84,6 +136,19 @@ export async function createTicketOptimistic<T extends TicketType>(
   if (!title) {
     throw new Error('Ticket title is required');
   }
+  const titleError = validateTicketTitleLength(title);
+  if (titleError) {
+    throw new Error(titleError);
+  }
+
+  const description = input.description ?? '';
+  const descriptionError = validateTicketDescriptionLength(description);
+  if (descriptionError) {
+    throw new Error(descriptionError);
+  }
+
+  const detailsObj = (input.details ?? {}) as Record<string, unknown>;
+  validateDetailsForLocalWrite(detailsObj, schema, input.ticket_type);
 
   const requesterId = input.requester_id ?? null;
   const requesterEmail = normalizeOptionalEmail(input.requester_email);
@@ -96,10 +161,9 @@ export async function createTicketOptimistic<T extends TicketType>(
   const placeholderKey = `${TICKET_KEY_PREFIXES[input.ticket_type]}...`;
   const status = input.status ?? getInitialStatus(schema, input.ticket_type);
   const priority = input.priority ?? getDefaultPriority(schema);
-  const description = input.description ?? '';
   const assigneeId = input.assignee_id ?? null;
   const assigneeGroupId = input.assignee_group_id ?? null;
-  const detailsJson = JSON.stringify(input.details ?? {});
+  const detailsJson = JSON.stringify(detailsObj);
   const nowIso = new Date().toISOString();
   const closedAt = isClosedStatusFromSchema(schema, input.ticket_type, status) ? nowIso : null;
 
@@ -133,6 +197,10 @@ export async function createTicketOptimistic<T extends TicketType>(
   return id;
 }
 
+/**
+ * Optimistically updates only the specified columns on a local ticket row after validating
+ * backend text and `details` JSON size limits so oversized edits never enter the sync queue.
+ */
 export async function updateTicketOptimistic(
   db: CommonPowerSyncDatabase,
   id: string,
@@ -147,11 +215,19 @@ export async function updateTicketOptimistic(
     if (!trimmed) {
       throw new Error('Ticket title must not be empty');
     }
+    const titleError = validateTicketTitleLength(trimmed);
+    if (titleError) {
+      throw new Error(titleError);
+    }
     assignments.push('title = ?');
     params.push(trimmed);
   }
 
   if (patch.description !== undefined) {
+    const descriptionError = validateTicketDescriptionLength(patch.description);
+    if (descriptionError) {
+      throw new Error(descriptionError);
+    }
     assignments.push('description = ?');
     params.push(patch.description);
   }
@@ -192,6 +268,7 @@ export async function updateTicketOptimistic(
   }
 
   if (patch.details !== undefined) {
+    validateDetailsForLocalWrite(patch.details, schema, patch.ticket_type);
     assignments.push('details = ?');
     params.push(JSON.stringify(patch.details));
   }
@@ -213,6 +290,10 @@ export async function updateTicketOptimistic(
   await db.execute(`UPDATE tickets SET ${assignments.join(', ')} WHERE id = ?`, params);
 }
 
+/**
+ * Optimistically inserts a new ticket comment into local OPFS SQLite after validating
+ * non-empty trimmed content and the backend comment length limit.
+ */
 export async function addCommentOptimistic(
   db: CommonPowerSyncDatabase,
   input: AddCommentInput,
@@ -220,6 +301,10 @@ export async function addCommentOptimistic(
   const body = input.body.trim();
   if (!body) {
     throw new Error('Comment body is required');
+  }
+  const bodyError = validateCommentBodyLength(body);
+  if (bodyError) {
+    throw new Error(bodyError);
   }
 
   const id = generateUuidV7();
@@ -235,6 +320,10 @@ export async function addCommentOptimistic(
   return id;
 }
 
+/**
+ * Optimistically updates an existing comment body in local OPFS SQLite after validating
+ * non-empty trimmed content and the backend comment length limit.
+ */
 export async function editCommentOptimistic(
   db: CommonPowerSyncDatabase,
   id: string,
@@ -243,6 +332,10 @@ export async function editCommentOptimistic(
   const trimmed = body.trim();
   if (!trimmed) {
     throw new Error('Comment body must not be empty');
+  }
+  const bodyError = validateCommentBodyLength(trimmed);
+  if (bodyError) {
+    throw new Error(bodyError);
   }
 
   const nowIso = new Date().toISOString();
