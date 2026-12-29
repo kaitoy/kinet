@@ -114,6 +114,8 @@ services:
       ARCHIVE_AFTER_DAYS: "${ARCHIVE_AFTER_DAYS:-90}"
       COOKIE_SECURE: "true"
       CORS_ALLOWED_ORIGINS: "${APP_URL}"
+      # CloudFront and Nginx; without this all clients share one address in the per-IP limits
+      TRUSTED_PROXY_HOPS: "2"
       # Leave DECISION_API_PROVIDER and DECISION_API_BASE_URL empty to disable AI decision suggestions
       DECISION_API_PROVIDER: "${DECISION_API_PROVIDER:-}"
       DECISION_API_BASE_URL: "${DECISION_API_BASE_URL:-}"
