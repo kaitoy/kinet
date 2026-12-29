@@ -115,11 +115,13 @@ async fn mail_setup(state: &AppState) -> Result<Option<(ResolvedSmtpConfig, &str
 }
 
 /// Render fixed-prose verification email text containing no user- or tenant-supplied strings.
+///
+/// The token goes in the URL fragment, which browsers never send, so it stays out of access logs.
 fn verification_email_body(base_url: &str, token: &str) -> String {
     format!(
         "Please verify this email address to receive notification emails from kinet.\n\n\
          Open this link within {VERIFICATION_TOKEN_TTL_HOURS} hours to confirm your address:\n\n\
-         {base_url}/verify-email?token={token}\n\n\
+         {base_url}/verify-email#{token}\n\n\
          If you did not expect this email, you can ignore it. No notification emails will be \
          sent to this address until it is verified.\n"
     )
