@@ -36,6 +36,10 @@ import {
   type DetailDraftValue,
 } from '@/shared/ticketSchema';
 import {
+  validateTicketDescriptionLength,
+  validateTicketTitleLength,
+} from '@/shared/ticketTextLimits';
+import {
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
   type Priority,
@@ -85,6 +89,7 @@ export function CreateTicketModal({
   const db = dbProp ?? contextDb;
   const schema = useOpsTicketSchema();
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const descriptionInputRef = useRef<HTMLTextAreaElement | null>(null);
   const idPrefix = useId();
 
   const [ticketType, setTicketType] = useState<TicketType>(initialTicketType);
@@ -114,6 +119,8 @@ export function CreateTicketModal({
     () => getDetailFields(schema, ticketType),
     [schema, ticketType],
   );
+  const titleLengthError = validateTicketTitleLength(title);
+  const descriptionLengthError = validateTicketDescriptionLength(description.trim());
 
   const wasOpenRef = useRef(false);
 
@@ -168,6 +175,20 @@ export function CreateTicketModal({
       titleInputRef.current?.focus();
       return;
     }
+    const titleError = validateTicketTitleLength(trimmedTitle);
+    if (titleError) {
+      setErrorMessage(titleError);
+      titleInputRef.current?.focus();
+      return;
+    }
+
+    const trimmedDescription = description.trim();
+    const descriptionError = validateTicketDescriptionLength(trimmedDescription);
+    if (descriptionError) {
+      setErrorMessage(descriptionError);
+      descriptionInputRef.current?.focus();
+      return;
+    }
 
     let resolvedRequesterId: string | null = null;
     let resolvedRequesterEmail: string | null = null;
@@ -205,7 +226,7 @@ export function CreateTicketModal({
       const payload = {
         ticket_type: ticketType,
         title: trimmedTitle,
-        description: description.trim(),
+        description: trimmedDescription,
         status: status as TicketStatus<typeof ticketType>,
         priority,
         requester_id: resolvedRequesterId,
@@ -375,8 +396,18 @@ export function CreateTicketModal({
               autoFocus
               placeholder="Concise summary of the ticket"
               value={title}
+              aria-invalid={titleLengthError ? true : undefined}
+              aria-describedby={titleLengthError ? `${idPrefix}-title-error` : undefined}
               onChange={(event) => setTitle(event.target.value)}
             />
+            {titleLengthError && (
+              <p
+                id={`${idPrefix}-title-error`}
+                className="text-xs font-medium text-[var(--color-critical-fg)] tabular-nums"
+              >
+                {titleLengthError}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -387,12 +418,25 @@ export function CreateTicketModal({
               Description
             </Label>
             <Textarea
+              ref={descriptionInputRef}
               id={`${idPrefix}-description`}
               rows={3}
               className="min-h-[4.5rem]"
               value={description}
+              aria-invalid={descriptionLengthError ? true : undefined}
+              aria-describedby={
+                descriptionLengthError ? `${idPrefix}-description-error` : undefined
+              }
               onChange={(event) => setDescription(event.target.value)}
             />
+            {descriptionLengthError && (
+              <p
+                id={`${idPrefix}-description-error`}
+                className="text-xs font-medium text-[var(--color-critical-fg)] tabular-nums"
+              >
+                {descriptionLengthError}
+              </p>
+            )}
           </div>
 
           <fieldset className="flex flex-col gap-3 rounded-[var(--radius-control)] border border-border p-3.5">

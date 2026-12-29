@@ -1,4 +1,9 @@
 import {
+  mergeDetailsForSizeCheck,
+  validateDetailTextLength,
+  validateDetailsJsonSize,
+} from './ticketTextLimits';
+import {
   CLOSED_STATUSES,
   DEFAULT_INITIAL_STATUS,
   OPEN_STATUSES,
@@ -720,6 +725,7 @@ export function buildDynamicDetailsPayload(
   opts: { mode: 'create' | 'update'; existingDetails?: Record<string, unknown> | null },
 ): { details: Record<string, unknown>; error: string | null } {
   const details: Record<string, unknown> = {};
+  let hasChanged = false;
 
   for (const field of fields) {
     const rawDraft = draft[field.field_key];
@@ -787,6 +793,15 @@ export function buildDynamicDetailsPayload(
           error: `${field.label} is required.`,
         };
       }
+      if (
+        typeof parsed === 'string' &&
+        (field.field_kind === 'text' || field.field_kind === 'textarea')
+      ) {
+        const lengthError = validateDetailTextLength(field.label, field.field_kind, parsed);
+        if (lengthError) {
+          return { details: {}, error: lengthError };
+        }
+      }
       if (parsed !== null) {
         details[field.field_key] = parsed;
       }
@@ -799,12 +814,19 @@ export function buildDynamicDetailsPayload(
             error: `${field.label} is inactive and cannot be set to a new value.`,
           };
         }
+        if (!unchanged) {
+          hasChanged = true;
+        }
         if (parsed === null && hadExisting) {
           details[field.field_key] = null;
         } else if (parsed !== null) {
           details[field.field_key] = parsed;
         }
         continue;
+      }
+
+      if (!unchanged) {
+        hasChanged = true;
       }
 
       if (field.is_required && parsed === null && hadExisting) {
@@ -814,6 +836,17 @@ export function buildDynamicDetailsPayload(
         };
       }
 
+      if (
+        !unchanged &&
+        typeof parsed === 'string' &&
+        (field.field_kind === 'text' || field.field_kind === 'textarea')
+      ) {
+        const lengthError = validateDetailTextLength(field.label, field.field_kind, parsed);
+        if (lengthError) {
+          return { details: {}, error: lengthError };
+        }
+      }
+
       if (parsed === null) {
         if (hadExisting || existingVal !== undefined) {
           details[field.field_key] = null;
@@ -821,6 +854,20 @@ export function buildDynamicDetailsPayload(
       } else {
         details[field.field_key] = parsed;
       }
+    }
+  }
+
+  if (opts.mode === 'create') {
+    const sizeError = validateDetailsJsonSize(details);
+    if (sizeError) {
+      return { details: {}, error: sizeError };
+    }
+  } else if (hasChanged) {
+    const sizeError = validateDetailsJsonSize(
+      mergeDetailsForSizeCheck(opts.existingDetails, details),
+    );
+    if (sizeError) {
+      return { details: {}, error: sizeError };
     }
   }
 

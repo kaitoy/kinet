@@ -71,6 +71,11 @@ import {
   type DetailDraftValue,
 } from '@/shared/ticketSchema';
 import {
+  validateCommentBodyLength,
+  validateTicketDescriptionLength,
+  validateTicketTitleLength,
+} from '@/shared/ticketTextLimits';
+import {
   COMMENT_VISIBILITIES,
   LINK_TYPES,
   TICKET_TYPE_LABELS,
@@ -589,6 +594,13 @@ export function TicketDetail({
   });
   const titleDirty = effectiveTitleDraft.trim() !== currentTicket.title;
   const descriptionDirty = effectiveDescriptionDraft !== currentTicket.description;
+  const titleLengthError = !readOnly ? validateTicketTitleLength(effectiveTitleDraft) : null;
+  const descriptionLengthError = !readOnly
+    ? validateTicketDescriptionLength(effectiveDescriptionDraft)
+    : null;
+  const newCommentLengthError = !readOnly ? validateCommentBodyLength(newCommentBody) : null;
+  const editCommentLengthError =
+    !readOnly && editingCommentId !== null ? validateCommentBodyLength(editingCommentBody) : null;
   const requesterUser = currentTicket.requester_id
     ? usersById.get(currentTicket.requester_id)
     : undefined;
@@ -667,6 +679,11 @@ export function TicketDetail({
       setActionError('Title must not be empty.');
       return;
     }
+    const titleError = validateTicketTitleLength(effectiveTitleDraft);
+    if (titleError) {
+      setActionError(titleError);
+      return;
+    }
     await requireDbAndRun((database) =>
       updateTicketOptimistic(database, currentTicket.id, { title: effectiveTitleDraft }),
     );
@@ -674,6 +691,11 @@ export function TicketDetail({
 
   async function handleDescriptionSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const descriptionError = validateTicketDescriptionLength(effectiveDescriptionDraft);
+    if (descriptionError) {
+      setActionError(descriptionError);
+      return;
+    }
     await requireDbAndRun((database) =>
       updateTicketOptimistic(database, currentTicket.id, {
         description: effectiveDescriptionDraft,
@@ -898,6 +920,11 @@ export function TicketDetail({
       setActionError('Comment body cannot be empty.');
       return;
     }
+    const commentError = validateCommentBodyLength(newCommentBody);
+    if (commentError) {
+      setActionError(commentError);
+      return;
+    }
     const targetTicketId = currentTicket.id;
     const visibility = newCommentVisibility;
     const files = stagedCommentFiles;
@@ -924,6 +951,11 @@ export function TicketDetail({
     event.preventDefault();
     if (!editingCommentBody.trim()) {
       setActionError('Comment body cannot be empty.');
+      return;
+    }
+    const commentError = validateCommentBodyLength(editingCommentBody);
+    if (commentError) {
+      setActionError(commentError);
       return;
     }
     await requireDbAndRun(async (database) => {
@@ -1002,6 +1034,8 @@ export function TicketDetail({
               type="text"
               className="min-w-72 flex-1 text-lg font-bold tracking-[-0.01em]"
               value={effectiveTitleDraft}
+              aria-invalid={titleLengthError ? true : undefined}
+              aria-describedby={titleLengthError ? `${idPrefix}-title-error` : undefined}
               onChange={(event) => setTitleDraft(event.target.value)}
             />
             {titleDirty && (
@@ -1018,6 +1052,14 @@ export function TicketDetail({
                   Reset
                 </Button>
               </div>
+            )}
+            {titleLengthError && (
+              <p
+                id={`${idPrefix}-title-error`}
+                className="w-full text-xs font-medium text-[var(--color-critical-fg)] tabular-nums"
+              >
+                {titleLengthError}
+              </p>
             )}
           </form>
         )}
@@ -1359,11 +1401,23 @@ export function TicketDetail({
                     id={`${idPrefix}-description`}
                     rows={4}
                     value={effectiveDescriptionDraft}
+                    aria-invalid={descriptionLengthError ? true : undefined}
+                    aria-describedby={
+                      descriptionLengthError ? `${idPrefix}-description-error` : undefined
+                    }
                     onChange={(event) => setDescriptionDraft(event.target.value)}
                     onPaste={pasteFilesHandler(canAttach, (files) =>
                       enqueueUploads(files, { visibility: ticketUploadVisibility }),
                     )}
                   />
+                  {descriptionLengthError && (
+                    <p
+                      id={`${idPrefix}-description-error`}
+                      className="text-xs font-medium text-[var(--color-critical-fg)] tabular-nums"
+                    >
+                      {descriptionLengthError}
+                    </p>
+                  )}
                   {descriptionDirty && (
                     <div>
                       <Button type="submit" size="compact">
@@ -1879,8 +1933,22 @@ export function TicketDetail({
                               id={`${idPrefix}-edit-comment-${comment.id}`}
                               rows={3}
                               value={editingCommentBody}
+                              aria-invalid={editCommentLengthError ? true : undefined}
+                              aria-describedby={
+                                editCommentLengthError
+                                  ? `${idPrefix}-edit-comment-${comment.id}-error`
+                                  : undefined
+                              }
                               onChange={(event) => setEditingCommentBody(event.target.value)}
                             />
+                            {editCommentLengthError && (
+                              <p
+                                id={`${idPrefix}-edit-comment-${comment.id}-error`}
+                                className="text-xs font-medium text-[var(--color-critical-fg)] tabular-nums"
+                              >
+                                {editCommentLengthError}
+                              </p>
+                            )}
                             <div className="inline-flex items-center gap-1.5">
                               <Button type="submit" size="compact">
                                 Save
@@ -1973,11 +2041,23 @@ export function TicketDetail({
                           : 'Public reply visible to requester...'
                       }
                       value={newCommentBody}
+                      aria-invalid={newCommentLengthError ? true : undefined}
+                      aria-describedby={
+                        newCommentLengthError ? `${idPrefix}-new-comment-error` : undefined
+                      }
                       onChange={(event) => setNewCommentBody(event.target.value)}
                       onPaste={pasteFilesHandler(canAttach, (files) =>
                         setStagedCommentFiles((prev) => [...prev, ...files]),
                       )}
                     />
+                    {newCommentLengthError && (
+                      <p
+                        id={`${idPrefix}-new-comment-error`}
+                        className="text-xs font-medium text-[var(--color-critical-fg)] tabular-nums"
+                      >
+                        {newCommentLengthError}
+                      </p>
+                    )}
                   </div>
 
                   {canAttach && (

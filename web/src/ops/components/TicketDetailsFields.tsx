@@ -18,6 +18,7 @@ import {
   getDetailFields,
   type DetailDraftValue,
 } from '@/shared/ticketSchema';
+import { validateDetailTextLength } from '@/shared/ticketTextLimits';
 import type { FieldSuggestion, TicketFieldDefinition, TicketType } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { buildDetailSelectOptions } from '../ticketFieldMeta';
@@ -80,6 +81,17 @@ export function TicketDetailsFields({
         const suggestion = suggestions?.[field.field_key];
         const isInactiveField = !field.is_active;
         const fieldDisabled = disabled || isInactiveField;
+        const trimmedValue = stringValue.trim();
+        const existingVal = existingDetails?.[field.field_key];
+        const isGrandfathered = existingVal !== undefined && existingVal === trimmedValue;
+        const lengthError =
+          !fieldDisabled &&
+          !isGrandfathered &&
+          trimmedValue.length > 0 &&
+          (field.field_kind === 'text' || field.field_kind === 'textarea')
+            ? validateDetailTextLength(field.label, field.field_kind, trimmedValue)
+            : null;
+        const errorId = `${inputId}-error`;
 
         const isFullWidth = field.field_kind === 'textarea' || field.field_kind === 'multi_select';
 
@@ -215,17 +227,29 @@ export function TicketDetailsFields({
                     </SelectContent>
                   </Select>
                 ) : field.field_kind === 'textarea' ? (
-                  <Textarea
-                    id={inputId}
-                    name={field.field_key}
-                    className="min-h-[4.5rem]"
-                    rows={3}
-                    value={stringValue}
-                    placeholder={field.placeholder ?? undefined}
-                    disabled={fieldDisabled}
-                    required={field.is_required && !isInactiveField}
-                    onChange={(event) => onChange(field.field_key, event.target.value)}
-                  />
+                  <>
+                    <Textarea
+                      id={inputId}
+                      name={field.field_key}
+                      className="min-h-[4.5rem]"
+                      rows={3}
+                      value={stringValue}
+                      placeholder={field.placeholder ?? undefined}
+                      disabled={fieldDisabled}
+                      required={field.is_required && !isInactiveField}
+                      aria-invalid={lengthError ? true : undefined}
+                      aria-describedby={lengthError ? errorId : undefined}
+                      onChange={(event) => onChange(field.field_key, event.target.value)}
+                    />
+                    {lengthError && (
+                      <p
+                        id={errorId}
+                        className="text-xs font-medium text-[var(--color-critical-fg)] tabular-nums"
+                      >
+                        {lengthError}
+                      </p>
+                    )}
+                  </>
                 ) : field.field_kind === 'number' ? (
                   <Input
                     id={inputId}
@@ -240,24 +264,37 @@ export function TicketDetailsFields({
                     onChange={(event) => onChange(field.field_key, event.target.value)}
                   />
                 ) : (
-                  <Input
-                    id={inputId}
-                    name={field.field_key}
-                    type="text"
-                    className={cn(
-                      field.field_kind === 'datetime' && 'font-mono text-[0.8125rem] tabular-nums',
+                  <>
+                    <Input
+                      id={inputId}
+                      name={field.field_key}
+                      type="text"
+                      className={cn(
+                        field.field_kind === 'datetime' &&
+                          'font-mono text-[0.8125rem] tabular-nums',
+                      )}
+                      value={stringValue}
+                      placeholder={
+                        field.placeholder ||
+                        (field.field_kind === 'datetime'
+                          ? 'YYYY-MM-DD or 2026-12-05T09:00:00Z'
+                          : undefined)
+                      }
+                      disabled={fieldDisabled}
+                      required={field.is_required && !isInactiveField}
+                      aria-invalid={lengthError ? true : undefined}
+                      aria-describedby={lengthError ? errorId : undefined}
+                      onChange={(event) => onChange(field.field_key, event.target.value)}
+                    />
+                    {lengthError && (
+                      <p
+                        id={errorId}
+                        className="text-xs font-medium text-[var(--color-critical-fg)] tabular-nums"
+                      >
+                        {lengthError}
+                      </p>
                     )}
-                    value={stringValue}
-                    placeholder={
-                      field.placeholder ||
-                      (field.field_kind === 'datetime'
-                        ? 'YYYY-MM-DD or 2026-12-05T09:00:00Z'
-                        : undefined)
-                    }
-                    disabled={fieldDisabled}
-                    required={field.is_required && !isInactiveField}
-                    onChange={(event) => onChange(field.field_key, event.target.value)}
-                  />
+                  </>
                 )}
               </>
             )}
