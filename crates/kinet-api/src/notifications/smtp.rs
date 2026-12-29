@@ -290,6 +290,51 @@ pub struct LettreEmailSender;
 struct LettreEmailSession {
     transport: AsyncSmtpTransport<Tokio1Executor>,
     config: ResolvedSmtpConfig,
+    send_timeout: Duration,
+}
+
+impl LettreEmailSession {
+    fn open(config: &ResolvedSmtpConfig, send_timeout: Duration) -> Result<Self, EmailSendError> {
+        let tls = match config.security {
+            SmtpSecurity::None => Tls::None,
+            SmtpSecurity::Starttls => {
+                let params =
+                    TlsParameters::new(config.host.clone()).map_err(|err| EmailSendError {
+                        reason: format!("failed to configure STARTTLS: {err}"),
+                        permanent: false,
+                    })?;
+                Tls::Required(params)
+            }
+            SmtpSecurity::Ssl => {
+                let params =
+                    TlsParameters::new(config.host.clone()).map_err(|err| EmailSendError {
+                        reason: format!("failed to configure SSL/TLS: {err}"),
+                        permanent: false,
+                    })?;
+                Tls::Wrapper(params)
+            }
+        };
+
+        let mut builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.host)
+            .port(config.port)
+            .tls(tls)
+            .timeout(Some(send_timeout))
+            .pool_config(PoolConfig::new());
+
+        if let Some(username) = non_empty_trimmed(config.username.as_deref()) {
+            let password = config.password.as_deref().ok_or_else(|| EmailSendError {
+                reason: "SMTP username is configured without a password".to_string(),
+                permanent: false,
+            })?;
+            builder = builder.credentials(Credentials::new(username, password.to_string()));
+        }
+
+        Ok(Self {
+            transport: builder.build(),
+            config: config.clone(),
+            send_timeout,
+        })
+    }
 }
 
 impl EmailSession for LettreEmailSession {
@@ -299,11 +344,21 @@ impl EmailSession for LettreEmailSession {
     ) -> BoxFuture<'a, Result<(), EmailSendError>> {
         Box::pin(async move {
             let email = build_lettre_message(&self.config, message)?;
-            self.transport
-                .send(email)
-                .await
-                .map(|_| ())
-                .map_err(map_smtp_transport_error)
+            let timeout = self.send_timeout;
+            // `lettre`'s `AsyncSmtpTransport::timeout` only bounds each per-IP TCP connect
+            // attempt and does not time out SMTP command/response I/O. Bound the whole send
+            // so unreachable multi-IP relays or stalled peers fail cleanly before proxy timeouts.
+            match tokio::time::timeout(timeout, self.transport.send(email)).await {
+                Ok(Ok(_)) => Ok(()),
+                Ok(Err(err)) => Err(map_smtp_transport_error(err)),
+                Err(_) => Err(EmailSendError {
+                    reason: format!(
+                        "SMTP delivery timed out after {}s",
+                        timeout.as_secs().max(1)
+                    ),
+                    permanent: false,
+                }),
+            }
         })
     }
 }
@@ -314,44 +369,10 @@ impl EmailSender for LettreEmailSender {
         config: &'a ResolvedSmtpConfig,
     ) -> BoxFuture<'a, Result<Box<dyn EmailSession>, EmailSendError>> {
         Box::pin(async move {
-            let tls = match config.security {
-                SmtpSecurity::None => Tls::None,
-                SmtpSecurity::Starttls => {
-                    let params =
-                        TlsParameters::new(config.host.clone()).map_err(|err| EmailSendError {
-                            reason: format!("failed to configure STARTTLS: {err}"),
-                            permanent: false,
-                        })?;
-                    Tls::Required(params)
-                }
-                SmtpSecurity::Ssl => {
-                    let params =
-                        TlsParameters::new(config.host.clone()).map_err(|err| EmailSendError {
-                            reason: format!("failed to configure SSL/TLS: {err}"),
-                            permanent: false,
-                        })?;
-                    Tls::Wrapper(params)
-                }
-            };
-
-            let mut builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.host)
-                .port(config.port)
-                .tls(tls)
-                .timeout(Some(Duration::from_secs(DEFAULT_SMTP_TIMEOUT_SECS)))
-                .pool_config(PoolConfig::new());
-
-            if let Some(username) = non_empty_trimmed(config.username.as_deref()) {
-                let password = config.password.as_deref().ok_or_else(|| EmailSendError {
-                    reason: "SMTP username is configured without a password".to_string(),
-                    permanent: false,
-                })?;
-                builder = builder.credentials(Credentials::new(username, password.to_string()));
-            }
-
-            let session: Box<dyn EmailSession> = Box::new(LettreEmailSession {
-                transport: builder.build(),
-                config: config.clone(),
-            });
+            let session: Box<dyn EmailSession> = Box::new(LettreEmailSession::open(
+                config,
+                Duration::from_secs(DEFAULT_SMTP_TIMEOUT_SECS),
+            )?);
             Ok(session)
         })
     }
@@ -1512,5 +1533,51 @@ mod tests {
                 .await
                 .unwrap_or_else(|err| panic!("open_session failed for {security:?}: {err}"));
         }
+    }
+
+    #[tokio::test]
+    async fn lettre_session_times_out_on_stalled_server() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind stalled listener");
+        let port = listener.local_addr().expect("listener addr").port();
+
+        // Accept the TCP connection and keep it open without sending a 220 SMTP banner.
+        let _server = tokio::spawn(async move {
+            if let Ok((_sock, _)) = listener.accept().await {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+        });
+
+        let config = ResolvedSmtpConfig {
+            host: "127.0.0.1".to_string(),
+            port,
+            security: SmtpSecurity::None,
+            username: None,
+            password: None,
+            from_email: "noreply@example.com".to_string(),
+            from_name: None,
+        };
+        let session =
+            LettreEmailSession::open(&config, Duration::from_millis(150)).expect("open session");
+        let message = OutboundEmailMessage {
+            to: "user@example.com".to_string(),
+            subject: "Timeout check".to_string(),
+            body: "Body".to_string(),
+            message_id: None,
+            in_reply_to: None,
+            references: Vec::new(),
+        };
+
+        let err = tokio::time::timeout(Duration::from_secs(1), session.send(&message))
+            .await
+            .expect("session.send must respect send_timeout instead of hanging")
+            .expect_err("stalled server must return an error");
+        assert!(!err.permanent, "timeout error must be transient: {err:?}");
+        assert!(
+            err.reason.contains("timed out"),
+            "expected timeout reason, got: {}",
+            err.reason
+        );
     }
 }

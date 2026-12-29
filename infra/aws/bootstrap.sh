@@ -56,10 +56,12 @@ chmod 644 \
   /opt/kinet/demo-reset.sql \
   /opt/kinet/seed-demo.mjs
 
-set -a
+# Load config.env into shell variables only (without `set -a`) so raw values from
+# config.env are never exported into `docker compose`, where shell environment variables
+# take precedence over the rendered /opt/kinet/.env (for example, SMTP_RESEND_BRIDGE=true
+# rewrites SMTP_HOST/PORT/SECURITY inside .env).
 # shellcheck source=/dev/null
 source /opt/kinet/config.env
-set +a
 
 COMPOSE_PLUGIN="/usr/local/lib/docker/cli-plugins/docker-compose"
 if [ "$(docker compose version --short 2>/dev/null || true)" != "${COMPOSE_VERSION#v}" ]; then
@@ -70,13 +72,18 @@ if [ "$(docker compose version --short 2>/dev/null || true)" != "${COMPOSE_VERSI
   chmod 755 "$COMPOSE_PLUGIN"
 fi
 
-export DB_HOST="${DB_HOST:-postgres}"
-export STORAGE_BUCKET="${STORAGE_BUCKET:-${ATTACHMENT_BUCKET}}"
-export STORAGE_REGION="${STORAGE_REGION:-${AWS_DEFAULT_REGION}}"
-export AUTO_SEED_DEMO="${AUTO_SEED_DEMO:-true}"
+AUTO_SEED_DEMO="${AUTO_SEED_DEMO:-true}"
 
 echo "[kinet-bootstrap] Rendering runtime env files from SSM Parameter Store (${SSM_PREFIX})..."
-python3 - <<'PY'
+(
+  set -a
+  # shellcheck source=/dev/null
+  source /opt/kinet/config.env
+  set +a
+  export DB_HOST="${DB_HOST:-postgres}"
+  export STORAGE_BUCKET="${STORAGE_BUCKET:-${ATTACHMENT_BUCKET}}"
+  export STORAGE_REGION="${STORAGE_REGION:-${AWS_DEFAULT_REGION}}"
+  python3 - <<'PY'
 import os
 import subprocess
 
@@ -219,6 +226,7 @@ if dockerhub_token:
         check=True,
     )
 PY
+)
 
 # Install and enable the daily demo reset systemd timer
 cat > /etc/systemd/system/kinet-demo-reset.service <<'UNIT'
