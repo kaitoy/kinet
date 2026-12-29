@@ -2159,33 +2159,30 @@ async fn per_user_per_tenant_and_session_upload_limits_prevent_cross_tenant_star
     let (status, dup_body) = put_part(&app, &part_uri_a1, &auth_a1, &[1u8; 128]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{dup_body}");
 
-    // 2. Same user (A1) trying a single-POST upload -> 429 Too Many Requests.
-    let (status, user_cap_body) = upload(
-        &app,
-        &format!("/api/v1/tickets/{ticket_a}/attachments"),
-        &auth_a1,
-        &[("visibility", "public")],
-        "extra.txt",
-        "text/plain",
-        b"hi",
-    )
-    .await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{user_cap_body}");
+    // 2. Another user in the same tenant (A2) waits for the tenant's slot (per-tenant cap = 1).
+    let mut waiting = tokio::spawn({
+        let (app, auth_a2) = (app.clone(), auth_a2.clone());
+        async move {
+            upload(
+                &app,
+                &format!("/api/v1/tickets/{ticket_a}/attachments"),
+                &auth_a2,
+                &[("visibility", "public")],
+                "extra2.txt",
+                "text/plain",
+                b"hi",
+            )
+            .await
+        }
+    });
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), &mut waiting)
+            .await
+            .is_err(),
+        "upload must wait while the tenant's slot is taken"
+    );
 
-    // 3. Another user in the same tenant (A2) -> 429 Too Many Requests (per-tenant cap = 1).
-    let (status, tenant_cap_body) = upload(
-        &app,
-        &format!("/api/v1/tickets/{ticket_a}/attachments"),
-        &auth_a2,
-        &[("visibility", "public")],
-        "extra2.txt",
-        "text/plain",
-        b"hi",
-    )
-    .await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{tenant_cap_body}");
-
-    // 4. Tenant B is NOT starved and succeeds immediately using the 2nd global permit!
+    // 3. Tenant B is NOT starved and succeeds immediately using the 2nd global permit!
     let (status, tenant_b_body) = upload(
         &app,
         &format!("/api/v1/tickets/{ticket_b}/attachments"),
@@ -2203,6 +2200,10 @@ async fn per_user_per_tenant_and_session_upload_limits_prevent_cross_tenant_star
     hold_stream.flush().await.unwrap();
     let (held_status, held_body) = read_raw_http_response(&mut hold_stream).await;
     assert_eq!(held_status, 200, "{held_body}");
+
+    // 4. A2's waiting upload then takes the released slot and succeeds.
+    let (status, waited_body) = waiting.await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{waited_body}");
 
     server.abort();
 }

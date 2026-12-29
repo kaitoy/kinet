@@ -148,8 +148,8 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `STORAGE_SECRET_ACCESS_KEY` | *(未設定)* | シークレット文字列 | `STORAGE_ACCESS_KEY_ID` のシークレット（ログではマスクされます）。 |
 | `ATTACHMENT_MAX_BYTES` | `1073741824`（1 GiB） | `1`–`52428800000`（最大 10,000 × 5 MiB パート） | 受け付けるファイルの最大サイズ（バイト）。5 MiB を超えるファイルは 5 MiB チャンクに分割してアップロードされるため、Nginx の `client_max_body_size` を小さく保てます（同梱の `kinet-web` では通常アップロードが `10m`、パートアップロードはリクエストバッファリング無効の `6m`）。 |
 | `ATTACHMENT_UPLOAD_CONCURRENCY` | `4` | 整数 `1`–`32` | 同時にメモリ上に保持して処理するアップロードパート数の上限。 |
-| `ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY` | `2` | 整数 `1`–`32` | 1 ユーザーが同時に実行できる添付ファイルアップロード数の上限。超過すると HTTP `429` を返します。 |
-| `ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY` | `2` | 整数 `1`–`32` | 1 テナントが同時に実行できる添付ファイルアップロード数の上限。単一テナントによる全体のアップロード枠枯渇を防ぎます。超過すると HTTP `429` を返します。 |
+| `ATTACHMENT_UPLOAD_PER_USER_CONCURRENCY` | `2` | 整数 `1`–`32` | 1 ユーザーが同時に実行できる添付ファイルアップロード数の上限。超過したアップロードは空きが出るまで最大 30 秒待機し、それでも空かなければ HTTP `429` を返します。 |
+| `ATTACHMENT_UPLOAD_PER_TENANT_CONCURRENCY` | `2` | 整数 `1`–`32` | 1 テナントが同時に実行できる添付ファイルアップロード数の上限。単一テナントによる全体のアップロード枠枯渇を防ぎます。超過したアップロードは空きが出るまで最大 30 秒待機し、それでも空かなければ HTTP `429` を返します。 |
 | `ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS` | `15` | 整数 `1`–`600` | 添付ファイルアップロード受信中にチャンク間が途切れても許容される最大待機時間（秒）。超過すると HTTP `408` で終了します。 |
 | `ATTACHMENT_UPLOAD_TOTAL_TIMEOUT_SECS` | `120` | 整数 `ATTACHMENT_UPLOAD_IDLE_TIMEOUT_SECS`–`3600` | 添付ファイルアップロード本文の受信全体に許容される最大時間（秒）。超過すると HTTP `408` で終了します。 |
 | `TENANT_MAX_ATTACHMENT_BYTES` | `5368709120`（5 GiB） | `i64::MAX` 以下の正の整数（`0` または未設定時はデフォルトを使用） | 保存済み添付ファイルと進行中のアップロードセッションの合計に対するテナント単位の容量上限（バイト）。上限を超えるアップロードは HTTP `413` で拒否されます。 |

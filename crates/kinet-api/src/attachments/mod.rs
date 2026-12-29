@@ -473,7 +473,7 @@ pub async fn portal_list_attachments(
 }
 
 /// Acquire scoped (session, user, tenant) and global attachment upload concurrency permits,
-/// waiting up to 30 seconds for global capacity.
+/// waiting up to 30 seconds in total for user, tenant, and global capacity.
 pub async fn acquire_upload_permit(
     state: &AppState,
     tenant_id: Uuid,
