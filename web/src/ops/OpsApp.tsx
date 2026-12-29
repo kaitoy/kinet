@@ -370,7 +370,12 @@ function OpsWorkspaceShellContent({
         : filters,
     [activeQueueFilters, filters],
   );
-  const { tickets, isLoading: listLoading } = useActiveTickets(listFilters, ticketSchema);
+  const {
+    tickets,
+    total: totalListTickets,
+    loadMore: loadMoreTickets,
+    isLoading: listLoading,
+  } = useActiveTickets(listFilters, ticketSchema);
 
   useEffect(() => {
     // The selected queue was deleted, deactivated, or hidden: fall back to All Tickets.
@@ -969,6 +974,8 @@ function OpsWorkspaceShellContent({
                     listPanel={
                       <TicketList
                         tickets={tickets}
+                        totalCount={totalListTickets}
+                        onLoadMore={loadMoreTickets}
                         selectedTicketId={highlightedTicketId}
                         onSelectTicket={(id) => setHighlightedTicketId(id)}
                         onOpenTicket={(id) => openTicketTab(id)}

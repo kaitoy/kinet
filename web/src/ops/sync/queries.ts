@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
 import { normalizeAvatarStyle } from '../../shared/avatarGenerator';
@@ -78,8 +78,14 @@ export interface TicketLinkWithPeer extends TicketLinkRecord {
   peer_status?: string;
 }
 
+/** Reactive page-by-page view of the active tickets matching the list filters. */
 export interface ActiveTicketsResult {
+  /** Loaded tickets: the first rows in sort order, up to the current limit. */
   tickets: TicketRecord[];
+  /** Number of all matching tickets, loaded or not. */
+  total: number;
+  /** Loads the next step of rows; does nothing while a step is loading or when no rows are left. */
+  loadMore: () => void;
   isLoading: boolean;
   error?: Error;
 }
@@ -306,10 +312,11 @@ export function mapUserRow(row: SqliteUserRow): UserRecord {
   };
 }
 
-/** Default maximum number of active tickets projected by {@link buildActiveTicketsQuery}. */
+/**
+ * Default row limit of {@link buildActiveTicketsQuery}, and the number of rows
+ * {@link useActiveTickets} adds with each `loadMore`.
+ */
 export const DEFAULT_ACTIVE_TICKETS_LIMIT = 1000;
-
-const MAX_ACTIVE_TICKETS_LIMIT = 5000;
 
 /**
  * Columns projected for the workbench ticket list. Intentionally omits `t.description` so large
@@ -631,10 +638,7 @@ export function buildActiveTicketsQuery(
     }
   }
 
-  const effectiveLimit = Math.max(
-    1,
-    Math.min(Math.trunc(limit) || DEFAULT_ACTIVE_TICKETS_LIMIT, MAX_ACTIVE_TICKETS_LIMIT),
-  );
+  const effectiveLimit = Math.max(1, Math.trunc(limit) || DEFAULT_ACTIVE_TICKETS_LIMIT);
 
   return {
     sql: `SELECT ${QUALIFIED_TICKET_LIST_COLUMNS} FROM tickets t${joinClause}${whereClause} ORDER BY ${orderExpr} LIMIT ${effectiveLimit}`,
@@ -644,42 +648,48 @@ export function buildActiveTicketsQuery(
 
 /**
  * Subscribes reactively to local SQLite active tickets matching `filters` and `schema`.
+ * Starts with {@link DEFAULT_ACTIVE_TICKETS_LIMIT} rows and grows by as many with each `loadMore`;
+ * any change to the filters or sort starts over.
  */
 export function useActiveTickets(
   filters: TicketListFilters = {},
   schema: TicketSchemaBundle = DEFAULT_TICKET_SCHEMA,
 ): ActiveTicketsResult {
-  const customFiltersKey = JSON.stringify(filters.customFilters ?? null);
-  const sortKey = filters.sort ? `${filters.sort.field}:${filters.sort.direction}` : '';
+  const filtersKey = JSON.stringify(filters);
+  const [page, setPage] = useState({ filtersKey, limit: DEFAULT_ACTIVE_TICKETS_LIMIT });
+  if (page.filtersKey !== filtersKey) {
+    setPage({ filtersKey, limit: DEFAULT_ACTIVE_TICKETS_LIMIT });
+  }
+  const limit = page.filtersKey === filtersKey ? page.limit : DEFAULT_ACTIVE_TICKETS_LIMIT;
 
   const { sql, params } = useMemo(
-    () => buildActiveTicketsQuery(filters, schema),
+    () => buildActiveTicketsQuery(filters, schema, { limit }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      filters.ticketType,
-      filters.status,
-      filters.priority,
-      filters.assigneeId,
-      JSON.stringify(filters.assigneeGroupId ?? null),
-      filters.watcherId,
-      filters.search,
-      filters.ticketKey,
-      filters.title,
-      filters.requester,
-      customFiltersKey,
-      sortKey,
-      schema,
-    ],
+    [filtersKey, schema, limit],
   );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const countFilterSets = useMemo(() => [filters], [filtersKey]);
+  const [count] = useTicketCounts(countFilterSets, schema);
 
+  // While a new limit is loading, PowerSync keeps returning the rows of the previous one.
   const result = useQuery<SqliteTicketRow>(sql, params, {
     rowComparator: TICKET_ROW_COMPARATOR,
   });
 
   const tickets = useMemo(() => result.data.map(mapTicketRow), [result.data]);
 
+  const loaded = tickets.length;
+  const loadMore = useCallback(() => {
+    // A full page means there may be more; any other size is the last page or a stale one.
+    if (loaded === limit) {
+      setPage({ filtersKey, limit: limit + DEFAULT_ACTIVE_TICKETS_LIMIT });
+    }
+  }, [filtersKey, limit, loaded]);
+
   return {
     tickets,
+    total: Math.max(count, loaded),
+    loadMore,
     isLoading: result.isLoading,
     error: result.error,
   };
