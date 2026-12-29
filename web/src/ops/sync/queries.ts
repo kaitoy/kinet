@@ -638,10 +638,8 @@ export function buildActiveTicketsQuery(
     }
   }
 
-  const effectiveLimit = Math.max(1, Math.trunc(limit) || DEFAULT_ACTIVE_TICKETS_LIMIT);
-
   return {
-    sql: `SELECT ${QUALIFIED_TICKET_LIST_COLUMNS} FROM tickets t${joinClause}${whereClause} ORDER BY ${orderExpr} LIMIT ${effectiveLimit}`,
+    sql: `SELECT ${QUALIFIED_TICKET_LIST_COLUMNS} FROM tickets t${joinClause}${whereClause} ORDER BY ${orderExpr} LIMIT ${limit}`,
     params,
   };
 }
@@ -660,7 +658,7 @@ export function useActiveTickets(
   if (page.filtersKey !== filtersKey) {
     setPage({ filtersKey, limit: DEFAULT_ACTIVE_TICKETS_LIMIT });
   }
-  const limit = page.filtersKey === filtersKey ? page.limit : DEFAULT_ACTIVE_TICKETS_LIMIT;
+  const { limit } = page;
 
   const { sql, params } = useMemo(
     () => buildActiveTicketsQuery(filters, schema, { limit }),
@@ -671,7 +669,6 @@ export function useActiveTickets(
   const countFilterSets = useMemo(() => [filters], [filtersKey]);
   const [count] = useTicketCounts(countFilterSets, schema);
 
-  // While a new limit is loading, PowerSync keeps returning the rows of the previous one.
   const result = useQuery<SqliteTicketRow>(sql, params, {
     rowComparator: TICKET_ROW_COMPARATOR,
   });
@@ -679,12 +676,14 @@ export function useActiveTickets(
   const tickets = useMemo(() => result.data.map(mapTicketRow), [result.data]);
 
   const loaded = tickets.length;
+  // Until a changed query has its first result, PowerSync keeps returning the previous query's rows.
+  const isStale = result.fetchReason === 'settings-changed';
   const loadMore = useCallback(() => {
-    // A full page means there may be more; any other size is the last page or a stale one.
-    if (loaded === limit) {
+    // A full page means there may be more.
+    if (!isStale && loaded === limit) {
       setPage({ filtersKey, limit: limit + DEFAULT_ACTIVE_TICKETS_LIMIT });
     }
-  }, [filtersKey, limit, loaded]);
+  }, [filtersKey, isStale, limit, loaded]);
 
   return {
     tickets,

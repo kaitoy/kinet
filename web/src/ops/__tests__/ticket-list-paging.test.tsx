@@ -28,7 +28,11 @@ vi.mock('@powersync/react', async (importOriginal) => ({
       return { data: [{ idx: 0, count: matching }], isLoading: false };
     }
     lastLimit = Number(/LIMIT (\d+)$/.exec(sql)![1]);
-    return { data: fakeRows(staleRows ?? Math.min(matching, lastLimit)), isLoading: false };
+    return {
+      data: fakeRows(staleRows ?? Math.min(matching, lastLimit)),
+      isLoading: false,
+      fetchReason: staleRows === null ? undefined : 'settings-changed',
+    };
   },
 }));
 
@@ -64,6 +68,19 @@ describe('useActiveTickets paging', () => {
     const { result } = renderList();
     staleRows = 1000;
     act(() => result.current.loadMore());
+    act(() => result.current.loadMore());
+    expect(lastLimit).toBe(2000);
+  });
+
+  it('ignores loadMore while a changed sort still shows 1,000 rows of the old one', () => {
+    matching = 5000;
+    const { result, rerender } = renderList();
+    staleRows = 1000;
+    rerender({ sort: { field: 'title', direction: 'asc' } });
+    act(() => result.current.loadMore());
+    expect(lastLimit).toBe(1000);
+    staleRows = null;
+    rerender({ sort: { field: 'title', direction: 'asc' } });
     act(() => result.current.loadMore());
     expect(lastLimit).toBe(2000);
   });
