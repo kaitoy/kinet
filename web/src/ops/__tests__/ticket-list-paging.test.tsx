@@ -49,7 +49,7 @@ describe('useActiveTickets paging', () => {
     });
   }
 
-  it('reports the real total and loads every row in steps of 1,000', () => {
+  it('reports the real total and loads every row, doubling the limit each step', () => {
     matching = 5400;
     const { result } = renderList();
     expect(result.current.tickets).toHaveLength(1000);
@@ -60,7 +60,7 @@ describe('useActiveTickets paging', () => {
     }
     expect(result.current.tickets).toHaveLength(5400);
     // Calls after the last row do not raise the limit further.
-    expect(lastLimit).toBe(6000);
+    expect(lastLimit).toBe(8000);
   });
 
   it('ignores loadMore while the previous step is still loading', () => {

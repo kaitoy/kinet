@@ -314,7 +314,7 @@ export function mapUserRow(row: SqliteUserRow): UserRecord {
 
 /**
  * Default row limit of {@link buildActiveTicketsQuery}, and the number of rows
- * {@link useActiveTickets} adds with each `loadMore`.
+ * {@link useActiveTickets} starts with.
  */
 export const DEFAULT_ACTIVE_TICKETS_LIMIT = 1000;
 
@@ -646,7 +646,7 @@ export function buildActiveTicketsQuery(
 
 /**
  * Subscribes reactively to local SQLite active tickets matching `filters` and `schema`.
- * Starts with {@link DEFAULT_ACTIVE_TICKETS_LIMIT} rows and grows by as many with each `loadMore`;
+ * Starts with {@link DEFAULT_ACTIVE_TICKETS_LIMIT} rows and doubles the limit with each `loadMore`;
  * any change to the filters or sort starts over.
  */
 export function useActiveTickets(
@@ -679,9 +679,10 @@ export function useActiveTickets(
   // Until a changed query has its first result, PowerSync keeps returning the previous query's rows.
   const isStale = result.fetchReason === 'settings-changed';
   const loadMore = useCallback(() => {
-    // A full page means there may be more.
+    // A full page means there may be more. Every step reads all rows again, so double the limit to
+    // keep the total work linear.
     if (!isStale && loaded === limit) {
-      setPage({ filtersKey, limit: limit + DEFAULT_ACTIVE_TICKETS_LIMIT });
+      setPage({ filtersKey, limit: limit * 2 });
     }
   }, [filtersKey, isStale, limit, loaded]);
 
