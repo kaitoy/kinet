@@ -1,6 +1,6 @@
 ---
 title: プラットフォーム管理
-description: スーパー管理者によるテナントの作成と無効化、テナントの閲覧、ユーザーのなりすまし操作、送信メールの設定。
+description: スーパー管理者によるテナントの作成と無効化、テナントの閲覧、ユーザーのなりすまし操作、送信メールおよびサインアップ CAPTCHA の設定。
 ---
 
 # プラットフォーム管理
@@ -53,3 +53,27 @@ description: スーパー管理者によるテナントの作成と無効化、�
 サーバー側で環境変数（`SMTP_*`）が設定されている場合は起動のたびに再適用されます。優先順位やバリデーションの詳細は [設定リファレンス](../operations/configuration.md#notification-email-smtp) を参照してください。
 
 イベント種別・スレッド化・リトライ・ユーザー設定の詳細は [通知](./notifications.md#outbound-email-notifications) を参照してください。
+
+## サインアップ CAPTCHA {#sign-up-captcha}
+
+**Sign-up CAPTCHA** から、公開の[セルフサービスサインアップ](../getting-started/initial-setup.md#sign-up)フォームをボットによる悪用から保護できます。CAPTCHA 検証は**デフォルトで無効**（`Disabled (None)`）であり、最初のサインアップ申請のみを対象とします（サインインおよび確認リンク完了画面には影響しません）。
+
+### 対応プロバイダ {#supported-captcha-providers}
+
+**CAPTCHA Provider** でプロバイダを選択します。
+
+- **Disabled (None)**: サインアップ画面に CAPTCHA ウィジェットを表示しません。
+- **Cloudflare Turnstile**: `/signup` に可視の Turnstile チャレンジを表示します。**Site Key** と **Secret Key** が必須です。
+- **hCaptcha**: `/signup` に可視の hCaptcha チャレンジを表示します。**Site Key** と **Secret Key** が必須です。
+- **Google Cloud reCAPTCHA Enterprise**: **Site Key**、**Google Cloud Project ID**、および **Google Cloud API Key**（URL ではなく `x-goog-api-key` ヘッダーで送信）が必須です。**Verification Mode** を選択できます。
+  - **Checkbox (visible)**: 訪問者が送信前に操作する可視チェックボックスを表示します。
+  - **Score (invisible)**: フォーム送信時にバックグラウンドで自動評価を実行し、**Minimum Score**（`0.0`〜`1.0`、既定値 `0.5`）未満のリクエストを拒否します。
+
+### シークレット管理とフェイルクローズ動作 {#captcha-secret-handling}
+
+- **書き込み専用シークレット**: 保存済みシークレットキー / API キーは暗号化されて保管され、ブラウザには返却されません。設定済みの場合は入力欄に `Saved` プレースホルダーが表示され、同一プロバイダの設定変更であれば空欄のまま保存して既存キーを維持できます。
+- **プロバイダ・プロジェクト切替時の保護**: 有効なプロバイダ同士を切り替える場合、または reCAPTCHA Enterprise の **Google Cloud Project ID** を変更する場合は、保存済みキーが別プロバイダや別プロジェクトへ送信されるのを防ぐため、新しいシークレットキー / API キーの入力が必要です。
+- **Clear saved secret key**: CAPTCHA を無効化する際などにチェックを入れると、保存済みのシークレットキーを削除できます。
+- **フェイルクローズ検証**: プロバイダが有効な間、サインアップはメール単位のスロットリングや確認メール送信の前にトークンを検証します。トークンの欠落・検証失敗は拒否され、プロバイダ側のエラー・タイムアウト・キー復号失敗時にも検証をスキップせずリクエストを拒否します。可視ウィジェットでは解決するまで **Sign Up** ボタンが無効となり、送信エラー時は単一使用トークンを自動的にリセットします。
+
+サーバー側で環境変数（`CAPTCHA_*`）が設定されている場合は起動のたびに再適用されます。詳細は [設定リファレンス](../operations/configuration.md#sign-up-captcha) を参照してください。

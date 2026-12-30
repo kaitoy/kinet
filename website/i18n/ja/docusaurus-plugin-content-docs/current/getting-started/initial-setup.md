@@ -73,6 +73,7 @@ docker compose exec kinet-api kinet-api seed-super-admin \
 テナントを 1 つずつ追加する代わりに、訪問者自身に作成してもらうには、次のように設定します。
 
 1. `APP_BASE_URL` にメインの公開アドレス、`SIGNUP_ENABLED` に `true` を設定します。一般公開する環境では `MAX_TENANTS` で上限も設定します。設定後、`kinet-api` を再起動します。
-2. 確認リンクを届けるため、[送信メールを設定](../guides/platform-administration.md)します。
+2. 確認リンクを届けるため、[送信メールを設定](../guides/platform-administration.md#email-delivery)します。
+3. *(一般公開する環境で推奨)* 確認メール送信前に自動ボットの申請を遮断するため、[サインアップ CAPTCHA](../guides/platform-administration.md#sign-up-captcha)（Cloudflare Turnstile・hCaptcha・Google Cloud reCAPTCHA Enterprise）を有効にします。
 
 kinet にはサインアップのレート制限が組み込まれています。確認メールは正規化メールアドレス（`+tag` プラスエイリアスを除去）ごとに 1 分に 1 通まで、サインアップ完了は正規化メールアドレスごとに 24 時間の上限（`SIGNUP_MAX_COMPLETED_PER_EMAIL_PER_DAY`、既定 `3`）まで、リクエスト数はクライアント IP ごとに 1 時間の上限（`SIGNUP_MAX_PER_IP_PER_HOUR`、既定 `10`）および環境全体で 1 時間の上限（`SIGNUP_MAX_EMAILS_PER_HOUR`、既定 `60`）までに制限されます。未使用の有効なリンクが 10 件に達している場合、新しいリクエストは最も古い未使用リンクを置き換えるため、第三者によるロックアウトを防ぎます。さらに、同梱の `kinet-web` Nginx プロキシも `/api/v1/auth/`（`/api/v1/auth/signup` を含む）に対してクライアント IP ごとのレート制限と同時接続数制限を適用します。CDN や外部ロードバランサーの配下で一般公開する場合は、クライアント IP が正しく引き継がれるよう[リバースプロキシのレート・接続数・ボディサイズ制限](../operations/deployment.md#proxy-limits)を確認し、多層防御として前段 WAF でも制限を重ねてください。訪問者側の手順は[サインアップでテナントを作成する](../concepts/tenants.md#sign-up)を参照してください。

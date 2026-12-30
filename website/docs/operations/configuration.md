@@ -63,7 +63,7 @@ To protect shared deployments from oversized payloads and expensive queries, `ki
 
 ## Secret encryption
 
-`kinet-api` encrypts stored secrets (such as the SMTP relay password) at rest using AES-256-GCM.
+`kinet-api` encrypts stored secrets (such as the SMTP relay password and sign-up CAPTCHA secret/API key) at rest using AES-256-GCM.
 
 | Variable | Default | Valid Values / Constraints | Description |
 |---|---|---|---|
@@ -75,7 +75,7 @@ To protect shared deployments from oversized payloads and expensive queries, `ki
 
 1. Generate a new 32-byte URL-safe base64 key (for example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`).
 2. Keep the previous primary key in `SECRET_ENCRYPTION_KEY_FALLBACKS`, set `SECRET_ENCRYPTION_KEY` to the new key, and roll out the same values to every `kinet-api` API and `email-worker` container.
-3. On server startup (after migrations), `kinet-api` automatically detects any stored SMTP password encrypted with a fallback key, re-encrypts it with the new primary key, and logs a warning confirming the rotation.
+3. On server startup (after migrations), `kinet-api` automatically detects any stored SMTP password or CAPTCHA secret key encrypted with a fallback key, re-encrypts it with the new primary key, and logs a warning confirming the rotation.
 4. Once startup confirms rotation and all instances use the new primary key, remove the old key from `SECRET_ENCRYPTION_KEY_FALLBACKS`.
 
 ## Notification email (SMTP)
@@ -98,6 +98,25 @@ Startup override rules:
 - Overrides are re-applied on every `kinet-api` server startup (after migrations), **not** by `seed-admin`, `seed-operator`, or `kinet-api email-worker`.
 - Only variables that are explicitly set and non-empty after trimming are applied; unset variables preserve whatever is currently saved in the database (including edits made through the UI).
 - If any `SMTP_*` variable is malformed, would change `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, or weaken `SMTP_SECURITY` while keeping an already-stored password without supplying `SMTP_PASSWORD`, or the merged configuration would be unusable (for example, enabled without a host or `From` address, or a username without a password), `kinet-api` logs a warning listing **only the offending field names (never their values)** and leaves the saved settings untouched so startup continues normally.
+
+## Sign-up CAPTCHA {#sign-up-captcha}
+
+Self-service sign-up CAPTCHA verification is **disabled by default** (`none`). Super admins can configure it under **Sign-up CAPTCHA** (see [Platform administration](../guides/platform-administration.md#sign-up-captcha)), or override it on server startup with environment variables:
+
+| Variable | Default | Valid Values / Constraints | Description |
+|---|---|---|---|
+| `CAPTCHA_PROVIDER` | *(unset — DB default `none`)* | `none`, `turnstile`, `hcaptcha`, or `recaptcha_enterprise` | Active CAPTCHA provider for public sign-up (`none` disables verification). |
+| `CAPTCHA_SITE_KEY` | *(unset)* | String, up to 512 chars (no CR/LF) | Public site key rendered by the browser widget. Required when `CAPTCHA_PROVIDER` is not `none`. |
+| `CAPTCHA_SECRET_KEY` | *(unset)* | Secret string, up to 4096 chars (no CR/LF) | Provider secret key (Turnstile / hCaptcha) or Google Cloud API key (reCAPTCHA Enterprise). Encrypted at rest with `SECRET_ENCRYPTION_KEY`, never returned or logged. Required when `CAPTCHA_PROVIDER` is not `none`. |
+| `CAPTCHA_PROJECT_ID` | *(unset)* | ASCII letters, digits, hyphens, underscores (up to 256 chars) | Google Cloud project ID. Required when `CAPTCHA_PROVIDER=recaptcha_enterprise`. |
+| `CAPTCHA_RECAPTCHA_MODE` | *(unset — DB default `checkbox`)* | `checkbox` or `score` | Widget and assessment mode for `recaptcha_enterprise`. |
+| `CAPTCHA_MIN_SCORE` | *(unset — DB default `0.5`)* | Finite decimal `0.0`–`1.0` | Minimum accepted risk score when `CAPTCHA_PROVIDER=recaptcha_enterprise` and `CAPTCHA_RECAPTCHA_MODE=score`. |
+
+Startup override rules match `SMTP_*`:
+
+- Overrides are re-applied on every `kinet-api` server startup (after migrations).
+- Only variables that are explicitly set and non-empty after trimming are applied; unset variables preserve the values saved in the database.
+- If any `CAPTCHA_*` variable is invalid, switches between two active providers or changes `CAPTCHA_PROJECT_ID` without supplying a new `CAPTCHA_SECRET_KEY`, or leaves an active provider incomplete, `kinet-api` logs a warning naming **only the offending field names (never their values)** and leaves the saved settings untouched.
 
 ## Outgoing email queue worker
 
@@ -181,6 +200,7 @@ When someone clicks a download icon, the browser receives a link that is valid f
 | `SIGNUP_ENABLED`, `MAX_TENANTS` | *(empty)* | Passed through to `kinet-api` for self-service sign-up and the tenant limit. |
 | `SECRET_ENCRYPTION_KEY`, `SECRET_KEY_FILE`, `SECRET_ENCRYPTION_KEY_FALLBACKS` | *(empty)* | Passed through to `kinet-api` for secret encryption and key rotation. |
 | `SMTP_*` | *(empty — disabled)* | Optional startup overrides for outbound SMTP email settings. |
+| `CAPTCHA_*` | *(empty — disabled)* | Optional startup overrides for self-service sign-up CAPTCHA verification. |
 | `SMTP_RESEND_BRIDGE` | `false` (`infra/aws/`) | When `true` in `infra/aws/demo.env`, starts the local Rust `smtp-bridge` sidecar so the IPv6-only AWS deployment can deliver mail via Resend's HTTPS API (`https://api.resend.com/emails`) using the Resend API key stored in `SMTP_PASSWORD`, and automatically wires `kinet-api`'s SMTP host, port, security, username, and enabled flag to it. |
 | `EMAIL_*` | *(empty — built-in defaults)* | Optional tuning variables for the outbound email delivery worker. |
 

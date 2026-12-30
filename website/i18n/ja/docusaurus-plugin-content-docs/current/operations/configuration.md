@@ -63,7 +63,7 @@ description: kinet-api、シークレット暗号化、送信メール通知、�
 
 ## シークレット暗号化 {#secret-encryption}
 
-`kinet-api` は保存されるシークレット（SMTP リレーパスワードなど）を AES-256-GCM で暗号化して保管します。
+`kinet-api` は保存されるシークレット（SMTP リレーパスワードやサインアップ CAPTCHA のシークレット / API キーなど）を AES-256-GCM で暗号化して保管します。
 
 | 変数名 | デフォルト | 有効値・制約 | 説明 |
 |---|---|---|---|
@@ -75,7 +75,7 @@ description: kinet-api、シークレット暗号化、送信メール通知、�
 
 1. 新しい 32 バイトの URL-safe base64 鍵を生成します（例: `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`）。
 2. 旧プライマリ鍵を `SECRET_ENCRYPTION_KEY_FALLBACKS` に移し、新しい鍵を `SECRET_ENCRYPTION_KEY` に設定して、すべての `kinet-api` API および `email-worker` コンテナへ同じ値を反映します。
-3. サーバー起動時（マイグレーション完了後）、フォールバック鍵で暗号化されていた保存済み SMTP パスワードが検出されると、新しいプライマリ鍵で自動的に再暗号化され、ローテーション完了を示す警告ログが出力されます。
+3. サーバー起動時（マイグレーション完了後）、フォールバック鍵で暗号化されていた保存済み SMTP パスワードや CAPTCHA シークレットキーが検出されると、新しいプライマリ鍵で自動的に再暗号化され、ローテーション完了を示す警告ログが出力されます。
 4. 再暗号化の完了と全インスタンスへの新鍵反映を確認したら、旧鍵を `SECRET_ENCRYPTION_KEY_FALLBACKS` から削除します。
 
 ## 通知メール (SMTP) {#notification-email-smtp}
@@ -98,6 +98,25 @@ description: kinet-api、シークレット暗号化、送信メール通知、�
 - 上書きは `kinet-api` サーバー起動のたび（マイグレーション後）に再適用されます。`seed-admin`、`seed-operator`、`kinet-api email-worker` では適用されません。
 - 明示的に設定され、前後の空白除去後に空でない環境変数だけが適用されます。未設定の変数はデータベース上の既存値（UI での変更を含む）をそのまま保持します。
 - いずれかの `SMTP_*` 変数が不正な場合、保存済みパスワードを維持したまま `SMTP_HOST`・`SMTP_PORT`・`SMTP_USERNAME` を変更または `SMTP_SECURITY` を弱めようとして `SMTP_PASSWORD` が指定されていない場合、あるいはマージ後の設定が利用不能（例: 有効状態でホストや送信元アドレスが未設定、ユーザー名ありでパスワードなし）な場合は、**問題のフィールド名のみ**（値は出力しません）を警告ログに記録し、保存済み設定を変更せず起動を継続します。
+
+## サインアップ CAPTCHA {#sign-up-captcha}
+
+セルフサービスサインアップの CAPTCHA 検証は**デフォルトで無効**（`none`）です。スーパー管理者は **Sign-up CAPTCHA**（[プラットフォーム管理](../guides/platform-administration.md#sign-up-captcha) を参照）から設定できるほか、環境変数でも起動時に上書きできます。
+
+| 変数名 | デフォルト | 有効値・制約 | 説明 |
+|---|---|---|---|
+| `CAPTCHA_PROVIDER` | *(未設定 — DB 既定 `none`)* | `none`, `turnstile`, `hcaptcha`, `recaptcha_enterprise` | 公開サインアップで使用する CAPTCHA プロバイダ（`none` で無効化）。 |
+| `CAPTCHA_SITE_KEY` | *(未設定)* | 文字列・最大 512 文字（改行不可） | ブラウザのウィジェットに渡す公開サイトキー。`CAPTCHA_PROVIDER` が `none` 以外のときは必須。 |
+| `CAPTCHA_SECRET_KEY` | *(未設定)* | シークレット文字列・最大 4096 文字（改行不可） | プロバイダのシークレットキー（Turnstile / hCaptcha）または Google Cloud API キー（reCAPTCHA Enterprise）。`SECRET_ENCRYPTION_KEY` で暗号化保管され、返却・ログ出力されません。`CAPTCHA_PROVIDER` が `none` 以外のときは必須。 |
+| `CAPTCHA_PROJECT_ID` | *(未設定)* | ASCII 英数字・ハイフン・アンダースコア（最大 256 文字） | Google Cloud プロジェクト ID。`CAPTCHA_PROVIDER=recaptcha_enterprise` のときは必須。 |
+| `CAPTCHA_RECAPTCHA_MODE` | *(未設定 — DB 既定 `checkbox`)* | `checkbox` または `score` | `recaptcha_enterprise` 使用時のウィジェット・検証モード。 |
+| `CAPTCHA_MIN_SCORE` | *(未設定 — DB 既定 `0.5`)* | `0.0`〜`1.0` の有限小数 | `CAPTCHA_PROVIDER=recaptcha_enterprise` かつ `CAPTCHA_RECAPTCHA_MODE=score` のときに許可する最小スコアしきい値。 |
+
+起動時の上書きルールは `SMTP_*` と同様です。
+
+- 上書きは `kinet-api` サーバー起動のたび（マイグレーション後）に再適用されます。
+- 明示的に設定され、前後の空白除去後に空でない環境変数だけが適用されます。未設定の変数はデータベース上の保存値をそのまま保持します。
+- いずれかの `CAPTCHA_*` 変数が不正な場合、新しい `CAPTCHA_SECRET_KEY` を指定せずに有効なプロバイダ同士を切り替えたり `CAPTCHA_PROJECT_ID` を変更したりする場合、あるいはマージ後の設定が不完全な場合は、**問題のフィールド名のみ**（値は出力しません）を警告ログに記録し、保存済み設定を変更せず起動を継続します。
 
 ## 送信メールキューワーカー {#outgoing-email-queue-worker}
 
@@ -181,6 +200,7 @@ AI トリアージ提案（Priority、単一選択詳細項目、Suggested Links
 | `SIGNUP_ENABLED`、`MAX_TENANTS` | *(空)* | セルフサインアップとテナント数の上限の設定として `kinet-api` へ渡します。 |
 | `SECRET_ENCRYPTION_KEY`、`SECRET_KEY_FILE`、`SECRET_ENCRYPTION_KEY_FALLBACKS` | *(空)* | シークレット暗号化および鍵ローテーション用に `kinet-api` へ渡す変数。 |
 | `SMTP_*` | *(空 — 無効)* | 送信メール（SMTP）設定の起動時上書き（任意）。 |
+| `CAPTCHA_*` | *(空 — 無効)* | セルフサービスサインアップ CAPTCHA 検証の起動時上書き（任意）。 |
 | `SMTP_RESEND_BRIDGE` | `false`（`infra/aws/`） | `infra/aws/demo.env` で `true` にするとローカルの軽量 Rust サイドカー（`smtp-bridge`）を起動し、IPv6 専用 AWS 環境から `SMTP_PASSWORD` の Resend API キーを使って Resend HTTPS API（`https://api.resend.com/emails`）経由でメール送信できるようにします。`kinet-api` 側の SMTP ホスト・ポート・セキュリティ・ユーザー名・有効フラグも自動で配線されます。 |
 | `EMAIL_*` | *(空 — 組み込み既定値)* | 送信メール配信ワーカーの調整パラメータ（任意）。 |
 

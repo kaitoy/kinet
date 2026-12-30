@@ -1,6 +1,6 @@
 ---
 title: Platform administration
-description: Create and disable tenants, browse a tenant read-only, impersonate its users, and configure outbound email as a super admin.
+description: Create and disable tenants, browse a tenant read-only, impersonate its users, configure outbound email, and manage sign-up CAPTCHA as a super admin.
 ---
 
 # Platform administration
@@ -53,3 +53,27 @@ Use **Outbound SMTP Relay** to connect kinet to an SMTP server:
 If environment variables (`SMTP_*`) are also configured on the server, they are re-applied on every server startup; see [Configuration reference](../operations/configuration.md#notification-email-smtp) for precedence details.
 
 For details on event types, threading, retries, and user preferences, see [Notifications](./notifications.md#outbound-email-notifications).
+
+## Sign-up CAPTCHA {#sign-up-captcha}
+
+Open **Sign-up CAPTCHA** to protect the public [self-service sign-up](../getting-started/initial-setup.md#sign-up) form against automated abuse. CAPTCHA verification is **disabled by default** (`Disabled (None)`) and applies only to the initial sign-up request — sign-in and confirmation links are unaffected.
+
+### Supported providers {#supported-captcha-providers}
+
+Choose a provider in **CAPTCHA Provider**:
+
+- **Disabled (None)**: No CAPTCHA widget is shown on the sign-up page.
+- **Cloudflare Turnstile**: Renders a visible Turnstile challenge on `/signup`. Requires **Site Key** and **Secret Key**.
+- **hCaptcha**: Renders a visible hCaptcha challenge on `/signup`. Requires **Site Key** and **Secret Key**.
+- **Google Cloud reCAPTCHA Enterprise**: Requires **Site Key**, **Google Cloud Project ID**, and **Google Cloud API Key** (sent via the `x-goog-api-key` header, never in query parameters). Choose a **Verification Mode**:
+  - **Checkbox (visible)**: Renders a visible reCAPTCHA Enterprise checkbox that visitors solve before submitting.
+  - **Score (invisible)**: Runs invisibly when the visitor submits the form and rejects assessments scoring below **Minimum Score** (`0.0`–`1.0`, default `0.5`).
+
+### Secret handling and fail-closed behavior {#captcha-secret-handling}
+
+- **Write-only secrets**: Saved secret and API keys are encrypted at rest and never sent back to the browser. When a key is stored, the input displays a `Saved` placeholder; leave it blank to keep the existing key when updating metadata on the same provider.
+- **Provider and project switches**: Switching between two active providers, or changing **Google Cloud Project ID** while reCAPTCHA Enterprise is active, requires entering a new secret or API key so a stored credential is never forwarded to a different provider or project.
+- **Clear saved secret key**: Check this box (when disabling CAPTCHA) to remove the stored secret key.
+- **Fail-closed verification**: When a provider is enabled, sign-up verifies the token before applying per-email throttling or sending confirmation emails. Missing or failed tokens are rejected, and provider errors, timeouts, or undecryptable keys reject sign-up rather than silently allowing requests through. For visible widgets, **Sign Up** stays disabled until solved and resets automatically after any submission error.
+
+If `CAPTCHA_*` environment variables are configured on the server, they are re-applied on every server startup; see [Configuration reference](../operations/configuration.md#sign-up-captcha).
