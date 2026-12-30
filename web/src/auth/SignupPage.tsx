@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,10 +7,17 @@ import { apiFetch } from '@/shared/api';
 import { useWorkspaceTheme } from '@/shared/theme';
 import type { SignupRequest } from '@/shared/types';
 import { AuthCard, AuthLink } from './AuthCard';
+import {
+  CaptchaWidget,
+  type CaptchaWidgetHandle,
+  isInvisibleCaptcha,
+} from './CaptchaWidget';
 import { signupErrorMessage } from './signupError';
 import { useLoginOptions } from './useLoginOptions';
 
-const EMPTY_FORM: SignupRequest = {
+type SignupFormFields = Pick<SignupRequest, 'organization_name' | 'display_name' | 'email'>;
+
+const EMPTY_FORM: SignupFormFields = {
   organization_name: '',
   display_name: '',
   email: '',
@@ -25,38 +32,78 @@ export default function SignupPage() {
   useWorkspaceTheme('portal');
 
   const loginOptions = useLoginOptions();
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState<SignupFormFields>(EMPTY_FORM);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captchaRef = useRef<CaptchaWidgetHandle | null>(null);
+
+  const captchaConfig = loginOptions?.captcha ?? null;
+  const requiresVisibleCaptcha = captchaConfig !== null && !isInvisibleCaptcha(captchaConfig);
 
   useEffect(() => {
     document.title = 'Create an account | kinet';
   }, []);
 
+  const handleCaptchaTokenChange = useCallback((token: string | null) => {
+    setCaptchaToken(token);
+    if (token) {
+      setSubmitError(null);
+    }
+  }, []);
+
+  const handleCaptchaError = useCallback((message: string) => {
+    setSubmitError(message);
+  }, []);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isSubmitting) {
+    if (isSubmitting || (requiresVisibleCaptcha && !captchaToken)) {
       return;
     }
     setSubmitError(null);
     setIsSubmitting(true);
     try {
+      let tokenToSend: string | undefined;
+      if (captchaConfig) {
+        if (isInvisibleCaptcha(captchaConfig)) {
+          try {
+            if (!captchaRef.current) {
+              throw new Error('CAPTCHA verification is not ready yet. Please try again.');
+            }
+            tokenToSend = await captchaRef.current.execute();
+          } catch {
+            setSubmitError('CAPTCHA verification failed. Please try again.');
+            return;
+          }
+        } else {
+          tokenToSend = captchaToken ?? undefined;
+        }
+      }
+
       const email = form.email.trim();
+      const payload: SignupRequest = tokenToSend
+        ? { ...form, email, captcha_token: tokenToSend }
+        : { ...form, email };
+
       await apiFetch<void>('/api/v1/auth/signup', {
         method: 'POST',
-        body: JSON.stringify({ ...form, email }),
+        body: JSON.stringify(payload),
       });
       setSentTo(email);
     } catch (error) {
       setSubmitError(signupErrorMessage(error));
+      if (requiresVisibleCaptcha) {
+        captchaRef.current?.reset();
+      }
     } finally {
       setIsSubmitting(false);
     }
   }
 
   /** Binds one form field to its input. */
-  function field(name: keyof SignupRequest) {
+  function field(name: keyof SignupFormFields) {
     return {
       id: `signup-${name}`,
       name,
@@ -87,7 +134,15 @@ export default function SignupPage() {
           </>
         }
       >
-        <Button type="button" variant="outline" className="w-full" onClick={() => setSentTo(null)}>
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full"
+          onClick={() => {
+            setSentTo(null);
+            setCaptchaToken(null);
+          }}
+        >
           Use a different email
         </Button>
       </AuthCard>
@@ -125,7 +180,19 @@ export default function SignupPage() {
             maxLength={254}
           />
         </div>
-        <Button type="submit" className="w-full" disabled={isSubmitting || loginOptions === null}>
+        {captchaConfig && (
+          <CaptchaWidget
+            ref={captchaRef}
+            config={captchaConfig}
+            onTokenChange={handleCaptchaTokenChange}
+            onError={handleCaptchaError}
+          />
+        )}
+        <Button
+          type="submit"
+          className="w-full"
+          disabled={isSubmitting || loginOptions === null || (requiresVisibleCaptcha && !captchaToken)}
+        >
           {isSubmitting ? 'Sending confirmation...' : 'Sign Up'}
         </Button>
       </form>

@@ -167,4 +167,143 @@ describe('Self-service sign-up', () => {
     await screen.findByText(/link is incomplete/);
     expect(screen.queryByRole('button', { name: 'Complete sign-up' })).toBeNull();
   });
+
+  it('disables signup until visible CAPTCHA is solved, sends captcha_token, and resets on error', async () => {
+    const win = window as unknown as Record<string, unknown>;
+    let solveCallback: ((token: string) => void) | undefined;
+    const resetMock = vi.fn();
+    win.turnstile = {
+      render: vi.fn((_el: HTMLElement, opts: { callback?: (token: string) => void }) => {
+        solveCallback = opts.callback;
+        return 'w-1';
+      }),
+      reset: resetMock,
+      remove: vi.fn(),
+    };
+
+    let attempt = 0;
+    try {
+      const sent = open('/signup', {
+        'login-options': () =>
+          jsonResponse({
+            tenant: null,
+            signup: true,
+            captcha: { provider: 'turnstile', site_key: 'ts-key' },
+          }),
+        signup: () => {
+          attempt += 1;
+          if (attempt === 1) {
+            return jsonResponse(
+              { code: 'unprocessable_entity', message: 'CAPTCHA verification failed' },
+              422,
+            );
+          }
+          return jsonResponse(null, 204);
+        },
+      });
+
+      fireEvent.change(await screen.findByLabelText('Organization name'), {
+        target: { value: 'Acme' },
+      });
+      fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Ann' } });
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ann@example.com' } });
+
+      const submitBtn = screen.getByRole('button', { name: 'Sign Up' }) as HTMLButtonElement;
+      await waitFor(() => expect(solveCallback).toBeDefined());
+      expect(submitBtn.disabled).toBe(true);
+
+      // Solve CAPTCHA -> button enables -> submit -> server returns 422 -> widget resets and button disables.
+      solveCallback?.('tok-1');
+      await waitFor(() => expect(submitBtn.disabled).toBe(false));
+      fireEvent.click(submitBtn);
+
+      expect((await screen.findByRole('alert')).textContent).toMatch(/CAPTCHA verification failed/);
+      expect(resetMock).toHaveBeenCalledWith('w-1');
+      await waitFor(() => expect(submitBtn.disabled).toBe(true));
+
+      // Re-solve CAPTCHA -> retry succeeds.
+      solveCallback?.('tok-2');
+      await waitFor(() => expect(submitBtn.disabled).toBe(false));
+      fireEvent.click(submitBtn);
+
+      await screen.findByRole('heading', { name: 'Check your email' });
+      expect(sent('signup')).toEqual([
+        {
+          organization_name: 'Acme',
+          display_name: 'Ann',
+          email: 'ann@example.com',
+          captcha_token: 'tok-1',
+        },
+        {
+          organization_name: 'Acme',
+          display_name: 'Ann',
+          email: 'ann@example.com',
+          captcha_token: 'tok-2',
+        },
+      ]);
+    } finally {
+      delete win.turnstile;
+    }
+  });
+
+  it('executes invisible reCAPTCHA Enterprise score mode on submit and recovers from execute errors', async () => {
+    const win = window as unknown as Record<string, unknown>;
+    const executeMock = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new Error('network blocked'))
+      .mockResolvedValueOnce('score-token-ok');
+    win.grecaptcha = {
+      enterprise: {
+        ready: (cb: () => void) => cb(),
+        render: vi.fn(),
+        reset: vi.fn(),
+        execute: executeMock,
+      },
+    };
+
+    try {
+      const sent = open('/signup', {
+        'login-options': () =>
+          jsonResponse({
+            tenant: null,
+            signup: true,
+            captcha: {
+              provider: 'recaptcha_enterprise',
+              site_key: 'rc-score-key',
+              recaptcha_mode: 'score',
+            },
+          }),
+        signup: () => jsonResponse(null, 204),
+      });
+
+      fireEvent.change(await screen.findByLabelText('Organization name'), {
+        target: { value: 'Acme' },
+      });
+      fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Ann' } });
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ann@example.com' } });
+
+      const submitBtn = screen.getByRole('button', { name: 'Sign Up' }) as HTMLButtonElement;
+      await waitFor(() => expect(submitBtn.disabled).toBe(false));
+
+      // First submit: execute() rejects -> error alert shown, button re-enabled, no signup POST.
+      fireEvent.click(submitBtn);
+      expect((await screen.findByRole('alert')).textContent).toMatch(/CAPTCHA/i);
+      await waitFor(() => expect(submitBtn.disabled).toBe(false));
+      expect(sent('signup')).toEqual([]);
+
+      // Second submit: execute() succeeds -> POST sends fresh token.
+      fireEvent.click(submitBtn);
+      await screen.findByRole('heading', { name: 'Check your email' });
+      expect(sent('signup')).toEqual([
+        {
+          organization_name: 'Acme',
+          display_name: 'Ann',
+          email: 'ann@example.com',
+          captcha_token: 'score-token-ok',
+        },
+      ]);
+    } finally {
+      delete win.grecaptcha;
+    }
+  });
 });
