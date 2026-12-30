@@ -11,7 +11,7 @@ use sqlx::{Postgres, QueryBuilder, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::approvals::{self, ApprovalContext, ApprovalEffects, TicketState};
+use crate::approvals::{self, ApprovalEffects, TicketState};
 use crate::auth::{normalize_email, OperatorUser, TenantUser};
 use crate::config::Config;
 use crate::domain::comment::validate_visibility_unchanged;
@@ -27,6 +27,7 @@ use crate::notifications::emit::{
 };
 use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
+use crate::tickets::change::ChangeContext;
 use crate::AppState;
 
 /// Batch upload payload sent by PowerSync `uploadData()`.
@@ -237,7 +238,7 @@ async fn put_ticket(
     let details =
         schema.normalize_and_validate_details_for_create(ticket_type, &raw_details, false)?;
 
-    let ctx = ApprovalContext {
+    let ctx = ChangeContext {
         schema,
         config,
         tenant_id: operator.tenant_id,
@@ -508,7 +509,7 @@ async fn patch_ticket(
         return Ok(());
     }
 
-    let ctx = ApprovalContext {
+    let ctx = ChangeContext {
         schema,
         config,
         tenant_id: operator.tenant_id,

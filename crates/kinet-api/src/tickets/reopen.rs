@@ -3,11 +3,12 @@ use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use uuid::Uuid;
 
-use crate::approvals::{self, ApprovalTicket, TicketState};
+use crate::approvals::{self, TicketState};
 use crate::auth::OperatorUser;
 use crate::error::{ApiError, ErrorResponse};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
+use crate::tickets::change::{ChangeContext, LockedTicket};
 use crate::tickets::status::transition_status;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
@@ -39,7 +40,7 @@ pub async fn handle_reopen(
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
 
-    let ticket = ApprovalTicket::lock(&mut tx, operator.tenant_id, ticket_id).await?;
+    let ticket = LockedTicket::lock(&mut tx, operator.tenant_id, ticket_id).await?;
     let ticket_type = ticket.ticket_type()?;
     if !schema.is_closed_status(ticket_type, &ticket.status) {
         return Err(ApiError::Validation(format!(
@@ -48,7 +49,7 @@ pub async fn handle_reopen(
         )));
     }
 
-    let ctx = approvals::routes::context(&state, &schema, operator, &headers);
+    let ctx = ChangeContext::new(&state, &schema, operator, &headers);
     let details = ticket.details();
     // Falls back to the initial status when approvals block the usual one.
     let plan = approvals::plan_patch(

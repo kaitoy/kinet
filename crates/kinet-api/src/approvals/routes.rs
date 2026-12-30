@@ -20,8 +20,7 @@ use super::policies::{
 use super::{
     advance, approver_ids, cancel_step, decide, expand_approvers, insert_approvers, insert_step,
     is_emergency_change, live_steps, log, matching_policies, notify_current_approvers,
-    required_approvals, resolve_step, set_step_status, supports_approvals, ApprovalContext,
-    ApprovalTicket, LiveStep, NewStep,
+    required_approvals, resolve_step, set_step_status, supports_approvals, LiveStep, NewStep,
 };
 use crate::auth::{AdminUser, OperatorUser, RequesterUser, Role, TenantUser};
 use crate::domain::TicketType;
@@ -31,8 +30,9 @@ use crate::query::{
     fetch_page, fetch_page_with_max_limit, ColumnKind, ListColumn, Page, PageParams,
     MAX_TEXT_LIST_LIMIT,
 };
-use crate::response::{request_id, ApiOk, ApiResponse};
+use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
+use crate::tickets::change::{ChangeContext, LockedTicket};
 use crate::AppState;
 
 const MAX_COMMENT_CHARS: usize = 2000;
@@ -330,7 +330,7 @@ pub async fn create_approval(
     let title = validate_name(&req.title)?;
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
-    let ticket = ApprovalTicket::lock(&mut tx, operator.tenant_id, ticket_id).await?;
+    let ticket = LockedTicket::lock(&mut tx, operator.tenant_id, ticket_id).await?;
     let ticket_type = ticket.ticket_type()?;
     if !supports_approvals(ticket_type) {
         return invalid("only change requests and requests can have approvals");
@@ -361,7 +361,7 @@ pub async fn create_approval(
     let last_order = steps.iter().map(|step| step.step_order).max().unwrap_or(0);
     let step_order = validate_step_order(req.step_order.unwrap_or(last_order + 1))?;
 
-    let ctx = context(&state, &schema, operator, &headers);
+    let ctx = ChangeContext::new(&state, &schema, operator, &headers);
     let step = NewStep {
         policy_id: None,
         step_order,
@@ -545,7 +545,7 @@ pub async fn cancel_approval(
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
     let (ticket, step) = lock_managed_step(&mut tx, &schema, operator, approval_id).await?;
-    let ctx = context(&state, &schema, operator, &headers);
+    let ctx = ChangeContext::new(&state, &schema, operator, &headers);
     cancel_step(&mut tx, &ctx, &ticket, &step, "cancelled by hand").await?;
     if step.pending() {
         advance(&mut tx, &ctx, &ticket, &step).await?;
@@ -620,7 +620,7 @@ pub async fn replace_approvers(
         .execute(&mut *tx)
         .await?;
 
-    let ctx = context(&state, &schema, operator, &headers);
+    let ctx = ChangeContext::new(&state, &schema, operator, &headers);
     log(
         &mut tx,
         &ctx,
@@ -671,7 +671,7 @@ pub async fn override_approvals(
     };
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, admin.tenant_id).await?;
-    let ticket = ApprovalTicket::lock(&mut tx, admin.tenant_id, ticket_id).await?;
+    let ticket = LockedTicket::lock(&mut tx, admin.tenant_id, ticket_id).await?;
     let ticket_type = ticket.ticket_type()?;
     let details = ticket.details();
     if !is_emergency_change(ticket_type, &details)
@@ -679,7 +679,7 @@ pub async fn override_approvals(
     {
         return invalid("only open emergency change requests can skip approval");
     }
-    let ctx = context(&state, &schema, admin, &headers);
+    let ctx = ChangeContext::new(&state, &schema, admin, &headers);
 
     // Policies that have not attached a step yet would block the ticket as well.
     let attached = live_steps(&mut tx, ticket_id).await?;
@@ -720,22 +720,6 @@ pub async fn override_approvals(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Describe a change that `caller` makes in this request.
-pub(crate) fn context<'a>(
-    state: &'a AppState,
-    schema: &'a TicketSchemaSnapshot,
-    caller: TenantUser,
-    headers: &'a HeaderMap,
-) -> ApprovalContext<'a> {
-    ApprovalContext {
-        schema,
-        config: &state.config,
-        tenant_id: caller.tenant_id,
-        actor_id: caller.user_id,
-        request_id: request_id(headers),
-    }
-}
-
 /// Validate the requested approvers and expand groups to their active members.
 async fn resolve_approvers(
     tx: &mut Transaction<'_, Postgres>,
@@ -762,7 +746,7 @@ async fn record_vote(
     }
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, caller.tenant_id).await?;
-    let ctx = context(state, &schema, caller, headers);
+    let ctx = ChangeContext::new(state, &schema, caller, headers);
     decide(&mut tx, &ctx, approval_id, req.decision, comment.as_deref()).await?;
     let approval = fetch_approval(&mut tx, approval_id).await?;
     tx.commit().await?;
@@ -775,7 +759,7 @@ async fn lock_managed_step(
     schema: &TicketSchemaSnapshot,
     caller: TenantUser,
     approval_id: Uuid,
-) -> Result<(ApprovalTicket, LiveStep), ApiError> {
+) -> Result<(LockedTicket, LiveStep), ApiError> {
     let (ticket_id, from_policy): (Uuid, bool) = sqlx::query_as(
         "SELECT ticket_id, from_policy FROM ticket_approvals WHERE id = $1 AND tenant_id = $2",
     )
@@ -787,7 +771,7 @@ async fn lock_managed_step(
     if from_policy && caller.role != Role::Admin {
         return Err(ApiError::Forbidden);
     }
-    let ticket = ApprovalTicket::lock(tx, caller.tenant_id, ticket_id).await?;
+    let ticket = LockedTicket::lock(tx, caller.tenant_id, ticket_id).await?;
     if schema.is_closed_status(ticket.ticket_type()?, &ticket.status) {
         return Err(ApiError::BusinessConflict(
             "the ticket is closed".to_string(),

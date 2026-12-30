@@ -10,7 +10,7 @@ use sqlx::{PgExecutor, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::approvals::{self, ApprovalContext, ApprovalEffects, ApprovalTicket, PatchPlan};
+use crate::approvals::{self, ApprovalEffects, PatchPlan};
 use crate::auth::{validate_and_normalize_email, RequesterUser};
 use crate::domain::{
     validate_comment_body, validate_ticket_description, validate_ticket_title, CommentVisibility,
@@ -26,6 +26,7 @@ use crate::query::{
 };
 use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
+use crate::tickets::change::{ChangeContext, LockedTicket};
 use crate::tickets::search::{fetch_ticket_comments, TicketCommentItem, COMMENT_COLUMNS};
 use crate::tickets::status::transition_status;
 use crate::AppState;
@@ -428,13 +429,7 @@ pub async fn create_ticket(
     )
     .await?;
 
-    let ctx = ApprovalContext {
-        schema: &schema,
-        config: &state.config,
-        tenant_id: requester.tenant_id,
-        actor_id: requester.user_id,
-        request_id,
-    };
+    let ctx = ChangeContext::new(&state, &schema, requester, &headers);
     approvals::after_status_write(
         &mut tx,
         &ctx,
@@ -620,8 +615,8 @@ pub async fn add_comment(
     )
     .await?;
 
-    let ctx = approvals::routes::context(&state, &schema, requester, &headers);
-    let ticket = ApprovalTicket::lock(&mut tx, requester.tenant_id, ticket_id).await?;
+    let ctx = ChangeContext::new(&state, &schema, requester, &headers);
+    let ticket = LockedTicket::lock(&mut tx, requester.tenant_id, ticket_id).await?;
     // A ticket that still needs approval keeps its status; the comment is stored all the same.
     let next_status = "in_progress";
     let plan = if ticket.status == "waiting_on_requester"
@@ -696,8 +691,8 @@ pub async fn cancel_ticket(
         )));
     }
 
-    let ctx = approvals::routes::context(&state, &schema, requester, &headers);
-    let ticket = ApprovalTicket::lock(&mut tx, requester.tenant_id, ticket_id).await?;
+    let ctx = ChangeContext::new(&state, &schema, requester, &headers);
+    let ticket = LockedTicket::lock(&mut tx, requester.tenant_id, ticket_id).await?;
     // Withdrawing a request that nobody works on yet never needs approval, even when a policy
     // gates the cancelled status.
     let plan = PatchPlan::without_approval(schema.cancel_target_status(ticket_type)?);

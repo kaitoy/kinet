@@ -1,4 +1,5 @@
 pub mod archive_job;
+pub(crate) mod change;
 pub mod reopen;
 pub mod search;
 pub(crate) mod status;

@@ -20,12 +20,12 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use self::routes::ApprovalVote;
-use crate::config::Config;
 use crate::domain::TicketType;
 use crate::error::ApiError;
-use crate::notifications::emit::{emit_approval_notifications, TicketNotificationContext};
+use crate::notifications::emit::emit_approval_notifications;
 use crate::notifications::NotificationType;
 use crate::schema::TicketSchemaSnapshot;
+use crate::tickets::change::{ChangeContext, LockedTicket};
 use crate::tickets::insert_ticket_audit_log;
 use crate::tickets::status::transition_status;
 use crate::AppState;
@@ -33,84 +33,6 @@ use crate::AppState;
 /// Build the router for approval policies, ticket approval steps, and decisions.
 pub fn router() -> axum::Router<AppState> {
     policies::router().merge(routes::router())
-}
-
-/// Who changes a ticket, and the settings the change needs.
-#[derive(Clone, Copy)]
-pub(crate) struct ApprovalContext<'a> {
-    pub schema: &'a TicketSchemaSnapshot,
-    pub config: &'a Config,
-    pub tenant_id: Uuid,
-    pub actor_id: Uuid,
-    pub request_id: Option<&'a str>,
-}
-
-/// Locked ticket row, with the columns that approvals and status changes depend on.
-#[derive(Debug, sqlx::FromRow)]
-pub(crate) struct ApprovalTicket {
-    pub(crate) id: Uuid,
-    tenant_id: Uuid,
-    ticket_key: String,
-    ticket_type: String,
-    title: String,
-    description: String,
-    pub(crate) status: String,
-    details: Value,
-    assignee_id: Option<Uuid>,
-    assignee_group_id: Option<Uuid>,
-    requester_id: Option<Uuid>,
-    pub(crate) is_archived: bool,
-}
-
-impl ApprovalTicket {
-    /// Load a ticket of the tenant and lock its row.
-    pub(crate) async fn lock(
-        tx: &mut Transaction<'_, Postgres>,
-        tenant_id: Uuid,
-        ticket_id: Uuid,
-    ) -> Result<Self, ApiError> {
-        sqlx::query_as(
-            "SELECT id, tenant_id, ticket_key, ticket_type, title, description, status, details,
-                    assignee_id, assignee_group_id, requester_id, is_archived
-             FROM tickets
-             WHERE id = $1 AND tenant_id = $2
-             FOR UPDATE",
-        )
-        .bind(ticket_id)
-        .bind(tenant_id)
-        .fetch_optional(&mut **tx)
-        .await?
-        .ok_or(ApiError::NotFound)
-    }
-
-    pub(crate) fn ticket_type(&self) -> Result<TicketType, ApiError> {
-        Ok(TicketType::parse(&self.ticket_type)?)
-    }
-
-    pub(crate) fn details(&self) -> Map<String, Value> {
-        self.details.as_object().cloned().unwrap_or_default()
-    }
-
-    pub(crate) fn notification_context<'a>(
-        &'a self,
-        ctx: &ApprovalContext<'a>,
-    ) -> Result<TicketNotificationContext<'a>, ApiError> {
-        Ok(TicketNotificationContext {
-            ticket_id: self.id,
-            tenant_id: self.tenant_id,
-            ticket_key: &self.ticket_key,
-            ticket_type: self.ticket_type()?,
-            title: &self.title,
-            description: &self.description,
-            actor_id: ctx.actor_id,
-            current_assignee_id: self.assignee_id,
-            current_assignee_group_id: self.assignee_group_id,
-            current_requester_id: self.requester_id,
-            app_base_url: ctx.config.app_base_url.as_deref(),
-            email_config: &ctx.config.email_worker,
-            max_recipients_per_event: ctx.config.notification_max_recipients_per_event,
-        })
-    }
 }
 
 /// A step that has not been cancelled.
@@ -362,7 +284,7 @@ fn find_blocker(
 /// `to`, or return `None` when they do not.
 pub(crate) async fn gate_error(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
+    ctx: &ChangeContext<'_>,
     ticket_id: Uuid,
     ticket_type: TicketType,
     details: &Map<String, Value>,
@@ -442,8 +364,8 @@ pub(crate) struct ApprovalEffects {
 /// Plan moving a ticket to `status`, or return `None` when approvals forbid it.
 pub(crate) async fn plan_move(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
-    ticket: &ApprovalTicket,
+    ctx: &ChangeContext<'_>,
+    ticket: &LockedTicket,
     status: &str,
 ) -> Result<Option<PatchPlan>, ApiError> {
     let blocked = gate_error(
@@ -469,7 +391,7 @@ pub(crate) async fn plan_move(
 /// [`ApiError::BusinessConflict`] when the requested status still needs approval.
 pub(crate) async fn plan_patch(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
+    ctx: &ChangeContext<'_>,
     ticket_id: Uuid,
     ticket_type: TicketType,
     old: TicketState<'_>,
@@ -550,7 +472,7 @@ pub(crate) async fn plan_patch(
 /// Set `status_changed` also for a new ticket. `effects` comes from [`PatchPlan::effects`].
 pub(crate) async fn after_status_write(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
+    ctx: &ChangeContext<'_>,
     ticket_id: Uuid,
     ticket_type: TicketType,
     status_changed: bool,
@@ -562,7 +484,7 @@ pub(crate) async fn after_status_write(
     {
         return Ok(());
     }
-    let ticket = ApprovalTicket::lock(tx, ctx.tenant_id, ticket_id).await?;
+    let ticket = LockedTicket::lock(tx, ctx.tenant_id, ticket_id).await?;
     let steps = live_steps(tx, ticket_id).await?;
     if ctx.schema.is_closed_status(ticket_type, &ticket.status) {
         if effects.mark_stale {
@@ -685,8 +607,8 @@ async fn expand_approvers(
 
 async fn insert_step(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
-    ticket: &ApprovalTicket,
+    ctx: &ChangeContext<'_>,
+    ticket: &LockedTicket,
     step: &NewStep<'_>,
     approvers: &[Uuid],
 ) -> Result<Uuid, ApiError> {
@@ -736,7 +658,7 @@ async fn insert_step(
 /// Add pending decisions for `approvers`; existing ones stay as they are.
 async fn insert_approvers(
     tx: &mut Transaction<'_, Postgres>,
-    ticket: &ApprovalTicket,
+    ticket: &LockedTicket,
     approval_id: Uuid,
     approvers: &[Uuid],
 ) -> Result<(), ApiError> {
@@ -759,8 +681,8 @@ async fn insert_approvers(
 
 async fn log(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
-    ticket: &ApprovalTicket,
+    ctx: &ChangeContext<'_>,
+    ticket: &LockedTicket,
     action: &str,
     diffs: Value,
 ) -> Result<(), ApiError> {
@@ -787,8 +709,8 @@ async fn set_step_status(
 
 async fn cancel_step(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
-    ticket: &ApprovalTicket,
+    ctx: &ChangeContext<'_>,
+    ticket: &LockedTicket,
     step: &LiveStep,
     reason: &str,
 ) -> Result<(), ApiError> {
@@ -811,8 +733,8 @@ async fn cancel_step(
 /// `steps` are the ticket's current live steps.
 async fn notify_current_approvers(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
-    ticket: &ApprovalTicket,
+    ctx: &ChangeContext<'_>,
+    ticket: &LockedTicket,
     steps: &[LiveStep],
     wanted: impl Fn(&LiveStep) -> bool,
 ) -> Result<(), ApiError> {
@@ -851,7 +773,7 @@ async fn notify_current_approvers(
 /// [`ApiError::BusinessConflict`] when the step is not waiting for their vote.
 pub(crate) async fn decide(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
+    ctx: &ChangeContext<'_>,
     approval_id: Uuid,
     vote: ApprovalVote,
     comment: Option<&str>,
@@ -868,7 +790,7 @@ pub(crate) async fn decide(
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ApiError::NotFound)?;
-    let ticket = ApprovalTicket::lock(tx, ctx.tenant_id, ticket_id).await?;
+    let ticket = LockedTicket::lock(tx, ctx.tenant_id, ticket_id).await?;
     let conflict = |message: &str| Err(ApiError::BusinessConflict(message.to_string()));
     if ctx
         .schema
@@ -922,8 +844,8 @@ pub(crate) async fn decide(
 /// Close `step` if its votes settle it, then move on to the next step or status.
 async fn resolve_step(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
-    ticket: &ApprovalTicket,
+    ctx: &ChangeContext<'_>,
+    ticket: &LockedTicket,
     step: &LiveStep,
     comment: Option<&str>,
 ) -> Result<(), ApiError> {
@@ -985,8 +907,8 @@ async fn resolve_step(
 /// step requested in the same status has passed.
 async fn advance(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
-    ticket: &ApprovalTicket,
+    ctx: &ChangeContext<'_>,
+    ticket: &LockedTicket,
     step: &LiveStep,
 ) -> Result<(), ApiError> {
     let steps = live_steps(tx, ticket.id).await?;
@@ -1019,8 +941,8 @@ async fn advance(
 /// the move is impossible (`target` was deactivated, or another gate blocks it).
 async fn auto_transition(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
-    ticket: &ApprovalTicket,
+    ctx: &ChangeContext<'_>,
+    ticket: &LockedTicket,
     trigger_status: &str,
     target: &str,
 ) -> Result<(), ApiError> {

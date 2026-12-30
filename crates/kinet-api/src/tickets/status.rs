@@ -6,22 +6,22 @@
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
 
+use super::change::{ChangeContext, LockedTicket};
 use super::{insert_ticket_audit_log, unarchive_ticket_relations};
-use crate::approvals::{after_status_write, ApprovalContext, ApprovalTicket, PatchPlan};
+use crate::approvals::{after_status_write, PatchPlan};
 use crate::domain::CommentVisibility;
 use crate::error::ApiError;
 use crate::notifications::emit::{emit_ticket_notifications, TicketNotificationChange};
 
 /// Move a ticket to the planned status, log and notify about it, and update its approval steps.
 ///
-/// `ticket` is the row as it is before the move, locked in this transaction. `plan` tells that
-/// approvals allow the move, see [`PatchPlan`]. A closed ticket that moves to an open status is
+/// `ticket` is the row as it is before the move. `plan` tells that approvals allow the move, see [`PatchPlan`]. A closed ticket that moves to an open status is
 /// reopened, which also restores it from the archive. A comment stored along with the move goes in
 /// `comment_added`, so that both share one notification.
 pub(crate) async fn transition_status(
     tx: &mut Transaction<'_, Postgres>,
-    ctx: &ApprovalContext<'_>,
-    ticket: &ApprovalTicket,
+    ctx: &ChangeContext<'_>,
+    ticket: &LockedTicket,
     plan: &PatchPlan,
     comment_added: Option<(CommentVisibility, &str)>,
 ) -> Result<(), ApiError> {
