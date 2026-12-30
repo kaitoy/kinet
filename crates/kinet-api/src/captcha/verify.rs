@@ -55,7 +55,10 @@ impl ReqwestCaptchaVerifier {
         recaptcha_base_url: impl Into<String>,
         timeout: Duration,
     ) -> Result<Self, reqwest::Error> {
-        let client = Client::builder().timeout(timeout).build()?;
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(timeout)
+            .build()?;
         Ok(Self {
             client,
             turnstile_url: turnstile_url.into(),
@@ -709,6 +712,65 @@ mod tests {
         assert_eq!(
             verifier.verify(&cfg, "tok", None).await,
             Err(CaptchaVerifyError::Timeout)
+        );
+    }
+
+    #[tokio::test]
+    async fn does_not_follow_http_redirects_to_prevent_credential_forwarding() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let redirect_target_hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&redirect_target_hits);
+
+        let app = Router::new()
+            .route(
+                "/v1/projects/{project_id}/assessments",
+                post(|| async {
+                    (
+                        StatusCode::TEMPORARY_REDIRECT,
+                        [(axum::http::header::LOCATION, "/leaked")],
+                    )
+                }),
+            )
+            .route(
+                "/leaked",
+                post(move || {
+                    let hits = Arc::clone(&hits_clone);
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        (
+                            StatusCode::OK,
+                            Json(json!({ "tokenProperties": { "valid": true } })),
+                        )
+                    }
+                }),
+            );
+
+        let base = spawn_mock_server(app).await;
+        let verifier = ReqwestCaptchaVerifier::with_endpoints(
+            format!("{base}/turnstile"),
+            format!("{base}/hcaptcha"),
+            base,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let cfg = ResolvedCaptchaConfig {
+            provider: CaptchaProvider::RecaptchaEnterprise,
+            site_key: "rc-site".to_string(),
+            secret_key: "gcp-secret".to_string(),
+            project_id: Some("my-proj".to_string()),
+            recaptcha_mode: RecaptchaMode::Checkbox,
+            min_score: 0.5,
+        };
+
+        assert_eq!(
+            verifier.verify(&cfg, "tok", None).await,
+            Err(CaptchaVerifyError::UpstreamError)
+        );
+        assert_eq!(
+            redirect_target_hits.load(Ordering::SeqCst),
+            0,
+            "verifier must never follow HTTP redirects"
         );
     }
 }

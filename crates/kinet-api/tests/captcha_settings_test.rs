@@ -328,3 +328,81 @@ async fn resolve_rotate_and_env_overrides_work_safely(pool: PgPool) {
         CaptchaResolveState::Misconfigured
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn two_step_disable_detour_cannot_reuse_secret_across_providers_or_projects(pool: PgPool) {
+    let cipher = SecretCipher::for_test_ephemeral();
+
+    // 1. Configure Turnstile with a stored secret, then disable without clearing the secret.
+    update_captcha_settings(
+        &pool,
+        &cipher,
+        UpdateCaptchaSettingsRequest {
+            provider: Some(CaptchaProvider::Turnstile),
+            site_key: PatchField::Value("ts-site".to_string()),
+            secret_key: PatchField::Value("ts-secret".to_string()),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .unwrap();
+
+    update_captcha_settings(
+        &pool,
+        &cipher,
+        UpdateCaptchaSettingsRequest {
+            provider: Some(CaptchaProvider::None),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .unwrap();
+
+    // Re-enabling a different provider (hCaptcha) without supplying a new secret_key must fail.
+    let err = update_captcha_settings(
+        &pool,
+        &cipher,
+        UpdateCaptchaSettingsRequest {
+            provider: Some(CaptchaProvider::Hcaptcha),
+            site_key: PatchField::Value("hc-site".to_string()),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .expect_err("none -> hcaptcha detour must not reuse Turnstile secret");
+    assert!(matches!(err, ApiError::Validation(_)));
+
+    // 2. Configure reCAPTCHA Enterprise for project-a, then attempt disabling while changing
+    //    project_id to project-b without updating secret_key -> must fail.
+    update_captcha_settings(
+        &pool,
+        &cipher,
+        UpdateCaptchaSettingsRequest {
+            provider: Some(CaptchaProvider::RecaptchaEnterprise),
+            site_key: PatchField::Value("rc-site".to_string()),
+            secret_key: PatchField::Value("rc-secret".to_string()),
+            project_id: PatchField::Value("project-a".to_string()),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .unwrap();
+
+    let err = update_captcha_settings(
+        &pool,
+        &cipher,
+        UpdateCaptchaSettingsRequest {
+            provider: Some(CaptchaProvider::None),
+            project_id: PatchField::Value("project-b".to_string()),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .expect_err("changing project_id while disabling with retained secret must fail");
+    assert!(matches!(err, ApiError::Validation(_)));
+}

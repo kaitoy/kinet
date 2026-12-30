@@ -306,4 +306,38 @@ describe('Self-service sign-up', () => {
       delete win.grecaptcha;
     }
   });
+
+  it('keeps CAPTCHA load error visible when typing into form fields while submit remains disabled', async () => {
+    open('/signup', {
+      'login-options': () =>
+        jsonResponse({
+          tenant: null,
+          signup: true,
+          captcha: { provider: 'turnstile', site_key: 'ts-key' },
+        }),
+    });
+
+    const orgInput = await screen.findByLabelText('Organization name');
+    const script = await waitFor(() => {
+      const el = document.head.querySelector('script');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    script.dispatchEvent(new Event('error'));
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(/CAPTCHA/i);
+    expect((screen.getByRole('button', { name: 'Sign Up' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    // Typing into form inputs must NOT dismiss the persistent CAPTCHA load error.
+    fireEvent.change(orgInput, { target: { value: 'Acme' } });
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Ann' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ann@example.com' } });
+
+    expect(screen.getByRole('alert').textContent).toMatch(/CAPTCHA/i);
+    expect((screen.getByRole('button', { name: 'Sign Up' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
 });

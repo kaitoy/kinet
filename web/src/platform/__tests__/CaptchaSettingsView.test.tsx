@@ -155,4 +155,21 @@ describe('CaptchaSettingsView', () => {
     expect(patchBodies[3].provider).toBe('none');
     expect(patchBodies[3].secret_key).toBeNull();
   });
+
+  it('warns that a new secret key is required when enabling a provider from Disabled with a retained secret', async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse(
+        makeCaptchaSettings({
+          provider: 'none',
+          site_key: 'old-ts-site',
+          secret_key_set: true,
+        }),
+      ),
+    ) as typeof fetch;
+
+    render(<CaptchaSettingsView />);
+    await screen.findByLabelText(/captcha provider/i);
+    selectRadixOption(/captcha provider/i, 'hCaptcha');
+    expect(screen.getByText(/requires entering a new secret key/i)).toBeTruthy();
+  });
 });

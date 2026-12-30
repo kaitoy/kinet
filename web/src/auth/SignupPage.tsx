@@ -35,6 +35,7 @@ export default function SignupPage() {
   const [form, setForm] = useState<SignupFormFields>(EMPTY_FORM);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [captchaError, setCaptchaError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const captchaRef = useRef<CaptchaWidgetHandle | null>(null);
@@ -50,11 +51,12 @@ export default function SignupPage() {
     setCaptchaToken(token);
     if (token) {
       setSubmitError(null);
+      setCaptchaError(null);
     }
   }, []);
 
   const handleCaptchaError = useCallback((message: string) => {
-    setSubmitError(message);
+    setCaptchaError(message);
   }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -68,6 +70,7 @@ export default function SignupPage() {
       let tokenToSend: string | undefined;
       if (captchaConfig) {
         if (isInvisibleCaptcha(captchaConfig)) {
+          setCaptchaError(null);
           try {
             if (!captchaRef.current) {
               throw new Error('CAPTCHA verification is not ready yet. Please try again.');
@@ -153,7 +156,7 @@ export default function SignupPage() {
     <AuthCard
       title="Create an account"
       description="Set up a workspace for your organization. You become its administrator."
-      error={submitError}
+      error={submitError ?? captchaError}
     >
       <form
         method="post"

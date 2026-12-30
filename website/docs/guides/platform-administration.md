@@ -72,7 +72,7 @@ Choose a provider in **CAPTCHA Provider**:
 ### Secret handling and fail-closed behavior {#captcha-secret-handling}
 
 - **Write-only secrets**: Saved secret and API keys are encrypted at rest and never sent back to the browser. When a key is stored, the input displays a `Saved` placeholder; leave it blank to keep the existing key when updating metadata on the same provider.
-- **Provider and project switches**: Switching between two active providers, or changing **Google Cloud Project ID** while reCAPTCHA Enterprise is active, requires entering a new secret or API key so a stored credential is never forwarded to a different provider or project.
+- **Provider and project switches**: Enabling a different provider (including re-enabling after disabling) or changing **Google Cloud Project ID** while a secret key is saved requires entering a new secret or API key so a stored credential is never forwarded to a different provider or project.
 - **Clear saved secret key**: Check this box (when disabling CAPTCHA) to remove the stored secret key.
 - **Fail-closed verification**: When a provider is enabled, sign-up verifies the token before applying per-email throttling or sending confirmation emails. Missing or failed tokens are rejected, and provider errors, timeouts, or undecryptable keys reject sign-up rather than silently allowing requests through. For visible widgets, **Sign Up** stays disabled until solved and resets automatically after any submission error.
 

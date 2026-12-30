@@ -70,15 +70,11 @@ function draftRequiresSecretReentry(
   if (draft.clearSecretKey || draft.secretKey.length > 0) {
     return false;
   }
-  const switchingActiveProvider =
-    settings.provider !== 'none' &&
-    draft.provider !== 'none' &&
-    settings.provider !== draft.provider;
-  const changingRecaptchaProject =
-    settings.provider === 'recaptcha_enterprise' &&
-    draft.provider === 'recaptcha_enterprise' &&
+  const enablingDifferentProvider =
+    draft.provider !== 'none' && settings.provider !== draft.provider;
+  const changingProjectId =
     (draft.projectId.trim() || null) !== (settings.project_id?.trim() || null);
-  return switchingActiveProvider || changingRecaptchaProject;
+  return enablingDifferentProvider || changingProjectId;
 }
 
 /**

@@ -221,24 +221,39 @@ export const CaptchaWidget = forwardRef<CaptchaWidgetHandle, CaptchaWidgetProps>
             throw new Error('reCAPTCHA Enterprise failed to initialize.');
           }
           return new Promise<string>((resolve, reject) => {
-            enterprise.ready(() => {
-              enterprise
-                .execute(config.site_key, { action: SIGNUP_ACTION })
-                .then((token) => {
-                  if (!token) {
-                    reject(new Error('CAPTCHA verification returned an empty token.'));
-                    return;
-                  }
-                  resolve(token);
-                })
-                .catch((err) => {
+            try {
+              enterprise.ready(() => {
+                try {
+                  Promise.resolve(enterprise.execute(config.site_key, { action: SIGNUP_ACTION }))
+                    .then((token) => {
+                      if (!token) {
+                        reject(new Error('CAPTCHA verification returned an empty token.'));
+                        return;
+                      }
+                      resolve(token);
+                    })
+                    .catch((err) => {
+                      reject(
+                        err instanceof Error
+                          ? err
+                          : new Error('CAPTCHA verification failed. Please try again.'),
+                      );
+                    });
+                } catch (err) {
                   reject(
                     err instanceof Error
                       ? err
                       : new Error('CAPTCHA verification failed. Please try again.'),
                   );
-                });
-            });
+                }
+              });
+            } catch (err) {
+              reject(
+                err instanceof Error
+                  ? err
+                  : new Error('CAPTCHA verification failed. Please try again.'),
+              );
+            }
           });
         },
       }),
@@ -311,7 +326,18 @@ export const CaptchaWidget = forwardRef<CaptchaWidgetHandle, CaptchaWidgetProps>
               if (cancelled || !containerRef.current) {
                 return;
               }
-              widgetIdRef.current = enterprise.render(containerRef.current, callbacks);
+              try {
+                widgetIdRef.current = enterprise.render(containerRef.current, callbacks);
+              } catch (err) {
+                if (!cancelled) {
+                  onTokenChangeRef.current(null);
+                  onErrorRef.current?.(
+                    err instanceof Error
+                      ? err.message
+                      : 'Unable to render CAPTCHA verification. Please try again.',
+                  );
+                }
+              }
             });
           }
         })

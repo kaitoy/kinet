@@ -192,4 +192,49 @@ describe('CaptchaWidget', () => {
 
     await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
   });
+
+  it('catches synchronous throws inside async grecaptcha.enterprise.ready for both execute and render', async () => {
+    win.grecaptcha = {
+      enterprise: {
+        ready: (cb: () => void) => {
+          setTimeout(cb, 0);
+        },
+        render: () => {
+          throw new Error('sync render boom');
+        },
+        reset: vi.fn(),
+        execute: () => {
+          throw new Error('sync execute boom');
+        },
+      },
+    };
+
+    const onRenderError = vi.fn();
+    render(
+      <CaptchaWidget
+        config={{
+          provider: 'recaptcha_enterprise',
+          site_key: 'rc-key',
+          recaptcha_mode: 'checkbox',
+        }}
+        onTokenChange={vi.fn()}
+        onError={onRenderError}
+      />,
+    );
+    await waitFor(() => expect(onRenderError).toHaveBeenCalledTimes(1));
+
+    const scoreRef = createRef<CaptchaWidgetHandle>();
+    render(
+      <CaptchaWidget
+        ref={scoreRef}
+        config={{
+          provider: 'recaptcha_enterprise',
+          site_key: 'rc-key',
+          recaptcha_mode: 'score',
+        }}
+        onTokenChange={vi.fn()}
+      />,
+    );
+    await expect(scoreRef.current?.execute()).rejects.toThrow(/sync execute boom/);
+  });
 });

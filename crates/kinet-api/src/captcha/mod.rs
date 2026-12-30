@@ -817,23 +817,20 @@ fn merge_and_validate_captcha(
         }
     };
 
-    // Guard against cross-provider or cross-project credential forwarding: when a secret is stored
-    // and would be preserved, switching between two active providers or changing the reCAPTCHA
-    // Enterprise project ID requires entering a new secret key (or explicitly clearing it when
-    // disabling).
+    // Guard against cross-provider or cross-project credential forwarding (including two-step
+    // `active -> none -> other active` or `project-a -> none (project-b)` detours): when a secret
+    // is stored and would be preserved, enabling a different provider or changing `project_id`
+    // requires entering a new secret key (or explicitly clearing it when disabling).
     let existing_project_id = non_empty_trimmed(existing.project_id.as_deref());
-    let switching_active_provider =
-        existing_provider.is_enabled() && provider.is_enabled() && existing_provider != provider;
-    let changing_recaptcha_project = existing_provider == CaptchaProvider::RecaptchaEnterprise
-        && provider == CaptchaProvider::RecaptchaEnterprise
-        && existing_project_id != project_id;
+    let enabling_different_provider = provider.is_enabled() && existing_provider != provider;
+    let changing_project_id = existing_project_id != project_id;
 
     if existing.secret_key_ciphertext.is_some()
         && secret_key_update == SecretKeyUpdate::Keep
-        && (switching_active_provider || changing_recaptcha_project)
+        && (enabling_different_provider || changing_project_id)
     {
         errors.push(
-            "switching CAPTCHA providers or changing the reCAPTCHA project ID requires entering a new secret_key"
+            "enabling a different CAPTCHA provider or changing the reCAPTCHA project ID requires entering a new secret_key"
                 .to_string(),
         );
         push_unique(&mut invalid_fields, "secret_key");

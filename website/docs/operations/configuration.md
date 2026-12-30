@@ -116,7 +116,7 @@ Startup override rules match `SMTP_*`:
 
 - Overrides are re-applied on every `kinet-api` server startup (after migrations).
 - Only variables that are explicitly set and non-empty after trimming are applied; unset variables preserve the values saved in the database.
-- If any `CAPTCHA_*` variable is invalid, switches between two active providers or changes `CAPTCHA_PROJECT_ID` without supplying a new `CAPTCHA_SECRET_KEY`, or leaves an active provider incomplete, `kinet-api` logs a warning naming **only the offending field names (never their values)** and leaves the saved settings untouched.
+- If any `CAPTCHA_*` variable is invalid, enables a different provider or changes `CAPTCHA_PROJECT_ID` without supplying a new `CAPTCHA_SECRET_KEY` while a secret key is stored, or leaves an active provider incomplete, `kinet-api` logs a warning naming **only the offending field names (never their values)** and leaves the saved settings untouched.
 
 ## Outgoing email queue worker
 
