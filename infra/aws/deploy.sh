@@ -83,6 +83,10 @@ if [ -n "${SMTP_PASSWORD:-}" ]; then
   upsert_ssm_secret "${SSM_PREFIX}/smtp/password" "$SMTP_PASSWORD" "Optional SMTP relay password for kinet-api outbound email"
 fi
 
+if [ -n "${CAPTCHA_SECRET_KEY:-}" ]; then
+  upsert_ssm_secret "${SSM_PREFIX}/captcha/secret-key" "$CAPTCHA_SECRET_KEY" "Optional sign-up CAPTCHA secret or API key for kinet-api"
+fi
+
 log "=== Phase 3/6: Resolving regional AWS parameters ==="
 case "$USE_SPOT" in
   true|false) ;;
@@ -204,6 +208,11 @@ SMTP_SECURITY="$SMTP_SECURITY" \
 SMTP_USERNAME="$SMTP_USERNAME" \
 SMTP_FROM_EMAIL="$SMTP_FROM_EMAIL" \
 SMTP_FROM_NAME="$SMTP_FROM_NAME" \
+CAPTCHA_PROVIDER="$CAPTCHA_PROVIDER" \
+CAPTCHA_SITE_KEY="$CAPTCHA_SITE_KEY" \
+CAPTCHA_PROJECT_ID="$CAPTCHA_PROJECT_ID" \
+CAPTCHA_RECAPTCHA_MODE="$CAPTCHA_RECAPTCHA_MODE" \
+CAPTCHA_MIN_SCORE="$CAPTCHA_MIN_SCORE" \
 AUTO_SEED_DEMO="$AUTO_SEED_DEMO" \
   node -e '
     const fs = require("node:fs");
@@ -242,6 +251,11 @@ AUTO_SEED_DEMO="$AUTO_SEED_DEMO" \
       "SMTP_USERNAME",
       "SMTP_FROM_EMAIL",
       "SMTP_FROM_NAME",
+      "CAPTCHA_PROVIDER",
+      "CAPTCHA_SITE_KEY",
+      "CAPTCHA_PROJECT_ID",
+      "CAPTCHA_RECAPTCHA_MODE",
+      "CAPTCHA_MIN_SCORE",
       "AUTO_SEED_DEMO",
     ];
     const shellQuote = (v) => "\x27" + String(v ?? "").replace(/\x27/g, "\x27\"\x27\"\x27") + "\x27";

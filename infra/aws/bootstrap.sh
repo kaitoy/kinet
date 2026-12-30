@@ -123,6 +123,7 @@ decision_api_key = get_param("decision-api/key", required=False)
 storage_access_key_id = get_param("storage/access-key-id", required=False)
 storage_secret_access_key = get_param("storage/secret-access-key", required=False)
 smtp_password = get_param("smtp/password", required=False)
+captcha_secret_key = get_param("captcha/secret-key", required=False)
 
 def env_escape(val):
     return val.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
@@ -187,6 +188,11 @@ env_lines = [
     f'SMTP_USERNAME="{env_escape(smtp_username)}"',
     f'SMTP_FROM_EMAIL="{env_escape(os.environ.get("SMTP_FROM_EMAIL", ""))}"',
     f'SMTP_FROM_NAME="{env_escape(os.environ.get("SMTP_FROM_NAME", ""))}"',
+    f'CAPTCHA_PROVIDER="{env_escape(os.environ.get("CAPTCHA_PROVIDER", ""))}"',
+    f'CAPTCHA_SITE_KEY="{env_escape(os.environ.get("CAPTCHA_SITE_KEY", ""))}"',
+    f'CAPTCHA_PROJECT_ID="{env_escape(os.environ.get("CAPTCHA_PROJECT_ID", ""))}"',
+    f'CAPTCHA_RECAPTCHA_MODE="{env_escape(os.environ.get("CAPTCHA_RECAPTCHA_MODE", ""))}"',
+    f'CAPTCHA_MIN_SCORE="{env_escape(os.environ.get("CAPTCHA_MIN_SCORE", ""))}"',
 ]
 with open("/opt/kinet/.env", "w", encoding="utf-8") as f:
     f.write("\n".join(env_lines) + "\n")
@@ -217,6 +223,12 @@ with open("/opt/kinet/smtp.env", "w", encoding="utf-8") as f:
     clean_smtp_password = (smtp_password or "").replace("\r", "").replace("\n", "")
     f.write(f"SMTP_PASSWORD={clean_smtp_password}\n")
 os.chmod("/opt/kinet/smtp.env", 0o600)
+
+# Read by Compose with `format: raw`, so the secret key needs no escaping
+with open("/opt/kinet/captcha.env", "w", encoding="utf-8") as f:
+    clean_captcha_secret_key = (captcha_secret_key or "").replace("\r", "").replace("\n", "")
+    f.write(f"CAPTCHA_SECRET_KEY={clean_captcha_secret_key}\n")
+os.chmod("/opt/kinet/captcha.env", 0o600)
 
 if dockerhub_token:
     subprocess.run(
