@@ -238,6 +238,7 @@ async fn a_change_waits_for_a_portal_approver_and_then_moves_by_itself(pool: PgP
     let item = &page["items"][0];
     assert_eq!(item["ticket_title"], "Upgrade database");
     assert_eq!(item["ticket_status_label"], "Submitted");
+    assert_eq!(item["requester_name"], "requester");
     // `change_type` is not requester-visible by default.
     assert_eq!(item["fields"], json!([]));
 

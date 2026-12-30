@@ -476,7 +476,8 @@ pub async fn list_my_approvals(
     let columns = format!(
         "a.id, a.title, a.status, d.decision, d.comment, d.decided_at, {ACTIONABLE} AS actionable,
          a.created_at, t.ticket_key, t.ticket_type, t.title AS ticket_title,
-         t.description AS ticket_description, t.status AS ticket_status, t.requester_name, t.details"
+         t.description AS ticket_description, t.status AS ticket_status,
+         COALESCE(t.requester_name, r.display_name, t.requester_email) AS requester_name, t.details"
     );
     let page: Page<PortalApprovalRow> = fetch_page_with_max_limit(
         &state.pool,
@@ -490,6 +491,7 @@ pub async fn list_my_approvals(
                 " FROM ticket_approval_decisions d
                   JOIN ticket_approvals a ON a.id = d.approval_id
                   JOIN tickets t ON t.id = a.ticket_id
+                  LEFT JOIN users r ON r.id = t.requester_id
                   WHERE d.approver_id = ",
             )
             .push_bind(requester.user_id);

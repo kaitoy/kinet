@@ -1,7 +1,5 @@
 //! Admin management of approval policies (`/api/v1/approval-policies*`).
 
-use std::collections::BTreeSet;
-
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -396,7 +394,7 @@ async fn save_policy(
 }
 
 /// Check that every status is active and that new tickets can still be created; removes
-/// duplicates.
+/// duplicates, keeping the order.
 pub(super) fn validate_gated_statuses(
     schema: &TicketSchemaSnapshot,
     ticket_type: TicketType,
@@ -407,6 +405,7 @@ pub(super) fn validate_gated_statuses(
             "gated_statuses must not be empty".to_string(),
         ));
     }
+    let mut unique: Vec<String> = Vec::new();
     for status in raw {
         schema.validate_status(ticket_type, status, None)?;
         if schema.is_initial_status(ticket_type, status) {
@@ -414,8 +413,11 @@ pub(super) fn validate_gated_statuses(
                 "gated_statuses must not contain the initial status '{status}'"
             )));
         }
+        if !unique.contains(status) {
+            unique.push(status.clone());
+        }
     }
-    Ok(BTreeSet::from_iter(raw).into_iter().cloned().collect())
+    Ok(unique)
 }
 
 pub(super) fn validate_step_order(step_order: i32) -> Result<i32, ApiError> {
