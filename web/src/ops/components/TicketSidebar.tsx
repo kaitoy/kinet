@@ -30,6 +30,8 @@ export interface TicketSidebarProps {
   groupsOpen?: boolean;
   /** Whether the Queues management view is currently active. */
   queuesOpen?: boolean;
+  /** Whether the Approval Policies management view is currently active. */
+  approvalPoliciesOpen?: boolean;
   /** Whether the Delivery Queue admin view is currently active. */
   deliveryQueueOpen?: boolean;
   /** Whether the Administration navigation section should be shown (admin-only). */
@@ -54,6 +56,8 @@ export interface TicketSidebarProps {
   onOpenGroups?: () => void;
   /** Called when an admin selects Queues in the sidebar. */
   onOpenQueues?: () => void;
+  /** Called when an admin selects Approval Policies in the sidebar. */
+  onOpenApprovalPolicies?: () => void;
   /** Called when an admin selects Delivery Queue in the sidebar. */
   onOpenDeliveryQueue?: () => void;
 }
@@ -134,7 +138,7 @@ function SidebarNavButton({
  * Left navigation sidebar for the Operator Workbench displaying All Tickets,
  * the six ITSM ticket types and built-in/custom queues with live active counts,
  * Archive Search and Notifications history access, and admin-only Users,
- * User Groups, Queues, Ticket Fields & Delivery Queue navigation.
+ * User Groups, Queues, Approval Policies, Ticket Fields & Delivery Queue navigation.
  */
 export function TicketSidebar({
   selectedView,
@@ -145,6 +149,7 @@ export function TicketSidebar({
   fieldsOpen = false,
   groupsOpen = false,
   queuesOpen = false,
+  approvalPoliciesOpen = false,
   deliveryQueueOpen = false,
   showUsersNav = false,
   totalCount,
@@ -157,6 +162,7 @@ export function TicketSidebar({
   onOpenFields,
   onOpenGroups,
   onOpenQueues,
+  onOpenApprovalPolicies,
   onOpenDeliveryQueue,
 }: TicketSidebarProps) {
   const showQueueSelection =
@@ -166,10 +172,16 @@ export function TicketSidebar({
     !fieldsOpen &&
     !groupsOpen &&
     !queuesOpen &&
+    !approvalPoliciesOpen &&
     !deliveryQueueOpen;
   const showAdminSection = Boolean(
     showUsersNav &&
-      (onOpenUsers || onOpenFields || onOpenGroups || onOpenQueues || onOpenDeliveryQueue),
+      (onOpenUsers ||
+        onOpenFields ||
+        onOpenGroups ||
+        onOpenQueues ||
+        onOpenApprovalPolicies ||
+        onOpenDeliveryQueue),
   );
 
   return (
@@ -300,6 +312,16 @@ export function TicketSidebar({
                       prefix="QUE"
                       label="Queues"
                       onClick={onOpenQueues}
+                    />
+                  </li>
+                )}
+                {onOpenApprovalPolicies && (
+                  <li>
+                    <SidebarNavButton
+                      active={approvalPoliciesOpen}
+                      prefix="POL"
+                      label="Approval Policies"
+                      onClick={onOpenApprovalPolicies}
                     />
                   </li>
                 )}

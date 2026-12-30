@@ -102,6 +102,44 @@ const ticket_watchers = new Table(
   },
 );
 
+// Approval steps and votes; read-only on the client (written through REST endpoints).
+const ticket_approvals = new Table(
+  {
+    ticket_id: column.text,
+    from_policy: column.integer,
+    step_order: column.integer,
+    title: column.text,
+    gated_statuses: column.text,
+    quorum_mode: column.text,
+    required_count: column.integer,
+    status: column.text,
+    requested_by: column.text,
+    decided_at: column.text,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      idx_approvals_ticket: ['ticket_id'],
+    },
+  },
+);
+
+const ticket_approval_decisions = new Table(
+  {
+    approval_id: column.text,
+    approver_id: column.text,
+    decision: column.text,
+    comment: column.text,
+    decided_at: column.text,
+  },
+  {
+    indexes: {
+      idx_approval_decisions_approval: ['approval_id'],
+      idx_approval_decisions_approver: ['approver_id'],
+    },
+  },
+);
+
 const users = new Table(
   {
     display_name: column.text,
@@ -217,6 +255,8 @@ export const AppSchema = new Schema({
   ticket_links,
   ticket_attachments,
   ticket_watchers,
+  ticket_approvals,
+  ticket_approval_decisions,
   users,
   user_groups,
   user_group_members,
@@ -232,6 +272,8 @@ export type TicketCommentsRow = Database['ticket_comments'];
 export type TicketLinksRow = Database['ticket_links'];
 export type TicketAttachmentsRow = Database['ticket_attachments'];
 export type TicketWatchersRow = Database['ticket_watchers'];
+export type TicketApprovalsRow = Database['ticket_approvals'];
+export type TicketApprovalDecisionsRow = Database['ticket_approval_decisions'];
 export type UsersRow = Database['users'];
 export type UserGroupsRow = Database['user_groups'];
 export type UserGroupMembersRow = Database['user_group_members'];

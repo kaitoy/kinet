@@ -42,6 +42,7 @@ import type {
   TicketRecord,
   TicketSchemaBundle,
   TicketType,
+  TicketApprovalRecord,
   TicketWatcherRecord,
   UserRecord,
 } from '@/shared/types';
@@ -64,6 +65,7 @@ interface ArchiveLists {
   attachments: LoadedList<TicketAttachmentRecord>;
   links: LoadedList<TicketLinkRecord>;
   watchers: LoadedList<TicketWatcherRecord>;
+  approvals: LoadedList<TicketApprovalRecord>;
 }
 
 const PENDING_LIST: LoadedList<never> = {
@@ -79,6 +81,7 @@ const PENDING_LISTS: ArchiveLists = {
   attachments: PENDING_LIST,
   links: PENDING_LIST,
   watchers: PENDING_LIST,
+  approvals: PENDING_LIST,
 };
 
 const TICKET_LEVEL_FILES: ListFilter[] = [['on_comment', 'eq', 'false']];
@@ -249,10 +252,13 @@ export function ArchiveSearchView({
   const watchers = useGrowingList<TicketWatcherRecord>(listBase && `${listBase}/watchers`, {
     reloadKey,
   });
+  const approvals = useGrowingList<TicketApprovalRecord>(listBase && `${listBase}/approvals`, {
+    reloadKey,
+  });
   // Until the clicked ticket arrives, the previous one stays on screen without lists.
   const lists: ArchiveLists =
     selectedTicket?.id === listTicketId
-      ? { comments, attachments, links, watchers }
+      ? { comments, attachments, links, watchers, approvals }
       : PENDING_LISTS;
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -695,6 +701,7 @@ export function ArchiveSearchView({
             ...lists.comments.items.flatMap((comment) => comment.attachments),
           ]}
           watchers={lists.watchers.items}
+          approvals={lists.approvals.items}
           paging={lists}
           currentUserId={currentUserId}
           operators={operators}

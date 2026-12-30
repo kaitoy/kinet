@@ -122,6 +122,7 @@ describe('Ticket queues', () => {
       'My Groups',
       'Unassigned',
       'Watching',
+      'Pending My Approval',
       'High incidents',
       'Infra queue',
     ]);
@@ -133,11 +134,12 @@ describe('Ticket queues', () => {
       assigneeGroupId: 'unassigned',
     });
     expect(byView.watching.filters).toEqual({ watcherId: alice.id });
+    expect(byView.my_approvals.filters).toEqual({ approverId: alice.id });
     expect(byView[`queue:${makeQueue({}).id}`].filters).toEqual({
       ticketType: 'incident',
       priority: 'high',
     });
-    expect(result.current.map((q) => q.count)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(result.current.map((q) => q.count)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 
   it('TicketSidebar lists views with counts and selects them', () => {

@@ -33,10 +33,10 @@ export function pageOf<T>(items: T[], total = items.length, offset = 0, limit = 
   return { items, total, limit, offset };
 }
 
-/** Empty page for a GET of a ticket's comments, attachments, links or watchers, else `null`. */
+/** Empty page for a GET of a ticket's comments, attachments, links, watchers or approvals, else `null`. */
 export function emptyTicketList(url: string, init?: RequestInit): Response | null {
   return (init?.method ?? 'GET') === 'GET' &&
-    /\/tickets\/[^/?]+\/(comments|attachments|links|watchers)\?/.test(url)
+    /\/tickets\/[^/?]+\/(comments|attachments|links|watchers|approvals)\?/.test(url)
     ? jsonResponse(pageOf([]))
     : null;
 }

@@ -69,6 +69,7 @@ import {
   type TicketType,
 } from '@/shared/types';
 import { TicketSchemaProvider } from './TicketSchemaContext';
+import { ApprovalPoliciesView } from './components/ApprovalPoliciesView';
 import { ArchiveSearchView } from './components/ArchiveSearchView';
 import { CommandPalette } from './components/CommandPalette';
 import { ConflictToast } from './components/ConflictToast';
@@ -236,6 +237,7 @@ type OpsView =
   | 'users'
   | 'groups'
   | 'queues'
+  | 'approvalPolicies'
   | 'fields'
   | 'deliveryQueue';
 
@@ -395,9 +397,9 @@ function OpsWorkspaceShellContent({
           return;
         }
         // Any other filter change (or Clear) turns the queue into an ordinary filtered list.
-        // The list has no Watching column filter, so drop it instead of hiding it there.
+        // The list has no column filters for these, so drop them instead of hiding them there.
         setQueueView(null);
-        const { watcherId: _watcherId, ...visible } = next;
+        const { watcherId: _watcherId, approverId: _approverId, ...visible } = next;
         setFilters(visible);
         return;
       }
@@ -881,6 +883,7 @@ function OpsWorkspaceShellContent({
                 fieldsOpen={activeView === 'fields'}
                 groupsOpen={activeView === 'groups'}
                 queuesOpen={activeView === 'queues'}
+                approvalPoliciesOpen={activeView === 'approvalPolicies'}
                 deliveryQueueOpen={activeView === 'deliveryQueue'}
                 showUsersNav={isAdmin}
                 totalCount={totalActiveTickets}
@@ -896,6 +899,9 @@ function OpsWorkspaceShellContent({
                 onOpenFields={isAdmin ? () => navigateToView('fields') : undefined}
                 onOpenGroups={isAdmin ? () => navigateToView('groups') : undefined}
                 onOpenQueues={isAdmin ? () => navigateToView('queues') : undefined}
+                onOpenApprovalPolicies={
+                  isAdmin ? () => navigateToView('approvalPolicies') : undefined
+                }
                 onOpenDeliveryQueue={isAdmin ? () => navigateToView('deliveryQueue') : undefined}
               />
 
@@ -959,6 +965,13 @@ function OpsWorkspaceShellContent({
                     schema={ticketSchema}
                     onBackToActive={() => navigateToView('tickets')}
                   />
+                ) : activeView === 'approvalPolicies' && isAdmin ? (
+                  <ApprovalPoliciesView
+                    users={users}
+                    groups={groups}
+                    schema={ticketSchema}
+                    onBackToActive={() => navigateToView('tickets')}
+                  />
                 ) : activeView === 'fields' && isAdmin ? (
                   <FieldCustomizationView onBackToActive={() => navigateToView('tickets')} />
                 ) : activeView === 'deliveryQueue' && isAdmin ? (
@@ -1007,6 +1020,7 @@ function OpsWorkspaceShellContent({
                         links={detail.links}
                         attachments={detail.attachments}
                         watchers={detail.watchers}
+                        approvals={detail.approvals}
                         currentUserId={user?.id ?? ''}
                         operators={operators}
                         usersById={usersById}

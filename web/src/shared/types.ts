@@ -422,6 +422,100 @@ export interface UserGroupRecord {
   updated_at: string;
 }
 
+/** Ticket types that can require approval. */
+export const APPROVAL_TICKET_TYPES = ['change_request', 'request'] as const;
+
+/** Ticket type that can require approval. */
+export type ApprovalTicketType = (typeof APPROVAL_TICKET_TYPES)[number];
+
+/** How many approvers must approve: one, all, or a fixed number. */
+export type ApprovalQuorumMode = 'any' | 'all' | 'min_count';
+
+/** An approver's vote. */
+export type ApprovalDecisionValue = 'pending' | 'approved' | 'rejected';
+
+/** State of an approval step; `overridden` lets an emergency change pass without approval. */
+export type ApprovalStatus = ApprovalDecisionValue | 'cancelled' | 'overridden';
+
+/** Admin-defined rule that requires approval of matching tickets. */
+export interface ApprovalPolicyRecord {
+  id: string;
+  /** Also the title of the steps it attaches. */
+  name: string;
+  ticket_type: ApprovalTicketType;
+  /** Detail field key to expected value; every entry must match. */
+  criteria: Record<string, string>;
+  /** Entering this status requests approval. */
+  trigger_status: string;
+  /** Statuses the ticket cannot enter before approval. */
+  gated_statuses: string[];
+  /** Status after approval; `null` leaves the ticket in place. */
+  on_approved_status: string | null;
+  /** Status after rejection; `null` leaves the ticket in place. */
+  on_rejected_status: string | null;
+  quorum_mode: ApprovalQuorumMode;
+  required_count: number;
+  /** Steps run in ascending order; equal numbers run in parallel. */
+  step_order: number;
+  is_active: boolean;
+  approver_user_ids: string[];
+  approver_group_ids: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+/** One approver's vote on a {@link TicketApprovalRecord}. */
+export interface ApprovalDecisionRecord {
+  id: string;
+  approver_id: string;
+  decision: ApprovalDecisionValue;
+  comment: string | null;
+  decided_at: string | null;
+}
+
+/** Approval step of a ticket with its approvers' votes. */
+export interface TicketApprovalRecord {
+  id: string;
+  ticket_id: string;
+  /** Attached by a policy, so that only admins may change it. */
+  from_policy: boolean;
+  step_order: number;
+  title: string;
+  /** Statuses the ticket cannot enter before approval. */
+  gated_statuses: string[];
+  quorum_mode: ApprovalQuorumMode;
+  /** Number of approvals the step needs. */
+  required_count: number;
+  status: ApprovalStatus;
+  requested_by: string;
+  decided_at: string | null;
+  created_at: string;
+  decisions: ApprovalDecisionRecord[];
+}
+
+/** Approval step assigned to a requester, with what they may know about its ticket. */
+export interface PortalApprovalRecord {
+  id: string;
+  /** What is being approved. */
+  title: string;
+  status: ApprovalStatus;
+  /** The caller's own vote. */
+  decision: ApprovalDecisionValue;
+  comment: string | null;
+  decided_at: string | null;
+  /** Whether the caller may vote now. */
+  actionable: boolean;
+  created_at: string;
+  ticket_key: string;
+  ticket_type: ApprovalTicketType;
+  ticket_title: string;
+  ticket_description: string;
+  ticket_status_label: string;
+  requester_name: string | null;
+  /** Ticket fields that are set and visible to requesters. */
+  fields: { label: string; value: string }[];
+}
+
 /** Saved list filters of a {@link TicketQueueRecord}; a subset of the workbench list filters. */
 export interface TicketQueueFilter {
   ticketType?: TicketType;

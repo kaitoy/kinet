@@ -23,6 +23,7 @@ import {
   type TicketType,
 } from '../../shared/types';
 import { generateUuidV7 } from '../../shared/uuid';
+import { findBlockingStep } from '../approvals';
 
 export interface CreateTicketInput<T extends TicketType = TicketType> {
   ticket_type: T;
@@ -198,6 +199,40 @@ export async function createTicketOptimistic<T extends TicketType>(
 }
 
 /**
+ * Rejects a status that an approval step of the ticket still blocks, before the server would.
+ * Leaves closed tickets to the server, which reopens unapproved ones in their initial status.
+ */
+async function assertApproved(
+  db: CommonPowerSyncDatabase,
+  id: string,
+  status: string,
+): Promise<void> {
+  if (typeof db.getAll !== 'function') {
+    return;
+  }
+  const rows = await db.getAll<{
+    title: string;
+    status: 'pending' | 'rejected';
+    gated_statuses: string;
+    current: string;
+  }>(
+    `SELECT a.title, a.status, a.gated_statuses, t.status AS current
+     FROM ticket_approvals a JOIN tickets t ON t.id = a.ticket_id
+     WHERE a.ticket_id = ? AND a.status IN ('pending', 'rejected') AND t.closed_at IS NULL
+     ORDER BY a.step_order`,
+    [id],
+  );
+  const steps = rows.map((row) => ({
+    ...row,
+    gated_statuses: JSON.parse(row.gated_statuses) as string[],
+  }));
+  const blocking = steps.length > 0 && findBlockingStep(steps, steps[0].current, status);
+  if (blocking) {
+    throw new Error(`"${blocking.title}" must be approved first (currently ${blocking.status}).`);
+  }
+}
+
+/**
  * Optimistically updates only the specified columns on a local ticket row after validating
  * backend text and `details` JSON size limits so oversized edits never enter the sync queue.
  */
@@ -275,6 +310,9 @@ export async function updateTicketOptimistic(
 
   if (assignments.length === 0) {
     return;
+  }
+  if (patch.status !== undefined) {
+    await assertApproved(db, id, patch.status);
   }
 
   const nowIso = new Date().toISOString();
