@@ -2,6 +2,8 @@ pub mod api_doc;
 /// Ticket and comment file attachments backed by S3-compatible object storage.
 pub mod attachments;
 pub mod auth;
+/// Platform-scoped CAPTCHA settings and server-side verification for self-service sign-up.
+pub mod captcha;
 pub mod config;
 /// Pure-Rust AES-256-GCM encryption for stored secrets with key-rotation support.
 pub mod crypto;

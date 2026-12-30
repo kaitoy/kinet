@@ -41,6 +41,9 @@ pub enum ApiError {
     NotFound,
     #[error("validation error: {0}")]
     Validation(String),
+    /// The request was well-formed but could not be processed (e.g., failed CAPTCHA verification).
+    #[error("unprocessable entity: {0}")]
+    UnprocessableEntity(String),
     #[error("method not allowed: {0}")]
     MethodNotAllowed(String),
     #[error("conflict")]
@@ -142,6 +145,13 @@ impl ApiError {
                 None,
             ),
             Self::Validation(msg) => (StatusCode::BAD_REQUEST, "validation_error", msg, None, None),
+            Self::UnprocessableEntity(msg) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unprocessable_entity",
+                msg,
+                None,
+                None,
+            ),
             Self::MethodNotAllowed(msg) => (
                 StatusCode::METHOD_NOT_ALLOWED,
                 "method_not_allowed",

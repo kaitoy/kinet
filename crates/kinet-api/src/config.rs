@@ -84,6 +84,8 @@ pub struct Config {
     pub secret_encryption_key_fallbacks: Vec<String>,
     /// Raw trimmed startup overrides parsed from `SMTP_*` environment variables.
     pub smtp_overrides: SmtpEnvOverrides,
+    /// Raw trimmed startup overrides parsed from `CAPTCHA_*` environment variables.
+    pub captcha_overrides: CaptchaEnvOverrides,
     /// Background email outbox delivery worker tunables.
     pub email_worker: EmailWorkerConfig,
     /// Maximum number of CRUD operations accepted in a single `POST /api/v1/sync/upload` batch (`SYNC_MAX_OPS_PER_BATCH`, default `500`).
@@ -194,6 +196,7 @@ impl fmt::Debug for Config {
                 },
             )
             .field("smtp_overrides", &self.smtp_overrides)
+            .field("captcha_overrides", &self.captcha_overrides)
             .field("email_worker", &self.email_worker)
             .field("sync_max_ops_per_batch", &self.sync_max_ops_per_batch)
             .field("tenant_max_tickets", &self.tenant_max_tickets)
@@ -250,6 +253,42 @@ impl fmt::Debug for SmtpEnvOverrides {
             .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
             .field("from_email", &self.from_email)
             .field("from_name", &self.from_name)
+            .finish()
+    }
+}
+
+/// Raw trimmed startup overrides read from `CAPTCHA_*` environment variables.
+///
+/// Values are kept unparsed so startup application can validate and log field names gracefully
+/// without crashing server boot.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct CaptchaEnvOverrides {
+    /// Raw `CAPTCHA_PROVIDER` value.
+    pub provider: Option<String>,
+    /// Raw `CAPTCHA_SITE_KEY` value.
+    pub site_key: Option<String>,
+    /// Raw `CAPTCHA_SECRET_KEY` value (redacted in `Debug` output).
+    pub secret_key: Option<String>,
+    /// Raw `CAPTCHA_PROJECT_ID` value.
+    pub project_id: Option<String>,
+    /// Raw `CAPTCHA_RECAPTCHA_MODE` value.
+    pub recaptcha_mode: Option<String>,
+    /// Raw `CAPTCHA_MIN_SCORE` value.
+    pub min_score: Option<String>,
+}
+
+impl fmt::Debug for CaptchaEnvOverrides {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CaptchaEnvOverrides")
+            .field("provider", &self.provider)
+            .field("site_key", &self.site_key)
+            .field(
+                "secret_key",
+                &self.secret_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("project_id", &self.project_id)
+            .field("recaptcha_mode", &self.recaptcha_mode)
+            .field("min_score", &self.min_score)
             .finish()
     }
 }
@@ -829,6 +868,14 @@ impl Config {
             from_email: optional_non_empty(&lookup, "SMTP_FROM_EMAIL"),
             from_name: optional_non_empty(&lookup, "SMTP_FROM_NAME"),
         };
+        let captcha_overrides = CaptchaEnvOverrides {
+            provider: optional_non_empty(&lookup, "CAPTCHA_PROVIDER"),
+            site_key: optional_non_empty(&lookup, "CAPTCHA_SITE_KEY"),
+            secret_key: optional_non_blank_untrimmed(&lookup, "CAPTCHA_SECRET_KEY"),
+            project_id: optional_non_empty(&lookup, "CAPTCHA_PROJECT_ID"),
+            recaptcha_mode: optional_non_empty(&lookup, "CAPTCHA_RECAPTCHA_MODE"),
+            min_score: optional_non_empty(&lookup, "CAPTCHA_MIN_SCORE"),
+        };
         let email_worker = parse_email_worker(&lookup)?;
         let sync_max_ops_per_batch = parse_or_default(
             &lookup,
@@ -947,6 +994,7 @@ impl Config {
             secret_key_file,
             secret_encryption_key_fallbacks,
             smtp_overrides,
+            captcha_overrides,
             email_worker,
             sync_max_ops_per_batch,
             tenant_max_tickets,
@@ -1003,6 +1051,7 @@ impl Config {
             secret_key_file: PathBuf::from(DEFAULT_SECRET_KEY_FILE),
             secret_encryption_key_fallbacks: Vec::new(),
             smtp_overrides: SmtpEnvOverrides::default(),
+            captcha_overrides: CaptchaEnvOverrides::default(),
             email_worker: EmailWorkerConfig::default(),
             sync_max_ops_per_batch: DEFAULT_SYNC_MAX_OPS_PER_BATCH,
             tenant_max_tickets: DEFAULT_TENANT_MAX_TICKETS,
@@ -2626,6 +2675,7 @@ mod tests {
                 unset.secret_encryption_key_fallbacks
             );
             assert_eq!(loaded.smtp_overrides, unset.smtp_overrides);
+            assert_eq!(loaded.captcha_overrides, unset.captcha_overrides);
             assert_eq!(loaded.email_worker, unset.email_worker);
             assert_eq!(loaded.sync_max_ops_per_batch, unset.sync_max_ops_per_batch);
             assert_eq!(loaded.tenant_max_tickets, unset.tenant_max_tickets);
@@ -2647,6 +2697,46 @@ mod tests {
                 unset.notification_retention_days
             );
         }
+    }
+
+    #[test]
+    fn parses_captcha_env_overrides_and_redacts_secret_in_debug() {
+        let map = std::collections::HashMap::from([
+            ("DATABASE_URL", "postgres://user:pass@localhost/kinet"),
+            ("CAPTCHA_PROVIDER", " recaptcha_enterprise "),
+            ("CAPTCHA_SITE_KEY", " site-key-123 "),
+            ("CAPTCHA_SECRET_KEY", " super-secret-captcha-key "),
+            ("CAPTCHA_PROJECT_ID", " my-gcp-project "),
+            ("CAPTCHA_RECAPTCHA_MODE", " score "),
+            ("CAPTCHA_MIN_SCORE", " 0.7 "),
+        ]);
+        let cfg = Config::from_lookup(|key| map.get(key).map(|v| (*v).to_string()))
+            .expect("valid CAPTCHA_* overrides must parse");
+        assert_eq!(
+            cfg.captcha_overrides.provider.as_deref(),
+            Some("recaptcha_enterprise")
+        );
+        assert_eq!(
+            cfg.captcha_overrides.site_key.as_deref(),
+            Some("site-key-123")
+        );
+        assert_eq!(
+            cfg.captcha_overrides.secret_key.as_deref(),
+            Some(" super-secret-captcha-key ")
+        );
+        assert_eq!(
+            cfg.captcha_overrides.project_id.as_deref(),
+            Some("my-gcp-project")
+        );
+        assert_eq!(
+            cfg.captcha_overrides.recaptcha_mode.as_deref(),
+            Some("score")
+        );
+        assert_eq!(cfg.captcha_overrides.min_score.as_deref(), Some("0.7"));
+
+        let debug_str = format!("{cfg:?}");
+        assert!(!debug_str.contains("super-secret-captcha-key"));
+        assert!(debug_str.contains("[REDACTED]"));
     }
 
     #[test]
