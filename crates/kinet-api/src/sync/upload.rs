@@ -533,8 +533,8 @@ async fn patch_ticket(
             || merged.details != snapshot.details,
     )
     .await?;
-    if approval_plan.status != merged.status {
-        merged.status = approval_plan.status;
+    if approval_plan.status() != merged.status {
+        merged.status = approval_plan.status().to_string();
         merged.field_diffs.remove("status");
         if merged.status != row.status {
             merged.field_diffs.insert(
@@ -658,7 +658,7 @@ async fn patch_ticket(
         op.id,
         ticket_type,
         status_changed,
-        &approval_plan.effects,
+        approval_plan.effects(),
     )
     .await
 }

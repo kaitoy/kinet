@@ -720,7 +720,8 @@ pub async fn override_approvals(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn context<'a>(
+/// Describe a change that `caller` makes in this request.
+pub(crate) fn context<'a>(
     state: &'a AppState,
     schema: &'a TicketSchemaSnapshot,
     caller: TenantUser,

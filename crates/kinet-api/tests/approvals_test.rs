@@ -639,6 +639,29 @@ async fn portal_requests_are_gated_on_every_path(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn requesters_withdraw_new_requests_without_approval(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.policy(json!({
+        "ticket_type": "request", "criteria": {}, "trigger_status": "new",
+        "gated_statuses": ["in_progress", "cancelled"],
+        "on_approved_status": "in_progress", "on_rejected_status": null,
+    }))
+    .await;
+    let id = w.ticket("request", json!({})).await;
+
+    // Operators need approval to cancel the request, its requester does not.
+    let (status, _) = w.patch(id, json!({ "status": "cancelled" })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let uri = format!("/api/v1/portal/tickets/{id}/cancel");
+    let (status, body) = w.post(&uri, json!({}), &w.requester.auth).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "cancelled");
+    assert_eq!(body["version"], 2);
+    assert_eq!(body["closed_at"], body["updated_at"]);
+    assert_eq!(w.step_statuses(id).await, ["cancelled"]);
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn requesters_may_approve_their_own_ticket_when_designated(pool: PgPool) {
     let w = World::new(pool).await;
     w.policy(json!({ "approver_user_ids": [w.requester.id] }))

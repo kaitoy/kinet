@@ -10,7 +10,7 @@ use sqlx::{PgExecutor, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::approvals::{self, ApprovalContext, ApprovalEffects};
+use crate::approvals::{self, ApprovalContext, ApprovalEffects, ApprovalTicket, PatchPlan};
 use crate::auth::{validate_and_normalize_email, RequesterUser};
 use crate::domain::{
     validate_comment_body, validate_ticket_description, validate_ticket_title, CommentVisibility,
@@ -27,6 +27,7 @@ use crate::query::{
 use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::search::{fetch_ticket_comments, TicketCommentItem, COMMENT_COLUMNS};
+use crate::tickets::status::transition_status;
 use crate::AppState;
 
 /// SQL column projection for requester-facing portal ticket responses.
@@ -216,14 +217,9 @@ pub(crate) fn portal_access_predicate(alias: &str, param: usize) -> String {
 /// Access-checked ticket state returned by [`lock_portal_ticket`].
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct PortalTicketLockRow {
-    pub(crate) ticket_key: String,
-    pub(crate) title: String,
     pub(crate) requester_id: Option<Uuid>,
-    pub(crate) assignee_id: Option<Uuid>,
-    pub(crate) assignee_group_id: Option<Uuid>,
     pub(crate) ticket_type: String,
     pub(crate) status: String,
-    pub(crate) details: Value,
     pub(crate) is_archived: bool,
 }
 
@@ -624,100 +620,34 @@ pub async fn add_comment(
     )
     .await?;
 
-    let ctx = ApprovalContext {
-        schema: &schema,
-        config: &state.config,
-        tenant_id: requester.tenant_id,
-        actor_id: requester.user_id,
-        request_id,
-    };
+    let ctx = approvals::routes::context(&state, &schema, requester, &headers);
+    let ticket = ApprovalTicket::lock(&mut tx, requester.tenant_id, ticket_id).await?;
     // A ticket that still needs approval keeps its status; the comment is stored all the same.
-    let resumes = row.status == "waiting_on_requester"
-        && schema.has_active_open_status(ticket_type, "in_progress")
-        && approvals::gate_error(
-            &mut tx,
-            &ctx,
-            ticket_id,
-            ticket_type,
-            row.details.as_object().unwrap_or(&Map::new()),
-            Some(&row.status),
-            "in_progress",
-        )
-        .await?
-        .is_none();
-    let (ticket_status, status_changed) = if resumes {
-        let next_status = "in_progress";
-        sqlx::query(
-            "UPDATE tickets
-             SET status = $2,
-                 version = version + 1,
-                 updated_at = NOW()
-             WHERE id = $1",
-        )
-        .bind(ticket_id)
-        .bind(next_status)
-        .execute(&mut *tx)
-        .await?;
-
-        let status_diffs = json!({
-            "status": { "before": row.status, "after": next_status }
-        });
-        crate::tickets::insert_ticket_audit_log(
-            &mut tx,
-            ticket_id,
-            requester.user_id,
-            "status_changed",
-            &status_diffs,
-            request_id,
-        )
-        .await?;
-
-        (
-            next_status.to_string(),
-            Some((row.status.as_str(), next_status)),
-        )
+    let next_status = "in_progress";
+    let plan = if ticket.status == "waiting_on_requester"
+        && schema.has_active_open_status(ticket_type, next_status)
+    {
+        approvals::plan_move(&mut tx, &ctx, &ticket, next_status).await?
     } else {
-        (row.status.clone(), None)
+        None
     };
-
-    emit_ticket_notifications(
-        &mut tx,
-        &schema,
-        &TicketNotificationContext {
-            ticket_id,
-            tenant_id: requester.tenant_id,
-            ticket_key: &row.ticket_key,
-            ticket_type,
-            title: &row.title,
-            description: "",
-            actor_id: requester.user_id,
-            current_assignee_id: row.assignee_id,
-            current_assignee_group_id: row.assignee_group_id,
-            current_requester_id: row.requester_id,
-            app_base_url: state.config.app_base_url.as_deref(),
-            email_config: &state.config.email_worker,
-            max_recipients_per_event: state.config.notification_max_recipients_per_event,
-        },
-        &TicketNotificationChange {
-            ticket_created: false,
-            newly_assigned_user_id: None,
-            newly_assigned_group_id: None,
-            comment_added: Some((CommentVisibility::Public, &body)),
-            priority_escalated: None,
-            status_changed,
-        },
-    )
-    .await?;
-
-    approvals::after_status_write(
-        &mut tx,
-        &ctx,
-        ticket_id,
-        ticket_type,
-        status_changed.is_some(),
-        &ApprovalEffects::default(),
-    )
-    .await?;
+    let comment_added = Some((CommentVisibility::Public, body.as_str()));
+    let ticket_status = if let Some(plan) = plan {
+        transition_status(&mut tx, &ctx, &ticket, &plan, comment_added).await?;
+        plan.status().to_string()
+    } else {
+        emit_ticket_notifications(
+            &mut tx,
+            &schema,
+            &ticket.notification_context(&ctx)?,
+            &TicketNotificationChange {
+                comment_added,
+                ..Default::default()
+            },
+        )
+        .await?;
+        ticket.status
+    };
 
     tx.commit().await?;
 
@@ -754,8 +684,6 @@ pub async fn cancel_ticket(
     Path(ticket_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    let request_id = request_id(&headers);
-
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, requester.tenant_id).await?;
     let row = lock_own_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
@@ -768,85 +696,23 @@ pub async fn cancel_ticket(
         )));
     }
 
-    let cancel_status = schema.cancel_target_status(ticket_type)?.to_string();
-    let update_sql = format!(
-        "UPDATE tickets
-         SET status = $2,
-             closed_at = NOW(),
-             version = version + 1,
-             updated_at = NOW()
-         WHERE id = $1
-         RETURNING {PORTAL_TICKET_COLUMNS}"
-    );
-    let mut updated_ticket: PortalTicketRecord = sqlx::query_as(&update_sql)
-        .bind(ticket_id)
-        .bind(&cancel_status)
-        .fetch_one(&mut *tx)
-        .await?;
-
-    let diffs = json!({
-        "status": { "before": row.status, "after": cancel_status }
-    });
-    crate::tickets::insert_ticket_audit_log(
-        &mut tx,
-        ticket_id,
-        requester.user_id,
-        "status_changed",
-        &diffs,
-        request_id,
-    )
-    .await?;
-
-    emit_ticket_notifications(
-        &mut tx,
-        &schema,
-        &TicketNotificationContext {
-            ticket_id,
-            tenant_id: requester.tenant_id,
-            ticket_key: &row.ticket_key,
-            ticket_type,
-            title: &row.title,
-            description: "",
-            actor_id: requester.user_id,
-            current_assignee_id: row.assignee_id,
-            current_assignee_group_id: row.assignee_group_id,
-            current_requester_id: row.requester_id,
-            app_base_url: state.config.app_base_url.as_deref(),
-            email_config: &state.config.email_worker,
-            max_recipients_per_event: state.config.notification_max_recipients_per_event,
-        },
-        &TicketNotificationChange {
-            ticket_created: false,
-            newly_assigned_user_id: None,
-            newly_assigned_group_id: None,
-            comment_added: None,
-            priority_escalated: None,
-            status_changed: Some((&row.status, &cancel_status)),
-        },
-    )
-    .await?;
-
-    let ctx = ApprovalContext {
-        schema: &schema,
-        config: &state.config,
-        tenant_id: requester.tenant_id,
-        actor_id: requester.user_id,
-        request_id,
-    };
-    approvals::after_status_write(
-        &mut tx,
-        &ctx,
-        ticket_id,
-        ticket_type,
-        true,
-        &ApprovalEffects::default(),
-    )
+    let ctx = approvals::routes::context(&state, &schema, requester, &headers);
+    let ticket = ApprovalTicket::lock(&mut tx, requester.tenant_id, ticket_id).await?;
+    // Withdrawing a request that nobody works on yet never needs approval, even when a policy
+    // gates the cancelled status.
+    let plan = PatchPlan::without_approval(schema.cancel_target_status(ticket_type)?);
+    transition_status(&mut tx, &ctx, &ticket, &plan, None).await?;
+    let mut cancelled: PortalTicketRecord = sqlx::query_as(&format!(
+        "SELECT {PORTAL_TICKET_COLUMNS} FROM tickets WHERE id = $1"
+    ))
+    .bind(ticket_id)
+    .fetch_one(&mut *tx)
     .await?;
 
     tx.commit().await?;
 
-    updated_ticket.details = schema.filter_portal_details(ticket_type, &updated_ticket.details);
-    Ok(ApiOk(updated_ticket))
+    cancelled.details = schema.filter_portal_details(ticket_type, &cancelled.details);
+    Ok(ApiOk(cancelled))
 }
 
 /// List the participants of one of the requester's own portal tickets, oldest first by default.
@@ -1061,8 +927,7 @@ pub(crate) async fn lock_portal_ticket<'e>(
     requester_id: Uuid,
 ) -> Result<PortalTicketLockRow, ApiError> {
     let sql = format!(
-        "SELECT ticket_key, title, requester_id, assignee_id, assignee_group_id,
-                ticket_type, status, details, is_archived
+        "SELECT requester_id, ticket_type, status, is_archived
          FROM tickets
          WHERE id = $1
            AND {}

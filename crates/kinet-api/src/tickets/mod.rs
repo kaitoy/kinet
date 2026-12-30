@@ -1,6 +1,7 @@
 pub mod archive_job;
 pub mod reopen;
 pub mod search;
+pub(crate) mod status;
 /// Operator ticket field and linked-ticket suggestions backed by the Decision API.
 pub mod suggestions;
 pub(crate) mod watchers;

@@ -2,9 +2,11 @@
 //!
 //! An active policy whose criteria match a ticket attaches one approval step when the ticket
 //! enters the policy's trigger status. Until the step passes, the ticket cannot enter the gated
-//! statuses. Every code path that writes a ticket's status must go through this module:
+//! statuses. Status changes therefore go through [`transition_status`], with a [`PatchPlan`] that
+//! says whether approvals allow them. Creating a ticket and synced edits write the status
+//! themselves, so they must do both halves:
 //!
-//! 1. [`plan_patch`] or [`gate_error`] before the write, to reject or redirect the status;
+//! 1. [`gate_error`] or [`plan_patch`] before the write, to reject or redirect the status;
 //! 2. [`after_status_write`] after it, to attach, restart, or cancel steps.
 //!
 //! Callers hold the ticket's row lock, which also serializes decisions on its steps.
@@ -21,13 +23,11 @@ use self::routes::ApprovalVote;
 use crate::config::Config;
 use crate::domain::TicketType;
 use crate::error::ApiError;
-use crate::notifications::emit::{
-    emit_approval_notifications, emit_ticket_notifications, TicketNotificationChange,
-    TicketNotificationContext,
-};
+use crate::notifications::emit::{emit_approval_notifications, TicketNotificationContext};
 use crate::notifications::NotificationType;
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::insert_ticket_audit_log;
+use crate::tickets::status::transition_status;
 use crate::AppState;
 
 /// Build the router for approval policies, ticket approval steps, and decisions.
@@ -45,26 +45,26 @@ pub(crate) struct ApprovalContext<'a> {
     pub request_id: Option<&'a str>,
 }
 
-/// Ticket columns approvals depend on.
+/// Locked ticket row, with the columns that approvals and status changes depend on.
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct ApprovalTicket {
-    id: Uuid,
+    pub(crate) id: Uuid,
     tenant_id: Uuid,
     ticket_key: String,
     ticket_type: String,
     title: String,
     description: String,
-    status: String,
+    pub(crate) status: String,
     details: Value,
     assignee_id: Option<Uuid>,
     assignee_group_id: Option<Uuid>,
     requester_id: Option<Uuid>,
-    is_archived: bool,
+    pub(crate) is_archived: bool,
 }
 
 impl ApprovalTicket {
     /// Load a ticket of the tenant and lock its row.
-    async fn lock(
+    pub(crate) async fn lock(
         tx: &mut Transaction<'_, Postgres>,
         tenant_id: Uuid,
         ticket_id: Uuid,
@@ -83,15 +83,15 @@ impl ApprovalTicket {
         .ok_or(ApiError::NotFound)
     }
 
-    fn ticket_type(&self) -> Result<TicketType, ApiError> {
+    pub(crate) fn ticket_type(&self) -> Result<TicketType, ApiError> {
         Ok(TicketType::parse(&self.ticket_type)?)
     }
 
-    fn details(&self) -> Map<String, Value> {
+    pub(crate) fn details(&self) -> Map<String, Value> {
         self.details.as_object().cloned().unwrap_or_default()
     }
 
-    fn notification_context<'a>(
+    pub(crate) fn notification_context<'a>(
         &'a self,
         ctx: &ApprovalContext<'a>,
     ) -> Result<TicketNotificationContext<'a>, ApiError> {
@@ -394,13 +394,38 @@ pub(crate) struct TicketState<'a> {
     pub details: &'a Map<String, Value>,
 }
 
-/// What approvals make of a ticket edit.
+/// What approvals make of a status change or another ticket edit.
+///
+/// Comes from [`plan_patch`] or [`plan_move`], which check the gates. The fields are private so that
+/// [`PatchPlan::without_approval`] is the only way around them.
 #[derive(Debug)]
 pub(crate) struct PatchPlan {
+    status: String,
+    effects: ApprovalEffects,
+}
+
+impl PatchPlan {
+    fn moving_to(status: &str) -> Self {
+        Self {
+            status: status.to_string(),
+            effects: ApprovalEffects::default(),
+        }
+    }
+
+    /// Move to `status` whether or not it needs approval. For deliberate exceptions only.
+    pub(crate) fn without_approval(status: &str) -> Self {
+        Self::moving_to(status)
+    }
+
     /// Status to store, which differs from the requested one when approval has to restart.
-    pub status: String,
+    pub(crate) fn status(&self) -> &str {
+        &self.status
+    }
+
     /// What to pass to [`after_status_write`].
-    pub effects: ApprovalEffects,
+    pub(crate) fn effects(&self) -> &ApprovalEffects {
+        &self.effects
+    }
 }
 
 /// Consequences of an edit for the approval steps, besides those of the new status.
@@ -412,6 +437,26 @@ pub(crate) struct ApprovalEffects {
     mark_stale: bool,
     /// Policies the edit made apply. Those triggered by the current status attach their step.
     new_policies: Vec<Uuid>,
+}
+
+/// Plan moving a ticket to `status`, or return `None` when approvals forbid it.
+pub(crate) async fn plan_move(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ApprovalContext<'_>,
+    ticket: &ApprovalTicket,
+    status: &str,
+) -> Result<Option<PatchPlan>, ApiError> {
+    let blocked = gate_error(
+        tx,
+        ctx,
+        ticket.id,
+        ticket.ticket_type()?,
+        &ticket.details(),
+        Some(&ticket.status),
+        status,
+    )
+    .await?;
+    Ok(blocked.is_none().then(|| PatchPlan::moving_to(status)))
 }
 
 /// Decide the status an edited ticket ends up in.
@@ -432,10 +477,7 @@ pub(crate) async fn plan_patch(
     content_changed: bool,
 ) -> Result<PatchPlan, ApiError> {
     let schema = ctx.schema;
-    let mut plan = PatchPlan {
-        status: new.status.to_string(),
-        effects: ApprovalEffects::default(),
-    };
+    let mut plan = PatchPlan::moving_to(new.status);
     if !supports_approvals(ticket_type) || (!content_changed && old.status == new.status) {
         return Ok(plan);
     }
@@ -994,54 +1036,10 @@ async fn auto_transition(
         tracing::warn!(ticket_id = %ticket.id, target, "approval target status is not available");
         return Ok(());
     }
-    let blocked = gate_error(
-        tx,
-        ctx,
-        ticket.id,
-        ticket_type,
-        &ticket.details(),
-        Some(&ticket.status),
-        target,
-    )
-    .await?;
-    if blocked.is_some() {
-        return Ok(());
+    match plan_move(tx, ctx, ticket, target).await? {
+        Some(plan) => transition_status(tx, ctx, ticket, &plan, None).await,
+        None => Ok(()),
     }
-
-    let closed_at = ctx
-        .schema
-        .is_closed_status(ticket_type, target)
-        .then(Utc::now);
-    sqlx::query(
-        "UPDATE tickets
-         SET status = $2, closed_at = $3, version = version + 1, updated_at = NOW()
-         WHERE id = $1",
-    )
-    .bind(ticket.id)
-    .bind(target)
-    .bind(closed_at)
-    .execute(&mut **tx)
-    .await?;
-    log(
-        tx,
-        ctx,
-        ticket,
-        "status_changed",
-        json!({ "status": { "before": ticket.status, "after": target } }),
-    )
-    .await?;
-    emit_ticket_notifications(
-        tx,
-        ctx.schema,
-        &ticket.notification_context(ctx)?,
-        &TicketNotificationChange {
-            status_changed: Some((&ticket.status, target)),
-            ..Default::default()
-        },
-    )
-    .await?;
-    let effects = ApprovalEffects::default();
-    after_status_write(tx, ctx, ticket.id, ticket_type, true, &effects).await
 }
 
 #[cfg(test)]
