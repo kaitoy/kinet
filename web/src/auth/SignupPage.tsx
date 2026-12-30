@@ -61,7 +61,7 @@ export default function SignupPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isSubmitting || (requiresVisibleCaptcha && !captchaToken)) {
+    if (isSubmitting || loginOptions === null || (requiresVisibleCaptcha && !captchaToken)) {
       return;
     }
     setSubmitError(null);
@@ -76,8 +76,12 @@ export default function SignupPage() {
               throw new Error('CAPTCHA verification is not ready yet. Please try again.');
             }
             tokenToSend = await captchaRef.current.execute();
-          } catch {
-            setSubmitError('CAPTCHA verification failed. Please try again.');
+          } catch (err) {
+            setSubmitError(
+              err instanceof Error && err.message
+                ? err.message
+                : 'CAPTCHA verification failed. Please try again.',
+            );
             return;
           }
         } else {

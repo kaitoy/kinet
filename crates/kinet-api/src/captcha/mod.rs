@@ -518,9 +518,9 @@ pub async fn resolve_captcha_config(
     }
 
     let secret_key = match cipher.decrypt(ciphertext) {
-        Ok(plaintext) if !plaintext.is_empty() => plaintext,
+        Ok(plaintext) if is_valid_secret_key(&plaintext) => plaintext,
         Ok(_) => {
-            tracing::error!("decrypted CAPTCHA secret key is empty; failing closed");
+            tracing::error!("decrypted CAPTCHA secret key is empty or invalid; failing closed");
             return Ok(CaptchaResolveState::Misconfigured);
         }
         Err(_) => {
@@ -653,12 +653,13 @@ fn parse_captcha_env_overrides(
     }
 
     if let Some(raw) = overrides.secret_key.as_deref() {
-        if contains_crlf(raw) || raw.chars().count() > MAX_SECRET_KEY_CHARS {
+        if !raw.is_empty() {
             any_set = true;
-            invalid_fields.push("secret_key");
-        } else if !raw.is_empty() {
-            any_set = true;
-            req.secret_key = PatchField::Value(raw.to_string());
+            if is_valid_secret_key(raw) {
+                req.secret_key = PatchField::Value(raw.to_string());
+            } else {
+                invalid_fields.push("secret_key");
+            }
         }
     }
 
@@ -801,8 +802,12 @@ fn merge_and_validate_captcha(
         PatchField::Value(val) if val.is_empty() => SecretKeyUpdate::Keep,
         PatchField::Null => SecretKeyUpdate::Clear,
         PatchField::Value(val) => {
-            if contains_crlf(&val) {
-                errors.push("secret_key must not contain CR or LF characters".to_string());
+            if val.trim().is_empty() {
+                errors.push("secret_key must not be whitespace-only".to_string());
+                push_unique(&mut invalid_fields, "secret_key");
+                SecretKeyUpdate::Keep
+            } else if !val.bytes().all(|b| (0x20..=0x7E).contains(&b)) {
+                errors.push("secret_key must contain only printable ASCII characters".to_string());
                 push_unique(&mut invalid_fields, "secret_key");
                 SecretKeyUpdate::Keep
             } else if val.chars().count() > MAX_SECRET_KEY_CHARS {
@@ -911,6 +916,12 @@ fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
 
 fn contains_crlf(raw: &str) -> bool {
     raw.contains(['\r', '\n'])
+}
+
+fn is_valid_secret_key(raw: &str) -> bool {
+    !raw.trim().is_empty()
+        && raw.chars().count() <= MAX_SECRET_KEY_CHARS
+        && raw.bytes().all(|b| (0x20..=0x7E).contains(&b))
 }
 
 fn is_valid_project_id(pid: &str) -> bool {

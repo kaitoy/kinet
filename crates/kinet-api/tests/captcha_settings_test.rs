@@ -406,3 +406,48 @@ async fn two_step_disable_detour_cannot_reuse_secret_across_providers_or_project
     .expect_err("changing project_id while disabling with retained secret must fail");
     assert!(matches!(err, ApiError::Validation(_)));
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn rejects_whitespace_only_and_non_ascii_or_control_secret_keys(pool: PgPool) {
+    let cipher = SecretCipher::for_test_ephemeral();
+
+    for bad_secret in [
+        "   ",
+        "\t  ",
+        "secret\x00null",
+        "secret\x07bell",
+        "secret\x7fdel",
+        "秘密鍵-non-ascii",
+    ] {
+        let err = update_captcha_settings(
+            &pool,
+            &cipher,
+            UpdateCaptchaSettingsRequest {
+                provider: Some(CaptchaProvider::Turnstile),
+                site_key: PatchField::Value("ts-site".to_string()),
+                secret_key: PatchField::Value(bad_secret.to_string()),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect_err(&format!("invalid secret_key {bad_secret:?} must fail"));
+        assert!(matches!(err, ApiError::Validation(_)));
+    }
+
+    // Env override with non-ASCII / control secret key must be ignored without mutating DB.
+    apply_captcha_env_overrides(
+        &pool,
+        &cipher,
+        &CaptchaEnvOverrides {
+            provider: Some("turnstile".to_string()),
+            site_key: Some("ts-site".to_string()),
+            secret_key: Some("bad\x07secret".to_string()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let current = get_captcha_settings(&pool).await.unwrap();
+    assert_eq!(current.provider, CaptchaProvider::None);
+    assert!(!current.secret_key_set);
+}

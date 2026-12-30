@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { PublicCaptchaConfig } from '@/shared/types';
 
 /** Imperative controls exposed by {@link CaptchaWidget}. */
@@ -183,11 +183,25 @@ export const CaptchaWidget = forwardRef<CaptchaWidgetHandle, CaptchaWidgetProps>
     const widgetIdRef = useRef<string | number | null>(null);
     const onTokenChangeRef = useRef(onTokenChange);
     const onErrorRef = useRef(onError);
+    const [theme, setTheme] = useState<'light' | 'dark'>(getWidgetTheme);
 
     onTokenChangeRef.current = onTokenChange;
     onErrorRef.current = onError;
 
+    const { provider, site_key: siteKey, recaptcha_mode: recaptchaMode } = config;
     const invisible = isInvisibleCaptcha(config);
+
+    useEffect(() => {
+      if (typeof MutationObserver === 'undefined') {
+        return;
+      }
+      const root = document.documentElement;
+      const observer = new MutationObserver(() => {
+        setTheme(getWidgetTheme());
+      });
+      observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+      return () => observer.disconnect();
+    }, []);
 
     useImperativeHandle(
       ref,
@@ -199,23 +213,28 @@ export const CaptchaWidget = forwardRef<CaptchaWidgetHandle, CaptchaWidgetProps>
           if (widgetId === null) {
             return;
           }
-          if (config.provider === 'turnstile' && typeof widgetId === 'string') {
+          if (provider === 'turnstile' && typeof widgetId === 'string') {
             win.turnstile?.reset(widgetId);
-          } else if (config.provider === 'hcaptcha' && typeof widgetId === 'string') {
+          } else if (provider === 'hcaptcha' && typeof widgetId === 'string') {
             win.hcaptcha?.reset(widgetId);
           } else if (
-            config.provider === 'recaptcha_enterprise' &&
-            config.recaptcha_mode !== 'score' &&
+            provider === 'recaptcha_enterprise' &&
+            recaptchaMode !== 'score' &&
             typeof widgetId === 'number'
           ) {
             win.grecaptcha?.enterprise?.reset(widgetId);
           }
         },
         async execute() {
-          if (!isInvisibleCaptcha(config)) {
+          const currentConfig: PublicCaptchaConfig = {
+            provider,
+            site_key: siteKey,
+            recaptcha_mode: recaptchaMode,
+          };
+          if (!isInvisibleCaptcha(currentConfig)) {
             throw new Error('execute() is only supported for invisible score-based CAPTCHA.');
           }
-          await ensureProviderReady(config);
+          await ensureProviderReady(currentConfig);
           const enterprise = (window as CaptchaWindow).grecaptcha?.enterprise;
           if (!enterprise) {
             throw new Error('reCAPTCHA Enterprise failed to initialize.');
@@ -224,7 +243,7 @@ export const CaptchaWidget = forwardRef<CaptchaWidgetHandle, CaptchaWidgetProps>
             try {
               enterprise.ready(() => {
                 try {
-                  Promise.resolve(enterprise.execute(config.site_key, { action: SIGNUP_ACTION }))
+                  Promise.resolve(enterprise.execute(siteKey, { action: SIGNUP_ACTION }))
                     .then((token) => {
                       if (!token) {
                         reject(new Error('CAPTCHA verification returned an empty token.'));
@@ -257,16 +276,21 @@ export const CaptchaWidget = forwardRef<CaptchaWidgetHandle, CaptchaWidgetProps>
           });
         },
       }),
-      [config],
+      [provider, siteKey, recaptchaMode],
     );
 
     useEffect(() => {
+      const currentConfig: PublicCaptchaConfig = {
+        provider,
+        site_key: siteKey,
+        recaptcha_mode: recaptchaMode,
+      };
       let cancelled = false;
       widgetIdRef.current = null;
       onTokenChangeRef.current(null);
 
       if (invisible) {
-        void ensureProviderReady(config).catch((err) => {
+        void ensureProviderReady(currentConfig).catch((err) => {
           if (!cancelled) {
             onErrorRef.current?.(
               err instanceof Error
@@ -286,15 +310,14 @@ export const CaptchaWidget = forwardRef<CaptchaWidgetHandle, CaptchaWidgetProps>
       }
       container.innerHTML = '';
 
-      void ensureProviderReady(config)
+      void ensureProviderReady(currentConfig)
         .then(() => {
           if (cancelled || !containerRef.current) {
             return;
           }
           const win = window as CaptchaWindow;
-          const theme = getWidgetTheme();
           const callbacks = {
-            sitekey: config.site_key,
+            sitekey: siteKey,
             theme,
             callback: (token: string) => {
               if (!cancelled) {
@@ -316,11 +339,11 @@ export const CaptchaWidget = forwardRef<CaptchaWidgetHandle, CaptchaWidgetProps>
             },
           };
 
-          if (config.provider === 'turnstile' && win.turnstile) {
+          if (provider === 'turnstile' && win.turnstile) {
             widgetIdRef.current = win.turnstile.render(containerRef.current, callbacks);
-          } else if (config.provider === 'hcaptcha' && win.hcaptcha) {
+          } else if (provider === 'hcaptcha' && win.hcaptcha) {
             widgetIdRef.current = win.hcaptcha.render(containerRef.current, callbacks);
-          } else if (config.provider === 'recaptcha_enterprise' && win.grecaptcha?.enterprise) {
+          } else if (provider === 'recaptcha_enterprise' && win.grecaptcha?.enterprise) {
             const enterprise = win.grecaptcha.enterprise;
             enterprise.ready(() => {
               if (cancelled || !containerRef.current) {
@@ -358,9 +381,9 @@ export const CaptchaWidget = forwardRef<CaptchaWidgetHandle, CaptchaWidgetProps>
         const widgetId = widgetIdRef.current;
         widgetIdRef.current = null;
         if (widgetId !== null) {
-          if (config.provider === 'turnstile' && typeof widgetId === 'string') {
+          if (provider === 'turnstile' && typeof widgetId === 'string') {
             win.turnstile?.remove(widgetId);
-          } else if (config.provider === 'hcaptcha' && typeof widgetId === 'string') {
+          } else if (provider === 'hcaptcha' && typeof widgetId === 'string') {
             win.hcaptcha?.remove?.(widgetId);
           }
         }
@@ -368,7 +391,7 @@ export const CaptchaWidget = forwardRef<CaptchaWidgetHandle, CaptchaWidgetProps>
           containerRef.current.innerHTML = '';
         }
       };
-    }, [config, invisible]);
+    }, [provider, siteKey, recaptchaMode, invisible, theme]);
 
     if (invisible) {
       return null;

@@ -290,10 +290,17 @@ export function CaptchaSettingsView() {
                 <Select
                   value={draft.provider}
                   onValueChange={(value) => {
+                    const nextProvider = value as CaptchaProvider;
                     setSaveError(null);
                     setMinScoreInvalid(false);
                     setDraft((prev) =>
-                      prev ? { ...prev, provider: value as CaptchaProvider } : prev,
+                      prev
+                        ? {
+                            ...prev,
+                            provider: nextProvider,
+                            clearSecretKey: nextProvider === 'none' ? prev.clearSecretKey : false,
+                          }
+                        : prev,
                     );
                   }}
                 >
@@ -437,10 +444,7 @@ export function CaptchaSettingsView() {
                       }}
                     />
                     {requiresSecretReentry && (
-                      <p
-                        id={secretHintId}
-                        className="text-xs text-[var(--color-warning-fg,var(--color-muted-foreground))]"
-                      >
+                      <p id={secretHintId} className="text-xs text-[var(--color-waiting-fg)]">
                         Switching providers or changing the reCAPTCHA project ID requires entering a
                         new secret key.
                       </p>
@@ -449,7 +453,7 @@ export function CaptchaSettingsView() {
                 </>
               )}
 
-              {settings.secret_key_set && (
+              {settings.secret_key_set && !isProviderEnabled && (
                 <div className="flex items-center gap-2">
                   <Checkbox
                     id={`${idPrefix}-captcha-clear-secret`}

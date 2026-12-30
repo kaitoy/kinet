@@ -285,9 +285,9 @@ describe('Self-service sign-up', () => {
       const submitBtn = screen.getByRole('button', { name: 'Sign Up' }) as HTMLButtonElement;
       await waitFor(() => expect(submitBtn.disabled).toBe(false));
 
-      // First submit: execute() rejects -> error alert shown, button re-enabled, no signup POST.
+      // First submit: execute() rejects -> preserves detailed error message, button re-enabled, no signup POST.
       fireEvent.click(submitBtn);
-      expect((await screen.findByRole('alert')).textContent).toMatch(/CAPTCHA/i);
+      expect((await screen.findByRole('alert')).textContent).toMatch(/network blocked/);
       await waitFor(() => expect(submitBtn.disabled).toBe(false));
       expect(sent('signup')).toEqual([]);
 
@@ -339,5 +339,39 @@ describe('Self-service sign-up', () => {
     expect((screen.getByRole('button', { name: 'Sign Up' }) as HTMLButtonElement).disabled).toBe(
       true,
     );
+  });
+
+  it('ignores programmatic form submission while login-options are still loading', async () => {
+    let resolveOptions!: (resp: Response) => void;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/auth/login-options') {
+        return new Promise<Response>((resolve) => {
+          resolveOptions = resolve;
+        });
+      }
+      return jsonResponse({ code: 'unauthorized', message: 'No' }, 401);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/signup']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const orgInput = await screen.findByLabelText('Organization name');
+    fireEvent.change(orgInput, { target: { value: 'Acme' } });
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Ann' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ann@example.com' } });
+
+    const formEl = orgInput.closest('form');
+    expect(formEl).toBeTruthy();
+    fireEvent.submit(formEl!);
+
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input) === '/api/v1/auth/signup'),
+    ).toHaveLength(0);
+
+    resolveOptions(jsonResponse({ tenant: null, signup: true }));
   });
 });

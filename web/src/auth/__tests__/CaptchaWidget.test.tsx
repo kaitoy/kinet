@@ -237,4 +237,43 @@ describe('CaptchaWidget', () => {
     );
     await expect(scoreRef.current?.execute()).rejects.toThrow(/sync execute boom/);
   });
+
+  it('re-renders on live data-theme changes and ignores new config object identities with identical values', async () => {
+    document.documentElement.dataset.theme = 'light';
+    const renderMock = vi
+      .fn()
+      .mockReturnValueOnce('ts-light-1')
+      .mockReturnValueOnce('ts-dark-2');
+    const removeMock = vi.fn();
+    win.turnstile = { render: renderMock, reset: vi.fn(), remove: removeMock };
+
+    const onTokenChange = vi.fn();
+    const { rerender } = render(
+      <CaptchaWidget
+        config={{ provider: 'turnstile', site_key: 'ts-site-key' }}
+        onTokenChange={onTokenChange}
+      />,
+    );
+
+    await waitFor(() => expect(renderMock).toHaveBeenCalledTimes(1));
+    expect(renderMock.mock.calls[0][1]).toMatchObject({ theme: 'light' });
+
+    // Re-rendering with a fresh object literal having the same primitive values must NOT tear down the widget.
+    rerender(
+      <CaptchaWidget
+        config={{ provider: 'turnstile', site_key: 'ts-site-key' }}
+        onTokenChange={onTokenChange}
+      />,
+    );
+    expect(renderMock).toHaveBeenCalledTimes(1);
+    expect(removeMock).not.toHaveBeenCalled();
+
+    // Toggling data-theme to dark re-renders the widget in dark theme and cleans up the old one.
+    act(() => {
+      document.documentElement.dataset.theme = 'dark';
+    });
+    await waitFor(() => expect(renderMock).toHaveBeenCalledTimes(2));
+    expect(removeMock).toHaveBeenCalledWith('ts-light-1');
+    expect(renderMock.mock.calls[1][1]).toMatchObject({ theme: 'dark' });
+  });
 });

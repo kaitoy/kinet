@@ -107,7 +107,7 @@ Self-service sign-up CAPTCHA verification is **disabled by default** (`none`). S
 |---|---|---|---|
 | `CAPTCHA_PROVIDER` | *(unset — DB default `none`)* | `none`, `turnstile`, `hcaptcha`, or `recaptcha_enterprise` | Active CAPTCHA provider for public sign-up (`none` disables verification). |
 | `CAPTCHA_SITE_KEY` | *(unset)* | String, up to 512 chars (no CR/LF) | Public site key rendered by the browser widget. Required when `CAPTCHA_PROVIDER` is not `none`. |
-| `CAPTCHA_SECRET_KEY` | *(unset)* | Secret string, up to 4096 chars (no CR/LF) | Provider secret key (Turnstile / hCaptcha) or Google Cloud API key (reCAPTCHA Enterprise). Encrypted at rest with `SECRET_ENCRYPTION_KEY`, never returned or logged. Required when `CAPTCHA_PROVIDER` is not `none`. |
+| `CAPTCHA_SECRET_KEY` | *(unset)* | Non-blank printable ASCII string, up to 4096 chars | Provider secret key (Turnstile / hCaptcha) or Google Cloud API key (reCAPTCHA Enterprise). Encrypted at rest with `SECRET_ENCRYPTION_KEY`, never returned or logged. Required when `CAPTCHA_PROVIDER` is not `none`. |
 | `CAPTCHA_PROJECT_ID` | *(unset)* | ASCII letters, digits, hyphens, underscores (up to 256 chars) | Google Cloud project ID. Required when `CAPTCHA_PROVIDER=recaptcha_enterprise`. |
 | `CAPTCHA_RECAPTCHA_MODE` | *(unset — DB default `checkbox`)* | `checkbox` or `score` | Widget and assessment mode for `recaptcha_enterprise`. |
 | `CAPTCHA_MIN_SCORE` | *(unset — DB default `0.5`)* | Finite decimal `0.0`–`1.0` | Minimum accepted risk score when `CAPTCHA_PROVIDER=recaptcha_enterprise` and `CAPTCHA_RECAPTCHA_MODE=score`. |

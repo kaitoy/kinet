@@ -107,7 +107,7 @@ description: kinet-api、シークレット暗号化、送信メール通知、�
 |---|---|---|---|
 | `CAPTCHA_PROVIDER` | *(未設定 — DB 既定 `none`)* | `none`, `turnstile`, `hcaptcha`, `recaptcha_enterprise` | 公開サインアップで使用する CAPTCHA プロバイダ（`none` で無効化）。 |
 | `CAPTCHA_SITE_KEY` | *(未設定)* | 文字列・最大 512 文字（改行不可） | ブラウザのウィジェットに渡す公開サイトキー。`CAPTCHA_PROVIDER` が `none` 以外のときは必須。 |
-| `CAPTCHA_SECRET_KEY` | *(未設定)* | シークレット文字列・最大 4096 文字（改行不可） | プロバイダのシークレットキー（Turnstile / hCaptcha）または Google Cloud API キー（reCAPTCHA Enterprise）。`SECRET_ENCRYPTION_KEY` で暗号化保管され、返却・ログ出力されません。`CAPTCHA_PROVIDER` が `none` 以外のときは必須。 |
+| `CAPTCHA_SECRET_KEY` | *(未設定)* | 空白のみ不可・印字可能 ASCII 文字列・最大 4096 文字 | プロバイダのシークレットキー（Turnstile / hCaptcha）または Google Cloud API キー（reCAPTCHA Enterprise）。`SECRET_ENCRYPTION_KEY` で暗号化保管され、返却・ログ出力されません。`CAPTCHA_PROVIDER` が `none` 以外のときは必須。 |
 | `CAPTCHA_PROJECT_ID` | *(未設定)* | ASCII 英数字・ハイフン・アンダースコア（最大 256 文字） | Google Cloud プロジェクト ID。`CAPTCHA_PROVIDER=recaptcha_enterprise` のときは必須。 |
 | `CAPTCHA_RECAPTCHA_MODE` | *(未設定 — DB 既定 `checkbox`)* | `checkbox` または `score` | `recaptcha_enterprise` 使用時のウィジェット・検証モード。 |
 | `CAPTCHA_MIN_SCORE` | *(未設定 — DB 既定 `0.5`)* | `0.0`〜`1.0` の有限小数 | `CAPTCHA_PROVIDER=recaptcha_enterprise` かつ `CAPTCHA_RECAPTCHA_MODE=score` のときに許可する最小スコアしきい値。 |

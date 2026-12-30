@@ -106,9 +106,10 @@ describe('CaptchaSettingsView', () => {
     });
     expect(await screen.findByRole('status')).toBeTruthy();
 
-    // Saved secret shows "Saved" placeholder; updating site key omits secret_key to preserve it.
+    // Saved secret shows "Saved" placeholder; Clear checkbox is hidden while an active provider is selected.
     const secretInput = screen.getByLabelText(/^secret key$/i) as HTMLInputElement;
     expect(secretInput.placeholder).toBe('Saved');
+    expect(screen.queryByRole('checkbox', { name: /clear saved secret/i })).toBeNull();
     fireEvent.change(screen.getByLabelText(/site key/i), { target: { value: 'ts-site-2' } });
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
 
@@ -169,7 +170,14 @@ describe('CaptchaSettingsView', () => {
 
     render(<CaptchaSettingsView />);
     await screen.findByLabelText(/captcha provider/i);
+    // Clear checkbox is visible while Disabled (None) with a saved secret.
+    expect(screen.getByRole('checkbox', { name: /clear saved secret/i })).toBeTruthy();
+
     selectRadixOption(/captcha provider/i, 'hCaptcha');
-    expect(screen.getByText(/requires entering a new secret key/i)).toBeTruthy();
+    const warning = screen.getByText(/requires entering a new secret key/i);
+    expect(warning).toBeTruthy();
+    expect(warning.className).toContain('--color-waiting-fg');
+    expect(warning.className).not.toContain('--color-warning-fg');
+    expect(screen.queryByRole('checkbox', { name: /clear saved secret/i })).toBeNull();
   });
 });
