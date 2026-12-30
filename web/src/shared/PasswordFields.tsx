@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 /** Minimum password length in characters. */
-export const MIN_PASSWORD_CHARS = 8;
+export const MIN_PASSWORD_CHARS = 12;
 /** Maximum password length in UTF-8 bytes. */
 export const MAX_PASSWORD_BYTES = 1024;
 

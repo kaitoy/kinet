@@ -59,7 +59,7 @@ All three commands accept `--flag value` or `--flag=value` syntax.
 |---|---|
 | `--email` | Must be a valid email address (normalized to lowercase). |
 | `--name` | Non-empty display name (1–200 characters). |
-| `--password` | Minimum 8 characters, between 8 and 1024 UTF-8 bytes. |
+| `--password` | Minimum 12 characters, between 12 and 1024 UTF-8 bytes. |
 
 ## Provisioning additional users
 

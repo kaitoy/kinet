@@ -33,7 +33,7 @@ async fn users_endpoints_enforce_admin_only_authorization(pool: sqlx::PgPool) {
         &pool,
         "ops@example.com",
         "Ops One",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )
@@ -42,7 +42,7 @@ async fn users_endpoints_enforce_admin_only_authorization(pool: sqlx::PgPool) {
         &pool,
         "req@example.com",
         "Requester One",
-        "ReqPass123!",
+        "ReqPassword123!",
         Role::Requester,
         true,
     )
@@ -685,7 +685,7 @@ async fn update_user_handles_metadata_case_insensitive_email_and_not_found(pool:
         &pool,
         "bob@example.com",
         "Bob Existing",
-        "BobPass123!",
+        "BobPassword123!",
         Role::Operator,
         true,
     )
@@ -959,7 +959,7 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
         &pool,
         "ops-revoke@example.com",
         "Ops Revoke",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )
@@ -968,7 +968,7 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
         &pool,
         "req-upgrade@example.com",
         "Req Upgrade",
-        "ReqPass123!",
+        "ReqPassword123!",
         Role::Requester,
         true,
     )
@@ -977,7 +977,7 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
 
     // 1. Deactivating user revokes active refresh tokens and blocks login; re-activating allows login
     let mut session_ops_1 =
-        Session::login(&app, "default", "ops-revoke@example.com", "OpsPass123!")
+        Session::login(&app, "default", "ops-revoke@example.com", "OpsPassword123!")
             .await
             .unwrap();
     assert_eq!(count_active_refresh_tokens(&pool, ops_user).await, 1);
@@ -998,7 +998,7 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     assert_eq!(refresh_after_deact, StatusCode::UNAUTHORIZED);
 
     let login_while_inactive =
-        Session::login(&app, "default", "ops-revoke@example.com", "OpsPass123!").await;
+        Session::login(&app, "default", "ops-revoke@example.com", "OpsPassword123!").await;
     assert_eq!(login_while_inactive.err(), Some(StatusCode::FORBIDDEN));
 
     let react_resp = common::send_request(
@@ -1013,7 +1013,7 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     assert_eq!(react_resp.status(), StatusCode::OK);
 
     let mut session_ops_2 =
-        Session::login(&app, "default", "ops-revoke@example.com", "OpsPass123!")
+        Session::login(&app, "default", "ops-revoke@example.com", "OpsPassword123!")
             .await
             .unwrap();
 
@@ -1058,9 +1058,14 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     assert_eq!(ops_refresh, StatusCode::UNAUTHORIZED);
 
     // Upgrading requester -> operator preserves existing refresh token
-    let mut session_req = Session::login(&app, "default", "req-upgrade@example.com", "ReqPass123!")
-        .await
-        .unwrap();
+    let mut session_req = Session::login(
+        &app,
+        "default",
+        "req-upgrade@example.com",
+        "ReqPassword123!",
+    )
+    .await
+    .unwrap();
 
     let upgrade_req = common::send_request(
         &app,
@@ -1096,8 +1101,13 @@ async fn deactivation_role_downgrade_and_password_reset_revoke_refresh_tokens(po
     let refresh_after_reset = session_req.change(&app, "refresh", None).await;
     assert_eq!(refresh_after_reset, StatusCode::UNAUTHORIZED);
 
-    let old_pw_login =
-        Session::login(&app, "default", "req-upgrade@example.com", "ReqPass123!").await;
+    let old_pw_login = Session::login(
+        &app,
+        "default",
+        "req-upgrade@example.com",
+        "ReqPassword123!",
+    )
+    .await;
     assert_eq!(old_pw_login.err(), Some(StatusCode::UNAUTHORIZED));
 
     let new_pw = Session::login(

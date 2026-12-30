@@ -143,7 +143,7 @@ async fn delivers_pending_outbox_row_and_marks_sent(pool: PgPool) {
         &pool,
         "ops@example.com",
         "Ops User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -219,7 +219,7 @@ async fn retries_transient_error_until_max_attempts_then_dead_letters(pool: PgPo
         &pool,
         "ops-retry@example.com",
         "Retry User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -292,7 +292,7 @@ async fn permanent_error_dead_letters_on_first_attempt(pool: PgPool) {
         &pool,
         "ops-perm@example.com",
         "Perm User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -343,7 +343,7 @@ async fn open_session_failure_settles_claimed_rows_without_leaving_sending(pool:
         &pool,
         "ops-sess@example.com",
         "Session User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -413,7 +413,7 @@ async fn reclaims_expired_lease_without_incrementing_attempts(pool: PgPool) {
         &pool,
         "ops-lease@example.com",
         "Lease User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -505,7 +505,7 @@ async fn send_time_eligibility_guard_blocks_deactivated_demoted_and_deleted_reci
         &pool,
         "demoted@example.com",
         "Demoted User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -514,7 +514,7 @@ async fn send_time_eligibility_guard_blocks_deactivated_demoted_and_deleted_reci
         &pool,
         "deactivated@example.com",
         "Deactivated User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -645,7 +645,7 @@ async fn purges_old_sent_rows_while_retaining_failed_dead_letters(pool: PgPool) 
         &pool,
         "ops-purge@example.com",
         "Purge User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -742,7 +742,7 @@ async fn undecryptable_smtp_password_skips_pass_without_panicking(pool: PgPool) 
         &pool,
         "ops-undecrypt@example.com",
         "Undecrypt User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -790,7 +790,7 @@ async fn run_forever_drains_and_releases_advisory_lock_on_shutdown(pool: PgPool)
         &pool,
         "ops-loop@example.com",
         "Loop User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -869,7 +869,7 @@ async fn eligibility_guard_checks_portal_ticket_type_and_participant_watcher(poo
         &pool,
         "req-elig@example.com",
         "Req Elig",
-        "password123",
+        "password1234",
         Role::Requester,
         true,
     )
@@ -878,7 +878,7 @@ async fn eligibility_guard_checks_portal_ticket_type_and_participant_watcher(poo
         &pool,
         "participant@example.com",
         "Participant",
-        "password123",
+        "password1234",
         Role::Requester,
         true,
     )
@@ -1006,7 +1006,7 @@ async fn shutdown_mid_batch_during_pacing_releases_unattempted_rows(pool: PgPool
         &pool,
         "ops-shutdown@example.com",
         "Shutdown User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -1123,7 +1123,7 @@ async fn shutdown_after_open_session_releases_all_claimed_rows(pool: PgPool) {
         &pool,
         "ops-open-shutdown@example.com",
         "Open Shutdown User",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -1303,7 +1303,7 @@ async fn settle_guards_do_not_overwrite_rows_no_longer_sending(pool: PgPool) {
         &pool,
         "ops-guard-active@example.com",
         "Guard Active",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -1312,7 +1312,7 @@ async fn settle_guards_do_not_overwrite_rows_no_longer_sending(pool: PgPool) {
         &pool,
         "ops-guard-deact@example.com",
         "Guard Deactivated",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -1426,7 +1426,7 @@ async fn claim_due_batch_fairly_interleaves_tenants_round_robin(pool: PgPool) {
         tenant_a,
         "flood@tenant-a.example",
         "Tenant A Op",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -1436,7 +1436,7 @@ async fn claim_due_batch_fairly_interleaves_tenants_round_robin(pool: PgPool) {
         tenant_b,
         "urgent@tenant-b.example",
         "Tenant B Op",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )
@@ -1517,7 +1517,7 @@ async fn send_time_eligibility_blocks_unverified_and_replaced_email_addresses(po
         kinet_api::auth::DEFAULT_TENANT_ID,
         "unverified@example.com",
         "Unverified Op",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
         false,
@@ -1527,7 +1527,7 @@ async fn send_time_eligibility_blocks_unverified_and_replaced_email_addresses(po
         &pool,
         "new-mailbox@example.com",
         "Moved Op",
-        "password123",
+        "password1234",
         Role::Operator,
         true,
     )

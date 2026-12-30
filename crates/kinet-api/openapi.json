@@ -14659,7 +14659,7 @@
           },
           "new_password": {
             "type": "string",
-            "description": "Replacement password (at least 8 characters, at most 1024 UTF-8 bytes)."
+            "description": "Replacement password (at least 12 characters, at most 1024 UTF-8 bytes)."
           }
         }
       },
@@ -14837,7 +14837,7 @@
           },
           "password": {
             "type": "string",
-            "description": "Initial plaintext password (8..=1024 UTF-8 bytes, at least 8 characters)."
+            "description": "Initial plaintext password (12..=1024 UTF-8 bytes, at least 12 characters)."
           },
           "role": {
             "type": "string",
@@ -16492,7 +16492,7 @@
         "properties": {
           "password": {
             "type": "string",
-            "description": "Replacement plaintext password (8..=1024 UTF-8 bytes, at least 8 characters)."
+            "description": "Replacement plaintext password (12..=1024 UTF-8 bytes, at least 12 characters)."
           }
         }
       },

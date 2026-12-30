@@ -59,7 +59,7 @@ docker compose exec kinet-api kinet-api seed-super-admin \
 |---|---|
 | `--email` | 有効なメールアドレス（小文字に正規化されます）。 |
 | `--name` | 空でない表示名（1〜200 文字）。 |
-| `--password` | 8 文字以上、UTF-8 で 8〜1024 バイト。 |
+| `--password` | 12 文字以上、UTF-8 で 12〜1024 バイト。 |
 
 ## 追加ユーザーのプロビジョニング {#provisioning-additional-users}
 

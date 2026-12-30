@@ -111,7 +111,7 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers(pool: sqlx:
         &pool,
         "scalar-ops@example.com",
         "Scalar Ops",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )
@@ -120,7 +120,7 @@ async fn openapi_and_scalar_routes_enforce_operator_rbac_and_headers(pool: sqlx:
         &pool,
         "scalar-req@example.com",
         "Scalar Req",
-        "ReqPass123!",
+        "ReqPassword123!",
         Role::Requester,
         true,
     )

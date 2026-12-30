@@ -105,7 +105,7 @@ pub struct CreateManagedUserRequest {
     pub email: String,
     /// Assigned authorization role (`"admin"`, `"operator"`, or `"requester"`).
     pub role: String,
-    /// Initial plaintext password (8..=1024 UTF-8 bytes, at least 8 characters).
+    /// Initial plaintext password (12..=1024 UTF-8 bytes, at least 12 characters).
     pub password: String,
     /// Optional seed-avatar variant (`"emblem"` or `"critter"`; defaults to `"emblem"`).
     #[serde(default)]
@@ -135,7 +135,7 @@ pub struct UpdateUserRequest {
 /// Request payload for `POST /api/v1/users/{id}/reset-password`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ResetUserPasswordRequest {
-    /// Replacement plaintext password (8..=1024 UTF-8 bytes, at least 8 characters).
+    /// Replacement plaintext password (12..=1024 UTF-8 bytes, at least 12 characters).
     pub password: String,
 }
 

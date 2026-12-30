@@ -153,7 +153,7 @@ pub struct UpdateMyProfileRequest {
 pub struct ChangeMyPasswordRequest {
     /// The password the account has now.
     pub current_password: String,
-    /// Replacement password (at least 8 characters, at most 1024 UTF-8 bytes).
+    /// Replacement password (at least 12 characters, at most 1024 UTF-8 bytes).
     pub new_password: String,
 }
 

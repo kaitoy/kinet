@@ -394,12 +394,12 @@ describe('UserManagementView and accessible dialogs', () => {
     expect(within(dialog).getByText(/valid email address/i)).toBeTruthy();
     expect(postPayloads).toHaveLength(0);
 
-    // Fix email, keep 7-char password -> password length error blocks POST.
+    // Fix email, keep the short password -> password length error blocks POST.
     fireEvent.change(within(dialog).getByLabelText(/email/i), {
       target: { value: 'Diana@kinet.local' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: /create user/i }));
-    expect(within(dialog).getByText(/password must be at least 8 characters/i)).toBeTruthy();
+    expect(within(dialog).getByText(/password must be at least 12 characters/i)).toBeTruthy();
     expect(passwordInput.getAttribute('aria-invalid')).toBe('true');
     expect(postPayloads).toHaveLength(0);
 
@@ -419,7 +419,7 @@ describe('UserManagementView and accessible dialogs', () => {
       within(dialog).getByRole('button', { name: /hide password/i }).getAttribute('aria-pressed'),
     ).toBe('true');
 
-    // Valid password > 7 chars -> first submit hits 409 conflict inline inside dialog.
+    // Valid password -> first submit hits 409 conflict inline inside dialog.
     fireEvent.change(passwordInput, { target: { value: 'CorrectHorse1!' } });
     selectRadixOption(/^role$/i, 'Admin', dialog);
     fireEvent.click(within(dialog).getByRole('button', { name: /create user/i }));
@@ -677,7 +677,7 @@ describe('UserManagementView and accessible dialogs', () => {
       target: { value: 'short' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: /^reset password$/i }));
-    expect(within(dialog).getByText(/password must be at least 8 characters/i)).toBeTruthy();
+    expect(within(dialog).getByText(/password must be at least 12 characters/i)).toBeTruthy();
     expect(resetCalls).toHaveLength(0);
 
     fireEvent.change(within(dialog).getByLabelText(/^new password(\s*\*)?$/i), {

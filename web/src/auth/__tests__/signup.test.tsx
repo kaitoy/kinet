@@ -117,12 +117,12 @@ describe('Self-service sign-up', () => {
     const button = await screen.findByRole('button', { name: 'Complete sign-up' });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     expect(sent('signup/complete')).toEqual([]);
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'long-enough' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'long-enough-pw' } });
     fireEvent.click(button);
     await screen.findByText('acme-3fa9c1');
     expect(screen.getByText('https://acme-3fa9c1.kinet.example.com')).toBeTruthy();
     expect(sent('signup/complete')).toEqual([
-      { token: 'the-token', password: 'long-enough' },
+      { token: 'the-token', password: 'long-enough-pw' },
     ]);
     expect(getAccessToken()).toBe('token-acme-3fa9c1');
     expect(window.localStorage.getItem('kinet.lastTenant')).toBe('acme-3fa9c1');
@@ -137,7 +137,7 @@ describe('Self-service sign-up', () => {
     });
     const button = await screen.findByRole('button', { name: 'Complete sign-up' });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'long-enough' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'long-enough-pw' } });
     fireEvent.click(button);
     await screen.findByText('acme-3fa9c1');
     expect(screen.queryByText('Tenant address')).toBeNull();
@@ -154,7 +154,7 @@ describe('Self-service sign-up', () => {
     await screen.findByText('bob@example.com');
     const button = screen.getByRole('button', { name: 'Complete sign-up' });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'long-enough' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'long-enough-pw' } });
     fireEvent.click(button);
     expect((await screen.findByRole('alert')).textContent).toMatch(/already used, or expired/);
     expect(getAccessToken()).toBe('token-beta');

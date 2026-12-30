@@ -499,11 +499,16 @@ async fn refresh_rejects_expired_token_deactivated_user_and_parses_multi_cookie_
     pool: sqlx::PgPool,
 ) {
     let (app, _state) = common::test_app(pool.clone());
-    let uid = seed_operator(&pool, "  Ops@Example.COM ", "Ops Initial", "PassOne123!")
-        .await
-        .unwrap();
+    let uid = seed_operator(
+        &pool,
+        "  Ops@Example.COM ",
+        "Ops Initial",
+        "PasswordOne123!",
+    )
+    .await
+    .unwrap();
     // Idempotent re-seed updates operator password & name without duplicating user
-    let uid_again = seed_operator(&pool, "ops@example.com", "Ops Updated", "PassTwo123!")
+    let uid_again = seed_operator(&pool, "ops@example.com", "Ops Updated", "PasswordTwo123!")
         .await
         .unwrap();
     assert_eq!(uid, uid_again);
@@ -512,7 +517,7 @@ async fn refresh_rejects_expired_token_deactivated_user_and_parses_multi_cookie_
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "tenant": "default", "email": "ops@example.com", "password": "PassTwo123!" })),
+        Some(json!({ "tenant": "default", "email": "ops@example.com", "password": "PasswordTwo123!" })),
         None,
         None,
     )
@@ -559,7 +564,7 @@ async fn refresh_rejects_expired_token_deactivated_user_and_parses_multi_cookie_
         &app,
         Method::POST,
         "/api/v1/auth/login",
-        Some(json!({ "tenant": "default", "email": "ops@example.com", "password": "PassTwo123!" })),
+        Some(json!({ "tenant": "default", "email": "ops@example.com", "password": "PasswordTwo123!" })),
         None,
         None,
     )
@@ -827,13 +832,18 @@ async fn seed_admin_is_idempotent_and_allows_admin_login(pool: sqlx::PgPool) {
         &pool,
         "  Admin@Example.COM ",
         "Admin Initial",
-        "AdminPass1!",
+        "AdminPassword1!",
     )
     .await
     .expect("initial seed_admin should succeed");
-    let uid_2 = seed_admin(&pool, "admin@example.com", "Admin Updated", "AdminPass2!")
-        .await
-        .expect("re-running seed_admin should be idempotent");
+    let uid_2 = seed_admin(
+        &pool,
+        "admin@example.com",
+        "Admin Updated",
+        "AdminPassword2!",
+    )
+    .await
+    .expect("re-running seed_admin should be idempotent");
     assert_eq!(uid_1, uid_2);
 
     let login_resp = common::send_request(
@@ -842,7 +852,7 @@ async fn seed_admin_is_idempotent_and_allows_admin_login(pool: sqlx::PgPool) {
         "/api/v1/auth/login",
         Some(json!({
             "tenant": "default", "email": "admin@example.com",
-            "password": "AdminPass2!"
+            "password": "AdminPassword2!"
         })),
         None,
         None,
