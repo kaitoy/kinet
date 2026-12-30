@@ -196,7 +196,7 @@ async fn enforces_operator_auth_and_returns_disabled_when_unconfigured(pool: sql
         &pool,
         "ops-sug@example.com",
         "Ops User",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )
@@ -205,7 +205,7 @@ async fn enforces_operator_auth_and_returns_disabled_when_unconfigured(pool: sql
         &pool,
         "req-sug@example.com",
         "Req User",
-        "ReqPass123!",
+        "ReqPassword123!",
         Role::Requester,
         true,
     )
@@ -289,7 +289,7 @@ async fn returns_priority_detail_and_link_suggestions_for_jev_microsoft_and_gemi
         &pool,
         "ops-provider@example.com",
         "Ops Provider",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )
@@ -298,7 +298,7 @@ async fn returns_priority_detail_and_link_suggestions_for_jev_microsoft_and_gemi
         &pool,
         "req-provider@example.com",
         "Req Provider",
-        "ReqPass123!",
+        "ReqPassword123!",
         Role::Requester,
         true,
     )
@@ -690,7 +690,7 @@ async fn handles_empty_context_invalid_details_and_upstream_failures(pool: sqlx:
         &pool,
         "ops-edge@example.com",
         "Ops Edge",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )
@@ -699,7 +699,7 @@ async fn handles_empty_context_invalid_details_and_upstream_failures(pool: sqlx:
         &pool,
         "req-edge@example.com",
         "Req Edge",
-        "ReqPass123!",
+        "ReqPassword123!",
         Role::Requester,
         true,
     )
@@ -865,7 +865,7 @@ async fn rejects_missing_ticket_filters_unknown_details_and_enforces_per_tenant_
         &pool,
         "ops-sec@example.com",
         "Ops Sec",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )
@@ -874,7 +874,7 @@ async fn rejects_missing_ticket_filters_unknown_details_and_enforces_per_tenant_
         &pool,
         "req-sec@example.com",
         "Req Sec",
-        "ReqPass123!",
+        "ReqPassword123!",
         Role::Requester,
         true,
     )
@@ -912,7 +912,7 @@ async fn rejects_missing_ticket_filters_unknown_details_and_enforces_per_tenant_
         other_tenant_id,
         "ops-other@example.com",
         "Other Ops",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )

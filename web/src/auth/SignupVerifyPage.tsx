@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { MIN_PASSWORD_CHARS } from '@/shared/PasswordFields';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { AuthCard, AuthLink } from './AuthCard';
 import { useAuth } from './AuthContext';
@@ -114,7 +115,7 @@ export default function SignupVerifyPage() {
               required
               className="text-base"
               autoComplete="new-password"
-              minLength={8}
+              minLength={MIN_PASSWORD_CHARS}
               aria-describedby="signup-password-hint"
               value={password}
               onChange={(event) => {
@@ -123,7 +124,7 @@ export default function SignupVerifyPage() {
               }}
             />
             <p id="signup-password-hint" className="text-xs text-muted-foreground">
-              At least 8 characters.
+              At least {MIN_PASSWORD_CHARS} characters.
             </p>
           </div>
           <Button type="submit" className="w-full" disabled={isSubmitting || loading}>

@@ -351,7 +351,7 @@ async fn impersonation_acts_as_the_user_and_is_recorded(pool: PgPool) {
 async fn reseeding_a_super_admin_signs_out_existing_sessions(pool: PgPool) {
     let (app, _, mut root) = setup(&pool).await;
     let email = "root@example.com";
-    kinet_api::auth::seed_user_with_role(&pool, email, "Root", "NewPass123!", Role::SuperAdmin)
+    kinet_api::auth::seed_user_with_role(&pool, email, "Root", "NewPassword123!", Role::SuperAdmin)
         .await
         .unwrap();
     assert_eq!(

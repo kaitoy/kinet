@@ -434,7 +434,7 @@ async fn f36_changing_user_email_purges_pending_outbox_and_blocks_retry_to_old_a
         &pool,
         "old-op@example.com",
         "Operator F36",
-        "OpPass123!",
+        "OpPassword123!",
         Role::Operator,
         true,
     )

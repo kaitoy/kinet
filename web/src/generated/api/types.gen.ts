@@ -2828,7 +2828,7 @@ export type ChangeMyPasswordRequest = {
      */
     current_password: string;
     /**
-     * Replacement password (at least 8 characters, at most 1024 UTF-8 bytes).
+     * Replacement password (at least 12 characters, at most 1024 UTF-8 bytes).
      */
     new_password: string;
 };
@@ -2926,7 +2926,7 @@ export type CreateManagedUserRequest = {
      */
     email: string;
     /**
-     * Initial plaintext password (8..=1024 UTF-8 bytes, at least 8 characters).
+     * Initial plaintext password (12..=1024 UTF-8 bytes, at least 12 characters).
      */
     password: string;
     /**
@@ -3964,7 +3964,7 @@ export type ReplaceApproversRequest = {
  */
 export type ResetUserPasswordRequest = {
     /**
-     * Replacement plaintext password (8..=1024 UTF-8 bytes, at least 8 characters).
+     * Replacement plaintext password (12..=1024 UTF-8 bytes, at least 12 characters).
      */
     password: string;
 };

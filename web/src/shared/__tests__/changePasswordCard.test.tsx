@@ -80,7 +80,7 @@ describe('ChangePasswordCard', () => {
     renderProfile();
     submit('', 'short', 'other');
     expect(screen.getByText('Enter your current password.')).toBeTruthy();
-    expect(screen.getByText('Password must be at least 8 characters.')).toBeTruthy();
+    expect(screen.getByText('Password must be at least 12 characters.')).toBeTruthy();
     expect(screen.getByText('Passwords do not match.')).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByLabelText(/^Current password/));
     expect(changes).toEqual([]);

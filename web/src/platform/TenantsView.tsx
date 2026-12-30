@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
 import { formatTimestamp } from '@/shared/formatTimestamp';
+import { MIN_PASSWORD_CHARS } from '@/shared/PasswordFields';
 import type { PlatformTenant } from '@/shared/types';
 import { useAdminRequest } from '@/shared/useAdminRequest';
 import { ACTIVE_FILTER, type PlatformColumn, PlatformTable } from './PlatformTable';
@@ -35,7 +36,7 @@ const FIELDS: readonly {
   },
   { key: 'admin_display_name', label: 'First admin’s name' },
   { key: 'admin_email', label: 'First admin’s email', type: 'email' },
-  { key: 'admin_password', label: 'Initial password', type: 'password', hint: 'At least 8 characters.' },
+  { key: 'admin_password', label: 'Initial password', type: 'password', hint: `At least ${MIN_PASSWORD_CHARS} characters.` },
 ];
 
 const COLUMNS: readonly PlatformColumn<PlatformTenant>[] = [

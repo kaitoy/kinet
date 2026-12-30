@@ -22,7 +22,7 @@ async fn admin_manages_groups_and_members(pool: sqlx::PgPool) {
         &pool,
         "ops@example.com",
         "Ops",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )
@@ -31,7 +31,7 @@ async fn admin_manages_groups_and_members(pool: sqlx::PgPool) {
         &pool,
         "req@example.com",
         "Req",
-        "ReqPass123!",
+        "ReqPassword123!",
         Role::Requester,
         true,
     )
@@ -164,7 +164,7 @@ async fn sync_upload_assigns_groups_with_audit_conflicts_and_search(pool: sqlx::
         &pool,
         "ops@example.com",
         "Ops",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )

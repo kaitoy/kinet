@@ -21,7 +21,7 @@ async fn admin_manages_ticket_queues(pool: sqlx::PgPool) {
         &pool,
         "ops@example.com",
         "Ops",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )

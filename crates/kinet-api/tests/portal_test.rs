@@ -361,7 +361,7 @@ async fn requester_cannot_access_other_users_non_portal_types_ops_apis_or_intern
         &pool,
         "bob@example.com",
         "Bob Requester",
-        "BobPass123!",
+        "BobPassword123!",
         Role::Requester,
         true,
     )
@@ -1063,7 +1063,7 @@ async fn portal_create_hides_existence_of_hidden_and_inactive_custom_fields(pool
         &pool,
         "req-f39@example.com",
         "Req F39",
-        "ReqPass123!",
+        "ReqPassword123!",
         Role::Requester,
         true,
     )
@@ -1155,7 +1155,7 @@ async fn portal_ticket_responses_omit_assignee_and_assignment_group(pool: sqlx::
         &pool,
         "ops-portal-hide@example.com",
         "Assigned Operator",
-        "OpsPass123!",
+        "OpsPassword123!",
         Role::Operator,
         true,
     )
@@ -1173,7 +1173,7 @@ async fn portal_ticket_responses_omit_assignee_and_assignment_group(pool: sqlx::
         &pool,
         "bob-portal-hide@example.com",
         "Bob Participant",
-        "BobPass123!",
+        "BobPassword123!",
         Role::Requester,
         true,
     )
