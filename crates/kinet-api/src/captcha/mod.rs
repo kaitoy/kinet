@@ -1,5 +1,7 @@
 //! Platform-scoped CAPTCHA settings, secret encryption/rotation, env overrides, and verification contract.
 
+pub mod verify;
+
 use std::fmt;
 
 use chrono::{DateTime, Utc};
