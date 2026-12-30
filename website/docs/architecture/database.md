@@ -38,6 +38,6 @@ While active operator queues run on local SQLite, **Archive Search** (`GET /api/
 
 1. Acquires a non-blocking PostgreSQL transaction advisory lock (`pg_try_advisory_xact_lock`) so that even when multiple `kinet-api` replicas are running, only one replica executes the archive pass per cycle.
 2. Marks tickets with `closed_at < NOW() - ARCHIVE_AFTER_DAYS` (default 90 days) as `is_archived = TRUE`.
-3. Marks comments, watchers, and attachments belonging to newly archived tickets as `is_archived = TRUE` (attachment files stay in object storage and remain downloadable from Archive Search).
+3. Marks comments, watchers, approvals, and attachments belonging to newly archived tickets as `is_archived = TRUE` (attachment files stay in object storage and remain downloadable from Archive Search).
 4. Marks ticket links where **both** endpoint tickets are archived as `is_archived = TRUE` (links connecting an active ticket to an archived ticket remain visible).
 5. Because `is_archived` changes are committed in PostgreSQL, logical replication notifies PowerSync to evict those rows from operator local caches automatically.

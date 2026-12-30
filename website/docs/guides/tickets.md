@@ -28,6 +28,7 @@ Open any ticket in a **Ticket Detail** tab:
 - **Description**: Edit in the **Overview** tab and click **Save Description**.
 - **`<Type> Details`**: Update type-specific or custom fields and click **Save Details**.
 - **Reopening a closed ticket**: When a ticket is in a closed status, click **Reopen Ticket** in the header to move it back to its type's configured **Reopen Target** status.
+- **Approvals**: On Change Requests and Requests, statuses that still need approval cannot be selected, and editing an approved ticket voids the approval. See [Approvals](./approvals.md).
 
 The metadata bar beneath the controls shows the **Requester**, **Created**, **Updated**, **Closed** (when closed), and current optimistic-lock **Version** (`v1`, `v2`, …).
 

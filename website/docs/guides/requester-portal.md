@@ -66,6 +66,15 @@ Participants see the ticket in **My Tickets** with a **Shared with me** badge. T
 
 While one of your own tickets is still in its initial status (`New` by default), a **Cancel Ticket** button is available on the ticket detail page. Clicking **Cancel Ticket** moves the ticket to `Cancelled` and closes it. Once an operator has moved the ticket into active triage or work, cancellation is handled by contacting the operator via a reply.
 
+## Approving requests and changes {#my-approvals}
+
+When you are named as an approver, for example as a manager or service owner, click **My Approvals** in the header (or visit `/portal/approvals`). Each card shows the ticket's title, description, requester, status, and the details your organization shares with approvers.
+
+- Click **Approve**, or enter a comment and click **Reject**. A decision is final.
+- The list shows what is waiting for you now. Click **Show all** to include past approvals and those waiting for an earlier step.
+
+You can approve a ticket without being able to open it. Internal notes are never shown. See [Approvals](./approvals.md) for how approvals work.
+
 ## Customizing your avatar and display mode {#customizing-your-avatar}
 
 Click your avatar button in the top header bar to open the account menu:
@@ -77,4 +86,4 @@ Click your avatar button in the top header bar to open the account menu:
 
 ## Notifications
 
-The bell button in the top header bar alerts you when an Inquiry or Request you submitted—or one shared with you as a participant—changes status. Click the bell to view unread notifications, open a ticket, or mark items as read, and click **View all notifications** (or visit `/portal/notifications`) for your full [Notification history](./notifications.md#notification-history). See [Notifications](./notifications.md) for details.
+The bell button in the top header bar alerts you when an Inquiry or Request you submitted—or one shared with you as a participant—changes status, or when your approval is requested. Click the bell to view unread notifications, open a ticket, or mark items as read, and click **View all notifications** (or visit `/portal/notifications`) for your full [Notification history](./notifications.md#notification-history). See [Notifications](./notifications.md) for details.

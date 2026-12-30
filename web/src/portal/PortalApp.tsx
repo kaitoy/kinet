@@ -1,6 +1,8 @@
+import { ClipboardCheck } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
+import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { KineticLogoMark, RoleBadge } from '@/shared/DesignPrimitives';
 import { ProfileView } from '@/shared/ProfileView';
@@ -14,11 +16,13 @@ import { NotificationsProvider } from '@/shared/notifications/NotificationsConte
 import { useWorkspaceTheme } from '@/shared/theme';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
 import type {
+  NotificationRecord,
   NotificationType,
   Page,
   PortalTicketRecord,
   TicketSchemaBundle,
 } from '@/shared/types';
+import { PortalApprovals } from './PortalApprovals';
 import { PortalCreateTicket } from './PortalCreateTicket';
 import { PortalTicketDetail } from './PortalTicketDetail';
 import { PortalTicketList } from './PortalTicketList';
@@ -28,7 +32,15 @@ const PORTAL_NOTIFICATION_TYPES: readonly NotificationType[] = [
   'ticket_created',
   'ticket_status_changed',
   'public_comment_added',
+  'approval_requested',
 ];
+
+/** Page a notification leads to. Approvers usually cannot open the ticket itself. */
+function notificationPath(notification: NotificationRecord): string {
+  return notification.notification_type === 'approval_requested'
+    ? '/portal/approvals'
+    : `/portal/tickets/${encodeURIComponent(notification.ticket_id)}`;
+}
 
 function PortalTicketDetailRoute({
   schema,
@@ -194,10 +206,12 @@ export default function PortalApp() {
               </div>
 
               <nav aria-label="Requester portal" className="flex flex-wrap items-center gap-2.5">
+                <Button type="button" variant="outline" onClick={() => navigate('/portal/approvals')}>
+                  <ClipboardCheck className="size-4" aria-hidden="true" focusable="false" />
+                  <span>My Approvals</span>
+                </Button>
                 <NotificationBell
-                  onOpenTicket={(notification) =>
-                    navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)
-                  }
+                  onOpenTicket={(notification) => navigate(notificationPath(notification))}
                   onOpenHistory={() => navigate('/portal/notifications')}
                 />
                 <UserProfileMenu
@@ -270,6 +284,7 @@ export default function PortalApp() {
                   />
                 }
               />
+              <Route path="approvals" element={<PortalApprovals onBack={handleBackToList} />} />
               <Route
                 path="notifications"
                 element={
@@ -279,9 +294,7 @@ export default function PortalApp() {
                     backLabel="Back to My Tickets"
                     onBack={handleBackToList}
                     onOpenPreferences={() => navigate('/portal/profile')}
-                    onOpenTicket={(notification) =>
-                      navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)
-                    }
+                    onOpenTicket={(notification) => navigate(notificationPath(notification))}
                   />
                 }
               />
