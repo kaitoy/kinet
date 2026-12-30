@@ -17,6 +17,7 @@ use serde_json::{json, Map, Value};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
+use self::routes::ApprovalVote;
 use crate::config::Config;
 use crate::domain::TicketType;
 use crate::error::ApiError;
@@ -39,6 +40,7 @@ pub fn router() -> axum::Router<AppState> {
 pub(crate) struct ApprovalContext<'a> {
     pub schema: &'a TicketSchemaSnapshot,
     pub config: &'a Config,
+    pub tenant_id: Uuid,
     pub actor_id: Uuid,
     pub request_id: Option<&'a str>,
 }
@@ -155,6 +157,22 @@ struct PolicyRule {
     step_order: i32,
 }
 
+impl PolicyRule {
+    fn as_step(&self) -> NewStep<'_> {
+        NewStep {
+            policy_id: Some(self.id),
+            step_order: self.step_order,
+            title: &self.name,
+            trigger_status: &self.trigger_status,
+            gated_statuses: &self.gated_statuses,
+            on_approved_status: self.on_approved_status.as_deref(),
+            on_rejected_status: self.on_rejected_status.as_deref(),
+            quorum_mode: &self.quorum_mode,
+            required_count: self.required_count,
+        }
+    }
+}
+
 /// Rules of a step about to be attached.
 struct NewStep<'a> {
     policy_id: Option<Uuid>,
@@ -225,6 +243,17 @@ fn quorum_outcome(
     } else {
         None
     }
+}
+
+/// Order of the pending steps whose turn it is.
+///
+/// `ACTIONABLE` in `routes.rs` and the workbench's SQLite queries express the same rule.
+fn current_order(steps: &[LiveStep]) -> Option<i32> {
+    steps
+        .iter()
+        .filter(|s| s.pending())
+        .map(|s| s.step_order)
+        .min()
 }
 
 async fn live_steps(
@@ -310,12 +339,11 @@ fn find_blocker(
         })
 }
 
-/// Explain why approvals forbid moving a ticket to `to`, or return `None` when they do not.
-#[allow(clippy::too_many_arguments)]
+/// Explain why approvals forbid moving a ticket from `from` (`None` when it is being created) to
+/// `to`, or return `None` when they do not.
 pub(crate) async fn gate_error(
     tx: &mut Transaction<'_, Postgres>,
-    schema: &TicketSchemaSnapshot,
-    tenant_id: Uuid,
+    ctx: &ApprovalContext<'_>,
     ticket_id: Uuid,
     ticket_type: TicketType,
     details: &Map<String, Value>,
@@ -325,10 +353,13 @@ pub(crate) async fn gate_error(
     if !supports_approvals(ticket_type) {
         return Ok(None);
     }
-    let steps = live_steps(tx, ticket_id).await?;
-    let policies = matching_policies(tx, tenant_id, ticket_type, details).await?;
+    let steps = match from {
+        Some(_) => live_steps(tx, ticket_id).await?,
+        None => Vec::new(),
+    };
+    let policies = matching_policies(tx, ctx.tenant_id, ticket_type, details).await?;
     Ok(find_blocker(
-        schema,
+        ctx.schema,
         ticket_type,
         &steps,
         &policies,
@@ -360,17 +391,16 @@ pub(crate) struct PatchPlan {
 ///
 /// # Errors
 /// [`ApiError::BusinessConflict`] when the requested status still needs approval.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn plan_patch(
     tx: &mut Transaction<'_, Postgres>,
-    schema: &TicketSchemaSnapshot,
-    tenant_id: Uuid,
+    ctx: &ApprovalContext<'_>,
     ticket_id: Uuid,
     ticket_type: TicketType,
     old: TicketState<'_>,
     new: TicketState<'_>,
     content_changed: bool,
 ) -> Result<PatchPlan, ApiError> {
+    let schema = ctx.schema;
     let mut plan = PatchPlan {
         status: new.status.to_string(),
         restart: false,
@@ -379,7 +409,7 @@ pub(crate) async fn plan_patch(
         return Ok(plan);
     }
     let steps = live_steps(tx, ticket_id).await?;
-    let policies = matching_policies(tx, tenant_id, ticket_type, new.details).await?;
+    let policies = matching_policies(tx, ctx.tenant_id, ticket_type, new.details).await?;
     let was_closed = schema.is_closed_status(ticket_type, old.status);
     let past = |gated: &[String]| gated.iter().any(|s| s == new.status);
     let mut send_back_to = None;
@@ -444,19 +474,15 @@ pub(crate) async fn plan_patch(
 pub(crate) async fn after_status_write(
     tx: &mut Transaction<'_, Postgres>,
     ctx: &ApprovalContext<'_>,
-    tenant_id: Uuid,
     ticket_id: Uuid,
+    ticket_type: TicketType,
     status_changed: bool,
     restart: bool,
 ) -> Result<(), ApiError> {
-    if !status_changed && !restart {
+    if !supports_approvals(ticket_type) || (!status_changed && !restart) {
         return Ok(());
     }
-    let ticket = ApprovalTicket::lock(tx, tenant_id, ticket_id).await?;
-    let ticket_type = ticket.ticket_type()?;
-    if !supports_approvals(ticket_type) {
-        return Ok(());
-    }
+    let ticket = ApprovalTicket::lock(tx, ctx.tenant_id, ticket_id).await?;
     let steps = live_steps(tx, ticket_id).await?;
     if ctx.schema.is_closed_status(ticket_type, &ticket.status) {
         for step in steps.iter().filter(|step| step.pending()) {
@@ -485,13 +511,7 @@ pub(crate) async fn after_status_write(
         }
         cancel_step(tx, ctx, &ticket, step, reason).await?;
         if !step.from_policy {
-            let approvers: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT approver_id FROM ticket_approval_decisions
-                 WHERE approval_id = $1 ORDER BY id",
-            )
-            .bind(step.id)
-            .fetch_all(&mut **tx)
-            .await?;
+            let approvers = approver_ids(tx, step.id).await?;
             let copy = NewStep {
                 policy_id: None,
                 step_order: step.step_order,
@@ -507,7 +527,7 @@ pub(crate) async fn after_status_write(
         }
     }
 
-    for policy in matching_policies(tx, tenant_id, ticket_type, &details).await? {
+    for policy in matching_policies(tx, ctx.tenant_id, ticket_type, &details).await? {
         if policy.trigger_status != ticket.status || kept_policies.contains(&policy.id) {
             continue;
         }
@@ -519,21 +539,27 @@ pub(crate) async fn after_status_write(
         .bind(policy.id)
         .fetch_one(&mut **tx)
         .await?;
-        let approvers = expand_approvers(tx, tenant_id, &users, &groups).await?;
-        let step = NewStep {
-            policy_id: Some(policy.id),
-            step_order: policy.step_order,
-            title: &policy.name,
-            trigger_status: &policy.trigger_status,
-            gated_statuses: &policy.gated_statuses,
-            on_approved_status: policy.on_approved_status.as_deref(),
-            on_rejected_status: policy.on_rejected_status.as_deref(),
-            quorum_mode: &policy.quorum_mode,
-            required_count: policy.required_count,
-        };
-        attached.push(insert_step(tx, ctx, &ticket, &step, &approvers).await?);
+        let approvers = expand_approvers(tx, ctx.tenant_id, &users, &groups).await?;
+        attached.push(insert_step(tx, ctx, &ticket, &policy.as_step(), &approvers).await?);
     }
-    notify_current_approvers(tx, ctx, &ticket, |step| attached.contains(&step.id)).await
+    if attached.is_empty() {
+        return Ok(());
+    }
+    let steps = live_steps(tx, ticket_id).await?;
+    notify_current_approvers(tx, ctx, &ticket, &steps, |step| attached.contains(&step.id)).await
+}
+
+/// Everyone asked to decide on a step, whether or not they voted.
+async fn approver_ids(
+    tx: &mut Transaction<'_, Postgres>,
+    approval_id: Uuid,
+) -> Result<Vec<Uuid>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT approver_id FROM ticket_approval_decisions WHERE approval_id = $1 ORDER BY id",
+    )
+    .bind(approval_id)
+    .fetch_all(&mut **tx)
+    .await?)
 }
 
 /// Active users among `users` and the members of `groups`, without duplicates.
@@ -650,7 +676,7 @@ async fn set_step_status(
 ) -> Result<(), ApiError> {
     sqlx::query(
         "UPDATE ticket_approvals
-         SET status = $2, decided_at = COALESCE(decided_at, NOW()), updated_at = NOW()
+         SET status = $2, decided_at = COALESCE(decided_at, NOW())
          WHERE id = $1",
     )
     .bind(step_id)
@@ -683,18 +709,15 @@ async fn cancel_step(
 }
 
 /// Ask the approvers of the steps whose turn it is, limited to the steps `wanted` accepts.
+/// `steps` are the ticket's current live steps.
 async fn notify_current_approvers(
     tx: &mut Transaction<'_, Postgres>,
     ctx: &ApprovalContext<'_>,
     ticket: &ApprovalTicket,
+    steps: &[LiveStep],
     wanted: impl Fn(&LiveStep) -> bool,
 ) -> Result<(), ApiError> {
-    let steps = live_steps(tx, ticket.id).await?;
-    let current = steps
-        .iter()
-        .filter(|s| s.pending())
-        .map(|s| s.step_order)
-        .min();
+    let current = current_order(steps);
     for step in steps
         .iter()
         .filter(|s| s.pending() && Some(s.step_order) == current && wanted(s))
@@ -722,13 +745,6 @@ async fn notify_current_approvers(
     Ok(())
 }
 
-/// An approver's vote.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Vote {
-    Approve,
-    Reject,
-}
-
 /// Record the caller's vote on a step and apply its consequences.
 ///
 /// # Errors
@@ -737,9 +753,8 @@ pub(crate) enum Vote {
 pub(crate) async fn decide(
     tx: &mut Transaction<'_, Postgres>,
     ctx: &ApprovalContext<'_>,
-    tenant_id: Uuid,
     approval_id: Uuid,
-    vote: Vote,
+    vote: ApprovalVote,
     comment: Option<&str>,
 ) -> Result<(), ApiError> {
     let ticket_id: Uuid = sqlx::query_scalar(
@@ -749,27 +764,24 @@ pub(crate) async fn decide(
          WHERE a.id = $1 AND a.tenant_id = $2 AND d.approver_id = $3",
     )
     .bind(approval_id)
-    .bind(tenant_id)
+    .bind(ctx.tenant_id)
     .bind(ctx.actor_id)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(ApiError::NotFound)?;
-    let ticket = ApprovalTicket::lock(tx, tenant_id, ticket_id).await?;
+    let ticket = ApprovalTicket::lock(tx, ctx.tenant_id, ticket_id).await?;
     let conflict = |message: &str| Err(ApiError::BusinessConflict(message.to_string()));
 
     let steps = live_steps(tx, ticket_id).await?;
     let Some(step) = steps.iter().find(|s| s.id == approval_id && s.pending()) else {
         return conflict("this approval is no longer pending");
     };
-    if steps
-        .iter()
-        .any(|s| s.pending() && s.step_order < step.step_order)
-    {
+    if current_order(&steps) != Some(step.step_order) {
         return conflict("an earlier approval step is still pending");
     }
     let decision = match vote {
-        Vote::Approve => "approved",
-        Vote::Reject => "rejected",
+        ApprovalVote::Approve => "approved",
+        ApprovalVote::Reject => "rejected",
     };
     let updated = sqlx::query(
         "UPDATE ticket_approval_decisions
@@ -873,7 +885,7 @@ async fn advance(
 ) -> Result<(), ApiError> {
     let steps = live_steps(tx, ticket.id).await?;
     // Steps of the same order already know that it is their turn.
-    notify_current_approvers(tx, ctx, ticket, |s| s.step_order > step.step_order).await?;
+    notify_current_approvers(tx, ctx, ticket, &steps, |s| s.step_order > step.step_order).await?;
 
     let round: Vec<&LiveStep> = steps
         .iter()
@@ -920,8 +932,7 @@ async fn auto_transition(
     }
     let blocked = gate_error(
         tx,
-        ctx.schema,
-        ticket.tenant_id,
+        ctx,
         ticket.id,
         ticket_type,
         &ticket.details(),
@@ -960,16 +971,12 @@ async fn auto_transition(
         ctx.schema,
         &ticket.notification_context(ctx)?,
         &TicketNotificationChange {
-            ticket_created: false,
-            newly_assigned_user_id: None,
-            newly_assigned_group_id: None,
-            comment_added: None,
-            priority_escalated: None,
             status_changed: Some((&ticket.status, target)),
+            ..Default::default()
         },
     )
     .await?;
-    after_status_write(tx, ctx, ticket.tenant_id, ticket.id, true, false).await
+    after_status_write(tx, ctx, ticket.id, ticket_type, true, false).await
 }
 
 #[cfg(test)]

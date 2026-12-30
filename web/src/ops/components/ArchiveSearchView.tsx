@@ -33,18 +33,19 @@ import { apiFetch } from '@/shared/api';
 import { buildListQuery, type ListFilter } from '@/shared/listQuery';
 import { getDetailFields, getStatusOptions } from '@/shared/ticketSchema';
 import { type GrowingListStatus, useGrowingList } from '@/shared/useGrowingList';
-import type {
-  Page,
-  Priority,
-  TicketAttachmentRecord,
-  TicketCommentRecord,
-  TicketLinkRecord,
-  TicketRecord,
-  TicketSchemaBundle,
-  TicketType,
-  TicketApprovalRecord,
-  TicketWatcherRecord,
-  UserRecord,
+import {
+  APPROVAL_TICKET_TYPES,
+  type Page,
+  type Priority,
+  type TicketAttachmentRecord,
+  type TicketCommentRecord,
+  type TicketLinkRecord,
+  type TicketRecord,
+  type TicketSchemaBundle,
+  type TicketType,
+  type TicketApprovalRecord,
+  type TicketWatcherRecord,
+  type UserRecord,
 } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { TicketDetail } from './TicketDetail';
@@ -252,9 +253,14 @@ export function ArchiveSearchView({
   const watchers = useGrowingList<TicketWatcherRecord>(listBase && `${listBase}/watchers`, {
     reloadKey,
   });
-  const approvals = useGrowingList<TicketApprovalRecord>(listBase && `${listBase}/approvals`, {
-    reloadKey,
-  });
+  // Skips the request for types without approvals. An unknown type still asks.
+  const listTicketType = results.find((ticket) => ticket.id === listTicketId)?.ticket_type;
+  const mayHaveApprovals =
+    !listTicketType || (APPROVAL_TICKET_TYPES as readonly TicketType[]).includes(listTicketType);
+  const approvals = useGrowingList<TicketApprovalRecord>(
+    listBase && mayHaveApprovals ? `${listBase}/approvals` : null,
+    { reloadKey },
+  );
   // Until the clicked ticket arrives, the previous one stays on screen without lists.
   const lists: ArchiveLists =
     selectedTicket?.id === listTicketId

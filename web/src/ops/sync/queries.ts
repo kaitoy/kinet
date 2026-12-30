@@ -795,8 +795,8 @@ const TICKET_WATCHERS_SQL = `
 
 const TICKET_APPROVALS_SQL = `
   SELECT
-    a.id, a.ticket_id, a.from_policy, a.step_order, a.title, a.gated_statuses, a.quorum_mode,
-    a.required_count, a.status, a.requested_by, a.decided_at, a.created_at,
+    a.id, a.ticket_id, a.from_policy, a.step_order, a.title, a.gated_statuses,
+    a.required_count, a.status, a.created_at,
     (SELECT json_group_array(json_object(
               'id', d.id, 'approver_id', d.approver_id, 'decision', d.decision,
               'comment', d.comment, 'decided_at', d.decided_at))
@@ -817,13 +817,10 @@ type SqliteApprovalRow = Omit<
   decisions: string | null;
 };
 
-function parseJsonArray<T>(raw: string | null): T[] {
-  try {
-    const parsed = JSON.parse(raw ?? '[]') as unknown;
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch {
-    return [];
-  }
+/** Parses a JSON array column, treating missing or malformed text as empty. */
+export function parseJsonArray<T>(raw: string | null): T[] {
+  const parsed = parseSqliteJsonValue(raw);
+  return Array.isArray(parsed) ? (parsed as T[]) : [];
 }
 
 /** Converts a raw `ticket_approvals` row to the shape the REST API returns. */

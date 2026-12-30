@@ -18,10 +18,10 @@ use super::policies::{
     QuorumMode, MAX_APPROVERS,
 };
 use super::{
-    advance, cancel_step, decide, expand_approvers, insert_approvers, insert_step,
+    advance, approver_ids, cancel_step, decide, expand_approvers, insert_approvers, insert_step,
     is_emergency_change, live_steps, log, matching_policies, notify_current_approvers,
     required_approvals, resolve_step, set_step_status, supports_approvals, ApprovalContext,
-    ApprovalTicket, LiveStep, NewStep, Vote,
+    ApprovalTicket, LiveStep, NewStep,
 };
 use crate::auth::{AdminUser, OperatorUser, RequesterUser, Role, TenantUser};
 use crate::domain::TicketType;
@@ -31,7 +31,7 @@ use crate::query::{
     fetch_page, fetch_page_with_max_limit, ColumnKind, ListColumn, Page, PageParams,
     MAX_TEXT_LIST_LIMIT,
 };
-use crate::response::{ApiOk, ApiResponse};
+use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::AppState;
 
@@ -341,14 +341,7 @@ pub async fn create_approval(
     if gated_statuses.contains(&ticket.status) {
         return invalid("gated_statuses must not contain the ticket's current status");
     }
-    validate_approver_ids(
-        &mut tx,
-        operator.tenant_id,
-        &req.approver_user_ids,
-        &req.approver_group_ids,
-    )
-    .await?;
-    let approvers = expand_approvers(
+    let approvers = resolve_approvers(
         &mut tx,
         operator.tenant_id,
         &req.approver_user_ids,
@@ -367,12 +360,7 @@ pub async fn create_approval(
     let last_order = steps.iter().map(|step| step.step_order).max().unwrap_or(0);
     let step_order = validate_step_order(req.step_order.unwrap_or(last_order + 1))?;
 
-    let ctx = ApprovalContext {
-        schema: &schema,
-        config: &state.config,
-        actor_id: operator.user_id,
-        request_id: request_id(&headers),
-    };
+    let ctx = context(&state, &schema, operator, &headers);
     let step = NewStep {
         policy_id: None,
         step_order,
@@ -385,7 +373,8 @@ pub async fn create_approval(
         required_count,
     };
     let id = insert_step(&mut tx, &ctx, &ticket, &step, &approvers).await?;
-    notify_current_approvers(&mut tx, &ctx, &ticket, |step| step.id == id).await?;
+    let steps = live_steps(&mut tx, ticket_id).await?;
+    notify_current_approvers(&mut tx, &ctx, &ticket, &steps, |step| step.id == id).await?;
     let approval = fetch_approval(&mut tx, id).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, ApiOk(approval)))
@@ -472,14 +461,13 @@ pub async fn list_my_approvals(
     RequesterUser(requester): RequesterUser,
     RawQuery(raw_query): RawQuery,
 ) -> Result<ApiOk<Page<PortalApprovalItem>>, ApiError> {
-    let schema = TicketSchemaSnapshot::load(&state.pool, requester.tenant_id).await?;
     let columns = format!(
         "a.id, a.title, a.status, d.decision, d.comment, d.decided_at, {ACTIONABLE} AS actionable,
          a.created_at, t.ticket_key, t.ticket_type, t.title AS ticket_title,
          t.description AS ticket_description, t.status AS ticket_status,
          COALESCE(t.requester_name, r.display_name, t.requester_email) AS requester_name, t.details"
     );
-    let page: Page<PortalApprovalRow> = fetch_page_with_max_limit(
+    let page = fetch_page_with_max_limit::<PortalApprovalRow>(
         &state.pool,
         raw_query.as_deref(),
         MAX_TEXT_LIST_LIMIT,
@@ -498,8 +486,11 @@ pub async fn list_my_approvals(
             qb.push(" AND d.tenant_id = ")
                 .push_bind(requester.tenant_id);
         },
-    )
-    .await?;
+    );
+    let (schema, page) = tokio::try_join!(
+        TicketSchemaSnapshot::load(&state.pool, requester.tenant_id),
+        page,
+    )?;
     page.try_map(|row| {
         let ticket_type = TicketType::parse(&row.ticket_type)?;
         Ok::<_, ApiError>(PortalApprovalItem {
@@ -553,12 +544,7 @@ pub async fn cancel_approval(
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
     let (ticket, step) = lock_managed_step(&mut tx, &schema, operator, approval_id).await?;
-    let ctx = ApprovalContext {
-        schema: &schema,
-        config: &state.config,
-        actor_id: operator.user_id,
-        request_id: request_id(&headers),
-    };
+    let ctx = context(&state, &schema, operator, &headers);
     cancel_step(&mut tx, &ctx, &ticket, &step, "cancelled by hand").await?;
     if step.pending() {
         advance(&mut tx, &ctx, &ticket, &step).await?;
@@ -602,14 +588,7 @@ pub async fn replace_approvers(
             "this approval is no longer pending".to_string(),
         ));
     }
-    validate_approver_ids(
-        &mut tx,
-        operator.tenant_id,
-        &req.approver_user_ids,
-        &req.approver_group_ids,
-    )
-    .await?;
-    let approvers = expand_approvers(
+    let approvers = resolve_approvers(
         &mut tx,
         operator.tenant_id,
         &req.approver_user_ids,
@@ -634,20 +613,13 @@ pub async fn replace_approvers(
             "this approval needs {required}..={MAX_APPROVERS} active approvers"
         )));
     }
-    sqlx::query(
-        "UPDATE ticket_approvals SET required_count = $2, updated_at = NOW() WHERE id = $1",
-    )
-    .bind(approval_id)
-    .bind(required)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("UPDATE ticket_approvals SET required_count = $2 WHERE id = $1")
+        .bind(approval_id)
+        .bind(required)
+        .execute(&mut *tx)
+        .await?;
 
-    let ctx = ApprovalContext {
-        schema: &schema,
-        config: &state.config,
-        actor_id: operator.user_id,
-        request_id: request_id(&headers),
-    };
+    let ctx = context(&state, &schema, operator, &headers);
     log(
         &mut tx,
         &ctx,
@@ -660,7 +632,8 @@ pub async fn replace_approvers(
     )
     .await?;
     // Asks the earlier approvers again too: a harmless reminder.
-    notify_current_approvers(&mut tx, &ctx, &ticket, |s| s.id == approval_id).await?;
+    let steps = live_steps(&mut tx, ticket.id).await?;
+    notify_current_approvers(&mut tx, &ctx, &ticket, &steps, |s| s.id == approval_id).await?;
     resolve_step(&mut tx, &ctx, &ticket, &step, None).await?;
     let approval = fetch_approval(&mut tx, approval_id).await?;
     tx.commit().await?;
@@ -705,12 +678,7 @@ pub async fn override_approvals(
     {
         return invalid("only open emergency change requests can skip approval");
     }
-    let ctx = ApprovalContext {
-        schema: &schema,
-        config: &state.config,
-        actor_id: admin.user_id,
-        request_id: request_id(&headers),
-    };
+    let ctx = context(&state, &schema, admin, &headers);
 
     // Policies that have not attached a step yet would block the ticket as well.
     let attached = live_steps(&mut tx, ticket_id).await?;
@@ -718,25 +686,12 @@ pub async fn override_approvals(
         if attached.iter().any(|s| s.policy_id == Some(policy.id)) {
             continue;
         }
-        let step = NewStep {
-            policy_id: Some(policy.id),
-            step_order: policy.step_order,
-            title: &policy.name,
-            trigger_status: &policy.trigger_status,
-            gated_statuses: &policy.gated_statuses,
-            on_approved_status: policy.on_approved_status.as_deref(),
-            on_rejected_status: policy.on_rejected_status.as_deref(),
-            quorum_mode: &policy.quorum_mode,
-            required_count: policy.required_count,
-        };
-        insert_step(&mut tx, &ctx, &ticket, &step, &[]).await?;
+        insert_step(&mut tx, &ctx, &ticket, &policy.as_step(), &[]).await?;
     }
 
-    let mut last: Option<LiveStep> = None;
-    for step in live_steps(&mut tx, ticket_id).await? {
-        if step.passed() {
-            continue;
-        }
+    let mut open = live_steps(&mut tx, ticket_id).await?;
+    open.retain(|step| !step.passed());
+    for step in &open {
         set_step_status(&mut tx, step.id, "overridden").await?;
         log(
             &mut tx,
@@ -750,17 +705,44 @@ pub async fn override_approvals(
             }),
         )
         .await?;
-        // Prefer a step of the ticket's current status: passing it can move the ticket.
-        if step.trigger_status == ticket.status || last.is_none() {
-            last = Some(step);
-        }
     }
-    let Some(last) = last else {
+    // Prefer a step of the ticket's current status: passing it can move the ticket.
+    let Some(step) = open
+        .iter()
+        .find(|step| step.trigger_status == ticket.status)
+        .or(open.first())
+    else {
         return invalid("the ticket has no approval to override");
     };
-    advance(&mut tx, &ctx, &ticket, &last).await?;
+    advance(&mut tx, &ctx, &ticket, step).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn context<'a>(
+    state: &'a AppState,
+    schema: &'a TicketSchemaSnapshot,
+    caller: TenantUser,
+    headers: &'a HeaderMap,
+) -> ApprovalContext<'a> {
+    ApprovalContext {
+        schema,
+        config: &state.config,
+        tenant_id: caller.tenant_id,
+        actor_id: caller.user_id,
+        request_id: request_id(headers),
+    }
+}
+
+/// Validate the requested approvers and expand groups to their active members.
+async fn resolve_approvers(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    users: &[Uuid],
+    groups: &[Uuid],
+) -> Result<Vec<Uuid>, ApiError> {
+    validate_approver_ids(tx, tenant_id, users, groups).await?;
+    expand_approvers(tx, tenant_id, users, groups).await
 }
 
 async fn record_vote(
@@ -771,32 +753,15 @@ async fn record_vote(
     req: DecideApprovalRequest,
 ) -> Result<TicketApprovalResponse, ApiError> {
     let comment = clean_comment(req.comment.as_deref())?;
-    let vote = match req.decision {
-        ApprovalVote::Approve => Vote::Approve,
-        ApprovalVote::Reject if comment.is_none() => {
-            return Err(ApiError::Validation(
-                "a comment is required to reject".to_string(),
-            ))
-        }
-        ApprovalVote::Reject => Vote::Reject,
-    };
+    if req.decision == ApprovalVote::Reject && comment.is_none() {
+        return Err(ApiError::Validation(
+            "a comment is required to reject".to_string(),
+        ));
+    }
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, caller.tenant_id).await?;
-    let ctx = ApprovalContext {
-        schema: &schema,
-        config: &state.config,
-        actor_id: caller.user_id,
-        request_id: request_id(headers),
-    };
-    decide(
-        &mut tx,
-        &ctx,
-        caller.tenant_id,
-        approval_id,
-        vote,
-        comment.as_deref(),
-    )
-    .await?;
+    let ctx = context(state, &schema, caller, headers);
+    decide(&mut tx, &ctx, approval_id, req.decision, comment.as_deref()).await?;
     let approval = fetch_approval(&mut tx, approval_id).await?;
     tx.commit().await?;
     Ok(approval)
@@ -836,18 +801,6 @@ async fn lock_managed_step(
     Ok((ticket, step))
 }
 
-async fn approver_ids(
-    tx: &mut Transaction<'_, Postgres>,
-    approval_id: Uuid,
-) -> Result<Vec<Uuid>, ApiError> {
-    Ok(sqlx::query_scalar(
-        "SELECT approver_id FROM ticket_approval_decisions WHERE approval_id = $1 ORDER BY id",
-    )
-    .bind(approval_id)
-    .fetch_all(&mut **tx)
-    .await?)
-}
-
 async fn fetch_approval(
     tx: &mut Transaction<'_, Postgres>,
     approval_id: Uuid,
@@ -871,12 +824,4 @@ fn clean_comment(raw: Option<&str>) -> Result<Option<String>, ApiError> {
         )));
     }
     Ok(Some(comment.to_string()))
-}
-
-fn request_id(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
 }

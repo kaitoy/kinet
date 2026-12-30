@@ -89,6 +89,7 @@ impl RecipientSet {
 }
 
 /// Specific ticket events produced by a single write operation.
+#[derive(Default)]
 pub(crate) struct TicketNotificationChange<'a> {
     /// Whether this mutation newly created the ticket (not an idempotent replay).
     pub ticket_created: bool,
@@ -140,14 +141,7 @@ pub(crate) async fn emit_approval_notifications(
     for &user_id in user_ids.iter().filter(|&&id| id != ctx.actor_id) {
         recipients.insert(user_id, kind);
     }
-    let change = TicketNotificationChange {
-        ticket_created: false,
-        newly_assigned_user_id: None,
-        newly_assigned_group_id: None,
-        comment_added: None,
-        priority_escalated: None,
-        status_changed: None,
-    };
+    let change = TicketNotificationChange::default();
     deliver_notifications(tx, schema, ctx, &change, recipients, None, Some(summary)).await
 }
 

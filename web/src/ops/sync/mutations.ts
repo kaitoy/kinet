@@ -24,6 +24,7 @@ import {
 } from '../../shared/types';
 import { generateUuidV7 } from '../../shared/uuid';
 import { findBlockingStep } from '../approvals';
+import { parseJsonArray } from './queries';
 
 export interface CreateTicketInput<T extends TicketType = TicketType> {
   ticket_type: T;
@@ -224,7 +225,7 @@ async function assertApproved(
   );
   const steps = rows.map((row) => ({
     ...row,
-    gated_statuses: JSON.parse(row.gated_statuses) as string[],
+    gated_statuses: parseJsonArray<string>(row.gated_statuses),
   }));
   const blocking = steps.length > 0 && findBlockingStep(steps, steps[0].current, status);
   if (blocking) {

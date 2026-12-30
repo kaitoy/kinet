@@ -78,7 +78,7 @@ import { DeliveryQueueView } from './components/DeliveryQueueView';
 import { FieldCustomizationView } from './components/FieldCustomizationView';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
-import { TicketSidebar, type SidebarTicketView } from './components/TicketSidebar';
+import { TicketSidebar, type OpsView, type SidebarTicketView } from './components/TicketSidebar';
 import { QueuesView } from './components/QueuesView';
 import { UserGroupsView } from './components/UserGroupsView';
 import { useSidebarQueues, type SidebarQueueView } from './sidebarQueues';
@@ -228,18 +228,6 @@ export function OpsWorkspaceShell(props: OpsWorkspaceShellProps) {
     </NotificationsProvider>
   );
 }
-
-type OpsView =
-  | 'tickets'
-  | 'archive'
-  | 'notifications'
-  | 'profile'
-  | 'users'
-  | 'groups'
-  | 'queues'
-  | 'approvalPolicies'
-  | 'fields'
-  | 'deliveryQueue';
 
 const OPS_PROFILE_PATH = '/ops/profile';
 const OPS_TICKET_DEEP_LINK_RE = /^\/ops\/tickets\/([^/]+)$/;
@@ -876,33 +864,17 @@ function OpsWorkspaceShellContent({
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 min-[901px]:grid-cols-[15rem_minmax(0,1fr)]">
               <TicketSidebar
                 selectedView={selectedSidebarView}
-                archiveOpen={activeView === 'archive'}
-                notificationsOpen={activeView === 'notifications'}
+                activeView={activeView}
                 unreadNotificationCount={unreadCount}
-                usersOpen={activeView === 'users'}
-                fieldsOpen={activeView === 'fields'}
-                groupsOpen={activeView === 'groups'}
-                queuesOpen={activeView === 'queues'}
-                approvalPoliciesOpen={activeView === 'approvalPolicies'}
-                deliveryQueueOpen={activeView === 'deliveryQueue'}
-                showUsersNav={isAdmin}
+                showAdminNav={isAdmin}
                 totalCount={totalActiveTickets}
                 countsByType={countsByType}
                 queues={sidebarQueues}
                 onSelectView={handleSelectSidebarView}
-                onOpenArchive={() => {
+                onNavigate={(next) => {
                   setArchiveTargetRequest(null);
-                  navigateToView('archive');
+                  navigateToView(next);
                 }}
-                onOpenNotifications={() => navigateToView('notifications')}
-                onOpenUsers={isAdmin ? () => navigateToView('users') : undefined}
-                onOpenFields={isAdmin ? () => navigateToView('fields') : undefined}
-                onOpenGroups={isAdmin ? () => navigateToView('groups') : undefined}
-                onOpenQueues={isAdmin ? () => navigateToView('queues') : undefined}
-                onOpenApprovalPolicies={
-                  isAdmin ? () => navigateToView('approvalPolicies') : undefined
-                }
-                onOpenDeliveryQueue={isAdmin ? () => navigateToView('deliveryQueue') : undefined}
               />
 
               <div

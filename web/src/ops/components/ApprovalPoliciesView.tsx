@@ -8,29 +8,19 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ListPager } from '@/components/ui/list-pager';
 import { RetryAlert } from '@/components/ui/retry-alert';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { SELECT_EMPTY_VALUE, fromSelectValue, toSelectValue } from '@/lib/utils';
 import { UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
-import { buildListQuery, LIST_PAGE_SIZE } from '@/shared/listQuery';
 import { formatStatusLabel, getDetailFields, getStatusOptions } from '@/shared/ticketSchema';
 import {
   APPROVAL_TICKET_TYPES,
   TICKET_TYPE_LABELS,
   type ApprovalPolicyRecord,
   type ApprovalTicketType,
-  type Page,
   type TicketSchemaBundle,
   type UserGroupRecord,
   type UserRecord,
 } from '@/shared/types';
 import { useAdminRequest } from '@/shared/useAdminRequest';
-import { usePlatformResource } from '@/shared/usePlatformResource';
+import { usePlatformList } from '@/shared/usePlatformList';
 import { EditOnly } from '../readOnly';
 import {
   ApproverPicker,
@@ -40,6 +30,7 @@ import {
   type ApproverSelection,
   type QuorumSelection,
 } from './ApprovalFields';
+import { OptionSelect, toOptions } from './OptionSelect';
 
 /** Props for {@link ApprovalPoliciesView}. */
 export interface ApprovalPoliciesViewProps {
@@ -129,10 +120,7 @@ export function ApprovalPoliciesView({
   schema,
   onBackToActive,
 }: ApprovalPoliciesViewProps) {
-  const [offset, setOffset] = useState(0);
-  const list = usePlatformResource<Page<ApprovalPolicyRecord>>(
-    `/api/v1/approval-policies?${buildListQuery({ limit: LIST_PAGE_SIZE, offset })}`,
-  );
+  const list = usePlatformList<ApprovalPolicyRecord>('/api/v1/approval-policies');
   const { run, pending, error } = useAdminRequest();
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -293,7 +281,7 @@ export function ApprovalPoliciesView({
           );
         })}
       </ul>
-      {list.data && <ListPager page={list.data} onOffsetChange={setOffset} />}
+      {list.data && <ListPager page={list.data} onOffsetChange={list.setOffset} />}
     </section>
   );
 }
@@ -323,7 +311,7 @@ function PolicyForm({
   const [draft, setDraft] = useState(initial);
   const change = (part: Partial<PolicyDraft>) => setDraft((prev) => ({ ...prev, ...part }));
   const statuses = getStatusOptions(schema, draft.ticket_type);
-  const statusChoices = statuses.map((o) => ({ value: o.option_key, label: o.label }));
+  const statusChoices = toOptions(statuses);
   const fields = getDetailFields(schema, draft.ticket_type);
   const incomplete =
     !draft.trigger_status ||
@@ -355,7 +343,7 @@ function PolicyForm({
           onChange={(event) => change({ name: event.target.value })}
         />
       </div>
-      <Choice
+      <OptionSelect
         id={`${id}-type`}
         label="Ticket type"
         value={draft.ticket_type}
@@ -399,7 +387,7 @@ function PolicyForm({
           const options = field?.options.filter((o) => o.is_active) ?? [];
           return (
             <div key={index} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
-              <Choice
+              <OptionSelect
                 id={`${id}-field-${index}`}
                 label="Field"
                 value={key}
@@ -412,11 +400,11 @@ function PolicyForm({
                 onChange={(next) => setCriterion(index, [next, ''])}
               />
               {options.length > 0 ? (
-                <Choice
+                <OptionSelect
                   id={`${id}-value-${index}`}
                   label="Value"
                   value={value}
-                  options={options.map((o) => ({ value: o.option_key, label: o.label }))}
+                  options={toOptions(options)}
                   onChange={(next) => setCriterion(index, [key, next])}
                 />
               ) : (
@@ -457,7 +445,7 @@ function PolicyForm({
         )}
       </fieldset>
 
-      <Choice
+      <OptionSelect
         id={`${id}-trigger`}
         label="Request approval in"
         value={draft.trigger_status}
@@ -471,7 +459,7 @@ function PolicyForm({
           })
         }
       />
-      <Choice
+      <OptionSelect
         id={`${id}-approved`}
         label="When approved, move to"
         emptyLabel="Do not move"
@@ -479,7 +467,7 @@ function PolicyForm({
         options={statusChoices.filter((o) => o.value !== draft.trigger_status)}
         onChange={(status) => change({ on_approved_status: status })}
       />
-      <Choice
+      <OptionSelect
         id={`${id}-rejected`}
         label="When rejected, move to"
         emptyLabel="Do not move"
@@ -514,39 +502,5 @@ function PolicyForm({
         </Button>
       </div>
     </form>
-  );
-}
-
-interface ChoiceProps {
-  id: string;
-  label: string;
-  /** Offers an empty choice with this label. */
-  emptyLabel?: string;
-  value: string;
-  options: readonly { value: string; label: string }[];
-  onChange: (value: string) => void;
-}
-
-function Choice({ id, label, emptyLabel, value, options, onChange }: ChoiceProps) {
-  return (
-    <div className="flex flex-col gap-1">
-      <Label htmlFor={id}>{label}</Label>
-      <Select
-        value={emptyLabel ? toSelectValue(value) : value}
-        onValueChange={(next) => onChange(fromSelectValue(next))}
-      >
-        <SelectTrigger id={id} className="w-full">
-          <SelectValue placeholder="Choose..." />
-        </SelectTrigger>
-        <SelectContent>
-          {emptyLabel && <SelectItem value={SELECT_EMPTY_VALUE}>{emptyLabel}</SelectItem>}
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
   );
 }

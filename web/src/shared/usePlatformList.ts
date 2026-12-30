@@ -27,7 +27,7 @@ export interface PlatformList<T> extends PlatformResource<Page<T>> {
 }
 
 /**
- * Loads one page of a platform list endpoint, which also sorts and filters it. A new sort, filter
+ * Loads one page of an admin list endpoint, which also sorts and filters it. A new sort, filter
  * or `search` (matched against `name_or_email`) returns to the first page.
  */
 export function usePlatformList<T>(path: string, search = ''): PlatformList<T> {

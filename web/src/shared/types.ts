@@ -483,12 +483,9 @@ export interface TicketApprovalRecord {
   title: string;
   /** Statuses the ticket cannot enter before approval. */
   gated_statuses: string[];
-  quorum_mode: ApprovalQuorumMode;
   /** Number of approvals the step needs. */
   required_count: number;
   status: ApprovalStatus;
-  requested_by: string;
-  decided_at: string | null;
   created_at: string;
   decisions: ApprovalDecisionRecord[];
 }

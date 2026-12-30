@@ -65,11 +65,8 @@ function makeStep(overrides: Partial<TicketApprovalRecord> = {}): TicketApproval
     step_order: 1,
     title: 'CAB',
     gated_statuses: ['scheduled', 'in_progress'],
-    quorum_mode: 'any',
     required_count: 1,
     status: 'pending',
-    requested_by: ALICE.id,
-    decided_at: null,
     created_at: '2026-12-05T09:00:00Z',
     decisions: [
       { id: 'd-1', approver_id: ALICE.id, decision: 'pending', comment: null, decided_at: null },

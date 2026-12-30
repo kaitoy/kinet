@@ -110,11 +110,8 @@ const ticket_approvals = new Table(
     step_order: column.integer,
     title: column.text,
     gated_statuses: column.text,
-    quorum_mode: column.text,
     required_count: column.integer,
     status: column.text,
-    requested_by: column.text,
-    decided_at: column.text,
     created_at: column.text,
   },
   {

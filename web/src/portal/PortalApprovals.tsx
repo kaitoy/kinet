@@ -1,22 +1,21 @@
-import { AlertCircle, Check, ClipboardCheck, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { AlertCircle, ClipboardCheck } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 import { ListPager } from '@/components/ui/list-pager';
 import { RetryAlert } from '@/components/ui/retry-alert';
-import { Textarea } from '@/components/ui/textarea';
+import { ApprovalVoteForm } from '@/shared/ApprovalVoteForm';
 import { TicketTypeBadge, useDelayedPending } from '@/shared/DesignPrimitives';
 import { apiFetch } from '@/shared/api';
 import { formatTimestamp } from '@/shared/formatTimestamp';
-import { buildListQuery, lastPageOffset, LIST_PAGE_SIZE } from '@/shared/listQuery';
-import type { ApprovalStatus, Page, PortalApprovalRecord } from '@/shared/types';
+import type { ListFilter } from '@/shared/listQuery';
+import type { ApprovalStatus, PortalApprovalRecord } from '@/shared/types';
 import { useAsyncAction } from '@/shared/useAsyncAction';
-import { getPortalErrorMessage, isAbortError } from './portalFormat';
+import { usePortalPage } from './usePortalPage';
 
-const MAX_COMMENT_CHARS = 2000;
+const WAITING_ONLY: readonly ListFilter[] = [['actionable', 'eq', 'true']];
 
 const STATUS_LABELS: Record<ApprovalStatus, string> = {
   pending: 'In progress',
@@ -38,67 +37,19 @@ export interface PortalApprovalsProps {
  */
 export function PortalApprovals({ onBack }: PortalApprovalsProps) {
   const [showAll, setShowAll] = useState(false);
-  const [page, setPage] = useState<Page<PortalApprovalRecord> | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const controllerRef = useRef<AbortController | null>(null);
-  const offsetRef = useRef(0);
-  const headingRef = useRef<HTMLHeadingElement>(null);
-
-  const load = useCallback(
-    (offset: number) => {
-      offsetRef.current = offset;
-      controllerRef.current?.abort();
-      const controller = new AbortController();
-      controllerRef.current = controller;
-      setLoading(true);
-      setError(null);
-      const query = buildListQuery({
-        filters: showAll ? [] : [['actionable', 'eq', 'true']],
-        limit: LIST_PAGE_SIZE,
-        offset,
-      });
-      void apiFetch<Page<PortalApprovalRecord>>(`/api/v1/portal/approvals?${query}`, {
-        signal: controller.signal,
-      })
-        .then((data) => {
-          if (controller.signal.aborted) {
-            return;
-          }
-          const lastOffset = lastPageOffset(data);
-          if (lastOffset === null) {
-            setPage(data);
-          } else {
-            load(lastOffset);
-          }
-        })
-        .catch((err) => {
-          if (!isAbortError(err) && !controller.signal.aborted) {
-            setError(getPortalErrorMessage(err, 'Unable to load your approvals.'));
-          }
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) {
-            setLoading(false);
-          }
-        });
-    },
-    [showAll],
+  const { page, setPage, loading, error, load, reload } = usePortalPage<PortalApprovalRecord>(
+    '/api/v1/portal/approvals',
+    'Unable to load your approvals.',
+    showAll ? undefined : WAITING_ONLY,
   );
-
-  useEffect(() => {
-    load(0);
-    return () => {
-      controllerRef.current?.abort();
-    };
-  }, [load]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   const handleDecided = (item: PortalApprovalRecord, decision: 'approve' | 'reject') => {
     setNotice(`You ${decision === 'approve' ? 'approved' : 'rejected'} ${item.ticket_key}.`);
     // The card and its focused button may be gone after the reload.
     headingRef.current?.focus();
-    load(offsetRef.current);
+    reload();
   };
 
   const showLoading = useDelayedPending(loading && page === null);
@@ -135,7 +86,7 @@ export function PortalApprovals({ onBack }: PortalApprovalsProps) {
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        {error ? <RetryAlert message={error} onRetry={() => load(offsetRef.current)} /> : null}
+        {error ? <RetryAlert message={error} onRetry={reload} /> : null}
         <p role="status" className="m-0 text-sm text-foreground empty:hidden">
           {showLoading ? 'Loading your approvals...' : notice}
         </p>
@@ -174,10 +125,9 @@ function ApprovalCard({
   onDecided: (decision: 'approve' | 'reject') => void;
 }) {
   const id = useId();
-  const [comment, setComment] = useState('');
   const { run, pending, error } = useAsyncAction();
 
-  async function decide(decision: 'approve' | 'reject') {
+  async function decide(decision: 'approve' | 'reject', comment: string) {
     const saved = await run(
       () =>
         apiFetch(`/api/v1/portal/approvals/${encodeURIComponent(item.id)}/decide`, {
@@ -227,31 +177,10 @@ function ApprovalCard({
         </Alert>
       ) : null}
       {item.actionable ? (
-        <div className="flex flex-col gap-2 border-t border-border pt-3">
-          <Label htmlFor={`${id}-comment`}>Comment (required to reject)</Label>
-          <Textarea
-            id={`${id}-comment`}
-            rows={2}
-            maxLength={MAX_COMMENT_CHARS}
-            value={comment}
-            onChange={(event) => setComment(event.target.value)}
-          />
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={pending} onClick={() => void decide('approve')}>
-              <Check className="size-4" aria-hidden="true" focusable="false" />
-              <span>Approve</span>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending || !comment.trim()}
-              onClick={() => void decide('reject')}
-            >
-              <X className="size-4" aria-hidden="true" focusable="false" />
-              <span>Reject</span>
-            </Button>
-          </div>
-        </div>
+        <ApprovalVoteForm
+          pending={pending}
+          onVote={(decision, comment) => void decide(decision, comment)}
+        />
       ) : (
         <p className="m-0 border-t border-border pt-3 text-sm break-words text-muted-foreground">
           {describeOutcome(item)}

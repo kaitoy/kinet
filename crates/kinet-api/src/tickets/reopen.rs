@@ -4,14 +4,14 @@ use axum::response::IntoResponse;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-use crate::approvals::{self, ApprovalContext};
+use crate::approvals::{self, ApprovalContext, TicketState};
 use crate::auth::OperatorUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::emit::{
     emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
 };
-use crate::response::{ApiOk, ApiResponse};
+use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
@@ -48,13 +48,6 @@ pub async fn handle_reopen(
     Path(ticket_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    let request_id = headers
-        .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string);
-
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
 
@@ -78,21 +71,33 @@ pub async fn handle_reopen(
         )));
     }
 
-    let mut target_status = schema.reopen_target_status(ticket_type)?;
-    let blocked = approvals::gate_error(
+    let ctx = ApprovalContext {
+        schema: &schema,
+        config: &state.config,
+        tenant_id: operator.tenant_id,
+        actor_id: operator.user_id,
+        request_id: request_id(&headers),
+    };
+    let no_details = Map::new();
+    let details = row.details.as_object().unwrap_or(&no_details);
+    // Falls back to the initial status when approvals block the usual one.
+    let plan = approvals::plan_patch(
         &mut tx,
-        &schema,
-        operator.tenant_id,
+        &ctx,
         ticket_id,
         ticket_type,
-        row.details.as_object().unwrap_or(&Map::new()),
-        Some(&row.status),
-        target_status,
+        TicketState {
+            status: &row.status,
+            details,
+        },
+        TicketState {
+            status: schema.reopen_target_status(ticket_type)?,
+            details,
+        },
+        false,
     )
     .await?;
-    if blocked.is_some() {
-        target_status = schema.default_initial_status(ticket_type)?;
-    }
+    let target_status = plan.status.as_str();
     let update_sql = format!(
         "UPDATE tickets
          SET status = $2,
@@ -129,7 +134,7 @@ pub async fn handle_reopen(
         operator.user_id,
         "reopened",
         &Value::Object(diffs),
-        request_id.as_deref(),
+        ctx.request_id,
     )
     .await?;
 
@@ -162,14 +167,7 @@ pub async fn handle_reopen(
     )
     .await?;
 
-    let ctx = ApprovalContext {
-        schema: &schema,
-        config: &state.config,
-        actor_id: operator.user_id,
-        request_id: request_id.as_deref(),
-    };
-    approvals::after_status_write(&mut tx, &ctx, operator.tenant_id, ticket_id, true, false)
-        .await?;
+    approvals::after_status_write(&mut tx, &ctx, ticket_id, ticket_type, true, false).await?;
 
     tx.commit().await?;
 

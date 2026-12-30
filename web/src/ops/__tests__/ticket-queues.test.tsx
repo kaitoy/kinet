@@ -144,12 +144,12 @@ describe('Ticket queues', () => {
 
   it('TicketSidebar lists views with counts and selects them', () => {
     const onSelectView = vi.fn();
-    const onOpenQueues = vi.fn();
+    const onNavigate = vi.fn();
     render(
       <TicketSidebar
         selectedView="mine"
-        archiveOpen={false}
-        showUsersNav
+        activeView="tickets"
+        showAdminNav
         totalCount={3}
         countsByType={{
           incident: 0,
@@ -164,8 +164,7 @@ describe('Ticket queues', () => {
           { view: 'queue:q1', label: 'High incidents', prefix: 'Q', filters: {}, count: 7 },
         ]}
         onSelectView={onSelectView}
-        onOpenArchive={vi.fn()}
-        onOpenQueues={onOpenQueues}
+        onNavigate={onNavigate}
       />,
     );
     const mine = screen.getByRole('button', { name: /assigned to me/i });
@@ -174,7 +173,7 @@ describe('Ticket queues', () => {
     fireEvent.click(screen.getByRole('button', { name: /high incidents/i }));
     expect(onSelectView).toHaveBeenCalledWith('queue:q1');
     fireEvent.click(screen.getByRole('button', { name: /^que\s*queues$/i }));
-    expect(onOpenQueues).toHaveBeenCalled();
+    expect(onNavigate).toHaveBeenCalledWith('queues');
   });
 
   it('QueuesView creates group queues, toggles, deletes, and shows API errors', async () => {

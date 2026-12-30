@@ -5,7 +5,7 @@ import {
 } from '@/components/ui/data-table';
 import { ListPager } from '@/components/ui/list-pager';
 import { useDelayedPending } from '@/shared/DesignPrimitives';
-import type { PlatformList } from './usePlatformList';
+import type { PlatformList } from '@/shared/usePlatformList';
 
 /** Column of a {@link PlatformTable}. */
 export interface PlatformColumn<T>

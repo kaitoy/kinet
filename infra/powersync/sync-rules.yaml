@@ -24,8 +24,8 @@ bucket_definitions:
         FROM ticket_watchers
         WHERE is_archived = false AND tenant_id = bucket.tenant_id
       # Approval steps of active tickets and the votes on them.
-      - SELECT id, ticket_id, from_policy, step_order, title, gated_statuses, quorum_mode,
-               required_count, status, requested_by, decided_at, created_at
+      - SELECT id, ticket_id, from_policy, step_order, title, gated_statuses,
+               required_count, status, created_at
         FROM ticket_approvals
         WHERE is_archived = false AND tenant_id = bucket.tenant_id
       - SELECT id, approval_id, approver_id, decision, comment, decided_at

@@ -25,7 +25,7 @@ use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::emit::{
     emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
 };
-use crate::response::{ApiOk, ApiResponse};
+use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::AppState;
 
@@ -133,19 +133,14 @@ pub async fn handle_upload(
 }
 
 fn resolve_request_id(headers: &HeaderMap, req: &SyncUploadRequest) -> Option<String> {
-    headers
-        .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
+    request_id(headers)
         .or_else(|| {
             req.request_id
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(ToString::to_string)
         })
+        .map(ToString::to_string)
         .or_else(|| req.transaction_id.map(|id| format!("tx:{id}")))
 }
 
@@ -242,17 +237,15 @@ async fn put_ticket(
     let details =
         schema.normalize_and_validate_details_for_create(ticket_type, &raw_details, false)?;
 
-    if let Some(reason) = approvals::gate_error(
-        tx,
+    let ctx = ApprovalContext {
         schema,
-        operator.tenant_id,
-        op.id,
-        ticket_type,
-        &details,
-        None,
-        &status,
-    )
-    .await?
+        config,
+        tenant_id: operator.tenant_id,
+        actor_id: operator.user_id,
+        request_id,
+    };
+    if let Some(reason) =
+        approvals::gate_error(tx, &ctx, op.id, ticket_type, &details, None, &status).await?
     {
         return Err(ApiError::BusinessConflict(reason));
     }
@@ -385,13 +378,7 @@ async fn put_ticket(
             )
             .await?;
 
-            let ctx = ApprovalContext {
-                schema,
-                config,
-                actor_id: operator.user_id,
-                request_id,
-            };
-            approvals::after_status_write(tx, &ctx, operator.tenant_id, op.id, true, false).await?;
+            approvals::after_status_write(tx, &ctx, op.id, ticket_type, true, false).await?;
 
             committed_key
         }
@@ -513,10 +500,16 @@ async fn patch_ticket(
         return Ok(());
     }
 
+    let ctx = ApprovalContext {
+        schema,
+        config,
+        tenant_id: operator.tenant_id,
+        actor_id: operator.user_id,
+        request_id,
+    };
     let approval_plan = approvals::plan_patch(
         tx,
-        schema,
-        operator.tenant_id,
+        &ctx,
         op.id,
         ticket_type,
         TicketState {
@@ -651,17 +644,11 @@ async fn patch_ticket(
     )
     .await?;
 
-    let ctx = ApprovalContext {
-        schema,
-        config,
-        actor_id: operator.user_id,
-        request_id,
-    };
     approvals::after_status_write(
         tx,
         &ctx,
-        operator.tenant_id,
         op.id,
+        ticket_type,
         status_changed,
         approval_plan.restart,
     )

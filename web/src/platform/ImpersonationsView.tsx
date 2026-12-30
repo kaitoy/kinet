@@ -5,7 +5,7 @@ import { WorkspaceViewHeader } from '@/shared/DesignPrimitives';
 import type { ImpersonationRecord } from '@/shared/types';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import { type PlatformColumn, PlatformTable } from './PlatformTable';
-import { usePlatformList } from './usePlatformList';
+import { usePlatformList } from '@/shared/usePlatformList';
 
 const END_STATES = { ended: 'Ended', in_progress: 'In progress', expired: 'Session expired' };
 

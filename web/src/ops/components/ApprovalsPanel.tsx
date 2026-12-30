@@ -1,14 +1,12 @@
 import {
   AlertCircle,
   Ban,
-  Check,
   CircleCheck,
   CircleX,
   Clock,
   Plus,
   ShieldAlert,
   Users,
-  X,
   type LucideIcon,
 } from 'lucide-react';
 import { type FormEvent, useId, useState } from 'react';
@@ -20,8 +18,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ListMore } from '@/components/ui/list-more';
 import { Textarea } from '@/components/ui/textarea';
+import { ApprovalVoteForm } from '@/shared/ApprovalVoteForm';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import { formatStatusLabel, getStatusOptions, isClosedStatusFromSchema } from '@/shared/ticketSchema';
+import { MAX_APPROVAL_COMMENT_CHARS } from '@/shared/ticketTextLimits';
 import type {
   ApprovalStatus,
   TicketApprovalRecord,
@@ -40,8 +40,6 @@ import {
   type ApproverSelection,
   type QuorumSelection,
 } from './ApprovalFields';
-
-const MAX_COMMENT_CHARS = 2000;
 
 const STATUS_META: Record<ApprovalStatus, { label: string; Icon: LucideIcon; className: string }> = {
   pending: {
@@ -312,7 +310,8 @@ export function ApprovalsPanel({
                     />
                   )}
                   {canVote && (
-                    <VoteForm
+                    <ApprovalVoteForm
+                      size="compact"
                       pending={pending}
                       onVote={(decision, comment) => void vote(step.id, decision, comment)}
                     />
@@ -338,49 +337,6 @@ export function ApprovalsPanel({
         {paging && <ListMore list={paging} label="Show more approvals" />}
       </CardContent>
     </Card>
-  );
-}
-
-interface VoteFormProps {
-  pending: boolean;
-  onVote: (decision: 'approve' | 'reject', comment: string) => void;
-}
-
-function VoteForm({ pending, onVote }: VoteFormProps) {
-  const id = useId();
-  const [comment, setComment] = useState('');
-  return (
-    <div className="flex flex-col gap-2 border-t border-border pt-2">
-      <Label htmlFor={id}>Comment (required to reject)</Label>
-      <Textarea
-        id={id}
-        rows={2}
-        maxLength={MAX_COMMENT_CHARS}
-        value={comment}
-        onChange={(event) => setComment(event.target.value)}
-      />
-      <div className="flex gap-2">
-        <Button
-          type="button"
-          size="compact"
-          disabled={pending}
-          onClick={() => onVote('approve', comment)}
-        >
-          <Check className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-          <span>Approve</span>
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="compact"
-          disabled={pending || !comment.trim()}
-          onClick={() => onVote('reject', comment)}
-        >
-          <X className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-          <span>Reject</span>
-        </Button>
-      </div>
-    </div>
   );
 }
 
@@ -503,7 +459,7 @@ function OverrideForm({
         id={id}
         rows={2}
         required
-        maxLength={MAX_COMMENT_CHARS}
+        maxLength={MAX_APPROVAL_COMMENT_CHARS}
         value={reason}
         onChange={(event) => setReason(event.target.value)}
       />
