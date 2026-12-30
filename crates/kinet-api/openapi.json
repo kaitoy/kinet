@@ -6333,7 +6333,7 @@
             }
           },
           "409": {
-            "description": "Option is referenced by existing or archived tickets",
+            "description": "Option is referenced by existing or archived tickets, or by an active approval policy",
             "content": {
               "application/json": {
                 "schema": {
@@ -6429,7 +6429,7 @@
             }
           },
           "409": {
-            "description": "Cannot change is_closed while tickets use this status",
+            "description": "Tickets or an active approval policy use this status",
             "content": {
               "application/json": {
                 "schema": {
@@ -14156,7 +14156,7 @@
               "boolean",
               "null"
             ],
-            "description": "Defaults to `true`."
+            "description": "Defaults to `true`. An inactive policy may refer to inactive approvers, statuses, and fields."
           },
           "name": {
             "type": "string"

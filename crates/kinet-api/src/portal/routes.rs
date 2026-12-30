@@ -10,7 +10,7 @@ use sqlx::{PgExecutor, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::approvals::{self, ApprovalContext};
+use crate::approvals::{self, ApprovalContext, ApprovalEffects};
 use crate::auth::{validate_and_normalize_email, RequesterUser};
 use crate::domain::{
     validate_comment_body, validate_ticket_description, validate_ticket_title, CommentVisibility,
@@ -439,7 +439,15 @@ pub async fn create_ticket(
         actor_id: requester.user_id,
         request_id,
     };
-    approvals::after_status_write(&mut tx, &ctx, ticket_id, ticket_type, true, false).await?;
+    approvals::after_status_write(
+        &mut tx,
+        &ctx,
+        ticket_id,
+        ticket_type,
+        true,
+        &ApprovalEffects::default(),
+    )
+    .await?;
 
     tx.commit().await?;
 
@@ -707,7 +715,7 @@ pub async fn add_comment(
         ticket_id,
         ticket_type,
         status_changed.is_some(),
-        false,
+        &ApprovalEffects::default(),
     )
     .await?;
 
@@ -825,7 +833,15 @@ pub async fn cancel_ticket(
         actor_id: requester.user_id,
         request_id,
     };
-    approvals::after_status_write(&mut tx, &ctx, ticket_id, ticket_type, true, false).await?;
+    approvals::after_status_write(
+        &mut tx,
+        &ctx,
+        ticket_id,
+        ticket_type,
+        true,
+        &ApprovalEffects::default(),
+    )
+    .await?;
 
     tx.commit().await?;
 

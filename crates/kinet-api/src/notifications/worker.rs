@@ -66,7 +66,7 @@ struct EligibilityRow {
 ///   are never eligible, preventing stale queued or dead-letter mail from reaching a replaced mailbox.
 /// - Invalid roles/notification types or event types disallowed for the user's role are rejected.
 /// - For `requester` recipients, `ticket_id` must be `Some` and satisfy `portal_access_predicate`;
-///   approval requests instead need a pending approval step that names them.
+///   approval requests instead need a pending approval step of an open ticket that names them.
 ///
 /// Reused by both the delivery worker's send-time guard and admin dead-letter manual retry.
 pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
@@ -107,7 +107,9 @@ pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
                  SELECT 1
                  FROM ticket_approvals a
                  JOIN ticket_approval_decisions d ON d.approval_id = a.id
+                 JOIN tickets t ON t.id = a.ticket_id
                  WHERE a.ticket_id = $2 AND a.status = 'pending' AND d.approver_id = u.id
+                   AND t.closed_at IS NULL
              ) AS is_approver
          FROM users u
          JOIN tenants tn ON tn.id = u.tenant_id

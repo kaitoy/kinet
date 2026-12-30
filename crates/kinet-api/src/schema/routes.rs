@@ -14,6 +14,7 @@ use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::approvals::policies::{check_status_change, StatusChange};
 use crate::auth::routes::is_unique_violation;
 use crate::auth::{AdminUser, OperatorUser, RequesterUser, TenantUser};
 use crate::error::{ApiError, ErrorResponse};
@@ -987,7 +988,7 @@ pub async fn create_option(
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "Option not found", body = ErrorResponse),
-        (status = 409, description = "Cannot change is_closed while tickets use this status", body = ErrorResponse),
+        (status = 409, description = "Tickets or an active approval policy use this status", body = ErrorResponse),
     )
 )]
 pub async fn update_option(
@@ -1121,6 +1122,20 @@ pub async fn update_option(
                     .to_string(),
             ));
         }
+
+        let change = StatusChange {
+            removed: current.is_active && !next_active,
+            closed: !current.is_closed && next_closed,
+            initial: !current.is_initial && next_initial,
+        };
+        check_status_change(
+            &mut tx,
+            admin.tenant_id,
+            &parent.scope,
+            &current.option_key,
+            change,
+        )
+        .await?;
 
         // Atomically transfer single-owner flags before updating this row.
         if next_initial && !current.is_initial {
@@ -1357,7 +1372,7 @@ pub async fn reorder_options(
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "Option not found", body = ErrorResponse),
-        (status = 409, description = "Option is referenced by existing or archived tickets", body = ErrorResponse),
+        (status = 409, description = "Option is referenced by existing or archived tickets, or by an active approval policy", body = ErrorResponse),
     )
 )]
 pub async fn delete_option(
@@ -1399,6 +1414,18 @@ pub async fn delete_option(
                     .to_string(),
             ));
         }
+        let change = StatusChange {
+            removed: true,
+            ..Default::default()
+        };
+        check_status_change(
+            &mut tx,
+            admin.tenant_id,
+            &parent.scope,
+            &current.option_key,
+            change,
+        )
+        .await?;
     } else if parent.storage_kind == "priority" {
         let active_remaining = siblings
             .iter()

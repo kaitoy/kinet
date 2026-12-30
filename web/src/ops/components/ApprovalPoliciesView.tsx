@@ -456,6 +456,8 @@ function PolicyForm({
           change({
             trigger_status: status,
             gated_statuses: draft.gated_statuses.filter((s) => s !== status),
+            on_approved_status: draft.on_approved_status === status ? '' : draft.on_approved_status,
+            on_rejected_status: draft.on_rejected_status === status ? '' : draft.on_rejected_status,
           })
         }
       />

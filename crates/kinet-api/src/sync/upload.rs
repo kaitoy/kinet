@@ -11,7 +11,7 @@ use sqlx::{Postgres, QueryBuilder, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::approvals::{self, ApprovalContext, TicketState};
+use crate::approvals::{self, ApprovalContext, ApprovalEffects, TicketState};
 use crate::auth::{normalize_email, OperatorUser, TenantUser};
 use crate::config::Config;
 use crate::domain::comment::validate_visibility_unchanged;
@@ -378,7 +378,15 @@ async fn put_ticket(
             )
             .await?;
 
-            approvals::after_status_write(tx, &ctx, op.id, ticket_type, true, false).await?;
+            approvals::after_status_write(
+                tx,
+                &ctx,
+                op.id,
+                ticket_type,
+                true,
+                &ApprovalEffects::default(),
+            )
+            .await?;
 
             committed_key
         }
@@ -650,7 +658,7 @@ async fn patch_ticket(
         op.id,
         ticket_type,
         status_changed,
-        approval_plan.restart,
+        &approval_plan.effects,
     )
     .await
 }

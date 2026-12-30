@@ -960,3 +960,290 @@ async fn requesters_get_approval_emails_for_tickets_they_cannot_open(pool: PgPoo
         .await
         .unwrap());
 }
+
+impl World {
+    async fn ok_patch(&self, id: Uuid, data: Value) {
+        let (status, body) = self.patch(id, data.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{data}: {body}");
+    }
+
+    async fn reopen(&self, id: Uuid) {
+        let uri = format!("/api/v1/tickets/{id}/reopen");
+        let (status, body) = self.post(&uri, json!({}), &self.operator.auth).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    async fn ad_hoc(&self, id: Uuid, changes: Value) -> String {
+        let mut body = json!({
+            "title": "Security review", "approver_user_ids": [self.colleague.id],
+            "quorum_mode": "any", "gated_statuses": ["in_progress"],
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(changes.as_object().unwrap().clone());
+        let uri = format!("/api/v1/tickets/{id}/approvals");
+        let (status, step) = self.post(&uri, body, &self.operator.auth).await;
+        assert_eq!(status, StatusCode::CREATED, "{step}");
+        step["id"].as_str().unwrap().to_string()
+    }
+
+    async fn put(&self, uri: &str, body: Value) -> (StatusCode, Value) {
+        call(&self.app, Method::PUT, uri, Some(body), &self.admin.auth).await
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn an_edit_of_a_closed_ticket_voids_the_approval_on_reopening(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.policy(json!({})).await;
+    let approved = || async {
+        let id = w.normal_change().await;
+        w.submit(id).await;
+        w.approve(&w.last_step(id).await, &w.manager).await;
+        id
+    };
+
+    // Closing and reopening alone keeps the approval.
+    let id = approved().await;
+    w.ok_patch(id, json!({ "status": "cancelled" })).await;
+    w.ok_patch(id, json!({ "status": "scheduled" })).await;
+    assert_eq!(w.step_statuses(id).await, ["approved"]);
+
+    // Edited while closed, along with closing, or along with reopening.
+    for (closing, edit, reopening) in [
+        (
+            json!({ "status": "closed" }),
+            Some(json!({ "description": "Drop all tables" })),
+            json!({ "status": "scheduled" }),
+        ),
+        (
+            json!({ "status": "closed", "title": "Drop all tables" }),
+            None,
+            json!({ "status": "scheduled" }),
+        ),
+        (
+            json!({ "status": "closed" }),
+            None,
+            json!({ "status": "scheduled", "title": "Drop all tables" }),
+        ),
+    ] {
+        let id = approved().await;
+        w.ok_patch(id, closing).await;
+        if let Some(edit) = edit {
+            w.ok_patch(id, edit).await;
+        }
+        // The closed ticket still shows that it was approved.
+        assert_eq!(w.step_statuses(id).await, ["approved"]);
+        w.ok_patch(id, reopening.clone()).await;
+        assert_eq!(w.status(id).await, "submitted", "{reopening}");
+        assert_eq!(w.step_statuses(id).await, ["cancelled", "pending"]);
+    }
+
+    // The same through the reopen endpoint, whatever status it leads to.
+    let id = approved().await;
+    w.ok_patch(
+        id,
+        json!({ "status": "closed", "title": "Drop all tables" }),
+    )
+    .await;
+    w.reopen(id).await;
+    assert_eq!(w.step_statuses(id).await[0], "cancelled");
+    let (status, _) = w.patch(id, json!({ "status": "scheduled" })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn an_edit_goes_back_to_the_first_of_several_stages(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.policy(json!({ "gated_statuses": ["scheduled"], "on_approved_status": null }))
+        .await;
+    w.policy(json!({
+        "name": "Go-live", "trigger_status": "scheduled", "gated_statuses": ["in_progress"],
+        "on_approved_status": null, "on_rejected_status": null,
+    }))
+    .await;
+    let id = w.normal_change().await;
+    w.submit(id).await;
+    w.approve(&w.last_step(id).await, &w.manager).await;
+    w.ok_patch(id, json!({ "status": "scheduled" })).await;
+    w.approve(&w.last_step(id).await, &w.manager).await;
+    w.ok_patch(id, json!({ "status": "in_progress" })).await;
+
+    w.ok_patch(id, json!({ "title": "Something else" })).await;
+    assert_eq!(w.status(id).await, "submitted");
+    let steps = w.steps(id).await;
+    let pending: Vec<_> = steps.iter().filter(|s| s["status"] == "pending").collect();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["title"], "CAB");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn an_edit_in_the_request_status_can_make_a_policy_apply(pool: PgPool) {
+    let w = World::new(pool).await;
+    let id = w.ticket("request", json!({})).await;
+    w.policy(json!({
+        "ticket_type": "request", "criteria": { "request_category": "access" },
+        "trigger_status": "new", "gated_statuses": ["in_progress", "fulfilled"],
+        "on_approved_status": "in_progress", "on_rejected_status": "rejected",
+    }))
+    .await;
+    w.ok_patch(id, json!({ "title": "VPN" })).await;
+    assert!(w.steps(id).await.is_empty());
+    w.ok_patch(id, json!({ "details": { "request_category": "access" } }))
+        .await;
+    assert_eq!(w.step_statuses(id).await, ["pending"]);
+    assert_eq!(w.notified("approval_requested").await, [w.manager.id]);
+    w.approve(&w.last_step(id).await, &w.manager).await;
+    assert_eq!(w.status(id).await, "in_progress");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn ad_hoc_steps_survive_rejection_and_closing(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.policy(json!({})).await;
+    let id = w.normal_change().await;
+    w.submit(id).await;
+    let cab = w.last_step(id).await;
+    let review = w.ad_hoc(id, json!({})).await;
+    w.reject(&cab, &w.manager).await;
+    assert_eq!(w.step_statuses(id).await, ["rejected", "pending"]);
+    w.submit(id).await;
+    w.approve(&w.last_step(id).await, &w.manager).await;
+    let (status, _) = w.patch(id, json!({ "status": "in_progress" })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Nobody can vote while the ticket is closed, and the step still blocks afterwards.
+    w.ok_patch(id, json!({ "status": "cancelled" })).await;
+    let approve = json!({ "decision": "approve" });
+    let (status, _) = w.vote(&review, &w.colleague, approve).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    w.ok_patch(id, json!({ "status": "scheduled" })).await;
+    let (status, _) = w.patch(id, json!({ "status": "in_progress" })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    w.approve(&review, &w.colleague).await;
+    w.ok_patch(id, json!({ "status": "in_progress" })).await;
+
+    // Portal approvers are not asked about closed tickets either.
+    let id = w.ticket("request", json!({})).await;
+    w.ad_hoc(id, json!({ "approver_user_ids": [w.manager.id] }))
+        .await;
+    let waiting = || async {
+        let uri = "/api/v1/portal/approvals?q=actionable:eq:true";
+        let (_, page) = call(&w.app, Method::GET, uri, None, &w.manager.auth).await;
+        page["total"].clone()
+    };
+    assert_eq!(waiting().await, 1);
+    w.ok_patch(id, json!({ "status": "cancelled" })).await;
+    assert_eq!(waiting().await, 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn policies_can_be_deactivated_and_ignore_inactive_groups(pool: PgPool) {
+    let w = World::new(pool).await;
+    let group = json!({ "name": "Old CAB", "slug": "old-cab" });
+    let (_, group) = w.post("/api/v1/user-groups", group, &w.admin.auth).await;
+    let group = group["id"].as_str().unwrap().to_string();
+    let member = format!("/api/v1/user-groups/{group}/members/{}", w.colleague.id);
+    let (status, _) = w.put(&member, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = w
+        .policy(json!({ "approver_group_ids": [group], "approver_user_ids": [w.manager.id] }))
+        .await;
+    sqlx::query("UPDATE user_groups SET is_active = FALSE")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+
+    let ticket = w.normal_change().await;
+    w.submit(ticket).await;
+    let step = w.steps(ticket).await.remove(0);
+    let decisions = step["decisions"].as_array().unwrap();
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions[0]["approver_id"], json!(w.manager.id));
+
+    let uri = format!("/api/v1/approval-policies/{id}");
+    let mut body = json!({
+        "name": "CAB", "ticket_type": "change_request", "trigger_status": "submitted",
+        "gated_statuses": ["scheduled"], "quorum_mode": "any",
+        "approver_group_ids": [group],
+    });
+    let (status, _) = w.put(&uri, body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    body["is_active"] = json!(false);
+    let (status, saved) = w.put(&uri, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    // Unknown approvers stay invalid.
+    body["approver_group_ids"] = json!([Uuid::now_v7()]);
+    let (status, _) = w.put(&uri, body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn statuses_an_active_policy_uses_cannot_be_taken_away(pool: PgPool) {
+    let w = World::new(pool).await;
+    let policy = w.policy(json!({})).await;
+    let option = |key: &'static str| {
+        let pool = w.pool.clone();
+        async move {
+            let id: Uuid = sqlx::query_scalar(
+                "SELECT o.id FROM ticket_field_options o
+                 JOIN ticket_field_definitions f ON f.id = o.field_definition_id
+                 WHERE f.scope = 'change_request' AND f.storage_kind = 'status'
+                   AND o.option_key = $1",
+            )
+            .bind(key)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            format!("/api/v1/schema/options/{id}")
+        }
+    };
+    let submitted = option("submitted").await;
+    let scheduled = option("scheduled").await;
+    let change = |uri: String, body: Value| {
+        let (app, auth) = (w.app.clone(), w.admin.auth.clone());
+        async move { call(&app, Method::PATCH, &uri, Some(body), &auth).await }
+    };
+    for (uri, body) in [
+        (&submitted, json!({ "is_active": false })),
+        (&submitted, json!({ "is_closed": true })),
+        (&scheduled, json!({ "is_active": false })),
+        (&scheduled, json!({ "is_initial": true })),
+    ] {
+        let (status, reply) = change(uri.clone(), body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}: {reply}");
+        assert!(reply["message"].as_str().unwrap().contains("CAB"));
+    }
+    let (status, _) = call(&w.app, Method::DELETE, &submitted, None, &w.admin.auth).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // Other edits are fine, and so is everything once the policy is gone.
+    let (status, reply) = change(submitted.clone(), json!({ "label": "Sent" })).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let uri = format!("/api/v1/approval-policies/{policy}");
+    let (status, _) = call(&w.app, Method::DELETE, &uri, None, &w.admin.auth).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, reply) = change(submitted, json!({ "is_active": false })).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_demoted_approver_keeps_the_queued_request(pool: PgPool) {
+    let w = World::new(pool).await;
+    common::enable_smtp(&w.pool).await;
+    w.policy(json!({ "approver_user_ids": [w.colleague.id] }))
+        .await;
+    let id = w.normal_change().await;
+    w.submit(id).await;
+    let uri = format!("/api/v1/users/{}", w.colleague.id);
+    let body = json!({ "role": "requester" });
+    let (status, reply) = call(&w.app, Method::PATCH, &uri, Some(body), &w.admin.auth).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let queued: Vec<String> = sqlx::query_scalar(
+        "SELECT notification_type FROM notification_outbox WHERE recipient_user_id = $1",
+    )
+    .bind(w.colleague.id)
+    .fetch_all(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(queued, ["approval_requested"]);
+}

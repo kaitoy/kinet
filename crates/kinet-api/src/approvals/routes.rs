@@ -58,7 +58,8 @@ const APPROVAL_LIST: &[ListColumn] = &[
 ];
 
 /// Whether the approver `d` may vote on step `a` now.
-const ACTIONABLE: &str = "(a.status = 'pending' AND d.decision = 'pending' AND NOT EXISTS (
+const ACTIONABLE: &str = "(a.status = 'pending' AND d.decision = 'pending'
+     AND t.closed_at IS NULL AND NOT EXISTS (
          SELECT 1 FROM ticket_approvals earlier
          WHERE earlier.ticket_id = a.ticket_id AND earlier.status = 'pending'
            AND earlier.step_order < a.step_order))";
@@ -741,7 +742,7 @@ async fn resolve_approvers(
     users: &[Uuid],
     groups: &[Uuid],
 ) -> Result<Vec<Uuid>, ApiError> {
-    validate_approver_ids(tx, tenant_id, users, groups).await?;
+    validate_approver_ids(tx, tenant_id, users, groups, true).await?;
     expand_approvers(tx, tenant_id, users, groups).await
 }
 

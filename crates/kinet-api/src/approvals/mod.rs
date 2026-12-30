@@ -129,6 +129,7 @@ struct LiveStep {
     required_count: i32,
     status: String,
     requested_by: Uuid,
+    is_stale: bool,
     has_approval: bool,
     has_decision: bool,
 }
@@ -256,6 +257,24 @@ fn current_order(steps: &[LiveStep]) -> Option<i32> {
         .min()
 }
 
+/// Follow the gates back from `status` to the first trigger status that none of them holds, or
+/// return `None` when `status` itself is free. `gates` are pairs of gated and trigger statuses.
+fn earliest_trigger<'a>(gates: &[(&[String], &'a str)], status: &str) -> Option<&'a str> {
+    let mut target = None;
+    // Bounded, because two policies may gate each other's trigger status.
+    for _ in gates {
+        let current = target.unwrap_or(status);
+        let Some((_, trigger)) = gates
+            .iter()
+            .find(|(gated, _)| gated.iter().any(|s| s == current))
+        else {
+            break;
+        };
+        target = Some(*trigger);
+    }
+    target
+}
+
 async fn live_steps(
     tx: &mut Transaction<'_, Postgres>,
     ticket_id: Uuid,
@@ -263,7 +282,7 @@ async fn live_steps(
     Ok(sqlx::query_as(
         "SELECT a.id, a.policy_id, a.from_policy, a.step_order, a.title, a.trigger_status,
                 a.gated_statuses, a.on_approved_status, a.on_rejected_status, a.quorum_mode,
-                a.required_count, a.status, a.requested_by,
+                a.required_count, a.status, a.requested_by, a.is_stale,
                 EXISTS (SELECT 1 FROM ticket_approval_decisions d
                         WHERE d.approval_id = a.id AND d.decision = 'approved') AS has_approval,
                 EXISTS (SELECT 1 FROM ticket_approval_decisions d
@@ -376,18 +395,30 @@ pub(crate) struct TicketState<'a> {
 }
 
 /// What approvals make of a ticket edit.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct PatchPlan {
     /// Status to store, which differs from the requested one when approval has to restart.
     pub status: String,
-    /// Whether the edit voids the approvals given so far.
-    pub restart: bool,
+    /// What to pass to [`after_status_write`].
+    pub effects: ApprovalEffects,
+}
+
+/// Consequences of an edit for the approval steps, besides those of the new status.
+#[derive(Debug, Default)]
+pub(crate) struct ApprovalEffects {
+    /// Void the approvals given so far.
+    restart: bool,
+    /// Void them only once the closed ticket is reopened.
+    mark_stale: bool,
+    /// Policies the edit made apply. Those triggered by the current status attach their step.
+    new_policies: Vec<Uuid>,
 }
 
 /// Decide the status an edited ticket ends up in.
 ///
 /// `content_changed` tells whether the title, description, or details changed. Such an edit voids
 /// approvals already given and sends a ticket that is past the gate back to be approved again.
+/// When the ticket is closed, this happens as soon as it is reopened.
 ///
 /// # Errors
 /// [`ApiError::BusinessConflict`] when the requested status still needs approval.
@@ -403,7 +434,7 @@ pub(crate) async fn plan_patch(
     let schema = ctx.schema;
     let mut plan = PatchPlan {
         status: new.status.to_string(),
-        restart: false,
+        effects: ApprovalEffects::default(),
     };
     if !supports_approvals(ticket_type) || (!content_changed && old.status == new.status) {
         return Ok(plan);
@@ -411,35 +442,39 @@ pub(crate) async fn plan_patch(
     let steps = live_steps(tx, ticket_id).await?;
     let policies = matching_policies(tx, ctx.tenant_id, ticket_type, new.details).await?;
     let was_closed = schema.is_closed_status(ticket_type, old.status);
-    let past = |gated: &[String]| gated.iter().any(|s| s == new.status);
     let mut send_back_to = None;
 
-    if content_changed && !was_closed && !schema.is_closed_status(ticket_type, new.status) {
+    if schema.is_closed_status(ticket_type, new.status) {
+        plan.effects.mark_stale = content_changed;
+    } else if content_changed || (was_closed && steps.iter().any(|step| step.is_stale)) {
+        // Reopened tickets are handled by `find_blocker` and by their new status.
+        let new_policies: Vec<&PolicyRule> = policies
+            .iter()
+            .filter(|policy| {
+                !was_closed
+                    && !criteria_match(&policy.criteria, old.details)
+                    && !steps.iter().any(|step| step.policy_id == Some(policy.id))
+            })
+            .collect();
         let emergency = is_emergency_change(ticket_type, new.details);
         let overridden = steps.iter().any(|step| step.status == "overridden");
         if !(emergency && overridden) {
-            let reviewed: Vec<&LiveStep> = steps
+            let mut gates: Vec<(&[String], &str)> = steps
                 .iter()
                 .filter(|s| s.status == "overridden" || (s.status != "rejected" && s.has_approval))
+                .map(|s| (s.gated_statuses.as_slice(), s.trigger_status.as_str()))
                 .collect();
-            plan.restart = !reviewed.is_empty();
-            send_back_to = reviewed
-                .iter()
-                .find(|step| past(&step.gated_statuses))
-                .map(|step| step.trigger_status.as_str());
-            if send_back_to.is_none() {
-                // The edit made a policy apply to a ticket that is already past its gate.
-                send_back_to = policies
+            plan.effects.restart = !gates.is_empty();
+            // The edit can also make a policy apply to a ticket that is already past its gate.
+            gates.extend(
+                new_policies
                     .iter()
-                    .find(|policy| {
-                        past(&policy.gated_statuses)
-                            && !criteria_match(&policy.criteria, old.details)
-                            && !steps.iter().any(|step| step.policy_id == Some(policy.id))
-                    })
-                    .map(|policy| policy.trigger_status.as_str());
-                plan.restart |= send_back_to.is_some();
-            }
+                    .map(|p| (p.gated_statuses.as_slice(), p.trigger_status.as_str())),
+            );
+            send_back_to = earliest_trigger(&gates, new.status);
+            plan.effects.restart |= send_back_to.is_some();
         }
+        plan.effects.new_policies = new_policies.iter().map(|policy| policy.id).collect();
     }
 
     if let Some(trigger) = send_back_to {
@@ -470,22 +505,35 @@ pub(crate) async fn plan_patch(
 
 /// Bring the approval steps of a ticket in line with the status that was just written.
 ///
-/// Set `status_changed` also for a new ticket. `restart` comes from [`PatchPlan::restart`].
+/// Set `status_changed` also for a new ticket. `effects` comes from [`PatchPlan::effects`].
 pub(crate) async fn after_status_write(
     tx: &mut Transaction<'_, Postgres>,
     ctx: &ApprovalContext<'_>,
     ticket_id: Uuid,
     ticket_type: TicketType,
     status_changed: bool,
-    restart: bool,
+    effects: &ApprovalEffects,
 ) -> Result<(), ApiError> {
-    if !supports_approvals(ticket_type) || (!status_changed && !restart) {
+    let restart = effects.restart;
+    if !supports_approvals(ticket_type)
+        || !(status_changed || restart || effects.mark_stale || !effects.new_policies.is_empty())
+    {
         return Ok(());
     }
     let ticket = ApprovalTicket::lock(tx, ctx.tenant_id, ticket_id).await?;
     let steps = live_steps(tx, ticket_id).await?;
     if ctx.schema.is_closed_status(ticket_type, &ticket.status) {
-        for step in steps.iter().filter(|step| step.pending()) {
+        if effects.mark_stale {
+            sqlx::query(
+                "UPDATE ticket_approvals SET is_stale = TRUE
+                 WHERE ticket_id = $1 AND status <> 'cancelled'",
+            )
+            .bind(ticket_id)
+            .execute(&mut **tx)
+            .await?;
+        }
+        // Policies attach their steps again, but nothing would bring back one added by hand.
+        for step in steps.iter().filter(|s| s.pending() && s.from_policy) {
             cancel_step(tx, ctx, &ticket, step, "ticket closed").await?;
         }
         return Ok(());
@@ -498,14 +546,16 @@ pub(crate) async fn after_status_write(
     } else {
         "approval requested again"
     };
-    let mut attached = Vec::new();
+    let mut requested = Vec::new();
     let mut kept_policies = Vec::new();
     for step in &steps {
-        let affected = restart || step.trigger_status == ticket.status;
-        let keep = !affected
-            || (step.status == "overridden" && emergency)
-            || (!step.from_policy && step.pending() && !step.has_decision);
-        if keep {
+        let affected = restart || (status_changed && step.trigger_status == ticket.status);
+        let undecided_ad_hoc = !step.from_policy && step.pending() && !step.has_decision;
+        if affected && undecided_ad_hoc {
+            // Kept, but part of the new round.
+            requested.push(step.id);
+        }
+        if !affected || undecided_ad_hoc || (step.status == "overridden" && emergency) {
             kept_policies.extend(step.policy_id);
             continue;
         }
@@ -523,12 +573,14 @@ pub(crate) async fn after_status_write(
                 quorum_mode: &step.quorum_mode,
                 required_count: step.required_count,
             };
-            attached.push(insert_step(tx, ctx, &ticket, &copy, &approvers).await?);
+            requested.push(insert_step(tx, ctx, &ticket, &copy, &approvers).await?);
         }
     }
 
     for policy in matching_policies(tx, ctx.tenant_id, ticket_type, &details).await? {
-        if policy.trigger_status != ticket.status || kept_policies.contains(&policy.id) {
+        let entered = status_changed || restart || effects.new_policies.contains(&policy.id);
+        if !entered || policy.trigger_status != ticket.status || kept_policies.contains(&policy.id)
+        {
             continue;
         }
         let (users, groups): (Vec<Uuid>, Vec<Uuid>) = sqlx::query_as(
@@ -540,13 +592,16 @@ pub(crate) async fn after_status_write(
         .fetch_one(&mut **tx)
         .await?;
         let approvers = expand_approvers(tx, ctx.tenant_id, &users, &groups).await?;
-        attached.push(insert_step(tx, ctx, &ticket, &policy.as_step(), &approvers).await?);
+        requested.push(insert_step(tx, ctx, &ticket, &policy.as_step(), &approvers).await?);
     }
-    if attached.is_empty() {
+    if requested.is_empty() {
         return Ok(());
     }
     let steps = live_steps(tx, ticket_id).await?;
-    notify_current_approvers(tx, ctx, &ticket, &steps, |step| attached.contains(&step.id)).await
+    notify_current_approvers(tx, ctx, &ticket, &steps, |step| {
+        requested.contains(&step.id)
+    })
+    .await
 }
 
 /// Everyone asked to decide on a step, whether or not they voted.
@@ -562,7 +617,7 @@ async fn approver_ids(
     .await?)
 }
 
-/// Active users among `users` and the members of `groups`, without duplicates.
+/// Active users among `users` and the members of the active groups in `groups`, without duplicates.
 async fn expand_approvers(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
@@ -573,8 +628,10 @@ async fn expand_approvers(
         "SELECT id FROM users
          WHERE tenant_id = $1 AND is_active
            AND (id = ANY($2)
-                OR id IN (SELECT user_id FROM user_group_members
-                          WHERE tenant_id = $1 AND group_id = ANY($3)))
+                OR id IN (SELECT m.user_id
+                          FROM user_group_members m
+                          JOIN user_groups g ON g.id = m.group_id
+                          WHERE g.tenant_id = $1 AND g.is_active AND g.id = ANY($3)))
          ORDER BY id",
     )
     .bind(tenant_id)
@@ -771,6 +828,12 @@ pub(crate) async fn decide(
     .ok_or(ApiError::NotFound)?;
     let ticket = ApprovalTicket::lock(tx, ctx.tenant_id, ticket_id).await?;
     let conflict = |message: &str| Err(ApiError::BusinessConflict(message.to_string()));
+    if ctx
+        .schema
+        .is_closed_status(ticket.ticket_type()?, &ticket.status)
+    {
+        return conflict("the ticket is closed");
+    }
 
     let steps = live_steps(tx, ticket_id).await?;
     let Some(step) = steps.iter().find(|s| s.id == approval_id && s.pending()) else {
@@ -863,7 +926,8 @@ async fn resolve_step(
 
     if outcome == "rejected" {
         for other in live_steps(tx, ticket.id).await? {
-            if other.pending() && other.trigger_status == step.trigger_status {
+            // Steps added by hand wait for the next round, since nothing would add them again.
+            if other.pending() && other.from_policy && other.trigger_status == step.trigger_status {
                 cancel_step(tx, ctx, ticket, &other, "another step was rejected").await?;
             }
         }
@@ -976,7 +1040,8 @@ async fn auto_transition(
         },
     )
     .await?;
-    after_status_write(tx, ctx, ticket.id, ticket_type, true, false).await
+    let effects = ApprovalEffects::default();
+    after_status_write(tx, ctx, ticket.id, ticket_type, true, &effects).await
 }
 
 #[cfg(test)]
@@ -1001,6 +1066,19 @@ mod tests {
         assert_eq!(required_approvals("all", 1, 3), 3);
         assert_eq!(required_approvals("all", 1, 0), 1);
         assert_eq!(required_approvals("min_count", 2, 3), 2);
+    }
+
+    #[test]
+    fn a_ticket_goes_back_to_the_earliest_trigger() {
+        let scheduled = ["scheduled".to_string()];
+        let running = ["in_progress".to_string()];
+        let gates = [(&running[..], "scheduled"), (&scheduled[..], "submitted")];
+        assert_eq!(earliest_trigger(&gates, "in_progress"), Some("submitted"));
+        assert_eq!(earliest_trigger(&gates, "draft"), None);
+        assert_eq!(earliest_trigger(&[], "in_progress"), None);
+        // Gates in a circle end somewhere.
+        let circle = [(&running[..], "scheduled"), (&scheduled[..], "in_progress")];
+        assert!(earliest_trigger(&circle, "in_progress").is_some());
     }
 
     #[test]

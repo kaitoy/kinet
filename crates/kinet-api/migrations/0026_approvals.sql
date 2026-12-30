@@ -57,9 +57,10 @@ CREATE TABLE ticket_approvals (
         CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled', 'overridden')),
     requested_by UUID NOT NULL,
     decided_at TIMESTAMPTZ,
+    -- The ticket's content changed while it was closed: reopening it voids the approval.
+    is_stale BOOLEAN NOT NULL DEFAULT FALSE,
     is_archived BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (tenant_id, id),
     FOREIGN KEY (tenant_id, ticket_id) REFERENCES tickets (tenant_id, id),
     FOREIGN KEY (tenant_id, policy_id) REFERENCES approval_policies (tenant_id, id) ON DELETE SET NULL (policy_id),

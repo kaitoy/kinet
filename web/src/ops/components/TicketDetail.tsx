@@ -96,7 +96,7 @@ import {
 } from '@/shared/types';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
-import { editVoidsApproval, findBlockingStep } from '../approvals';
+import { editVoidsApproval, findBlockingStep, isEmergencyChange } from '../approvals';
 import { useTicketSuggestions } from '../hooks/useTicketSuggestions';
 import {
   addCommentOptimistic,
@@ -594,6 +594,8 @@ export function TicketDetail({
 
   const currentTicket = ticket;
   const closed = isClosedStatusFromSchema(schema, currentTicket.ticket_type, currentTicket.status);
+  const approvalVoidable = editVoidsApproval(approvals, isEmergencyChange(currentTicket));
+  const overrideVoidable = editVoidsApproval(approvals, false);
   const myWatch = watchers.find((w) => w.role === 'watcher' && w.user_id === currentUserId);
   const statusOptions = getStatusOptions(schema, currentTicket.ticket_type, {
     includeCurrentKey: currentTicket.status,
@@ -1032,16 +1034,16 @@ export function TicketDetail({
           </div>
         )}
 
-        {!readOnly && !closed && editVoidsApproval(approvals) && (
+        {!readOnly && !closed && (approvalVoidable || overrideVoidable) && (
           <div
             role="note"
             className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] px-3 py-2 text-xs font-medium text-[var(--color-waiting-fg)]"
           >
             <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
             <span>
-              This ticket has been approved. Changing its title, description or details voids the
-              approval and sends the ticket back to be approved again. Use comments for progress
-              notes.
+              {approvalVoidable
+                ? 'This ticket has been approved. Changing its title, description or details voids the approval and sends the ticket back to be approved again. Use comments for progress notes.'
+                : 'The approval of this emergency change was overridden. Changing its Change Type voids the override and sends the ticket back to be approved.'}
             </span>
           </div>
         )}

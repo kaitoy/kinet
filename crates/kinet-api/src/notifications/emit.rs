@@ -878,6 +878,8 @@ pub(crate) async fn purge_workbench_notifications_for_demoted_user(
         "DELETE FROM notification_outbox o
          WHERE o.recipient_user_id = $1
            AND o.status = 'pending'
+           -- The delivery worker checks these against the recipient's pending steps.
+           AND o.notification_type <> 'approval_requested'
            AND (
                o.notification_type NOT IN (
                    'ticket_created',

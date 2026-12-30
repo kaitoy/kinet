@@ -146,7 +146,7 @@ pub struct ApprovalPolicyRequest {
     /// Defaults to 1.
     #[serde(default)]
     pub step_order: Option<i32>,
-    /// Defaults to `true`.
+    /// Defaults to `true`. An inactive policy may refer to inactive approvers, statuses, and fields.
     #[serde(default)]
     pub is_active: Option<bool>,
     #[serde(default)]
@@ -283,17 +283,36 @@ async fn save_policy(
 ) -> Result<ApprovalPolicyResponse, ApiError> {
     let invalid = |message: String| Err(ApiError::Validation(message));
     let name = validate_name(&req.name)?;
+    let is_active = req.is_active.unwrap_or(true);
     let ticket_type = TicketType::parse(&req.ticket_type)?;
     if !supports_approvals(ticket_type) {
         return invalid("ticket_type must be 'change_request' or 'request'".to_string());
     }
 
     let mut tx = state.pool.begin().await?;
+    // Status changes check the policies under this row's lock, see `check_status_change`.
+    sqlx::query(
+        "SELECT 1 FROM ticket_field_definitions
+         WHERE tenant_id = $1 AND scope = $2 AND storage_kind = 'status'
+         FOR SHARE",
+    )
+    .bind(tenant_id)
+    .bind(ticket_type.as_str())
+    .execute(&mut *tx)
+    .await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, tenant_id).await?;
-    if !schema.has_active_open_status(ticket_type, &req.trigger_status) {
+    // An inactive policy may refer to things that are gone, so that it can always be switched
+    // off. Activating it checks them.
+    if is_active && !schema.has_active_open_status(ticket_type, &req.trigger_status) {
         return invalid("trigger_status must be an active open status".to_string());
     }
-    let gated_statuses = validate_gated_statuses(&schema, ticket_type, &req.gated_statuses)?;
+    let gated_statuses = if is_active {
+        validate_gated_statuses(&schema, ticket_type, &req.gated_statuses)?
+    } else if req.gated_statuses.is_empty() {
+        return invalid("gated_statuses must not be empty".to_string());
+    } else {
+        req.gated_statuses.clone()
+    };
     if gated_statuses.contains(&req.trigger_status) {
         return invalid("gated_statuses must not contain trigger_status".to_string());
     }
@@ -302,7 +321,9 @@ async fn save_policy(
         ("on_rejected_status", &req.on_rejected_status),
     ] {
         let Some(target) = target else { continue };
-        schema.validate_status(ticket_type, target, None)?;
+        if is_active {
+            schema.validate_status(ticket_type, target, None)?;
+        }
         if *target == req.trigger_status {
             return invalid(format!("{field} must differ from trigger_status"));
         }
@@ -314,7 +335,7 @@ async fn save_policy(
     {
         return invalid("on_rejected_status must not be one of gated_statuses".to_string());
     }
-    validate_criteria(&schema, ticket_type, &req.criteria)?;
+    validate_criteria(&schema, ticket_type, &req.criteria, is_active)?;
     let step_order = validate_step_order(req.step_order.unwrap_or(1))?;
     let required_count = validate_quorum(
         req.quorum_mode,
@@ -328,6 +349,7 @@ async fn save_policy(
         tenant_id,
         &req.approver_user_ids,
         &req.approver_group_ids,
+        is_active,
     )
     .await?;
 
@@ -359,7 +381,7 @@ async fn save_policy(
         .bind(req.quorum_mode.as_str())
         .bind(required_count)
         .bind(step_order)
-        .bind(req.is_active.unwrap_or(true))
+        .bind(is_active)
         .execute(&mut *tx)
         .await?;
     if saved.rows_affected() == 0 {
@@ -391,6 +413,56 @@ async fn save_policy(
     .await?;
     tx.commit().await?;
     Ok(policy)
+}
+
+/// How an admin is about to change a ticket status.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StatusChange {
+    /// It is deactivated or deleted.
+    pub removed: bool,
+    /// It becomes a closed status.
+    pub closed: bool,
+    /// It becomes the initial status.
+    pub initial: bool,
+}
+
+/// Refuse to change a status so that an active policy which uses it could no longer be saved.
+/// Tickets might otherwise wait for an approval that nobody can request.
+///
+/// The caller holds the lock of the status field's definition.
+///
+/// # Errors
+/// [`ApiError::BusinessConflict`] naming the policy.
+pub(crate) async fn check_status_change(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    ticket_type: &str,
+    status: &str,
+    change: StatusChange,
+) -> Result<(), ApiError> {
+    let policy: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM approval_policies
+         WHERE tenant_id = $1 AND ticket_type = $2 AND is_active
+           AND ($4 AND $3 IN (trigger_status, on_approved_status, on_rejected_status)
+                OR $4 AND $3 = ANY(gated_statuses)
+                OR $5 AND $3 = trigger_status
+                OR $6 AND $3 = ANY(gated_statuses))
+         ORDER BY name LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(ticket_type)
+    .bind(status)
+    .bind(change.removed)
+    .bind(change.closed)
+    .bind(change.initial)
+    .fetch_optional(&mut **tx)
+    .await?;
+    match policy {
+        Some(name) => Err(ApiError::BusinessConflict(format!(
+            "Status '{status}' is used by the approval policy '{name}'; change or deactivate the policy first."
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// Check that every status is active and that new tickets can still be created; removes
@@ -450,12 +522,14 @@ pub(super) fn validate_quorum(
     }
 }
 
-/// Check that there are approvers, and that all of them are active users or groups of the tenant.
+/// Check that there are approvers, and that all of them are users or groups of the tenant, which
+/// must be active if `require_active` is set.
 pub(super) async fn validate_approver_ids(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     users: &[Uuid],
     groups: &[Uuid],
+    require_active: bool,
 ) -> Result<(), ApiError> {
     let count = users.len() + groups.len();
     if count == 0 || count > MAX_APPROVERS {
@@ -467,15 +541,18 @@ pub(super) async fn validate_approver_ids(
         "SELECT NOT EXISTS (
                     SELECT 1 FROM unnest($2::uuid[]) AS wanted (id)
                     WHERE NOT EXISTS (SELECT 1 FROM users u
-                                      WHERE u.id = wanted.id AND u.tenant_id = $1 AND u.is_active))
+                                      WHERE u.id = wanted.id AND u.tenant_id = $1
+                                        AND (u.is_active OR NOT $4)))
             AND NOT EXISTS (
                     SELECT 1 FROM unnest($3::uuid[]) AS wanted (id)
                     WHERE NOT EXISTS (SELECT 1 FROM user_groups g
-                                      WHERE g.id = wanted.id AND g.tenant_id = $1 AND g.is_active))",
+                                      WHERE g.id = wanted.id AND g.tenant_id = $1
+                                        AND (g.is_active OR NOT $4)))",
     )
     .bind(tenant_id)
     .bind(users)
     .bind(groups)
+    .bind(require_active)
     .fetch_one(&mut **tx)
     .await?;
     if all_known {
@@ -491,6 +568,7 @@ fn validate_criteria(
     schema: &TicketSchemaSnapshot,
     ticket_type: TicketType,
     criteria: &Map<String, Value>,
+    require_active: bool,
 ) -> Result<(), ApiError> {
     if criteria.len() > MAX_CRITERIA {
         return Err(ApiError::Validation(format!(
@@ -499,7 +577,7 @@ fn validate_criteria(
     }
     let fields = schema.active_detail_field_keys(ticket_type);
     for (key, value) in criteria {
-        if !fields.contains(key.as_str()) {
+        if require_active && !fields.contains(key.as_str()) {
             return Err(ApiError::Validation(format!(
                 "criteria.{key} is not an active detail field of this ticket type"
             )));

@@ -94,15 +94,20 @@ describe('Approval rules', () => {
       status: 'approved',
       decisions: [{ ...first.decisions[0], decision: 'approved' }],
     });
-    expect(editVoidsApproval([first])).toBe(false);
-    expect(editVoidsApproval([approved])).toBe(true);
-    expect(editVoidsApproval([approved, makeStep({ status: 'overridden' })])).toBe(false);
-    expect(editVoidsApproval([{ ...approved, status: 'cancelled' }])).toBe(false);
+    expect(editVoidsApproval([first], false)).toBe(false);
+    expect(editVoidsApproval([approved], false)).toBe(true);
+    expect(editVoidsApproval([approved], true)).toBe(true);
+    expect(editVoidsApproval([{ ...approved, status: 'cancelled' }], false)).toBe(false);
+    // An override lasts as long as the change is an emergency.
+    const overridden = [approved, makeStep({ status: 'overridden' })];
+    expect(editVoidsApproval(overridden, true)).toBe(false);
+    expect(editVoidsApproval(overridden, false)).toBe(true);
   });
 
   it('filters tickets waiting for a user and maps synced rows', () => {
     const { sql, params } = buildActiveTicketsQuery({ approverId: ALICE.id });
     expect(sql).toContain('FROM ticket_approval_decisions d');
+    expect(sql).toContain('t.closed_at IS NULL');
     expect(params).toEqual([ALICE.id]);
 
     const step = makeStep();
@@ -249,6 +254,16 @@ describe('Approval screens', () => {
     );
   });
 
+  it('offers another override while the change is an open emergency', () => {
+    const emergency = { ...TICKET, details: { change_type: 'emergency' } } as TicketRecord;
+    const steps = [makeStep({ status: 'overridden' }), makeStep({ id: 'step-2', title: 'Later' })];
+    renderPanel(steps, { ticket: emergency, user: ADMIN });
+    expect(screen.getByRole('button', { name: 'Emergency Override' })).toBeTruthy();
+    cleanup();
+    renderPanel(steps, { ticket: { ...emergency, status: 'closed' }, user: ADMIN });
+    expect(screen.queryByRole('button', { name: 'Emergency Override' })).toBeNull();
+  });
+
   it('adds a step by hand with a portal approver', async () => {
     renderPanel([]);
     fireEvent.click(screen.getByRole('button', { name: 'Add Approval' }));
@@ -286,10 +301,10 @@ describe('Approval screens', () => {
   });
 
   it('disables blocked statuses in the ticket view and warns before voiding an approval', () => {
-    const renderDetail = (step: TicketApprovalRecord, ticketType = 'change_request') =>
+    const renderDetail = (step: TicketApprovalRecord, changeType = 'normal') =>
       render(
         <TicketDetail
-          ticket={{ ...TICKET, ticket_type: ticketType } as TicketRecord}
+          ticket={{ ...TICKET, details: { change_type: changeType } } as TicketRecord}
           comments={[]}
           links={[]}
           approvals={[step]}
@@ -315,6 +330,28 @@ describe('Approval screens', () => {
       }),
     );
     expect(screen.getByRole('note').textContent).toContain('voids the approval');
+    cleanup();
+
+    renderDetail(makeStep({ status: 'overridden' }), 'emergency');
+    expect(screen.getByRole('note').textContent).toContain('voids the override');
+  });
+
+  it('clears targets that equal the new request status', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(pageOf([])));
+    render(<ApprovalPoliciesView users={USERS} groups={[]} schema={DEFAULT_TICKET_SCHEMA} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New Policy' }));
+    const form = screen.getByRole('form', { name: 'New approval policy' });
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'CAB' } });
+    selectRadixOption('Approvers', /Manager Max/, form);
+    // `draft` is the default target of a rejected change.
+    selectRadixOption('Request approval in', 'Draft', form);
+    fireEvent.click(within(form).getByRole('button', { name: 'Save Policy' }));
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0].body).toMatchObject({
+      trigger_status: 'draft',
+      on_approved_status: 'scheduled',
+      on_rejected_status: null,
+    });
   });
 
   it('creates and deactivates policies', async () => {

@@ -1,4 +1,4 @@
-import type { TicketApprovalRecord } from '@/shared/types';
+import type { TicketApprovalRecord, TicketRecord } from '@/shared/types';
 
 /** Whether an approver may vote on `step` now, given all approval steps of its ticket. */
 export function isCurrentStep(
@@ -26,14 +26,27 @@ export function findBlockingStep<
   );
 }
 
-/** Whether editing the title, description, or details would void an approval already given. */
-export function editVoidsApproval(steps: readonly TicketApprovalRecord[]): boolean {
-  return (
-    !steps.some((step) => step.status === 'overridden') &&
-    steps.some(
-      (step) =>
-        (step.status === 'approved' || step.status === 'pending') &&
-        step.decisions.some((decision) => decision.decision === 'approved'),
-    )
+/** Whether a ticket is an emergency change, whose approvals an admin can override. */
+export function isEmergencyChange(ticket: Pick<TicketRecord, 'ticket_type' | 'details'>): boolean {
+  const details = ticket.details as Record<string, unknown> | null;
+  return ticket.ticket_type === 'change_request' && details?.change_type === 'emergency';
+}
+
+/**
+ * Whether an edit of the title, description, or details voids an approval already given, or an
+ * override. `emergency` tells whether the edited ticket is an emergency change: an override lasts
+ * as long as it is one.
+ */
+export function editVoidsApproval(
+  steps: readonly TicketApprovalRecord[],
+  emergency: boolean,
+): boolean {
+  if (steps.some((step) => step.status === 'overridden')) {
+    return !emergency;
+  }
+  return steps.some(
+    (step) =>
+      (step.status === 'approved' || step.status === 'pending') &&
+      step.decisions.some((decision) => decision.decision === 'approved'),
   );
 }

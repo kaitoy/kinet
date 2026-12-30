@@ -32,7 +32,7 @@ import type {
 } from '@/shared/types';
 import { useAdminRequest } from '@/shared/useAdminRequest';
 import type { GrowingListStatus } from '@/shared/useGrowingList';
-import { isCurrentStep } from '../approvals';
+import { isCurrentStep, isEmergencyChange } from '../approvals';
 import {
   ApproverPicker,
   GatedStatusesField,
@@ -124,13 +124,8 @@ export function ApprovalsPanel({
   const live = approvals.filter((step) => step.status !== 'cancelled');
   const cancelledCount = approvals.length - live.length;
   const shown = showCancelled ? approvals : live;
-  const details = ticket.details as Record<string, unknown> | null;
-  const canOverride =
-    editable &&
-    isAdmin &&
-    ticket.ticket_type === 'change_request' &&
-    details?.change_type === 'emergency' &&
-    !live.some((step) => step.status === 'overridden');
+  // Also after an override: a policy that is not synced here may block the ticket again.
+  const canOverride = editable && isAdmin && isEmergencyChange(ticket);
   const nameOf = (userId: string) => usersById.get(userId)?.display_name ?? userId;
   const users = [...usersById.values()];
 

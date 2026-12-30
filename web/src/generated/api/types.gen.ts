@@ -2523,7 +2523,7 @@ export type ApprovalPolicyRequest = {
     };
     gated_statuses: Array<string>;
     /**
-     * Defaults to `true`.
+     * Defaults to `true`. An inactive policy may refer to inactive approvers, statuses, and fields.
      */
     is_active?: boolean | null;
     name: string;
@@ -8220,7 +8220,7 @@ export type SchemaDeleteOptionErrors = {
      */
     404: ErrorResponse;
     /**
-     * Option is referenced by existing or archived tickets
+     * Option is referenced by existing or archived tickets, or by an active approval policy
      */
     409: ErrorResponse;
 };
@@ -8266,7 +8266,7 @@ export type SchemaUpdateOptionErrors = {
      */
     404: ErrorResponse;
     /**
-     * Cannot change is_closed while tickets use this status
+     * Tickets or an active approval policy use this status
      */
     409: ErrorResponse;
 };

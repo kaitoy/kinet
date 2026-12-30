@@ -167,7 +167,8 @@ pub async fn handle_reopen(
     )
     .await?;
 
-    approvals::after_status_write(&mut tx, &ctx, ticket_id, ticket_type, true, false).await?;
+    approvals::after_status_write(&mut tx, &ctx, ticket_id, ticket_type, true, &plan.effects)
+        .await?;
 
     tx.commit().await?;
 

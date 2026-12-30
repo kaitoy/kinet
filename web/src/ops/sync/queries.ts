@@ -466,7 +466,8 @@ export function buildActiveTicketsQuery(
 
   if (filters.approverId) {
     clauses.push(
-      `t.id IN (SELECT a.ticket_id
+      `t.closed_at IS NULL AND
+       t.id IN (SELECT a.ticket_id
                 FROM ticket_approval_decisions d
                 JOIN ticket_approvals a ON a.id = d.approval_id
                 WHERE d.approver_id = ? AND d.decision = 'pending' AND a.status = 'pending'
