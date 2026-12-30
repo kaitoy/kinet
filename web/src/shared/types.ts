@@ -562,12 +562,64 @@ export interface ImpersonatorSummary {
   display_name: string;
 }
 
+/** Supported CAPTCHA providers protecting self-service sign-up. */
+export type CaptchaProvider = 'none' | 'turnstile' | 'hcaptcha' | 'recaptcha_enterprise';
+
+/** Widget and verification mode used when {@link CaptchaProvider} is `'recaptcha_enterprise'`. */
+export type RecaptchaMode = 'checkbox' | 'score';
+
+/** Non-secret public CAPTCHA configuration embedded in `GET /api/v1/auth/login-options`. */
+export interface PublicCaptchaConfig {
+  /** Active CAPTCHA provider (`'turnstile'`, `'hcaptcha'`, or `'recaptcha_enterprise'`). */
+  provider: Exclude<CaptchaProvider, 'none'>;
+  /** Public site key passed to the browser CAPTCHA widget. */
+  site_key: string;
+  /** Widget mode when `provider` is `'recaptcha_enterprise'`. */
+  recaptcha_mode?: RecaptchaMode | null;
+}
+
+/** Platform CAPTCHA configuration returned to super administrators (secret key is write-only). */
+export interface CaptchaSettingsResponse {
+  /** Active CAPTCHA provider (`'none'` disables CAPTCHA verification). */
+  provider: CaptchaProvider;
+  /** Public site key configured for the provider, if any. */
+  site_key?: string | null;
+  /** Whether an encrypted secret/API key is currently stored (plaintext is never returned). */
+  secret_key_set: boolean;
+  /** Google Cloud project ID used by reCAPTCHA Enterprise, if any. */
+  project_id?: string | null;
+  /** Widget and verification mode for reCAPTCHA Enterprise (`'checkbox'` or `'score'`). */
+  recaptcha_mode: RecaptchaMode;
+  /** Minimum accepted score (`0.0`–`1.0`) when `recaptcha_mode` is `'score'`. */
+  min_score: number;
+  /** ISO-8601 UTC timestamp when the singleton CAPTCHA settings row was last updated. */
+  updated_at: string;
+}
+
+/** Partial `PATCH` request body for updating the singleton platform CAPTCHA settings. */
+export interface UpdateCaptchaSettingsRequest {
+  /** Optional new CAPTCHA provider. */
+  provider?: CaptchaProvider | null;
+  /** Optional public site key (`null` or blank string clears it). */
+  site_key?: string | null;
+  /** Write-only secret/API key (omitted or `""` preserves existing; `null` clears it). */
+  secret_key?: string | null;
+  /** Optional Google Cloud project ID (`null` or blank string clears it). */
+  project_id?: string | null;
+  /** Optional reCAPTCHA Enterprise mode (`'checkbox'` or `'score'`). */
+  recaptcha_mode?: RecaptchaMode | null;
+  /** Optional minimum score threshold (`0.0`–`1.0`) for score-based reCAPTCHA Enterprise. */
+  min_score?: number | null;
+}
+
 /** What the sign-in page needs to know about the address it was opened at. */
 export interface LoginOptionsResponse {
   /** Tenant named by the subdomain, whether or not it exists; `null` on the main address. */
   tenant: string | null;
   /** Whether the page may offer to create a tenant. */
   signup: boolean;
+  /** Public CAPTCHA configuration when sign-up is offered and a CAPTCHA provider is active. */
+  captcha?: PublicCaptchaConfig | null;
 }
 
 /** Form submitted by a visitor who wants a tenant of their own. */
@@ -577,6 +629,8 @@ export interface SignupRequest {
   /** Name of the tenant's first admin, who chooses a password from the emailed link. */
   display_name: string;
   email: string;
+  /** Optional CAPTCHA verification token required when a CAPTCHA provider is active. */
+  captcha_token?: string;
 }
 
 export interface AuthSessionResponse {

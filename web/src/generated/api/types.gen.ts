@@ -116,6 +116,53 @@ export type ApiResponseAuthTokenResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseCaptchaSettingsResponse = {
+    /**
+     * Platform CAPTCHA configuration returned to super administrators (secret key is never exposed).
+     */
+    data?: {
+        /**
+         * Minimum accepted score (`0.0..=1.0`) when `recaptcha_mode` is `score`.
+         */
+        min_score: number;
+        /**
+         * Google Cloud project ID used by reCAPTCHA Enterprise, if any.
+         */
+        project_id?: string | null;
+        /**
+         * Active CAPTCHA provider (`none` disables CAPTCHA verification).
+         */
+        provider: CaptchaProvider;
+        /**
+         * Widget and verification mode for reCAPTCHA Enterprise (`checkbox` or `score`).
+         */
+        recaptcha_mode: RecaptchaMode;
+        /**
+         * Whether an encrypted secret/API key is currently stored (plaintext is never returned).
+         */
+        secret_key_set: boolean;
+        /**
+         * Public site key configured for the provider, if any.
+         */
+        site_key?: string | null;
+        /**
+         * Timestamp when the singleton CAPTCHA settings row was last updated.
+         */
+        updated_at: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseFieldOptionRecord = {
     /**
      * Selectable option belonging to a `select` or `multi_select` field definition.
@@ -172,6 +219,7 @@ export type ApiResponseLoginOptionsResponse = {
      * What the sign-in page needs to know about the address it was opened at.
      */
     data?: {
+        captcha?: null | PublicCaptchaConfig;
         /**
          * Whether the page may offer to create a tenant (`POST /api/v1/auth/signup`).
          */
@@ -2170,6 +2218,55 @@ export type AvatarUploadForm = {
 };
 
 /**
+ * Supported CAPTCHA providers protecting self-service sign-up.
+ */
+export const CaptchaProvider = {
+    NONE: 'none',
+    TURNSTILE: 'turnstile',
+    HCAPTCHA: 'hcaptcha',
+    RECAPTCHA_ENTERPRISE: 'recaptcha_enterprise'
+} as const;
+
+/**
+ * Supported CAPTCHA providers protecting self-service sign-up.
+ */
+export type CaptchaProvider = typeof CaptchaProvider[keyof typeof CaptchaProvider];
+
+/**
+ * Platform CAPTCHA configuration returned to super administrators (secret key is never exposed).
+ */
+export type CaptchaSettingsResponse = {
+    /**
+     * Minimum accepted score (`0.0..=1.0`) when `recaptcha_mode` is `score`.
+     */
+    min_score: number;
+    /**
+     * Google Cloud project ID used by reCAPTCHA Enterprise, if any.
+     */
+    project_id?: string | null;
+    /**
+     * Active CAPTCHA provider (`none` disables CAPTCHA verification).
+     */
+    provider: CaptchaProvider;
+    /**
+     * Widget and verification mode for reCAPTCHA Enterprise (`checkbox` or `score`).
+     */
+    recaptcha_mode: RecaptchaMode;
+    /**
+     * Whether an encrypted secret/API key is currently stored (plaintext is never returned).
+     */
+    secret_key_set: boolean;
+    /**
+     * Public site key configured for the provider, if any.
+     */
+    site_key?: string | null;
+    /**
+     * Timestamp when the singleton CAPTCHA settings row was last updated.
+     */
+    updated_at: string;
+};
+
+/**
  * Request payload for `POST /api/v1/auth/me/password`.
  */
 export type ChangeMyPasswordRequest = {
@@ -2656,6 +2753,7 @@ export type LinkedTicketSuggestion = {
  * What the sign-in page needs to know about the address it was opened at.
  */
 export type LoginOptionsResponse = {
+    captcha?: null | PublicCaptchaConfig;
     /**
      * Whether the page may offer to create a tenant (`POST /api/v1/auth/signup`).
      */
@@ -3131,6 +3229,31 @@ export const Priority = {
 export type Priority = typeof Priority[keyof typeof Priority];
 
 /**
+ * Non-secret public CAPTCHA configuration embedded in `GET /api/v1/auth/login-options`.
+ */
+export type PublicCaptchaConfig = {
+    /**
+     * Active CAPTCHA provider (`turnstile`, `hcaptcha`, or `recaptcha_enterprise`).
+     */
+    provider: CaptchaProvider;
+    recaptcha_mode?: null | RecaptchaMode;
+    /**
+     * Public site key passed to the browser CAPTCHA widget.
+     */
+    site_key: string;
+};
+
+/**
+ * Widget and verification mode used when [`CaptchaProvider::RecaptchaEnterprise`] is active.
+ */
+export const RecaptchaMode = { CHECKBOX: 'checkbox', SCORE: 'score' } as const;
+
+/**
+ * Widget and verification mode used when [`CaptchaProvider::RecaptchaEnterprise`] is active.
+ */
+export type RecaptchaMode = typeof RecaptchaMode[keyof typeof RecaptchaMode];
+
+/**
  * Request payload for `POST /api/v1/schema/fields/reorder`.
  */
 export type ReorderFieldsRequest = {
@@ -3261,6 +3384,10 @@ export type SendTestEmailResponse = {
  * Request payload for `POST /api/v1/auth/signup`.
  */
 export type SignupRequest = {
+    /**
+     * Optional CAPTCHA verification token required when a CAPTCHA provider is active.
+     */
+    captcha_token?: string | null;
     /**
      * Name of the person signing up, who becomes the tenant's admin.
      */
@@ -3649,6 +3776,30 @@ export type TicketWatcherItem = {
      * The watching operator (`watcher` rows only).
      */
     user_id?: string | null;
+};
+
+/**
+ * Partial `PATCH` request body for updating the singleton CAPTCHA settings.
+ */
+export type UpdateCaptchaSettingsRequest = {
+    /**
+     * Optional minimum score threshold (`0.0..=1.0`) for score-based reCAPTCHA Enterprise.
+     */
+    min_score?: number | null;
+    /**
+     * Optional Google Cloud project ID for reCAPTCHA Enterprise (`null` or blank string clears it).
+     */
+    project_id?: string | null;
+    provider?: null | CaptchaProvider;
+    recaptcha_mode?: null | RecaptchaMode;
+    /**
+     * Write-only secret/API key (omitted or `""` preserves existing; `null` clears it).
+     */
+    secret_key?: string | null;
+    /**
+     * Optional public site key (`null` or blank string clears it).
+     */
+    site_key?: string | null;
 };
 
 /**
@@ -5014,13 +5165,21 @@ export type AuthSignupErrors = {
      */
     409: ErrorResponse;
     /**
+     * CAPTCHA token missing, invalid, or failed verification
+     */
+    422: ErrorResponse;
+    /**
      * Global or per-IP hourly sign-up rate limit reached
      */
     429: ErrorResponse;
     /**
-     * The confirmation email could not be sent
+     * The confirmation email could not be sent or the CAPTCHA provider returned an error
      */
     502: ErrorResponse;
+    /**
+     * CAPTCHA verification is temporarily unavailable
+     */
+    503: ErrorResponse;
 };
 
 export type AuthSignupError = AuthSignupErrors[keyof AuthSignupErrors];
@@ -5329,6 +5488,68 @@ export type NotificationsUpdateResponses = {
 };
 
 export type NotificationsUpdateResponse = NotificationsUpdateResponses[keyof NotificationsUpdateResponses];
+
+export type PlatformGetCaptchaSettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/platform/captcha';
+};
+
+export type PlatformGetCaptchaSettingsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type PlatformGetCaptchaSettingsError = PlatformGetCaptchaSettingsErrors[keyof PlatformGetCaptchaSettingsErrors];
+
+export type PlatformGetCaptchaSettingsResponses = {
+    /**
+     * Current platform CAPTCHA configuration
+     */
+    200: ApiResponseCaptchaSettingsResponse;
+};
+
+export type PlatformGetCaptchaSettingsResponse = PlatformGetCaptchaSettingsResponses[keyof PlatformGetCaptchaSettingsResponses];
+
+export type PlatformUpdateCaptchaSettingsData = {
+    body: UpdateCaptchaSettingsRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/platform/captcha';
+};
+
+export type PlatformUpdateCaptchaSettingsErrors = {
+    /**
+     * Validation error in merged CAPTCHA configuration
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type PlatformUpdateCaptchaSettingsError = PlatformUpdateCaptchaSettingsErrors[keyof PlatformUpdateCaptchaSettingsErrors];
+
+export type PlatformUpdateCaptchaSettingsResponses = {
+    /**
+     * Updated platform CAPTCHA configuration
+     */
+    200: ApiResponseCaptchaSettingsResponse;
+};
+
+export type PlatformUpdateCaptchaSettingsResponse = PlatformUpdateCaptchaSettingsResponses[keyof PlatformUpdateCaptchaSettingsResponses];
 
 export type PlatformListImpersonationsData = {
     body?: never;

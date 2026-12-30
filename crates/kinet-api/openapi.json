@@ -1902,6 +1902,16 @@
               }
             }
           },
+          "422": {
+            "description": "CAPTCHA token missing, invalid, or failed verification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Global or per-IP hourly sign-up rate limit reached",
             "content": {
@@ -1913,7 +1923,17 @@
             }
           },
           "502": {
-            "description": "The confirmation email could not be sent",
+            "description": "The confirmation email could not be sent or the CAPTCHA provider returned an error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CAPTCHA verification is temporarily unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -2436,6 +2456,116 @@
           },
           "404": {
             "description": "Notification not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/captcha": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Fetch the singleton sign-up CAPTCHA configuration without exposing any stored secret key.",
+        "operationId": "platform_get_captcha_settings",
+        "responses": {
+          "200": {
+            "description": "Current platform CAPTCHA configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_CaptchaSettingsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Partially update and validate the singleton sign-up CAPTCHA configuration.",
+        "operationId": "platform_update_captcha_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCaptchaSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated platform CAPTCHA configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_CaptchaSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error in merged CAPTCHA configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -8378,6 +8508,79 @@
           }
         }
       },
+      "ApiResponse_CaptchaSettingsResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Platform CAPTCHA configuration returned to super administrators (secret key is never exposed).",
+            "required": [
+              "provider",
+              "secret_key_set",
+              "recaptcha_mode",
+              "min_score",
+              "updated_at"
+            ],
+            "properties": {
+              "min_score": {
+                "type": "number",
+                "format": "double",
+                "description": "Minimum accepted score (`0.0..=1.0`) when `recaptcha_mode` is `score`."
+              },
+              "project_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Google Cloud project ID used by reCAPTCHA Enterprise, if any."
+              },
+              "provider": {
+                "$ref": "#/components/schemas/CaptchaProvider",
+                "description": "Active CAPTCHA provider (`none` disables CAPTCHA verification)."
+              },
+              "recaptcha_mode": {
+                "$ref": "#/components/schemas/RecaptchaMode",
+                "description": "Widget and verification mode for reCAPTCHA Enterprise (`checkbox` or `score`)."
+              },
+              "secret_key_set": {
+                "type": "boolean",
+                "description": "Whether an encrypted secret/API key is currently stored (plaintext is never returned)."
+              },
+              "site_key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Public site key configured for the provider, if any."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timestamp when the singleton CAPTCHA settings row was last updated."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_FieldOptionRecord": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -8525,6 +8728,17 @@
               "signup"
             ],
             "properties": {
+              "captcha": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PublicCaptchaConfig",
+                    "description": "Public CAPTCHA configuration when sign-up is offered and a CAPTCHA provider is active."
+                  }
+                ]
+              },
               "signup": {
                 "type": "boolean",
                 "description": "Whether the page may offer to create a tenant (`POST /api/v1/auth/signup`)."
@@ -12367,6 +12581,65 @@
           }
         }
       },
+      "CaptchaProvider": {
+        "type": "string",
+        "description": "Supported CAPTCHA providers protecting self-service sign-up.",
+        "enum": [
+          "none",
+          "turnstile",
+          "hcaptcha",
+          "recaptcha_enterprise"
+        ]
+      },
+      "CaptchaSettingsResponse": {
+        "type": "object",
+        "description": "Platform CAPTCHA configuration returned to super administrators (secret key is never exposed).",
+        "required": [
+          "provider",
+          "secret_key_set",
+          "recaptcha_mode",
+          "min_score",
+          "updated_at"
+        ],
+        "properties": {
+          "min_score": {
+            "type": "number",
+            "format": "double",
+            "description": "Minimum accepted score (`0.0..=1.0`) when `recaptcha_mode` is `score`."
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Google Cloud project ID used by reCAPTCHA Enterprise, if any."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CaptchaProvider",
+            "description": "Active CAPTCHA provider (`none` disables CAPTCHA verification)."
+          },
+          "recaptcha_mode": {
+            "$ref": "#/components/schemas/RecaptchaMode",
+            "description": "Widget and verification mode for reCAPTCHA Enterprise (`checkbox` or `score`)."
+          },
+          "secret_key_set": {
+            "type": "boolean",
+            "description": "Whether an encrypted secret/API key is currently stored (plaintext is never returned)."
+          },
+          "site_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Public site key configured for the provider, if any."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the singleton CAPTCHA settings row was last updated."
+          }
+        }
+      },
       "ChangeMyPasswordRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/auth/me/password`.",
@@ -13236,6 +13509,17 @@
           "signup"
         ],
         "properties": {
+          "captcha": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PublicCaptchaConfig",
+                "description": "Public CAPTCHA configuration when sign-up is offered and a CAPTCHA provider is active."
+              }
+            ]
+          },
           "signup": {
             "type": "boolean",
             "description": "Whether the page may offer to create a tenant (`POST /api/v1/auth/signup`)."
@@ -13894,6 +14178,43 @@
           "low"
         ]
       },
+      "PublicCaptchaConfig": {
+        "type": "object",
+        "description": "Non-secret public CAPTCHA configuration embedded in `GET /api/v1/auth/login-options`.",
+        "required": [
+          "provider",
+          "site_key"
+        ],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/CaptchaProvider",
+            "description": "Active CAPTCHA provider (`turnstile`, `hcaptcha`, or `recaptcha_enterprise`)."
+          },
+          "recaptcha_mode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RecaptchaMode",
+                "description": "Widget mode when `provider` is `recaptcha_enterprise`."
+              }
+            ]
+          },
+          "site_key": {
+            "type": "string",
+            "description": "Public site key passed to the browser CAPTCHA widget."
+          }
+        }
+      },
+      "RecaptchaMode": {
+        "type": "string",
+        "description": "Widget and verification mode used when [`CaptchaProvider::RecaptchaEnterprise`] is active.",
+        "enum": [
+          "checkbox",
+          "score"
+        ]
+      },
       "ReorderFieldsRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/schema/fields/reorder`.",
@@ -14112,6 +14433,13 @@
           "email"
         ],
         "properties": {
+          "captcha_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional CAPTCHA verification token required when a CAPTCHA provider is active."
+          },
           "display_name": {
             "type": "string",
             "description": "Name of the person signing up, who becomes the tenant's admin."
@@ -14868,6 +15196,63 @@
             ],
             "format": "uuid",
             "description": "The watching operator (`watcher` rows only)."
+          }
+        }
+      },
+      "UpdateCaptchaSettingsRequest": {
+        "type": "object",
+        "description": "Partial `PATCH` request body for updating the singleton CAPTCHA settings.",
+        "properties": {
+          "min_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Optional minimum score threshold (`0.0..=1.0`) for score-based reCAPTCHA Enterprise."
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional Google Cloud project ID for reCAPTCHA Enterprise (`null` or blank string clears it)."
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CaptchaProvider",
+                "description": "Optional new CAPTCHA provider."
+              }
+            ]
+          },
+          "recaptcha_mode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RecaptchaMode",
+                "description": "Optional reCAPTCHA Enterprise mode (`checkbox` or `score`)."
+              }
+            ]
+          },
+          "secret_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Write-only secret/API key (omitted or `\"\"` preserves existing; `null` clears it)."
+          },
+          "site_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional public site key (`null` or blank string clears it)."
           }
         }
       },
