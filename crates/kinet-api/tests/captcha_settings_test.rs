@@ -6,7 +6,8 @@ use kinet_api::auth::Role;
 use kinet_api::captcha::{
     apply_captcha_env_overrides, get_captcha_settings, get_public_captcha_config,
     resolve_captcha_config, rotate_captcha_secret_key, update_captcha_settings, CaptchaProvider,
-    CaptchaResolveState, RecaptchaMode, UpdateCaptchaSettingsRequest, CAPTCHA_SETTINGS_SINGLETON_ID,
+    CaptchaResolveState, RecaptchaMode, UpdateCaptchaSettingsRequest,
+    CAPTCHA_SETTINGS_SINGLETON_ID,
 };
 use kinet_api::config::CaptchaEnvOverrides;
 use kinet_api::crypto::SecretCipher;

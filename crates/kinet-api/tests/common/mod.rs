@@ -15,6 +15,7 @@ use http_body_util::BodyExt;
 use kinet_api::auth::jwt::JwtService;
 use kinet_api::auth::password::hash_password;
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
+use kinet_api::captcha::{CaptchaVerifier, CaptchaVerifyError, ResolvedCaptchaConfig};
 use kinet_api::config::Config;
 use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
@@ -171,6 +172,63 @@ impl EmailSender for MockEmailSender {
     }
 }
 
+/// Recorded CAPTCHA verification call captured by [`MockCaptchaVerifier`].
+#[derive(Debug, Clone)]
+pub struct CaptchaVerifyCall {
+    pub config: ResolvedCaptchaConfig,
+    pub token: String,
+    pub client_ip: Option<String>,
+}
+
+/// Deterministic test double implementing [`CaptchaVerifier`] without touching the network.
+#[derive(Default)]
+pub struct MockCaptchaVerifier {
+    calls: Arc<Mutex<Vec<CaptchaVerifyCall>>>,
+    responses: Arc<Mutex<VecDeque<Result<(), CaptchaVerifyError>>>>,
+}
+
+impl MockCaptchaVerifier {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn calls(&self) -> Vec<CaptchaVerifyCall> {
+        self.calls.lock().expect("mock captcha calls lock").clone()
+    }
+
+    pub fn enqueue(&self, result: Result<(), CaptchaVerifyError>) {
+        self.responses
+            .lock()
+            .expect("mock captcha responses lock")
+            .push_back(result);
+    }
+}
+
+impl CaptchaVerifier for MockCaptchaVerifier {
+    fn verify<'a>(
+        &'a self,
+        config: &'a ResolvedCaptchaConfig,
+        token: &'a str,
+        client_ip: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), CaptchaVerifyError>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .expect("mock captcha calls lock")
+                .push(CaptchaVerifyCall {
+                    config: config.clone(),
+                    token: token.to_string(),
+                    client_ip: client_ip.map(str::to_string),
+                });
+            self.responses
+                .lock()
+                .expect("mock captcha responses lock")
+                .pop_front()
+                .unwrap_or(Ok(()))
+        })
+    }
+}
+
 pub fn test_app(pool: PgPool) -> (Router, AppState) {
     let config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
     test_app_with_config(pool, config)
@@ -184,6 +242,22 @@ pub fn test_app_with_email_sender(
     pool: PgPool,
     config: Config,
     email_sender: Arc<dyn EmailSender>,
+) -> (Router, AppState) {
+    test_app_with_services(
+        pool,
+        config,
+        email_sender,
+        Arc::new(MockCaptchaVerifier::new()),
+        Arc::new(SecretCipher::for_test_ephemeral()),
+    )
+}
+
+pub fn test_app_with_services(
+    pool: PgPool,
+    config: Config,
+    email_sender: Arc<dyn EmailSender>,
+    captcha_verifier: Arc<dyn CaptchaVerifier>,
+    cipher: Arc<SecretCipher>,
 ) -> (Router, AppState) {
     let jwt = Arc::new(
         JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
@@ -211,8 +285,9 @@ pub fn test_app_with_email_sender(
         upload_limiter,
         password_limiter,
         avatar_uploads: Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default()),
-        cipher: Arc::new(SecretCipher::for_test_ephemeral()),
+        cipher,
         email_sender,
+        captcha_verifier,
     };
     let app = build_router(state.clone());
     (app, state)

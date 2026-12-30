@@ -26,6 +26,9 @@ use crate::auth::routes::{
     AuthTokenResponse, REFRESH_COOKIE_NAME,
 };
 use crate::auth::{password, validate_and_normalize_email};
+use crate::captcha::{
+    resolve_captcha_config, CaptchaResolveState, CaptchaVerifyError, MAX_CAPTCHA_TOKEN_BYTES,
+};
 use crate::error::{ApiError, ErrorResponse};
 use crate::groups::validate_name;
 use crate::notifications::resolve_message_id_domain;
@@ -66,6 +69,9 @@ pub struct SignupRequest {
     /// Name of the person signing up, who becomes the tenant's admin.
     pub display_name: String,
     pub email: String,
+    /// Optional CAPTCHA verification token required when a CAPTCHA provider is active.
+    #[serde(default)]
+    pub captcha_token: Option<String>,
 }
 
 /// Request payload for `POST /api/v1/auth/signup/complete`.
@@ -258,8 +264,10 @@ fn email_body(base_url: &str, token: &str) -> String {
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 403, description = "Sign-up is not available at this address", body = ErrorResponse),
         (status = 409, description = "The tenant limit is reached", body = ErrorResponse),
+        (status = 422, description = "CAPTCHA token missing, invalid, or failed verification", body = ErrorResponse),
         (status = 429, description = "Global or per-IP hourly sign-up rate limit reached", body = ErrorResponse),
-        (status = 502, description = "The confirmation email could not be sent", body = ErrorResponse),
+        (status = 502, description = "The confirmation email could not be sent or the CAPTCHA provider returned an error", body = ErrorResponse),
+        (status = 503, description = "CAPTCHA verification is temporarily unavailable", body = ErrorResponse),
     )
 )]
 pub async fn request_signup(
@@ -280,6 +288,51 @@ pub async fn request_signup(
     let canonical_email = canonical_signup_email(&email);
     if tenant_limit_reached(&state.pool, state.config.max_tenants).await? {
         return Err(tenant_limit_error());
+    }
+
+    // Verify CAPTCHA fail-closed before acquiring throttling locks, writing pending_signups, or
+    // sending any confirmation email.
+    match resolve_captcha_config(&state.pool, &state.cipher).await? {
+        CaptchaResolveState::Disabled => {}
+        CaptchaResolveState::Misconfigured | CaptchaResolveState::Undecryptable => {
+            return Err(ApiError::ServiceUnavailable(
+                "CAPTCHA verification is temporarily unavailable; please try again later"
+                    .to_string(),
+            ));
+        }
+        CaptchaResolveState::Ready(captcha_cfg) => {
+            let token = req
+                .captcha_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| {
+                    ApiError::UnprocessableEntity("CAPTCHA verification is required".to_string())
+                })?;
+            if token.len() > MAX_CAPTCHA_TOKEN_BYTES {
+                return Err(ApiError::UnprocessableEntity(
+                    "CAPTCHA token is invalid".to_string(),
+                ));
+            }
+            if let Err(err) = state
+                .captcha_verifier
+                .verify(&captcha_cfg, token, client_ip.as_deref())
+                .await
+            {
+                return Err(match err {
+                    CaptchaVerifyError::Rejected => ApiError::UnprocessableEntity(
+                        "CAPTCHA verification failed; please try again".to_string(),
+                    ),
+                    CaptchaVerifyError::UpstreamError => ApiError::BadGateway(
+                        "CAPTCHA verification service returned an error; please try again"
+                            .to_string(),
+                    ),
+                    CaptchaVerifyError::Timeout => ApiError::ServiceUnavailable(
+                        "CAPTCHA verification timed out; please try again".to_string(),
+                    ),
+                });
+            }
+        }
     }
 
     let id = Uuid::now_v7();

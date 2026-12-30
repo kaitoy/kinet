@@ -861,3 +861,267 @@ async fn signup_complete_returns_null_tenant_url_for_ip_base_url_and_super_admin
     assert!(root_session["tenant"].is_null(), "{root_session}");
     assert!(root_session["tenant_url"].is_null(), "{root_session}");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn signup_captcha_enforces_fail_closed_verification_and_login_options(pool: PgPool) {
+    use kinet_api::captcha::{CaptchaVerifyError, CAPTCHA_SETTINGS_SINGLETON_ID};
+    use kinet_api::crypto::SecretCipher;
+
+    common::enable_smtp(&pool).await;
+    let mut config = Config::for_test("postgres://unused");
+    config.app_base_url = Some("https://kinet.example.com".to_string());
+    config.signup_enabled = true;
+    let mail = Arc::new(MockEmailSender::new());
+    let captcha = Arc::new(common::MockCaptchaVerifier::new());
+    let cipher = Arc::new(SecretCipher::for_test_ephemeral());
+    let (app, state) = common::test_app_with_services(
+        pool.clone(),
+        config.clone(),
+        mail.clone(),
+        captcha.clone(),
+        cipher.clone(),
+    );
+
+    let root = common::create_tenant_user(
+        &pool,
+        DEFAULT_TENANT_ID,
+        "super-captcha@example.com",
+        "Super",
+        PASSWORD,
+        Role::SuperAdmin,
+        true,
+    )
+    .await;
+    let root_auth = common::bearer_for(&state, root, Role::SuperAdmin);
+
+    // 1. Default login-options omits captcha when disabled.
+    let resp = common::send_request_with_headers(
+        &app,
+        Method::GET,
+        "/api/v1/auth/login-options",
+        None,
+        [(header::HOST, "kinet.example.com")],
+    )
+    .await;
+    let (status, _, opts) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(opts["signup"], true);
+    assert!(opts.get("captcha").is_none() || opts["captcha"].is_null());
+
+    // 2. Super admin configures Turnstile via PATCH /api/v1/platform/captcha.
+    let (status, saved) = common::call(
+        &app,
+        Method::PATCH,
+        "/api/v1/platform/captcha",
+        Some(json!({
+            "provider": "turnstile",
+            "site_key": "ts-public-key",
+            "secret_key": "ts-top-secret"
+        })),
+        &root_auth,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["provider"], "turnstile");
+    assert_eq!(saved["site_key"], "ts-public-key");
+    assert_eq!(saved["secret_key_set"], true);
+    assert!(!saved.to_string().contains("ts-top-secret"));
+
+    // 3. login-options exposes public captcha config on main host when signup is enabled,
+    //    and omits it on tenant subdomains (where signup is false).
+    let resp = common::send_request_with_headers(
+        &app,
+        Method::GET,
+        "/api/v1/auth/login-options",
+        None,
+        [(header::HOST, "kinet.example.com")],
+    )
+    .await;
+    let (status, _, opts) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(opts["captcha"]["provider"], "turnstile");
+    assert_eq!(opts["captcha"]["site_key"], "ts-public-key");
+
+    let resp = common::send_request_with_headers(
+        &app,
+        Method::GET,
+        "/api/v1/auth/login-options",
+        None,
+        [(header::HOST, "acme.kinet.example.com")],
+    )
+    .await;
+    let (status, _, sub_opts) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sub_opts["signup"], false);
+    assert!(sub_opts.get("captcha").is_none() || sub_opts["captcha"].is_null());
+
+    // 4. Review Focus #4: missing, blank, or oversized token -> 422 without calling verifier or emailing.
+    for bad_payload in [
+        form("bot@example.com"),
+        json!({
+            "organization_name": "Acme",
+            "display_name": "Bot",
+            "email": "bot@example.com",
+            "captcha_token": "   "
+        }),
+        json!({
+            "organization_name": "Acme",
+            "display_name": "Bot",
+            "email": "bot@example.com",
+            "captcha_token": "x".repeat(16_385)
+        }),
+    ] {
+        let resp = common::send_request_with_headers(
+            &app,
+            Method::POST,
+            SIGNUP,
+            Some(bad_payload),
+            [(header::HOST, "kinet.example.com")],
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    assert!(captcha.calls().is_empty());
+    assert!(mail.sent_messages().is_empty());
+
+    // 5. Rejected token -> 422 and must NOT trigger per-email cooldown or insert pending_signups.
+    captcha.enqueue(Err(CaptchaVerifyError::Rejected));
+    let resp = common::send_request_with_headers(
+        &app,
+        Method::POST,
+        SIGNUP,
+        Some(json!({
+            "organization_name": "Acme",
+            "display_name": "Ann",
+            "email": "ann-captcha@example.com",
+            "captcha_token": "rejected-tok"
+        })),
+        [
+            (header::HOST, "kinet.example.com"),
+            (HeaderName::from_static("x-real-ip"), "198.51.100.77"),
+        ],
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(mail.sent_messages().is_empty());
+    assert_eq!(captcha.calls().len(), 1);
+    assert_eq!(
+        captcha.calls()[0].client_ip.as_deref(),
+        Some("198.51.100.77")
+    );
+
+    // 6. Upstream error -> 502; Timeout -> 503 (fail-closed, no mail sent).
+    captcha.enqueue(Err(CaptchaVerifyError::UpstreamError));
+    let resp = common::send_request_with_headers(
+        &app,
+        Method::POST,
+        SIGNUP,
+        Some(json!({
+            "organization_name": "Acme",
+            "display_name": "Ann",
+            "email": "ann-captcha@example.com",
+            "captcha_token": "upstream-err-tok"
+        })),
+        [(header::HOST, "kinet.example.com")],
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+
+    captcha.enqueue(Err(CaptchaVerifyError::Timeout));
+    let resp = common::send_request_with_headers(
+        &app,
+        Method::POST,
+        SIGNUP,
+        Some(json!({
+            "organization_name": "Acme",
+            "display_name": "Ann",
+            "email": "ann-captcha@example.com",
+            "captcha_token": "timeout-tok"
+        })),
+        [(header::HOST, "kinet.example.com")],
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(mail.sent_messages().is_empty());
+
+    // 7. Immediate retry with a valid token succeeds (proving prior failures didn't trigger cooldown).
+    captcha.enqueue(Ok(()));
+    let resp = common::send_request_with_headers(
+        &app,
+        Method::POST,
+        SIGNUP,
+        Some(json!({
+            "organization_name": "Acme",
+            "display_name": "Ann",
+            "email": "ann-captcha@example.com",
+            "captcha_token": "good-tok"
+        })),
+        [(header::HOST, "kinet.example.com")],
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    assert_eq!(mail.sent_messages().len(), 1);
+
+    // 8. Complete signup and login remain unaffected by CAPTCHA.
+    let signup_token = token_from_body(&mail.sent_messages()[0].message.body);
+    let resp = common::send_request_with_headers(
+        &app,
+        Method::POST,
+        COMPLETE,
+        Some(json!({ "token": signup_token, "password": PASSWORD })),
+        [(header::HOST, "kinet.example.com")],
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // 9. Review Focus #3: undecryptable secret fails closed with 503 without leaking diagnostics.
+    let wrong_cipher = Arc::new(SecretCipher::for_test_ephemeral());
+    let (wrong_app, _) = common::test_app_with_services(
+        pool.clone(),
+        config,
+        mail.clone(),
+        captcha.clone(),
+        wrong_cipher,
+    );
+    let resp = common::send_request_with_headers(
+        &wrong_app,
+        Method::POST,
+        SIGNUP,
+        Some(json!({
+            "organization_name": "Beta",
+            "display_name": "Bob",
+            "email": "bob-captcha@example.com",
+            "captcha_token": "good-tok"
+        })),
+        [(header::HOST, "kinet.example.com")],
+    )
+    .await;
+    let (status, _, body) = common::read_response_json(resp).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let body_text = body.to_string().to_lowercase();
+    assert!(!body_text.contains("decrypt"));
+    assert!(!body_text.contains("cipher"));
+    assert!(!body_text.contains("ts-top-secret"));
+    assert_eq!(mail.sent_messages().len(), 1);
+
+    // 10. Tampered/misconfigured DB row also fails closed with 503.
+    sqlx::query("UPDATE captcha_settings SET secret_key_ciphertext = NULL WHERE id = $1")
+        .bind(CAPTCHA_SETTINGS_SINGLETON_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let resp = common::send_request_with_headers(
+        &app,
+        Method::POST,
+        SIGNUP,
+        Some(json!({
+            "organization_name": "Gamma",
+            "display_name": "Gina",
+            "email": "gina-captcha@example.com",
+            "captcha_token": "good-tok"
+        })),
+        [(header::HOST, "kinet.example.com")],
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+}

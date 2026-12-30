@@ -50,6 +50,7 @@ use utoipa::ToSchema;
 use crate::attachments::{AttachmentStore, UploadConcurrencyLimiter};
 use crate::auth::jwt::JwtService;
 use crate::auth::password::PasswordHashLimiter;
+use crate::captcha::CaptchaVerifier;
 use crate::config::Config;
 use crate::crypto::SecretCipher;
 use crate::decision::DecisionClient;
@@ -85,6 +86,8 @@ pub struct AppState {
     pub cipher: Arc<SecretCipher>,
     /// Outbound email transport adapter used by admin test emails and background delivery.
     pub email_sender: Arc<dyn EmailSender>,
+    /// Server-side CAPTCHA verification adapter used during self-service sign-up.
+    pub captcha_verifier: Arc<dyn CaptchaVerifier>,
 }
 
 /// Build the primary HTTP router for the kinet API.
@@ -100,6 +103,7 @@ pub fn build_router(state: AppState) -> Router {
             state.config.attachment_part_bytes,
         ))
         .merge(auth::routes::router())
+        .merge(captcha::router())
         .merge(groups::router())
         .merge(notifications::router())
         .merge(portal::router())

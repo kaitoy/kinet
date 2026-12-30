@@ -263,6 +263,10 @@ async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
         avatar_uploads: Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default()),
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
         email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
+        captcha_verifier: Arc::new(
+            kinet_api::captcha::verify::ReqwestCaptchaVerifier::new()
+                .expect("test captcha verifier"),
+        ),
     });
 
     let health_resp = app
@@ -414,6 +418,10 @@ async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx:
         avatar_uploads: Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default()),
         cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
         email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
+        captcha_verifier: Arc::new(
+            kinet_api::captcha::verify::ReqwestCaptchaVerifier::new()
+                .expect("test captcha verifier"),
+        ),
     });
 
     let preflight = app

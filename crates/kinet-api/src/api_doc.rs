@@ -268,6 +268,10 @@ mod tests {
             avatar_uploads: Arc::new(crate::users::avatar::AvatarUploadLimiter::default()),
             cipher: Arc::new(crate::crypto::SecretCipher::for_test_ephemeral()),
             email_sender: Arc::new(crate::notifications::smtp::LettreEmailSender),
+            captcha_verifier: Arc::new(
+                crate::captcha::verify::ReqwestCaptchaVerifier::new()
+                    .expect("test captcha verifier"),
+            ),
         };
         build_router(state)
     }

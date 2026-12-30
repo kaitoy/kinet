@@ -83,6 +83,9 @@ pub struct LoginOptionsResponse {
     pub tenant: Option<String>,
     /// Whether the page may offer to create a tenant (`POST /api/v1/auth/signup`).
     pub signup: bool,
+    /// Public CAPTCHA configuration when sign-up is offered and a CAPTCHA provider is active.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captcha: Option<crate::captcha::PublicCaptchaConfig>,
 }
 
 /// Authenticated user summary embedded in login and refresh responses.
@@ -210,9 +213,16 @@ pub async fn login_options(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
+    let signup = crate::signup::is_available(&state, &headers).await?;
+    let captcha = if signup {
+        crate::captcha::get_public_captcha_config(&state.pool).await?
+    } else {
+        None
+    };
     Ok(ApiOk(LoginOptionsResponse {
         tenant: tenant_of_host(&state, &headers),
-        signup: crate::signup::is_available(&state, &headers).await?,
+        signup,
+        captcha,
     }))
 }
 

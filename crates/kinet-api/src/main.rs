@@ -5,6 +5,8 @@ use std::time::Duration;
 use anyhow::Context;
 use kinet_api::auth::jwt::JwtService;
 use kinet_api::auth::{seed_user_with_role, Role};
+use kinet_api::captcha::verify::ReqwestCaptchaVerifier;
+use kinet_api::captcha::{apply_captcha_env_overrides, rotate_captcha_secret_key, CaptchaVerifier};
 use kinet_api::config::{build_pg_connect_options, Config};
 use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
@@ -100,7 +102,18 @@ async fn main() -> anyhow::Result<()> {
                 );
             }
             apply_smtp_env_overrides(&pool, &cipher, &config.smtp_overrides).await;
+            if let Err(err) = rotate_captcha_secret_key(&pool, &cipher).await {
+                tracing::error!(
+                    error = %err,
+                    "failed to rotate stored CAPTCHA secret ciphertext to the primary encryption key"
+                );
+            }
+            apply_captcha_env_overrides(&pool, &cipher, &config.captcha_overrides).await;
             let email_sender: Arc<dyn EmailSender> = Arc::new(LettreEmailSender);
+            let captcha_verifier: Arc<dyn CaptchaVerifier> = Arc::new(
+                ReqwestCaptchaVerifier::new()
+                    .context("failed to initialize CAPTCHA verification HTTP client")?,
+            );
 
             let jwt = Arc::new(init_jwt_service(&config)?);
             let decision = config
@@ -172,6 +185,7 @@ async fn main() -> anyhow::Result<()> {
                 avatar_uploads,
                 cipher,
                 email_sender,
+                captcha_verifier,
             });
             let listener = TcpListener::bind(addr)
                 .await

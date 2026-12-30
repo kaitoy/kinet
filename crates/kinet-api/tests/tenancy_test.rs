@@ -887,3 +887,76 @@ async fn changing_a_password_leaves_the_same_email_in_another_tenant_alone(pool:
         assert_eq!(login.err(), expected, "{slug}");
     }
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn platform_captcha_settings_are_restricted_to_super_admins(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let t = tenant(&pool, &state, "default").await;
+    let super_admin = common::create_tenant_user(
+        &pool,
+        DEFAULT_TENANT_ID,
+        "super-tenancy@example.com",
+        "Super Admin",
+        PASSWORD,
+        Role::SuperAdmin,
+        true,
+    )
+    .await;
+    let super_auth = common::bearer_for(&state, super_admin, Role::SuperAdmin);
+
+    // Unauthenticated callers receive 401.
+    let resp = common::send_request(
+        &app,
+        Method::GET,
+        "/api/v1/platform/captcha",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // Tenant admin, operator, and requester receive 403 for both GET and PATCH.
+    for auth in [&t.admin_auth, &t.operator_auth, &t.requester_auth] {
+        let (status, _) = call(&app, Method::GET, "/api/v1/platform/captcha", None, auth).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _) = call(
+            &app,
+            Method::PATCH,
+            "/api/v1/platform/captcha",
+            Some(json!({ "provider": "none" })),
+            auth,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    // Super admin can read and update platform CAPTCHA settings.
+    let (status, initial) = call(
+        &app,
+        Method::GET,
+        "/api/v1/platform/captcha",
+        None,
+        &super_auth,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{initial}");
+    assert_eq!(initial["provider"], "none");
+
+    let (status, updated) = call(
+        &app,
+        Method::PATCH,
+        "/api/v1/platform/captcha",
+        Some(json!({
+            "provider": "hcaptcha",
+            "site_key": "hc-site",
+            "secret_key": "hc-secret"
+        })),
+        &super_auth,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["provider"], "hcaptcha");
+    assert_eq!(updated["secret_key_set"], true);
+}

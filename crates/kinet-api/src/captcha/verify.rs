@@ -313,10 +313,8 @@ impl CaptchaVerifier for ReqwestCaptchaVerifier {
             match config.provider {
                 CaptchaProvider::None => Ok(()),
                 CaptchaProvider::Turnstile => {
-                    let mut pairs = vec![
-                        ("secret", config.secret_key.as_str()),
-                        ("response", token),
-                    ];
+                    let mut pairs =
+                        vec![("secret", config.secret_key.as_str()), ("response", token)];
                     if let Some(ip) = client_ip {
                         pairs.push(("remoteip", ip));
                     }
@@ -633,7 +631,9 @@ mod tests {
             .await
             .expect("checkbox valid token must pass");
         assert_eq!(
-            verifier.verify(&checkbox_cfg, "checkbox-invalid", None).await,
+            verifier
+                .verify(&checkbox_cfg, "checkbox-invalid", None)
+                .await,
             Err(CaptchaVerifyError::Rejected)
         );
 
@@ -651,7 +651,9 @@ mod tests {
             Err(CaptchaVerifyError::Rejected)
         );
         assert_eq!(
-            verifier.verify(&score_cfg, "score-wrong-action", None).await,
+            verifier
+                .verify(&score_cfg, "score-wrong-action", None)
+                .await,
             Err(CaptchaVerifyError::Rejected)
         );
         assert_eq!(

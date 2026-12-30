@@ -69,6 +69,8 @@ impl Modify for SecurityAddon {
         crate::tenants::update_tenant,
         crate::tenants::list_tenant_users,
         crate::tenants::list_impersonations,
+        crate::captcha::routes::platform_get_captcha_settings,
+        crate::captcha::routes::platform_update_captcha_settings,
         crate::auth::routes::logout,
         crate::auth::routes::me,
         crate::auth::routes::update_me,
@@ -169,6 +171,14 @@ impl Modify for SecurityAddon {
             crate::auth::routes::JwkKey,
             crate::auth::routes::JwksResponse,
             crate::auth::routes::LoginRequest,
+            crate::auth::routes::LoginOptionsResponse,
+            crate::captcha::CaptchaProvider,
+            crate::captcha::RecaptchaMode,
+            crate::captcha::PublicCaptchaConfig,
+            crate::captcha::CaptchaSettingsResponse,
+            crate::captcha::UpdateCaptchaSettingsRequest,
+            crate::signup::SignupRequest,
+            crate::signup::CompleteSignupRequest,
             crate::auth::routes::AuthUserSummary,
             crate::auth::routes::AuthTokenResponse,
             crate::auth::routes::UserProfileResponse,
@@ -366,6 +376,7 @@ mod tests {
             "/api/v1/platform/tenants/{id}",
             "/api/v1/platform/tenants/{id}/users",
             "/api/v1/platform/impersonations",
+            "/api/v1/platform/captcha",
         ];
 
         for expected in expected_paths {

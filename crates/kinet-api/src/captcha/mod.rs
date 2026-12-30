@@ -1,6 +1,12 @@
 //! Platform-scoped CAPTCHA settings, secret encryption/rotation, env overrides, and verification contract.
 
+pub mod routes;
 pub mod verify;
+
+/// Build the router containing the platform CAPTCHA administration endpoints.
+pub fn router() -> axum::Router<crate::AppState> {
+    routes::router()
+}
 
 use std::fmt;
 
@@ -473,12 +479,18 @@ pub async fn resolve_captcha_config(
     }
 
     let Some(site_key) = non_empty_trimmed(row.site_key.as_deref()) else {
-        tracing::error!(provider = provider.as_str(), "active CAPTCHA provider is missing site_key; failing closed");
+        tracing::error!(
+            provider = provider.as_str(),
+            "active CAPTCHA provider is missing site_key; failing closed"
+        );
         return Ok(CaptchaResolveState::Misconfigured);
     };
 
     let Some(ciphertext) = row.secret_key_ciphertext.as_deref() else {
-        tracing::error!(provider = provider.as_str(), "active CAPTCHA provider is missing secret_key; failing closed");
+        tracing::error!(
+            provider = provider.as_str(),
+            "active CAPTCHA provider is missing secret_key; failing closed"
+        );
         return Ok(CaptchaResolveState::Misconfigured);
     };
 
@@ -734,7 +746,8 @@ fn merge_and_validate_captcha(
     let mut errors = Vec::new();
     let mut invalid_fields = Vec::new();
 
-    let existing_provider = CaptchaProvider::parse(&existing.provider).unwrap_or(CaptchaProvider::None);
+    let existing_provider =
+        CaptchaProvider::parse(&existing.provider).unwrap_or(CaptchaProvider::None);
     let provider = req.provider.unwrap_or(existing_provider);
 
     let recaptcha_mode = match req.recaptcha_mode {
@@ -809,9 +822,8 @@ fn merge_and_validate_captcha(
     // Enterprise project ID requires entering a new secret key (or explicitly clearing it when
     // disabling).
     let existing_project_id = non_empty_trimmed(existing.project_id.as_deref());
-    let switching_active_provider = existing_provider.is_enabled()
-        && provider.is_enabled()
-        && existing_provider != provider;
+    let switching_active_provider =
+        existing_provider.is_enabled() && provider.is_enabled() && existing_provider != provider;
     let changing_recaptcha_project = existing_provider == CaptchaProvider::RecaptchaEnterprise
         && provider == CaptchaProvider::RecaptchaEnterprise
         && existing_project_id != project_id;
@@ -882,7 +894,9 @@ fn merge_optional_text(
             let trimmed = non_empty_trimmed(Some(&raw));
             if let Some(ref val) = trimmed {
                 if val.chars().count() > max_chars {
-                    errors.push(format!("{field_name} must be at most {max_chars} characters"));
+                    errors.push(format!(
+                        "{field_name} must be at most {max_chars} characters"
+                    ));
                     push_unique(invalid_fields, field_name);
                     return None;
                 }
