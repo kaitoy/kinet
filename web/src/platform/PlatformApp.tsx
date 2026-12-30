@@ -9,6 +9,7 @@ import { ProfileView } from '@/shared/ProfileView';
 import { TenantSwitcher } from '@/shared/TenantSwitcher';
 import { UserProfileMenu } from '@/shared/UserProfileMenu';
 import { useWorkspaceTheme } from '@/shared/theme';
+import { CaptchaSettingsView } from './CaptchaSettingsView';
 import { ImpersonationsView } from './ImpersonationsView';
 import { SmtpSettingsView } from './SmtpSettingsView';
 import { TenantDetailView } from './TenantDetailView';
@@ -18,6 +19,7 @@ const SECTIONS = [
   { to: '/platform/tenants', label: 'Tenants' },
   { to: '/platform/impersonations', label: 'Impersonation History' },
   { to: '/platform/email', label: 'Email Delivery' },
+  { to: '/platform/captcha', label: 'Sign-up CAPTCHA' },
 ];
 
 /**
@@ -103,6 +105,7 @@ export default function PlatformApp() {
             <Route path="tenants/:tenantId" element={<TenantDetailView />} />
             <Route path="impersonations" element={<ImpersonationsView />} />
             <Route path="email" element={<SmtpSettingsView />} />
+            <Route path="captcha" element={<CaptchaSettingsView />} />
             <Route
               path="profile"
               element={

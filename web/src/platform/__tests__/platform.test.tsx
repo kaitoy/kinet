@@ -114,6 +114,27 @@ describe('Platform Administration', () => {
     expect(screen.getByRole('combobox', { name: 'Browse tenant' }).textContent).toBe('No tenant');
   });
 
+  it('navigates to Sign-up CAPTCHA settings via the platform navigation bar', async () => {
+    mockFetch({
+      '/api/v1/auth/refresh': () => jsonResponse(session()),
+      '/api/v1/platform/tenants': () => jsonResponse(pageOf([ACME])),
+      '/api/v1/platform/captcha': () =>
+        jsonResponse({
+          provider: 'none',
+          site_key: null,
+          secret_key_set: false,
+          project_id: null,
+          recaptcha_mode: 'checkbox',
+          min_score: 0.5,
+          updated_at: '2026-12-30T00:00:00Z',
+        }),
+    });
+    renderApp('/platform/tenants');
+    const captchaLink = await screen.findByRole('link', { name: 'Sign-up CAPTCHA' });
+    fireEvent.click(captchaLink);
+    expect(await screen.findByLabelText(/captcha provider/i)).toBeTruthy();
+  });
+
   /** Serves `total` tenants page by page and returns the queries of the tenant table so far. */
   function serveTenants(total: () => number) {
     mockFetch({
