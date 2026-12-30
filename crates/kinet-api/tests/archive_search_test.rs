@@ -192,6 +192,7 @@ async fn archive_sweep_keeps_link_active_while_one_endpoint_open_and_reopen_rest
             archived_links: 0,
             archived_attachments: 0,
             archived_watchers: 0,
+            archived_approvals: 0,
         }
     );
 
@@ -241,6 +242,7 @@ async fn archive_sweep_keeps_link_active_while_one_endpoint_open_and_reopen_rest
             archived_links: 1,
             archived_attachments: 0,
             archived_watchers: 0,
+            archived_approvals: 0,
         }
     );
 
@@ -985,6 +987,7 @@ async fn archive_sweep_respects_advisory_lock_retention_and_reopen_targets_all_t
             archived_links: 0,
             archived_attachments: 0,
             archived_watchers: 0,
+            archived_approvals: 0,
         }
     );
 
@@ -1001,6 +1004,7 @@ async fn archive_sweep_respects_advisory_lock_retention_and_reopen_targets_all_t
             archived_links: 1,
             archived_attachments: 0,
             archived_watchers: 0,
+            archived_approvals: 0,
         }
     );
 
@@ -2130,6 +2134,7 @@ async fn archive_sweep_overrides_pool_statement_timeout_locally(pool: sqlx::PgPo
             archived_links: 0,
             archived_attachments: 0,
             archived_watchers: 0,
+            archived_approvals: 0,
         }
     );
 

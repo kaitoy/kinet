@@ -1,4 +1,6 @@
 pub mod api_doc;
+/// Multi-step approvals of Change Requests and Requests, with policies and status gates.
+pub mod approvals;
 /// Ticket and comment file attachments backed by S3-compatible object storage.
 pub mod attachments;
 pub mod auth;
@@ -98,6 +100,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .merge(api_doc::router())
+        .merge(approvals::router())
         .merge(attachments::router(
             state.config.attachment_max_bytes,
             state.config.attachment_part_bytes,

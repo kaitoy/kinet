@@ -2755,6 +2755,7 @@ mod tests {
             "STORAGE_ACCESS_KEY_ID",
             "STORAGE_SECRET_ACCESS_KEY",
             "SMTP_PASSWORD",
+            "CAPTCHA_SECRET_KEY",
         ];
 
         for (rel_path, exemptions) in [

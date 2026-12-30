@@ -9,11 +9,11 @@ description: アプリ内通知、メール送信、メールスレッド化、�
 
 ## 通知が届く条件 {#when-you-receive-notifications}
 
-アプリ内通知と送信メールは同じ 7 種類のイベントを使用し、ロールとチケットの公開範囲によって厳密にフィルタされます。
+アプリ内通知と送信メールは同じ 9 種類のイベントを使用し、ロールとチケットの公開範囲によって厳密にフィルタされます。
 
 ### Operator Workbench {#operator-workbench}
 
-`Admin` および `Operator` アカウントは次の 7 種類のイベントを受信できます。
+`Admin` および `Operator` アカウントは次の 9 種類のイベントを受信できます。
 
 | イベント | イベントキー | 発生する条件 |
 |---|---|---|
@@ -24,19 +24,22 @@ description: アプリ内通知、メール送信、メールスレッド化、�
 | **Public comment** | `public_comment_added` | 自分が担当しているチケット、所属グループに割り当てられているチケット、またはウォッチしているチケットに公開コメントが追加されたとき。 |
 | **Internal note** | `internal_comment_added` | 自分が担当しているチケット、所属グループに割り当てられているチケット、またはウォッチしているチケットに内部メモが追加されたとき。 |
 | **Priority escalated** | `priority_escalated` | 自分が担当しているチケット、所属グループに割り当てられているチケット、またはウォッチしているチケットの優先度がより高い緊急度へ引き上げられたとき（例: `Medium` から `High`、`High` から `Urgent`）。 |
+| **Approval requested** | `approval_requested` | チケットが自分の[承認](./approvals.md)を待っているとき。 |
+| **Approval decided** | `approval_decided` | 自分が担当している、または自分が承認を申請したチケットの承認ステップが承認または却下されたとき。 |
 
 ### Requester Portal {#requester-portal}
 
-`Requester` アカウントが受信するのは次の 3 種類のみであり、対象は自分が起票者または登録済み参加者である `Inquiry` と `Request` チケット**のみ**に制限されます。
+`Requester` アカウントが受信するのは次の 4 種類のみです。**Approval requested** を除き、対象は自分が起票者または登録済み参加者である `Inquiry` と `Request` チケット**のみ**に制限されます。
 
 | イベント | イベントキー | 発生する条件 |
 |---|---|---|
 | **Ticket created** | `ticket_created` | 自分の代理として Inquiry または Request が作成されたとき（オペレーターによる起票など）。 |
 | **Status changed** | `ticket_status_changed` | 自分が起票した Inquiry または Request、あるいは参加者として共有されたチケットのステータスが変わったとき。 |
 | **Public comment** | `public_comment_added` | 自分が起票した、または参加している Inquiry や Request に新しい公開コメントが追加されたとき。 |
+| **Approval requested** | `approval_requested` | チケットが自分の[承認](./requester-portal.md#my-approvals)を待っているとき。Change Request と、自分では開けない Request も対象です。 |
 
 :::note Requester Portal の厳格な分離
-リクエスター向けの通知とメールには、内部メモ（`internal_comment_added`）、割り当て通知（`ticket_assigned`、`ticket_group_assigned`）、優先度引き上げ（`priority_escalated`）、オペレーター専用チケット種別（`Incident`、`Problem`、`Change Request`、`Release`）、オペレーターのグループ名、およびリクエスター非公開のカスタム項目は一切含まれません。
+リクエスター向けの通知とメールには、内部メモ（`internal_comment_added`）、割り当て通知（`ticket_assigned`、`ticket_group_assigned`）、優先度引き上げ（`priority_escalated`）、オペレーター専用チケット種別（`Incident`、`Problem`、`Change Request`、`Release`。Change Request の承認依頼を除く）、オペレーターのグループ名、およびリクエスター非公開のカスタム項目は一切含まれません。
 :::
 
 ### 重複の統合とプライバシー {#deduplication-and-privacy}
@@ -59,7 +62,7 @@ description: アプリ内通知、メール送信、メールスレッド化、�
 
 - **チケットキー付き件名**: すべてのメール件名は `[KEY]` で始まります（例: `[INQ-12] New comment: Password reset`）。メールクライアントでの振り分けや検索が容易です。
 - **スレッド化**: 同一チケットに対する後続メールには標準のスレッドヘッダー（`Message-ID`、`In-Reply-To`、`References`）が付与され、メールクライアント上で 1 つのスレッドにまとめられます。
-- **ロールに応じたディープリンク**: サーバーで `APP_BASE_URL` が設定されている場合、`Admin`・`Operator` 宛てには `/ops/tickets/{id}`、`Requester` 宛てには `/portal/tickets/{id}` への直接リンクが含まれます。リンクからサインインすると、該当ワークスペース内の対象チケットへ直接移動します。`APP_BASE_URL` が未設定の場合、リンクは省略されます。
+- **ロールに応じたディープリンク**: サーバーで `APP_BASE_URL` が設定されている場合、`Admin`・`Operator` 宛てには `/ops/tickets/{id}`、`Requester` 宛てには `/portal/tickets/{id}`（承認依頼では `/portal/approvals`）への直接リンクが含まれます。リンクからサインインすると、該当ワークスペース内の対象チケットへ直接移動します。`APP_BASE_URL` が未設定の場合、リンクは省略されます。
 - **送信レート制御・公平な配信・クォータ・リトライ**: メールは永続的な送信キューを経由し、設定された送信レート（既定: 毎秒 5 通）で、テナント間のラウンドロビンにより公平に配信されるため、1 つのテナントの大量イベントが他テナントの通知を遅延させることはありません。テナントごと・宛先ごとの 1 日あたり送信上限とテナントごとの保留キュー上限により大量送信を防止し、上限に達した場合は超過分のメール送信のみをスキップしてアプリ内通知は継続します。一時的なリレーエラー・タイムアウト・認証エラーは指数バックオフ＋ジッター（15 秒〜最大 1 時間）で既定最大 9 回まで自動再試行されます。恒久的なエラー（無効なアドレスや受信拒否など）や最大試行回数に達したメールは **Delivery Queue** に **Failed**（デッドレター）として保持され、管理者が確認・再試行・削除できます。送信済み（`Sent`）レコードは既定で 30 日間保持されます。
 - **有効化時の過去通知の一斉送信を防止**: SMTP 配信が有効なあいだだけメールがキューに登録されるため、後からメール通知を有効にしても過去の更新が一斉送信されることはありません。
 
@@ -71,8 +74,8 @@ description: アプリ内通知、メール送信、メールスレッド化、�
 
 1. **Profile**（Operator Workbench は `/ops/profile`、Requester Portal は `/portal/profile`）を開くか、[通知履歴](#notification-history) のツールバーから **Email Preferences** をクリックします。
 2. **Email Notifications** カードで各イベントのスイッチを切り替えます。
-   - `Admin`・`Operator` アカウントには 7 種類すべてのイベントが表示されます。
-   - `Requester` アカウントにはポータル対象の 3 種類（`Ticket created`、`Status changed`、`Public comment`）だけが表示されます。
+   - `Admin`・`Operator` アカウントには 9 種類すべてのイベントが表示されます。
+   - `Requester` アカウントにはポータル対象の 4 種類（`Ticket created`、`Status changed`、`Public comment`、`Approval requested`）だけが表示されます。
 3. 変更は即座に保存されます。初期状態では許可された全イベントが**有効**です。
 
 管理者がシステム全体のメール送信を無効にしている場合、その旨の案内が表示されますが、選択した設定は保存され、配信が有効になりしだい適用されます。また、**Profile** 上部で自分のメールアドレスが **Unverified** となっているあいだは通知メールの送信が一時停止されるため、**Resend verification email** で確認リンクを送信して確認を完了してください。

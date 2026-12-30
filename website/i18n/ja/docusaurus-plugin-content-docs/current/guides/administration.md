@@ -1,11 +1,11 @@
 ---
 title: 管理機能
-description: ユーザー・ロール・パスワード・ユーザーグループ・チケットキュー、実行時のカスタムチケット項目、およびメール配信キューの管理。
+description: ユーザー・ロール・パスワード・ユーザーグループ・チケットキュー・承認ポリシー、実行時のカスタムチケット項目、およびメール配信キューの管理。
 ---
 
 # 管理機能
 
-管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**User Groups**、**Queues**、**Ticket Fields**、**Delivery Queue** の 5 つの管理画面を利用できます。管理できるのは自分の[テナント](../concepts/tenants.md)だけです。テナントそのものとメールサーバーの管理は[プラットフォーム管理](./platform-administration.md)で行います。
+管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**User Groups**、**Queues**、**Approval Policies**、**Ticket Fields**、**Delivery Queue** の 6 つの管理画面を利用できます。管理できるのは自分の[テナント](../concepts/tenants.md)だけです。テナントそのものとメールサーバーの管理は[プラットフォーム管理](./platform-administration.md)で行います。
 
 ## ユーザー管理 {#user-management}
 
@@ -56,6 +56,10 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 
 変更は同期が完了しだい、接続中のすべての Workbench に反映されます。
 
+## 承認ポリシー {#approval-policies}
+
+**Administration → Approval Policies**（`POL`）では、Change Request と Request が特定のステータスへ進む前に承認を必須にできます。設定項目は[承認](./approvals.md#policies)を参照してください。
+
 ## チケット項目のカスタマイズ {#ticket-fields-customization}
 
 **Administration → Ticket Fields**（`FLD`）では、kinet を再起動・再デプロイすることなく、ステータス・優先度・カスタム詳細項目を実行時にカスタマイズできます。
@@ -78,7 +82,7 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 | **Date / Time** | ISO-8601 タイムスタンプ入力 |
 | **Boolean (Yes / No)** | 3 状態セレクト（`Not set`、`Yes`、`No`） |
 
-各カスタム項目には `snake_case` の `field_key`（`^[a-z][a-z0-9_]{0,63}$`、予約済みチケットカラム `id`、`ticket_key`、`status`、`priority` などと重複不可）を指定します。表示ラベル、**Required**（必須）、デフォルト値、プレースホルダー、表示順、および **Requester-visible**（Inquiry/Request で Requester Portal へ公開するか）を設定できます。
+各カスタム項目には `snake_case` の `field_key`（`^[a-z][a-z0-9_]{0,63}$`、予約済みチケットカラム `id`、`ticket_key`、`status`、`priority` などと重複不可）を指定します。表示ラベル、**Required**（必須）、デフォルト値、プレースホルダー、表示順、および **Requester-visible**（Inquiry/Request で Requester Portal へ公開するか。Change Request では[ポータルの承認者](./approvals.md#policies)に表示するか）を設定できます。
 
 各テナントで定義できるチケット項目は組み込み項目を含めて合計 **100** 個まで、単一選択・複数選択項目の選択肢は 1 項目あたり **200** 個までです。デフォルト値は **Text** が 500 文字以内、**Long Text** が 4,000 文字以内、JSON 全体で 4 KiB 以内に制限されています。
 

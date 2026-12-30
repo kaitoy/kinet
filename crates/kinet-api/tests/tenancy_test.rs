@@ -218,6 +218,36 @@ async fn records_of_another_tenant_are_not_found(pool: PgPool) {
     )
     .await;
     let queue = uuid_of(&queue["id"]);
+    let policy_body = |approver: Uuid| {
+        json!({
+            "name": "CAB", "ticket_type": "change_request", "trigger_status": "submitted",
+            "gated_statuses": ["scheduled"], "quorum_mode": "any",
+            "approver_user_ids": [approver],
+        })
+    };
+    let (_, policy) = call(
+        &app,
+        Method::POST,
+        "/api/v1/approval-policies",
+        Some(policy_body(a.operator)),
+        &a.admin_auth,
+    )
+    .await;
+    let policy = uuid_of(&policy["id"]);
+    let change = Uuid::now_v7();
+    let op = json!({ "op": "PUT", "table": "tickets", "id": change, "data": {
+        "ticket_type": "change_request", "title": "A change", "status": "submitted",
+        "requester_id": a.requester } });
+    let (status, body) = upload(&app, &a.operator_auth, op).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let approval: Uuid = sqlx::query_scalar("SELECT id FROM ticket_approvals")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let ad_hoc = json!({
+        "title": "x", "gated_statuses": ["scheduled"], "quorum_mode": "any",
+        "approver_user_ids": [b.operator],
+    });
     let (field, option): (Uuid, Uuid) = sqlx::query_as(
         "SELECT f.id, o.id FROM ticket_field_definitions f
          JOIN ticket_field_options o ON o.field_definition_id = f.id
@@ -335,6 +365,46 @@ async fn records_of_another_tenant_are_not_found(pool: PgPool) {
             None,
         ),
         (
+            Method::PUT,
+            format!("/api/v1/approval-policies/{policy}"),
+            Some(policy_body(b.operator)),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/v1/approval-policies/{policy}"),
+            None,
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/tickets/{change}/approvals"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/tickets/{change}/approvals"),
+            Some(ad_hoc),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/tickets/{change}/approvals/override"),
+            Some(json!({ "reason": "x" })),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/approvals/{approval}/decide"),
+            Some(json!({ "decision": "approve" })),
+        ),
+        (
+            Method::POST,
+            format!("/api/v1/approvals/{approval}/cancel"),
+            None,
+        ),
+        (
+            Method::PUT,
+            format!("/api/v1/approvals/{approval}/approvers"),
+            Some(json!({ "approver_user_ids": [b.operator] })),
+        ),
+        (
             Method::PATCH,
             format!("/api/v1/users/{}", a.operator),
             Some(json!({ "is_active": false })),
@@ -384,6 +454,35 @@ async fn records_of_another_tenant_are_not_found(pool: PgPool) {
         let (status, json) = call(&app, method.clone(), &uri, body, &b.admin_auth).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {json}");
     }
+
+    // Tenant A's users cannot approve for tenant B, and its approvals are not listed there.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/approval-policies",
+        Some(policy_body(a.operator)),
+        &b.admin_auth,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/portal/approvals/{approval}/decide"),
+        Some(json!({ "decision": "approve" })),
+        &b.requester_auth,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, mine) = call(
+        &app,
+        Method::GET,
+        "/api/v1/portal/approvals",
+        None,
+        &b.requester_auth,
+    )
+    .await;
+    assert_eq!(mine["total"], 0);
 
     // Nor through the sync upload, whether as the target or as a reference.
     let own = Uuid::now_v7();
@@ -442,7 +541,11 @@ async fn records_of_another_tenant_are_not_found(pool: PgPool) {
     assert_eq!(uuid_of(&found["items"][0]["id"]), own);
     let (_, users) = call(&app, Method::GET, "/api/v1/users", None, &b.admin_auth).await;
     assert_eq!(users["total"], 3, "{users}");
-    for uri in ["/api/v1/user-groups", "/api/v1/ticket-queues"] {
+    for uri in [
+        "/api/v1/user-groups",
+        "/api/v1/ticket-queues",
+        "/api/v1/approval-policies",
+    ] {
         let (_, items) = call(&app, Method::GET, uri, None, &b.admin_auth).await;
         assert_eq!(items["items"], json!([]), "{uri}");
         assert_eq!(items["total"], 0, "{uri}");

@@ -19,6 +19,10 @@ LOCK TABLE
   ticket_audit_logs,
   ticket_links,
   ticket_watchers,
+  ticket_approval_decisions,
+  ticket_approvals,
+  approval_policy_approvers,
+  approval_policies,
   attachment_upload_sessions,
   ticket_attachments,
   ticket_comments,
@@ -47,6 +51,10 @@ IN ACCESS EXCLUSIVE MODE;
 DELETE FROM ticket_audit_logs;
 DELETE FROM ticket_links;
 DELETE FROM ticket_watchers;
+DELETE FROM ticket_approval_decisions;
+DELETE FROM ticket_approvals;
+-- Visitor-created policies would gate the demo tickets; their approvers go with them.
+DELETE FROM approval_policies;
 DELETE FROM attachment_upload_sessions;
 -- Attachment metadata only; demo-reset.sh purges S3 objects and incomplete multipart uploads
 -- in STORAGE_BUCKET (with the bucket's 2-day lifecycle rule as a safety net).

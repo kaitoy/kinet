@@ -6,21 +6,12 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { SELECT_EMPTY_VALUE, fromSelectValue, toSelectValue } from '@/lib/utils';
 import type { TableHeaderFilterOption as Option } from '@/components/ui/table-header-menu';
 import { UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
 import { getAllStatusOptions, getPriorityOptions, getStatusOptions } from '@/shared/ticketSchema';
 import {
   TICKET_TYPES,
   TICKET_TYPE_LABELS,
-  type TicketFieldOption,
   type TicketQueueFilter,
   type TicketQueueRecord,
   type TicketSchemaBundle,
@@ -30,6 +21,7 @@ import {
 } from '@/shared/types';
 import { useAdminRequest } from '@/shared/useAdminRequest';
 import { EditOnly } from '../readOnly';
+import { OptionSelect, toOptions } from './OptionSelect';
 
 /** Props for {@link QueuesView}. */
 export interface QueuesViewProps {
@@ -100,10 +92,6 @@ function draftToBody(draft: QueueDraft) {
     filter_definition: Object.fromEntries(Object.entries(draft.filter).filter(([, v]) => v)),
     display_order: Number(draft.displayOrder) || 0,
   };
-}
-
-function toOptions(options: readonly TicketFieldOption[]): Option[] {
-  return options.map((o) => ({ value: o.option_key, label: o.label }));
 }
 
 function labelOf(options: readonly Option[], value: string): string {
@@ -217,6 +205,7 @@ export function QueuesView({ queues, groups, operators, schema, onBackToActive }
             key={key}
             id={`${prefix}-${key}`}
             label={label}
+            emptyLabel="Any"
             value={draft.filter[key]}
             options={optionsFor(key, draft.filter.ticketType)}
             onChange={(value) => setFilter(key, value)}
@@ -369,36 +358,5 @@ export function QueuesView({ queues, groups, operators, schema, onBackToActive }
         ))}
       </ul>
     </section>
-  );
-}
-
-interface OptionSelectProps {
-  id: string;
-  label: string;
-  /** Label of the `''` choice. */
-  emptyLabel?: string;
-  value: string;
-  options: readonly Option[];
-  onChange: (value: string) => void;
-}
-
-function OptionSelect({ id, label, emptyLabel = 'Any', value, options, onChange }: OptionSelectProps) {
-  return (
-    <div className="flex flex-col gap-1">
-      <Label htmlFor={id}>{label}</Label>
-      <Select value={toSelectValue(value)} onValueChange={(next) => onChange(fromSelectValue(next))}>
-        <SelectTrigger id={id} className="w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={SELECT_EMPTY_VALUE}>{emptyLabel}</SelectItem>
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
   );
 }

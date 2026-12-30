@@ -35,7 +35,7 @@ const MAX_EMAIL_COMMENT_CHARS: usize = 2000;
 const EMAIL_FOOTER: &str =
     "Manage your email notification preferences in your kinet profile settings.";
 
-const ALL_NOTIFICATION_TYPES: [NotificationType; 7] = [
+const ALL_NOTIFICATION_TYPES: [NotificationType; 9] = [
     NotificationType::TicketCreated,
     NotificationType::TicketAssigned,
     NotificationType::TicketGroupAssigned,
@@ -43,12 +43,15 @@ const ALL_NOTIFICATION_TYPES: [NotificationType; 7] = [
     NotificationType::PublicCommentAdded,
     NotificationType::InternalCommentAdded,
     NotificationType::PriorityEscalated,
+    NotificationType::ApprovalRequested,
+    NotificationType::ApprovalDecided,
 ];
 
-const REQUESTER_NOTIFICATION_TYPES: [NotificationType; 3] = [
+const REQUESTER_NOTIFICATION_TYPES: [NotificationType; 4] = [
     NotificationType::TicketCreated,
     NotificationType::TicketStatusChanged,
     NotificationType::PublicCommentAdded,
+    NotificationType::ApprovalRequested,
 ];
 
 /// Supported unified in-app and outbound email notification event types.
@@ -69,6 +72,10 @@ pub enum NotificationType {
     InternalCommentAdded,
     /// A ticket's priority was escalated to a more urgent level.
     PriorityEscalated,
+    /// The recipient is asked to approve or reject an approval step.
+    ApprovalRequested,
+    /// An approval step of a ticket was approved or rejected.
+    ApprovalDecided,
 }
 
 impl NotificationType {
@@ -82,6 +89,8 @@ impl NotificationType {
             "public_comment_added" => Ok(Self::PublicCommentAdded),
             "internal_comment_added" => Ok(Self::InternalCommentAdded),
             "priority_escalated" => Ok(Self::PriorityEscalated),
+            "approval_requested" => Ok(Self::ApprovalRequested),
+            "approval_decided" => Ok(Self::ApprovalDecided),
             other => Err(ApiError::Validation(format!(
                 "invalid notification_type '{other}'"
             ))),
@@ -98,6 +107,8 @@ impl NotificationType {
             Self::PublicCommentAdded => "public_comment_added",
             Self::InternalCommentAdded => "internal_comment_added",
             Self::PriorityEscalated => "priority_escalated",
+            Self::ApprovalRequested => "approval_requested",
+            Self::ApprovalDecided => "approval_decided",
         }
     }
 
@@ -212,7 +223,8 @@ pub(crate) struct EmailContentInput<'a> {
     pub status_change: Option<(&'a str, &'a str)>,
     /// `(from_label, to_label)` priority labels for `priority_escalated` (workbench only).
     pub priority_change: Option<(&'a str, &'a str)>,
-    /// Raw comment body excerpt for comment notifications (internal notes are workbench only).
+    /// Raw comment body excerpt for comment notifications (internal notes are workbench only),
+    /// or the approval step summary for approval notifications.
     pub comment_body: Option<&'a str>,
     /// Optional configured `APP_BASE_URL` origin.
     pub app_base_url: Option<&'a str>,
@@ -368,6 +380,17 @@ pub(crate) fn format_notification_content(
                 .or(default_body);
             (format!("New internal note on {ticket_key}"), body, payload)
         }
+        NotificationType::ApprovalRequested | NotificationType::ApprovalDecided => {
+            let title = if kind == NotificationType::ApprovalRequested {
+                format!("Your approval is requested on {ticket_key}")
+            } else {
+                format!("Approval decided on {ticket_key}")
+            };
+            let body = comment_body
+                .map(|s| truncate_chars(s, MAX_BODY_CHARS))
+                .or(default_body);
+            (title, body, payload)
+        }
         NotificationType::PriorityEscalated => {
             if let Some((from_priority, to_priority, from_label, to_label)) = priority_change {
                 if let Some(obj) = payload.as_object_mut() {
@@ -442,6 +465,8 @@ pub(crate) fn format_email_content(input: &EmailContentInput<'_>) -> RenderedEma
         },
         NotificationType::PublicCommentAdded => "New comment".to_string(),
         NotificationType::InternalCommentAdded => "New internal note".to_string(),
+        NotificationType::ApprovalRequested => "Approval requested".to_string(),
+        NotificationType::ApprovalDecided => "Approval decided".to_string(),
         NotificationType::PriorityEscalated => {
             if is_workbench {
                 match input.priority_change {
@@ -484,6 +509,12 @@ pub(crate) fn format_email_content(input: &EmailContentInput<'_>) -> RenderedEma
         NotificationType::PublicCommentAdded => {
             format!("New comment on {clean_key}{by_actor}{summary_title_suffix}")
         }
+        NotificationType::ApprovalRequested => {
+            format!("Your approval is requested on {clean_key}{summary_title_suffix}")
+        }
+        NotificationType::ApprovalDecided => {
+            format!("Approval decided on {clean_key}{by_actor}{summary_title_suffix}")
+        }
         NotificationType::InternalCommentAdded => {
             if is_workbench {
                 format!("New internal note on {clean_key}{by_actor}{summary_title_suffix}")
@@ -520,7 +551,9 @@ pub(crate) fn format_email_content(input: &EmailContentInput<'_>) -> RenderedEma
                 sections.push(format!("Status: {from_label} -> {to_label}"));
             }
         }
-        NotificationType::PublicCommentAdded => {
+        NotificationType::PublicCommentAdded
+        | NotificationType::ApprovalRequested
+        | NotificationType::ApprovalDecided => {
             if let Some(comment) = input.comment_body.map(str::trim).filter(|s| !s.is_empty()) {
                 sections.push(truncate_chars(comment, MAX_EMAIL_COMMENT_CHARS));
             }
@@ -556,6 +589,9 @@ pub(crate) fn format_email_content(input: &EmailContentInput<'_>) -> RenderedEma
         .map(|base| {
             if is_workbench {
                 format!("{base}/ops/tickets/{}", input.ticket_id)
+            } else if input.kind == NotificationType::ApprovalRequested {
+                // Approvers may not be able to open the ticket itself.
+                format!("{base}/portal/approvals")
             } else {
                 format!("{base}/portal/tickets/{}", input.ticket_id)
             }
@@ -754,6 +790,7 @@ mod tests {
                 NotificationType::TicketCreated,
                 NotificationType::TicketStatusChanged,
                 NotificationType::PublicCommentAdded,
+                NotificationType::ApprovalRequested,
             ]
         );
         assert!(NotificationType::TicketCreated.is_allowed_for_role(Role::Requester));
@@ -763,8 +800,9 @@ mod tests {
         assert!(!NotificationType::TicketGroupAssigned.is_allowed_for_role(Role::Requester));
         assert!(!NotificationType::InternalCommentAdded.is_allowed_for_role(Role::Requester));
         assert!(!NotificationType::PriorityEscalated.is_allowed_for_role(Role::Requester));
+        assert!(!NotificationType::ApprovalDecided.is_allowed_for_role(Role::Requester));
 
-        let all_seven = [
+        let all_types = [
             NotificationType::TicketCreated,
             NotificationType::TicketAssigned,
             NotificationType::TicketGroupAssigned,
@@ -772,13 +810,15 @@ mod tests {
             NotificationType::PublicCommentAdded,
             NotificationType::InternalCommentAdded,
             NotificationType::PriorityEscalated,
+            NotificationType::ApprovalRequested,
+            NotificationType::ApprovalDecided,
         ];
         assert_eq!(
             NotificationType::allowed_for_role(Role::Operator),
-            &all_seven
+            &all_types
         );
-        assert_eq!(NotificationType::allowed_for_role(Role::Admin), &all_seven);
-        for kind in all_seven {
+        assert_eq!(NotificationType::allowed_for_role(Role::Admin), &all_types);
+        for kind in all_types {
             assert!(kind.is_allowed_for_role(Role::Operator));
             assert!(kind.is_allowed_for_role(Role::Admin));
             assert_eq!(NotificationType::parse(kind.as_str()).unwrap(), kind);

@@ -19,16 +19,19 @@ kinet enforces role-based access control at three layers: the web router, the AP
 | **Requester Portal (`/portal`)** | No (uses `/ops`) | No (uses `/ops`) | Yes (own and shared tickets only) |
 | **Watch tickets** | Yes | Yes | No |
 | **Share tickets by email address (participants)** | No | No | Yes (own tickets only) |
+| **Approve tickets when designated** | Yes | Yes | Yes (in the portal) |
+| **Add approval steps by hand** | Yes | Yes | No |
 | **Interactive API Docs (`/api-doc`)** | Yes | Yes | No |
 | **User Management (`Users`)** | Yes | No | No |
 | **Ticket Fields customization (`Ticket Fields`)** | Yes | No | No |
+| **Approval policies and emergency override** | Yes | No | No |
 
 A fourth role, **Super Admin** (`super_admin`), sits above the tenants: it manages them in its own workspace, browses any one of them read-only, and impersonates their users. See [Platform administration](../guides/platform-administration.md).
 
 ## Workspace isolation
 
 - **Administrators and Operators** sign in and are routed to `/ops`. Their browser downloads the Operator Workbench bundle, connects to PowerSync, and maintains a local OPFS SQLite copy of active tickets.
-- **Requesters** sign in and are routed to `/portal`. Their browser never downloads the Operator Workbench code, PowerSync SDK, or SQLite WebAssembly. Every request goes through dedicated `/api/v1/portal/*` REST endpoints scoped strictly to `Inquiry` and `Request` tickets that the requester owns or participates in. Cancelling a ticket and managing its participants stay limited to the owner.
+- **Requesters** sign in and are routed to `/portal`. Their browser never downloads the Operator Workbench code, PowerSync SDK, or SQLite WebAssembly. Every request goes through dedicated `/api/v1/portal/*` REST endpoints scoped strictly to `Inquiry` and `Request` tickets that the requester owns or participates in. Cancelling a ticket and managing its participants stay limited to the owner. Requesters named as approvers also see a summary of the tickets they approve, Change Requests included, but cannot open them.
 - Non-requester-visible custom fields, internal operator and group assignments, and all `Internal` comments are excluded on the server before any response leaves the API.
 
 ## Shadow-requester linking

@@ -4,13 +4,14 @@ use axum::response::IntoResponse;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
+use crate::approvals::{self, ApprovalContext, TicketState};
 use crate::auth::OperatorUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::emit::{
     emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
 };
-use crate::response::{ApiOk, ApiResponse};
+use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
@@ -20,9 +21,10 @@ struct ReopenLockRow {
     ticket_type: String,
     status: String,
     is_archived: bool,
+    details: Value,
 }
 
-/// Reopen a closed or archived ticket, restoring it, its comments, and connected links to active sync.
+/// Reopen a closed or archived ticket (in its initial status when approvals block the usual one), restoring it, its comments, and connected links to active sync.
 #[utoipa::path(
     post,
     path = "/api/v1/tickets/{id}/reopen",
@@ -46,18 +48,11 @@ pub async fn handle_reopen(
     Path(ticket_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    let request_id = headers
-        .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string);
-
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
 
     let row: ReopenLockRow = sqlx::query_as(
-        "SELECT ticket_type, status, is_archived
+        "SELECT ticket_type, status, is_archived, details
          FROM tickets
          WHERE id = $1 AND tenant_id = $2
          FOR UPDATE",
@@ -76,7 +71,33 @@ pub async fn handle_reopen(
         )));
     }
 
-    let target_status = schema.reopen_target_status(ticket_type)?;
+    let ctx = ApprovalContext {
+        schema: &schema,
+        config: &state.config,
+        tenant_id: operator.tenant_id,
+        actor_id: operator.user_id,
+        request_id: request_id(&headers),
+    };
+    let no_details = Map::new();
+    let details = row.details.as_object().unwrap_or(&no_details);
+    // Falls back to the initial status when approvals block the usual one.
+    let plan = approvals::plan_patch(
+        &mut tx,
+        &ctx,
+        ticket_id,
+        ticket_type,
+        TicketState {
+            status: &row.status,
+            details,
+        },
+        TicketState {
+            status: schema.reopen_target_status(ticket_type)?,
+            details,
+        },
+        false,
+    )
+    .await?;
+    let target_status = plan.status.as_str();
     let update_sql = format!(
         "UPDATE tickets
          SET status = $2,
@@ -113,7 +134,7 @@ pub async fn handle_reopen(
         operator.user_id,
         "reopened",
         &Value::Object(diffs),
-        request_id.as_deref(),
+        ctx.request_id,
     )
     .await?;
 
@@ -145,6 +166,9 @@ pub async fn handle_reopen(
         },
     )
     .await?;
+
+    approvals::after_status_write(&mut tx, &ctx, ticket_id, ticket_type, true, &plan.effects)
+        .await?;
 
     tx.commit().await?;
 

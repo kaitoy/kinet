@@ -26,6 +26,8 @@ export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
   public_comment_added: 'Public comment',
   internal_comment_added: 'Internal note',
   priority_escalated: 'Priority escalated',
+  approval_requested: 'Approval requested',
+  approval_decided: 'Approval decided',
 };
 
 /** Concise human-readable descriptions shown alongside email preference switches. */
@@ -37,6 +39,8 @@ export const NOTIFICATION_TYPE_DESCRIPTIONS: Record<NotificationType, string> = 
   public_comment_added: 'When a new public reply is posted on a ticket.',
   internal_comment_added: 'When an internal operator note is added to a ticket.',
   priority_escalated: 'When a ticket priority is raised to a higher urgency level.',
+  approval_requested: 'When a ticket is waiting for your approval.',
+  approval_decided: 'When an approval you requested, or one on your ticket, is decided.',
 };
 
 /** Returns the human-readable display label for a notification event type. */

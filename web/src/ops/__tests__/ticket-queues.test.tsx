@@ -122,6 +122,7 @@ describe('Ticket queues', () => {
       'My Groups',
       'Unassigned',
       'Watching',
+      'Pending My Approval',
       'High incidents',
       'Infra queue',
     ]);
@@ -133,21 +134,22 @@ describe('Ticket queues', () => {
       assigneeGroupId: 'unassigned',
     });
     expect(byView.watching.filters).toEqual({ watcherId: alice.id });
+    expect(byView.my_approvals.filters).toEqual({ approverId: alice.id });
     expect(byView[`queue:${makeQueue({}).id}`].filters).toEqual({
       ticketType: 'incident',
       priority: 'high',
     });
-    expect(result.current.map((q) => q.count)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(result.current.map((q) => q.count)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 
   it('TicketSidebar lists views with counts and selects them', () => {
     const onSelectView = vi.fn();
-    const onOpenQueues = vi.fn();
+    const onNavigate = vi.fn();
     render(
       <TicketSidebar
         selectedView="mine"
-        archiveOpen={false}
-        showUsersNav
+        activeView="tickets"
+        showAdminNav
         totalCount={3}
         countsByType={{
           incident: 0,
@@ -162,8 +164,7 @@ describe('Ticket queues', () => {
           { view: 'queue:q1', label: 'High incidents', prefix: 'Q', filters: {}, count: 7 },
         ]}
         onSelectView={onSelectView}
-        onOpenArchive={vi.fn()}
-        onOpenQueues={onOpenQueues}
+        onNavigate={onNavigate}
       />,
     );
     const mine = screen.getByRole('button', { name: /assigned to me/i });
@@ -172,7 +173,7 @@ describe('Ticket queues', () => {
     fireEvent.click(screen.getByRole('button', { name: /high incidents/i }));
     expect(onSelectView).toHaveBeenCalledWith('queue:q1');
     fireEvent.click(screen.getByRole('button', { name: /^que\s*queues$/i }));
-    expect(onOpenQueues).toHaveBeenCalled();
+    expect(onNavigate).toHaveBeenCalledWith('queues');
   });
 
   it('QueuesView creates group queues, toggles, deletes, and shows API errors', async () => {

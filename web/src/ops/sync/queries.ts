@@ -23,6 +23,8 @@ import {
   type TicketFieldDefinition,
   type TicketFieldOption,
   type TicketLinkRecord,
+  type TicketApprovalRecord,
+  type ApprovalDecisionRecord,
   type TicketWatcherRecord,
   type TicketRecord,
   type TicketSchemaBundle,
@@ -55,6 +57,8 @@ export interface TicketListFilters {
   assigneeGroupId?: string | 'unassigned' | 'all' | '' | readonly string[];
   /** Only tickets this user ID watches. */
   watcherId?: string;
+  /** Only tickets waiting for this user's approval now. */
+  approverId?: string;
   priority?: Priority | 'all' | '';
   search?: string;
   /** Per-column substring filter for `ticket_key`. */
@@ -104,6 +108,8 @@ export interface TicketDetailResult {
   attachments: TicketAttachmentRecord[];
   /** Watchers and request participants of the ticket, oldest first. */
   watchers: TicketWatcherRecord[];
+  /** Approval steps of the ticket, cancelled ones included, in step order. */
+  approvals: TicketApprovalRecord[];
   isLoading: boolean;
   error?: Error;
 }
@@ -458,6 +464,20 @@ export function buildActiveTicketsQuery(
     params.push(filters.watcherId);
   }
 
+  if (filters.approverId) {
+    clauses.push(
+      `t.closed_at IS NULL AND
+       t.id IN (SELECT a.ticket_id
+                FROM ticket_approval_decisions d
+                JOIN ticket_approvals a ON a.id = d.approval_id
+                WHERE d.approver_id = ? AND d.decision = 'pending' AND a.status = 'pending'
+                  AND NOT EXISTS (SELECT 1 FROM ticket_approvals e
+                                  WHERE e.ticket_id = a.ticket_id AND e.status = 'pending'
+                                    AND e.step_order < a.step_order))`,
+    );
+    params.push(filters.approverId);
+  }
+
   const trimmedTicketKey = filters.ticketKey?.trim();
   if (trimmedTicketKey) {
     clauses.push(`LOWER(t.ticket_key) LIKE ? ESCAPE '\\'`);
@@ -774,6 +794,61 @@ const TICKET_WATCHERS_SQL = `
   ORDER BY created_at ASC, id ASC
 `;
 
+const TICKET_APPROVALS_SQL = `
+  SELECT
+    a.id, a.ticket_id, a.from_policy, a.step_order, a.title, a.gated_statuses,
+    a.required_count, a.status, a.created_at,
+    (SELECT json_group_array(json_object(
+              'id', d.id, 'approver_id', d.approver_id, 'decision', d.decision,
+              'comment', d.comment, 'decided_at', d.decided_at))
+     FROM ticket_approval_decisions d
+     WHERE d.approval_id = a.id) AS decisions
+  FROM ticket_approvals a
+  WHERE a.ticket_id = ?
+  ORDER BY a.step_order ASC, a.created_at ASC, a.id ASC
+`;
+
+/** Raw `ticket_approvals` row with its aggregated votes read from local SQLite. */
+type SqliteApprovalRow = Omit<
+  TicketApprovalRecord,
+  'from_policy' | 'gated_statuses' | 'decisions'
+> & {
+  from_policy: number | boolean | null;
+  gated_statuses: string | null;
+  decisions: string | null;
+};
+
+/** Parses a JSON array column, treating missing or malformed text as empty. */
+export function parseJsonArray<T>(raw: string | null): T[] {
+  const parsed = parseSqliteJsonValue(raw);
+  return Array.isArray(parsed) ? (parsed as T[]) : [];
+}
+
+/** Converts a raw `ticket_approvals` row to the shape the REST API returns. */
+export function mapApprovalRow(row: SqliteApprovalRow): TicketApprovalRecord {
+  return {
+    ...row,
+    from_policy: parseSqliteBool(row.from_policy),
+    gated_statuses: parseJsonArray<string>(row.gated_statuses),
+    // UUIDv7 IDs sort by creation, that is in the order the approvers were added.
+    decisions: parseJsonArray<ApprovalDecisionRecord>(row.decisions).sort((a, b) =>
+      a.id < b.id ? -1 : 1,
+    ),
+  };
+}
+
+/** Reads the approval steps of a ticket once from local SQLite. */
+export async function queryTicketApprovals(
+  db: CommonPowerSyncDatabase,
+  ticketId: string,
+): Promise<TicketApprovalRecord[]> {
+  if (typeof db.getAll !== 'function') {
+    return [];
+  }
+  const rows = await db.getAll<SqliteApprovalRow>(TICKET_APPROVALS_SQL, [ticketId]);
+  return rows.map(mapApprovalRow);
+}
+
 const TICKET_LINKS_SQL = `
   SELECT
     l.id,
@@ -813,6 +888,10 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
     active,
   });
 
+  const approvalsResult = useQuery<SqliteApprovalRow>(TICKET_APPROVALS_SQL, singleParams, {
+    active,
+  });
+
   const ticket = useMemo(
     () => (active && ticketResult.data.length > 0 ? mapTicketRow(ticketResult.data[0]) : null),
     [active, ticketResult.data],
@@ -833,6 +912,10 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
     () => (active ? watchersResult.data : []),
     [active, watchersResult.data],
   );
+  const approvals = useMemo(
+    () => (active ? approvalsResult.data.map(mapApprovalRow) : []),
+    [active, approvalsResult.data],
+  );
 
   return {
     ticket,
@@ -840,6 +923,7 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
     links,
     attachments,
     watchers,
+    approvals,
     isLoading:
       active && (ticketResult.isLoading || commentsResult.isLoading || linksResult.isLoading),
     error: ticketResult.error ?? commentsResult.error ?? linksResult.error,

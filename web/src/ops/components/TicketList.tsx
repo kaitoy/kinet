@@ -22,8 +22,9 @@ import type {
   UserRecord,
 } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
+import { editVoidsApproval, isEmergencyChange } from '../approvals';
 import { updateTicketOptimistic, type UpdateTicketPatch } from '../sync/mutations';
-import type { TicketListFilters } from '../sync/queries';
+import { queryTicketApprovals, type TicketListFilters } from '../sync/queries';
 import {
   hasOpenMenuOverlay,
   hasOpenModalOverlay,
@@ -115,8 +116,24 @@ export function TicketList({
   const updateTicket = useMemo(
     () =>
       db
-        ? (ticket: TicketRecord, patch: UpdateTicketPatch) =>
-            updateTicketOptimistic(db, ticket.id, patch, schema)
+        ? async (ticket: TicketRecord, patch: UpdateTicketPatch) => {
+            // The ticket view warns about this before the edit; there is no room for that here.
+            if (
+              (patch.title !== undefined || patch.details !== undefined) &&
+              editVoidsApproval(
+                await queryTicketApprovals(db, ticket.id),
+                isEmergencyChange({
+                  ticket_type: ticket.ticket_type,
+                  details: (patch.details ?? ticket.details) as TicketRecord['details'],
+                }),
+              )
+            ) {
+              throw new Error(
+                'This change would void an approval. Open the ticket to edit it.',
+              );
+            }
+            await updateTicketOptimistic(db, ticket.id, patch, schema);
+          }
         : undefined,
     [db, schema],
   );
@@ -274,6 +291,7 @@ export function TicketList({
       (filters.assigneeId && filters.assigneeId !== 'all') ||
       (filters.assigneeGroupId && filters.assigneeGroupId !== 'all') ||
       filters.watcherId ||
+      filters.approverId ||
       filters.search?.trim() ||
       filters.ticketKey?.trim() ||
       filters.title?.trim() ||

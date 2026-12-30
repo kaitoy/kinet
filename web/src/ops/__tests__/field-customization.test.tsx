@@ -257,32 +257,29 @@ describe('Admin FieldCustomizationView', () => {
     const { rerender } = render(
       <TicketSidebar
         selectedView="all"
-        archiveOpen={false}
-        showUsersNav={false}
+        activeView="tickets"
         totalCount={0}
         countsByType={counts}
         onSelectView={vi.fn()}
-        onOpenArchive={vi.fn()}
+        onNavigate={vi.fn()}
       />,
     );
     expect(screen.queryByRole('button', { name: /ticket fields/i })).toBeNull();
 
-    const onOpenFields = vi.fn();
+    const onNavigate = vi.fn();
     rerender(
       <TicketSidebar
         selectedView="all"
-        archiveOpen={false}
-        showUsersNav={true}
+        activeView="tickets"
+        showAdminNav
         totalCount={0}
         countsByType={counts}
         onSelectView={vi.fn()}
-        onOpenArchive={vi.fn()}
-        onOpenUsers={vi.fn()}
-        onOpenFields={onOpenFields}
+        onNavigate={onNavigate}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /ticket fields/i }));
-    expect(onOpenFields).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith('fields');
   });
 
   it('hides non-effective controls when editing system fields and select fields', async () => {

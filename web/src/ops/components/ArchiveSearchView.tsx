@@ -33,17 +33,19 @@ import { apiFetch } from '@/shared/api';
 import { buildListQuery, type ListFilter } from '@/shared/listQuery';
 import { getDetailFields, getStatusOptions } from '@/shared/ticketSchema';
 import { type GrowingListStatus, useGrowingList } from '@/shared/useGrowingList';
-import type {
-  Page,
-  Priority,
-  TicketAttachmentRecord,
-  TicketCommentRecord,
-  TicketLinkRecord,
-  TicketRecord,
-  TicketSchemaBundle,
-  TicketType,
-  TicketWatcherRecord,
-  UserRecord,
+import {
+  APPROVAL_TICKET_TYPES,
+  type Page,
+  type Priority,
+  type TicketAttachmentRecord,
+  type TicketCommentRecord,
+  type TicketLinkRecord,
+  type TicketRecord,
+  type TicketSchemaBundle,
+  type TicketType,
+  type TicketApprovalRecord,
+  type TicketWatcherRecord,
+  type UserRecord,
 } from '@/shared/types';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { TicketDetail } from './TicketDetail';
@@ -64,6 +66,7 @@ interface ArchiveLists {
   attachments: LoadedList<TicketAttachmentRecord>;
   links: LoadedList<TicketLinkRecord>;
   watchers: LoadedList<TicketWatcherRecord>;
+  approvals: LoadedList<TicketApprovalRecord>;
 }
 
 const PENDING_LIST: LoadedList<never> = {
@@ -79,6 +82,7 @@ const PENDING_LISTS: ArchiveLists = {
   attachments: PENDING_LIST,
   links: PENDING_LIST,
   watchers: PENDING_LIST,
+  approvals: PENDING_LIST,
 };
 
 const TICKET_LEVEL_FILES: ListFilter[] = [['on_comment', 'eq', 'false']];
@@ -249,10 +253,18 @@ export function ArchiveSearchView({
   const watchers = useGrowingList<TicketWatcherRecord>(listBase && `${listBase}/watchers`, {
     reloadKey,
   });
+  // Skips the request for types without approvals. An unknown type still asks.
+  const listTicketType = results.find((ticket) => ticket.id === listTicketId)?.ticket_type;
+  const mayHaveApprovals =
+    !listTicketType || (APPROVAL_TICKET_TYPES as readonly TicketType[]).includes(listTicketType);
+  const approvals = useGrowingList<TicketApprovalRecord>(
+    listBase && mayHaveApprovals ? `${listBase}/approvals` : null,
+    { reloadKey },
+  );
   // Until the clicked ticket arrives, the previous one stays on screen without lists.
   const lists: ArchiveLists =
     selectedTicket?.id === listTicketId
-      ? { comments, attachments, links, watchers }
+      ? { comments, attachments, links, watchers, approvals }
       : PENDING_LISTS;
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -695,6 +707,7 @@ export function ArchiveSearchView({
             ...lists.comments.items.flatMap((comment) => comment.attachments),
           ]}
           watchers={lists.watchers.items}
+          approvals={lists.approvals.items}
           paging={lists}
           currentUserId={currentUserId}
           operators={operators}

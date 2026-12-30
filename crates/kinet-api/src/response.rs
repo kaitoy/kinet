@@ -1,7 +1,7 @@
 //! Per-request context middleware and `{ meta, data, error }` API response envelopes.
 
 use axum::body::Body;
-use axum::http::{HeaderName, HeaderValue, Request};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -15,6 +15,15 @@ const MAX_REQUEST_ID_LEN: usize = 128;
 
 /// Header name used to propagate or echo per-request correlation IDs.
 pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
+
+/// Correlation ID sent by the client, unless it is missing or blank.
+pub(crate) fn request_id(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(REQUEST_ID_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
 
 /// Per-request correlation metadata attached to Axum request extensions by
 /// [`request_context_middleware`].

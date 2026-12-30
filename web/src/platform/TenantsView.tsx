@@ -11,7 +11,7 @@ import { formatTimestamp } from '@/shared/formatTimestamp';
 import type { PlatformTenant } from '@/shared/types';
 import { useAdminRequest } from '@/shared/useAdminRequest';
 import { ACTIVE_FILTER, type PlatformColumn, PlatformTable } from './PlatformTable';
-import { usePlatformList } from './usePlatformList';
+import { usePlatformList } from '@/shared/usePlatformList';
 
 const EMPTY_DRAFT = {
   display_name: '',

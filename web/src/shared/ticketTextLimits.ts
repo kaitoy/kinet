@@ -9,6 +9,9 @@ export const MAX_TICKET_DESCRIPTION_CHARS = 50_000;
 /** Maximum permitted length of a trimmed comment body in Unicode scalar values. */
 export const MAX_COMMENT_BODY_CHARS = 20_000;
 
+/** Maximum permitted length of an approval comment or override reason in Unicode scalar values. */
+export const MAX_APPROVAL_COMMENT_CHARS = 2_000;
+
 /** Maximum permitted length of a single-line custom `text` detail field value in Unicode scalar values. */
 export const MAX_DETAIL_TEXT_CHARS = 500;
 

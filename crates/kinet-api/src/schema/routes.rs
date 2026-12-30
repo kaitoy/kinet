@@ -14,11 +14,12 @@ use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::approvals::policies::{check_status_change, StatusChange};
 use crate::auth::routes::is_unique_violation;
 use crate::auth::{AdminUser, OperatorUser, RequesterUser, TenantUser};
 use crate::error::{ApiError, ErrorResponse};
 use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
-use crate::response::{ApiOk, ApiResponse};
+use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::{
     validate_default_value, validate_field_key, validate_option_key, FieldDefinitionRecord,
     FieldKind, FieldOptionRecord, FieldScope, FieldWithOptions, TicketSchemaSnapshot,
@@ -300,7 +301,7 @@ pub async fn create_field(
         }
     };
 
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
     let mut tx = state.pool.begin().await?;
     lock_tenant_schema(&mut tx, admin.tenant_id).await?;
 
@@ -438,7 +439,7 @@ pub async fn create_field(
         field_id,
         "field_created",
         &diffs,
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
 
@@ -477,7 +478,7 @@ pub async fn update_field(
     headers: HeaderMap,
     Json(req): Json<UpdateFieldRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
     if req.is_active == Some(true) {
@@ -643,7 +644,7 @@ pub async fn update_field(
         field_id,
         action,
         &Value::Object(diffs),
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
 
@@ -677,7 +678,7 @@ pub async fn reorder_fields(
     Json(req): Json<ReorderFieldsRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let scope = FieldScope::parse(req.scope.trim())?;
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
     let existing_ids: Vec<Uuid> = sqlx::query_scalar(
@@ -717,7 +718,7 @@ pub async fn reorder_fields(
             first_id,
             "field_reordered",
             &diffs,
-            request_id.as_deref(),
+            request_id,
         )
         .await?;
     }
@@ -753,7 +754,7 @@ pub async fn delete_field(
     Path(field_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
     let current = lock_field_definition(&mut tx, admin.tenant_id, field_id).await?;
@@ -802,7 +803,7 @@ pub async fn delete_field(
         field_id,
         "field_deleted",
         &diffs,
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
 
@@ -843,7 +844,7 @@ pub async fn create_option(
         MAX_DESCRIPTION_CHARS,
         "description",
     )?;
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
     let parent = lock_field_definition(&mut tx, admin.tenant_id, field_id).await?;
@@ -963,7 +964,7 @@ pub async fn create_option(
         opt_id,
         "option_created",
         &diffs,
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
 
@@ -987,7 +988,7 @@ pub async fn create_option(
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "Option not found", body = ErrorResponse),
-        (status = 409, description = "Cannot change is_closed while tickets use this status", body = ErrorResponse),
+        (status = 409, description = "Tickets or an active approval policy use this status", body = ErrorResponse),
     )
 )]
 pub async fn update_option(
@@ -997,7 +998,7 @@ pub async fn update_option(
     headers: HeaderMap,
     Json(req): Json<UpdateOptionRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
     let parent = lock_option_parent(&mut tx, admin.tenant_id, option_id).await?;
@@ -1121,6 +1122,20 @@ pub async fn update_option(
                     .to_string(),
             ));
         }
+
+        let change = StatusChange {
+            removed: current.is_active && !next_active,
+            closed: !current.is_closed && next_closed,
+            initial: !current.is_initial && next_initial,
+        };
+        check_status_change(
+            &mut tx,
+            admin.tenant_id,
+            &parent.scope,
+            &current.option_key,
+            change,
+        )
+        .await?;
 
         // Atomically transfer single-owner flags before updating this row.
         if next_initial && !current.is_initial {
@@ -1264,7 +1279,7 @@ pub async fn update_option(
         option_id,
         action,
         &Value::Object(diffs),
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
 
@@ -1296,7 +1311,7 @@ pub async fn reorder_options(
     headers: HeaderMap,
     Json(req): Json<ReorderOptionsRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
     let parent = lock_field_definition(&mut tx, admin.tenant_id, field_id).await?;
@@ -1329,7 +1344,7 @@ pub async fn reorder_options(
             first_id,
             "option_reordered",
             &diffs,
-            request_id.as_deref(),
+            request_id,
         )
         .await?;
     }
@@ -1357,7 +1372,7 @@ pub async fn reorder_options(
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "Option not found", body = ErrorResponse),
-        (status = 409, description = "Option is referenced by existing or archived tickets", body = ErrorResponse),
+        (status = 409, description = "Option is referenced by existing or archived tickets, or by an active approval policy", body = ErrorResponse),
     )
 )]
 pub async fn delete_option(
@@ -1366,7 +1381,7 @@ pub async fn delete_option(
     Path(option_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
     let mut tx = state.pool.begin().await?;
 
     let parent = lock_option_parent(&mut tx, admin.tenant_id, option_id).await?;
@@ -1399,6 +1414,18 @@ pub async fn delete_option(
                     .to_string(),
             ));
         }
+        let change = StatusChange {
+            removed: true,
+            ..Default::default()
+        };
+        check_status_change(
+            &mut tx,
+            admin.tenant_id,
+            &parent.scope,
+            &current.option_key,
+            change,
+        )
+        .await?;
     } else if parent.storage_kind == "priority" {
         let active_remaining = siblings
             .iter()
@@ -1456,7 +1483,7 @@ pub async fn delete_option(
         option_id,
         "option_deleted",
         &Value::Object(diffs),
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
 
@@ -1808,13 +1835,4 @@ async fn insert_schema_audit_log(
     .execute(&mut **tx)
     .await?;
     Ok(())
-}
-
-fn extract_request_id(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
 }

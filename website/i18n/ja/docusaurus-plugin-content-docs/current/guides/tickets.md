@@ -28,6 +28,7 @@ description: Operator Workbench でのチケット作成、編集、カスタム
 - **Description**: **Overview** タブ内で編集し、**Save Description** をクリックします。
 - **`<Type> Details`**: 種別別項目やカスタム項目を更新し、**Save Details** をクリックします。
 - **クローズ済みチケットの再オープン**: クローズ状態のチケットではヘッダーに **Reopen Ticket** が表示され、クリックすると種別の **Reopen Target** ステータスへ戻ります。
+- **承認**: Change Request と Request では、承認が済んでいないステータスを選べません。承認済みのチケットを編集すると承認は無効になります。[承認](./approvals.md)を参照してください。
 
 操作欄の下のメタデータ行には **Requester**、**Created**、**Updated**、**Closed**（クローズ時）、および現在の楽観ロック **Version**（`v1`、`v2`、…）が表示されます。
 

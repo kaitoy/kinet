@@ -111,7 +111,8 @@ export function ConflictToast({
       }}
     >
       {visibleItems.map(({ id, event }) => {
-        const isConflict = event.status === 409;
+        // A 409 without fields is a broken business rule, such as a missing approval.
+        const isConflict = event.status === 409 && Boolean(event.conflicts?.length);
         return (
           <article
             key={id}

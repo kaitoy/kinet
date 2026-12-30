@@ -76,6 +76,7 @@ import {
   validateTicketTitleLength,
 } from '@/shared/ticketTextLimits';
 import {
+  APPROVAL_TICKET_TYPES,
   COMMENT_VISIBILITIES,
   LINK_TYPES,
   TICKET_TYPE_LABELS,
@@ -83,6 +84,7 @@ import {
   type LinkType,
   type LinkedTicketSuggestion,
   type Priority,
+  type TicketApprovalRecord,
   type TicketAttachmentRecord,
   type TicketCommentRecord,
   type TicketLinkRecord,
@@ -94,6 +96,7 @@ import {
 } from '@/shared/types';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
+import { editVoidsApproval, findBlockingStep, isEmergencyChange } from '../approvals';
 import { useTicketSuggestions } from '../hooks/useTicketSuggestions';
 import {
   addCommentOptimistic,
@@ -110,6 +113,7 @@ import {
   buildGroupOptions,
   formatSnakeLabel,
 } from '../ticketFieldMeta';
+import { ApprovalsPanel } from './ApprovalsPanel';
 import { SuggestionChip, formatConfidencePercent } from './SuggestionChip';
 import { TicketAuditHistory } from './TicketAuditHistory';
 import { TicketDetailsFields } from './TicketDetailsFields';
@@ -122,6 +126,7 @@ export interface TicketDetailPaging {
   attachments: GrowingListStatus;
   links: GrowingListStatus;
   watchers: GrowingListStatus;
+  approvals: GrowingListStatus;
 }
 
 /**
@@ -138,6 +143,8 @@ export interface TicketDetailProps {
   attachments?: TicketAttachmentRecord[];
   /** Watchers and request participants of the ticket (defaults to none). */
   watchers?: readonly TicketWatcherRecord[];
+  /** Approval steps of the ticket, cancelled ones included (defaults to none). */
+  approvals?: readonly TicketApprovalRecord[];
   /** Set when the lists above hold only the pages loaded so far; omit it for complete lists. */
   paging?: TicketDetailPaging;
   /** Authenticated operator user ID used for new comments and links. */
@@ -172,6 +179,7 @@ function isSameDraftValue(a: DetailDraftValue | undefined, b: DetailDraftValue |
 /** Stable default so memoized consumers do not recompute on every render. */
 const NO_GROUPS: readonly UserGroupRecord[] = [];
 const NO_WATCHERS: readonly TicketWatcherRecord[] = [];
+const NO_APPROVALS: readonly TicketApprovalRecord[] = [];
 
 /** Text in place of a list without rows: `none` only once it is known to be empty. */
 function emptyListText(list: GrowingListStatus | undefined, none: string): string {
@@ -189,7 +197,7 @@ const PANE_SHELL_CLASS =
 
 /**
  * Operator Workbench ticket detail view supporting local-first editing, inline Decision API
- * suggestions, watchers, linked tickets, comments, and on-demand audit history.
+ * suggestions, approvals, watchers, linked tickets, comments, and on-demand audit history.
  */
 export function TicketDetail({
   ticket,
@@ -197,6 +205,7 @@ export function TicketDetail({
   links,
   attachments = [],
   watchers = NO_WATCHERS,
+  approvals = NO_APPROVALS,
   paging,
   currentUserId,
   operators,
@@ -585,10 +594,15 @@ export function TicketDetail({
 
   const currentTicket = ticket;
   const closed = isClosedStatusFromSchema(schema, currentTicket.ticket_type, currentTicket.status);
+  const approvalVoidable = editVoidsApproval(approvals, isEmergencyChange(currentTicket));
+  const overrideVoidable = editVoidsApproval(approvals, false);
   const myWatch = watchers.find((w) => w.role === 'watcher' && w.user_id === currentUserId);
   const statusOptions = getStatusOptions(schema, currentTicket.ticket_type, {
     includeCurrentKey: currentTicket.status,
   });
+  const hasApprovals = (APPROVAL_TICKET_TYPES as readonly string[]).includes(
+    currentTicket.ticket_type,
+  );
   const priorityOptions = getPriorityOptions(schema, {
     includeCurrentKey: currentTicket.priority,
   });
@@ -1020,6 +1034,20 @@ export function TicketDetail({
           </div>
         )}
 
+        {!readOnly && !closed && (approvalVoidable || overrideVoidable) && (
+          <div
+            role="note"
+            className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] px-3 py-2 text-xs font-medium text-[var(--color-waiting-fg)]"
+          >
+            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+            <span>
+              {approvalVoidable
+                ? 'This ticket has been approved. Changing its title, description or details voids the approval and sends the ticket back to be approved again. Use comments for progress notes.'
+                : 'The approval of this emergency change was overridden. Changing its Change Type voids the override and sends the ticket back to be approved.'}
+            </span>
+          </div>
+        )}
+
         {readOnly ? (
           <h2 className="text-xl leading-[1.3] font-bold tracking-[-0.01em] text-foreground">
             {currentTicket.title}
@@ -1095,7 +1123,14 @@ export function TicketDetail({
               </SelectTrigger>
               <SelectContent>
                 {statusOptions.map((item) => (
-                  <SelectItem key={item.id} value={toSelectValue(item.option_key)}>
+                  <SelectItem
+                    key={item.id}
+                    value={toSelectValue(item.option_key)}
+                    disabled={
+                      !closed &&
+                      Boolean(findBlockingStep(approvals, currentTicket.status, item.option_key))
+                    }
+                  >
                     {formatStatusLabel(schema, currentTicket.ticket_type, item.option_key, {
                       markInactive: true,
                     })}
@@ -1381,6 +1416,20 @@ export function TicketDetail({
           hidden={activeTab !== 'overview'}
           className={cn('flex-col gap-5 pt-4', activeTab === 'overview' ? 'flex' : 'hidden')}
         >
+          {hasApprovals && (
+            <ApprovalsPanel
+              key={currentTicket.id}
+              ticket={currentTicket}
+              approvals={approvals}
+              paging={paging?.approvals}
+              currentUserId={currentUserId}
+              usersById={usersById}
+              groups={groups}
+              schema={schema}
+              readOnly={readOnly}
+            />
+          )}
+
           <Card className="gap-3 py-4">
             <CardHeader className="px-4 py-0">
               <CardTitle>

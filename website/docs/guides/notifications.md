@@ -9,11 +9,11 @@ Notifications alert you in both the [Operator Workbench](./operator-workbench.md
 
 ## When you receive notifications
 
-Both in-app notifications and outbound emails use the same seven event types, filtered strictly by your role and ticket visibility.
+Both in-app notifications and outbound emails use the same nine event types, filtered strictly by your role and ticket visibility.
 
 ### Operator Workbench
 
-`Admin` and `Operator` accounts can receive all seven event types:
+`Admin` and `Operator` accounts can receive all nine event types:
 
 | Event | Event Key | When it triggers |
 |---|---|---|
@@ -24,19 +24,22 @@ Both in-app notifications and outbound emails use the same seven event types, fi
 | **Public comment** | `public_comment_added` | A public reply is posted on a ticket you are assigned to, assigned through your group, or watching. |
 | **Internal note** | `internal_comment_added` | An internal operator note is posted on a ticket you are assigned to, assigned through your group, or watching. |
 | **Priority escalated** | `priority_escalated` | A ticket you are assigned to, assigned through your group, or watching has its priority raised to a higher urgency level (for example, `Medium` to `High`, or `High` to `Urgent`). |
+| **Approval requested** | `approval_requested` | A ticket is waiting for your [approval](./approvals.md). |
+| **Approval decided** | `approval_decided` | An approval step is approved or rejected on a ticket you are assigned to, or that you requested approval for. |
 
 ### Requester Portal
 
-`Requester` accounts receive only three event types, and **only** on `Inquiry` and `Request` tickets where they are the requester or a registered participant:
+`Requester` accounts receive only four event types and, except for **Approval requested**, **only** on `Inquiry` and `Request` tickets where they are the requester or a registered participant:
 
 | Event | Event Key | When it triggers |
 |---|---|---|
 | **Ticket created** | `ticket_created` | An Inquiry or Request is created on your behalf (for example, by an operator). |
 | **Status changed** | `ticket_status_changed` | An Inquiry or Request you submitted, or one shared with you as a participant, changes status. |
 | **Public comment** | `public_comment_added` | A new public reply is posted on an Inquiry or Request you submitted or are participating in. |
+| **Approval requested** | `approval_requested` | A ticket is waiting for your [approval](./requester-portal.md#my-approvals). This includes Change Requests and Requests you cannot open yourself. |
 
 :::note Strict Requester Portal isolation
-Requester notifications and emails never include internal notes (`internal_comment_added`), assignments (`ticket_assigned`, `ticket_group_assigned`), priority escalations (`priority_escalated`), operator-only ticket types (`Incident`, `Problem`, `Change Request`, or `Release`), operator group names, or non-requester-visible custom fields.
+Requester notifications and emails never include internal notes (`internal_comment_added`), assignments (`ticket_assigned`, `ticket_group_assigned`), priority escalations (`priority_escalated`), operator-only ticket types (`Incident`, `Problem`, `Change Request`, or `Release`, apart from requests to approve a Change Request), operator group names, or non-requester-visible custom fields.
 :::
 
 ### Deduplication and privacy
@@ -59,7 +62,7 @@ When a super admin enables SMTP delivery under [Platform administration → Emai
 
 - **Ticket key subjects**: Every email subject starts with `[KEY]` (for example, `[INQ-12] New comment: Password reset`), making notifications easy to filter and group in mail clients.
 - **Conversation threading**: Follow-up emails for the same ticket carry standard threading headers (`Message-ID`, `In-Reply-To`, and `References`) tied to the ticket so mail clients group updates into a single thread.
-- **Role-appropriate deep links**: When the server configures `APP_BASE_URL`, emails include a direct link to `/ops/tickets/{id}` for `Admin` and `Operator` recipients or `/portal/tickets/{id}` for `Requester` recipients. Signing in from a deep link returns you straight to that ticket within your workspace. If `APP_BASE_URL` is unset, emails are sent without a clickable link.
+- **Role-appropriate deep links**: When the server configures `APP_BASE_URL`, emails include a direct link to `/ops/tickets/{id}` for `Admin` and `Operator` recipients or `/portal/tickets/{id}` for `Requester` recipients (`/portal/approvals` for approval requests). Signing in from a deep link returns you straight to that ticket within your workspace. If `APP_BASE_URL` is unset, emails are sent without a clickable link.
 - **Rate-paced fair delivery, quotas, and retries**: Emails are delivered through a persistent outbound queue at a configurable send rate (default 5 messages per second) and drained fairly round-robin across tenants so heavy activity in one tenant cannot delay another tenant's mail. Configurable daily quotas per tenant and per recipient, along with a per-tenant pending queue cap, prevent runaway email floods—when a quota is reached, excess emails are skipped while in-app notifications continue normally. Temporary relay errors, timeouts, and authentication failures retry automatically with exponential backoff and jitter (15 seconds up to 1 hour) for up to 9 attempts by default. Permanent errors (such as invalid addresses or rejected recipients) or messages that exhaust all attempts stay in the **Delivery Queue** as **Failed** dead letters until an administrator inspects, retries, or deletes them. Delivered (`Sent`) records are retained for 30 days by default.
 - **No backlog flood when enabling SMTP**: Emails are queued only while SMTP delivery is enabled, so turning email notifications on later will not send a burst of emails for past ticket activity.
 
@@ -71,8 +74,8 @@ Every user controls which role-eligible event types send email notifications:
 
 1. Open **Profile** (`/ops/profile` in the Operator Workbench or `/portal/profile` in the Requester Portal), or click **Email Preferences** in the [Notification history](#notification-history) toolbar.
 2. Under the **Email Notifications** card, toggle individual event switches on or off:
-   - `Admin` and `Operator` accounts see all 7 event types.
-   - `Requester` accounts see the 3 portal event types (`Ticket created`, `Status changed`, and `Public comment`).
+   - `Admin` and `Operator` accounts see all 9 event types.
+   - `Requester` accounts see the 4 portal event types (`Ticket created`, `Status changed`, `Public comment`, and `Approval requested`).
 3. Changes save immediately. All role-eligible event types default to **enabled**.
 
 If an administrator has disabled outbound email delivery globally, the card displays an informational notice—your choices are still saved and take effect as soon as email delivery is enabled. If your own email address is marked **Unverified** at the top of **Profile**, outbound notification emails remain paused until you verify it using the link sent via **Resend verification email**.

@@ -56,6 +56,12 @@ export const AUDIT_ACTION_OPTIONS: readonly { value: string; label: string }[] =
   { value: 'watcher_removed', label: 'Watcher Removed' },
   { value: 'participant_added', label: 'Participant Added' },
   { value: 'participant_removed', label: 'Participant Removed' },
+  { value: 'approval_requested', label: 'Approval Requested' },
+  { value: 'approval_approved', label: 'Approved' },
+  { value: 'approval_rejected', label: 'Rejected' },
+  { value: 'approval_cancelled', label: 'Approval Cancelled' },
+  { value: 'approval_overridden', label: 'Approval Overridden' },
+  { value: 'approval_approvers_changed', label: 'Approvers Changed' },
 ];
 
 const ACTION_LABELS: Readonly<Record<string, string>> = Object.fromEntries(
@@ -88,9 +94,11 @@ const CORE_FIELD_LABELS: Readonly<Record<string, string>> = {
   content_type: 'Content Type',
   size_bytes: 'Size (bytes)',
   sha256: 'SHA-256',
+  approver_ids: 'Approvers',
+  required_count: 'Required Approvals',
 };
 
-const USER_REFERENCE_FIELDS = new Set(['assignee_id', 'requester_id', 'user_id']);
+const USER_REFERENCE_FIELDS = new Set(['assignee_id', 'requester_id', 'user_id', 'approver_ids']);
 const TICKET_REFERENCE_FIELDS = new Set(['target_ticket_id']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -156,6 +164,9 @@ export function formatAuditDiffValue(
   if (typeof value === 'boolean') {
     return value ? 'Yes' : 'No';
   }
+  if (Array.isArray(value) && USER_REFERENCE_FIELDS.has(field)) {
+    return value.map((item) => formatAuditDiffValue(field, item, ctx)).join(', ') || '—';
+  }
   if (typeof value === 'string') {
     if (USER_REFERENCE_FIELDS.has(field)) {
       return ctx.userNames.get(value) ?? value;
@@ -176,7 +187,7 @@ export function formatAuditDiffValue(
     if (field === 'ticket_type' && value in TICKET_TYPE_LABELS) {
       return TICKET_TYPE_LABELS[value as TicketType];
     }
-    if (field === 'link_type' || field === 'visibility') {
+    if (['link_type', 'visibility', 'approval_status', 'decision'].includes(field)) {
       return formatSnakeLabel(value);
     }
     if (field.startsWith('details.')) {
@@ -199,7 +210,7 @@ export function formatAuditDiffValue(
 }
 
 /**
- * Extract deduplicated user UUIDs (`assignee_id`, `requester_id`, `user_id`) and ticket UUIDs
+ * Extract deduplicated user UUIDs (`assignee_id`, `requester_id`, `user_id`, `approver_ids`) and ticket UUIDs
  * (`target_ticket_id`) appearing across `before`/`after` values of audit log entries.
  */
 export function extractAuditReferenceIds(entries: readonly TicketAuditLogRecord[]): {
@@ -211,7 +222,7 @@ export function extractAuditReferenceIds(entries: readonly TicketAuditLogRecord[
 
   for (const entry of entries) {
     for (const [field, diff] of Object.entries(entry.diffs ?? {})) {
-      const candidates = [diff?.before, diff?.after];
+      const candidates = [diff?.before, diff?.after].flat();
       if (USER_REFERENCE_FIELDS.has(field)) {
         for (const candidate of candidates) {
           if (typeof candidate === 'string' && UUID_RE.test(candidate)) {

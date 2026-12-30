@@ -21,6 +21,7 @@ kinet models six standard ITSM ticket types. Every ticket receives a human-reada
 ### Status transitions and lifecycle rules
 
 - **Flexible operator transitions**: Operators can move a ticket to any active status configured for its ticket type.
+- **Approval gates**: On Change Requests and Requests, [approval policies](../guides/approvals.md) can block statuses until the ticket is approved, and move it on afterwards. Reopening a ticket that was never approved returns it to its initial status.
 - **Closing a ticket**: Moving a ticket to any closed status records its `Closed` timestamp. After the configured retention window (default 90 days), the ticket becomes eligible for archiving (see [Sync, conflicts & archiving](./sync-and-conflicts.md#90-day-archive-lifecycle)).
 - **Reopening a ticket**: Clicking **Reopen Ticket** clears the closed timestamp, moves the ticket to the type's configured **Reopen Target** status, and restores archived tickets back into active sync.
 - **Automatic resume from Requester Portal**: When a requester replies to an **Inquiry** or **Request** that is in `Waiting on Requester` status, kinet automatically moves the ticket back to `In Progress` so it reappears in active operator triage.

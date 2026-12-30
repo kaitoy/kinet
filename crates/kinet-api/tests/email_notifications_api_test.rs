@@ -619,7 +619,7 @@ async fn user_notification_preferences_role_scoping_defaults_and_validation(pool
     assert_eq!(status, StatusCode::OK, "req prefs: {body}");
     assert_eq!(body["email_delivery_enabled"], false);
     let req_items = body["items"].as_array().unwrap();
-    assert_eq!(req_items.len(), 3);
+    assert_eq!(req_items.len(), 4);
     let req_types: Vec<&str> = req_items
         .iter()
         .map(|v| v["notification_type"].as_str().unwrap())
@@ -629,7 +629,8 @@ async fn user_notification_preferences_role_scoping_defaults_and_validation(pool
         vec![
             "ticket_created",
             "ticket_status_changed",
-            "public_comment_added"
+            "public_comment_added",
+            "approval_requested"
         ]
     );
     assert!(req_items.iter().all(|v| v["email_enabled"] == true));
@@ -682,7 +683,7 @@ async fn user_notification_preferences_role_scoping_defaults_and_validation(pool
     let (status, _, _) = common::read_response_json(resp).await;
     assert_eq!(status, StatusCode::OK);
 
-    // Operator gets all 7 defaults and email_delivery_enabled=true.
+    // Operator gets all 9 defaults and email_delivery_enabled=true.
     let resp = common::send_request(
         &app,
         Method::GET,
@@ -696,7 +697,7 @@ async fn user_notification_preferences_role_scoping_defaults_and_validation(pool
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["email_delivery_enabled"], true);
     let op_items = body["items"].as_array().unwrap();
-    assert_eq!(op_items.len(), 7);
+    assert_eq!(op_items.len(), 9);
     let op_types: Vec<&str> = op_items
         .iter()
         .map(|v| v["notification_type"].as_str().unwrap())
@@ -711,6 +712,8 @@ async fn user_notification_preferences_role_scoping_defaults_and_validation(pool
             "public_comment_added",
             "internal_comment_added",
             "priority_escalated",
+            "approval_requested",
+            "approval_decided",
         ]
     );
 

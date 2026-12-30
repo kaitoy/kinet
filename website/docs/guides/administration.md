@@ -1,11 +1,11 @@
 ---
 title: Administration
-description: Manage users, roles, password resets, user groups, ticket queues, custom ticket fields, and the outbound email delivery queue.
+description: Manage users, roles, password resets, user groups, ticket queues, approval policies, custom ticket fields, and the outbound email delivery queue.
 ---
 
 # Administration
 
-Administrators (`admin` role) have access to five management views under **Administration** in the Operator Workbench sidebar: **Users**, **User Groups**, **Queues**, **Ticket Fields**, and **Delivery Queue**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and the mail server belong to [Platform administration](./platform-administration.md).
+Administrators (`admin` role) have access to six management views under **Administration** in the Operator Workbench sidebar: **Users**, **User Groups**, **Queues**, **Approval Policies**, **Ticket Fields**, and **Delivery Queue**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and the mail server belong to [Platform administration](./platform-administration.md).
 
 ## User management
 
@@ -56,6 +56,10 @@ Open **Administration → Queues** (`QUE`) to save ticket list filters as named 
 
 Changes appear in every connected workbench as soon as they sync.
 
+## Approval policies
+
+Open **Administration → Approval Policies** (`POL`) to require approval of Change Requests and Requests before they reach certain statuses. See [Approvals](./approvals.md#policies) for every setting.
+
 ## Ticket fields customization
 
 Open **Administration → Ticket Fields** (`FLD`) to customize statuses, priorities, and custom detail fields at runtime without restarting or redeploying kinet.
@@ -78,7 +82,7 @@ Click **Add Custom Field** to add a new field with one of seven kinds:
 | **Date / Time** | ISO-8601 timestamp input |
 | **Boolean (Yes / No)** | Tri-state selector (`Not set`, `Yes`, `No`) |
 
-Each custom field requires a `field_key` in `snake_case` (matching `^[a-z][a-z0-9_]{0,63}$`) that does not collide with built-in ticket columns (`id`, `ticket_key`, `status`, `priority`, and so on). You can configure the field's label, whether it is **Required**, its default value, placeholder text, display order, and whether it is **Requester-visible** (exposed in the Requester Portal for Inquiry and Request tickets).
+Each custom field requires a `field_key` in `snake_case` (matching `^[a-z][a-z0-9_]{0,63}$`) that does not collide with built-in ticket columns (`id`, `ticket_key`, `status`, `priority`, and so on). You can configure the field's label, whether it is **Required**, its default value, placeholder text, display order, and whether it is **Requester-visible** (exposed in the Requester Portal for Inquiry and Request tickets, and to [portal approvers](./approvals.md#policies) of Change Requests).
 
 Each tenant can define up to **100** ticket fields in total (including built-in fields), and each select or multi-select field can define up to **200** options. Default values are bounded to 500 characters for **Text**, 4,000 characters for **Long Text**, and 4 KiB of serialized JSON overall.
 

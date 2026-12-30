@@ -41,6 +41,7 @@ Each badge pairs a monochrome status icon with an explicit text label so connect
   - `MYG` **My Groups** — Tickets assigned to any user group you belong to.
   - `UNA` **Unassigned** — Tickets with neither an assignee nor a group.
   - `WAT` **Watching** — Tickets you watch (see [Watchers and participants](#watchers-and-participants)).
+  - `APR` **Pending My Approval** — Tickets waiting for your [approval](./approvals.md#approving-or-rejecting) now.
   - `Q` custom queues — Saved filters that an administrator created under **Queues**, shown to everyone or only to members of one group.
 - **History**:
   - `ARC` **Archive Search** — Full-history PostgreSQL search across active and archived tickets.
@@ -49,6 +50,7 @@ Each badge pairs a monochrome status icon with an explicit text label so connect
   - `USR` **Users** — User provisioning, roles, deactivation, and password resets.
   - `GRP` **User Groups** — Operator groups used for ticket assignment.
   - `QUE` **Queues** — Custom queues shown under **Views**.
+  - `POL` **Approval Policies** — Which Change Requests and Requests need approval, and by whom.
   - `FLD` **Ticket Fields** — Custom fields, status workflows, and priority options.
 
 ## Workspace tabs
@@ -86,6 +88,7 @@ You can change common fields straight from the **Ticket List** without opening t
 - **Title** and text, number, or date custom columns: hover the cell (or `Tab` to it) and click the pencil button. Press `Enter` to save or `Escape` to cancel. Moving focus away also saves.
 - Press `F2` on a focused cell to start editing without the mouse. See [Keyboard shortcuts](keyboard-shortcuts.md#inline-cell-editing-shortcuts).
 - If a value is not allowed (for example, an empty title or a required field cleared), the cell keeps the editor open and shows a red marker with the reason.
+- A status that still needs [approval](./approvals.md) is refused the same way, and so are changes to the title and details of an approved ticket. Edit those in **Ticket Detail**.
 - If someone else changed the same field first, the change is undone and the conflict appears in the sync notification tray, as with edits in **Ticket Detail**.
 - Multi-select and multi-line custom fields stay read-only in the list. Edit them in **Ticket Detail**.
 

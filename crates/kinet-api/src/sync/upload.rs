@@ -11,6 +11,7 @@ use sqlx::{Postgres, QueryBuilder, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::approvals::{self, ApprovalContext, ApprovalEffects, TicketState};
 use crate::auth::{normalize_email, OperatorUser, TenantUser};
 use crate::config::Config;
 use crate::domain::comment::validate_visibility_unchanged;
@@ -24,7 +25,7 @@ use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::emit::{
     emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
 };
-use crate::response::{ApiOk, ApiResponse};
+use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::AppState;
 
@@ -76,7 +77,7 @@ pub struct SyncUploadResponse {
         (status = 403, description = "Operator role required or comment ownership violation", body = ErrorResponse),
         (status = 404, description = "Referenced record not found", body = ErrorResponse),
         (status = 405, description = "Delete operation not allowed on tickets or comments", body = ErrorResponse),
-        (status = 409, description = "Optimistic locking field conflict", body = ErrorResponse),
+        (status = 409, description = "Optimistic locking field conflict, or a status that still needs approval", body = ErrorResponse),
     )
 )]
 pub async fn handle_upload(
@@ -132,19 +133,14 @@ pub async fn handle_upload(
 }
 
 fn resolve_request_id(headers: &HeaderMap, req: &SyncUploadRequest) -> Option<String> {
-    headers
-        .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
+    request_id(headers)
         .or_else(|| {
             req.request_id
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(ToString::to_string)
         })
+        .map(ToString::to_string)
         .or_else(|| req.transaction_id.map(|id| format!("tx:{id}")))
 }
 
@@ -240,6 +236,19 @@ async fn put_ticket(
     };
     let details =
         schema.normalize_and_validate_details_for_create(ticket_type, &raw_details, false)?;
+
+    let ctx = ApprovalContext {
+        schema,
+        config,
+        tenant_id: operator.tenant_id,
+        actor_id: operator.user_id,
+        request_id,
+    };
+    if let Some(reason) =
+        approvals::gate_error(tx, &ctx, op.id, ticket_type, &details, None, &status).await?
+    {
+        return Err(ApiError::BusinessConflict(reason));
+    }
 
     let mut requester_id = optional_nullable_uuid(data, "requester_id")?.flatten();
     let requester_email =
@@ -369,6 +378,16 @@ async fn put_ticket(
             )
             .await?;
 
+            approvals::after_status_write(
+                tx,
+                &ctx,
+                op.id,
+                ticket_type,
+                true,
+                &ApprovalEffects::default(),
+            )
+            .await?;
+
             committed_key
         }
         None => sqlx::query_scalar::<_, String>(
@@ -489,6 +508,42 @@ async fn patch_ticket(
         return Ok(());
     }
 
+    let ctx = ApprovalContext {
+        schema,
+        config,
+        tenant_id: operator.tenant_id,
+        actor_id: operator.user_id,
+        request_id,
+    };
+    let approval_plan = approvals::plan_patch(
+        tx,
+        &ctx,
+        op.id,
+        ticket_type,
+        TicketState {
+            status: &row.status,
+            details: &snapshot.details,
+        },
+        TicketState {
+            status: &merged.status,
+            details: &merged.details,
+        },
+        merged.title != row.title
+            || merged.description != row.description
+            || merged.details != snapshot.details,
+    )
+    .await?;
+    if approval_plan.status != merged.status {
+        merged.status = approval_plan.status;
+        merged.field_diffs.remove("status");
+        if merged.status != row.status {
+            merged.field_diffs.insert(
+                "status".to_string(),
+                json!({ "before": row.status, "after": merged.status }),
+            );
+        }
+    }
+
     let was_closed = schema.is_closed_status(ticket_type, &row.status);
     let is_closed = schema.is_closed_status(ticket_type, &merged.status);
     let status_changed = row.status != merged.status;
@@ -597,7 +652,15 @@ async fn patch_ticket(
     )
     .await?;
 
-    Ok(())
+    approvals::after_status_write(
+        tx,
+        &ctx,
+        op.id,
+        ticket_type,
+        status_changed,
+        &approval_plan.effects,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]

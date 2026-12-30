@@ -10,6 +10,7 @@ use sqlx::{PgExecutor, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::approvals::{self, ApprovalContext, ApprovalEffects};
 use crate::auth::{validate_and_normalize_email, RequesterUser};
 use crate::domain::{
     validate_comment_body, validate_ticket_description, validate_ticket_title, CommentVisibility,
@@ -23,7 +24,7 @@ use crate::query::{
     fetch_page, fetch_page_with_max_limit, ColumnKind, ListColumn, Page, PageParams,
     MAX_TEXT_LIST_LIMIT,
 };
-use crate::response::{ApiOk, ApiResponse};
+use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::search::{fetch_ticket_comments, TicketCommentItem, COMMENT_COLUMNS};
 use crate::AppState;
@@ -222,6 +223,7 @@ pub(crate) struct PortalTicketLockRow {
     pub(crate) assignee_group_id: Option<Uuid>,
     pub(crate) ticket_type: String,
     pub(crate) status: String,
+    pub(crate) details: Value,
     pub(crate) is_archived: bool,
 }
 
@@ -315,7 +317,7 @@ pub async fn create_ticket(
     validate_ticket_title(&title)?;
     let description = req.description.unwrap_or_default();
     validate_ticket_description(&description)?;
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, requester.tenant_id).await?;
@@ -397,7 +399,7 @@ pub async fn create_ticket(
         requester.user_id,
         "created",
         &diffs,
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
 
@@ -427,6 +429,23 @@ pub async fn create_ticket(
             priority_escalated: None,
             status_changed: None,
         },
+    )
+    .await?;
+
+    let ctx = ApprovalContext {
+        schema: &schema,
+        config: &state.config,
+        tenant_id: requester.tenant_id,
+        actor_id: requester.user_id,
+        request_id,
+    };
+    approvals::after_status_write(
+        &mut tx,
+        &ctx,
+        ticket_id,
+        ticket_type,
+        true,
+        &ApprovalEffects::default(),
     )
     .await?;
 
@@ -552,7 +571,7 @@ pub async fn add_comment(
         return Err(ApiError::Validation("'body' must not be empty".to_string()));
     }
     validate_comment_body(&body)?;
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, requester.tenant_id).await?;
@@ -601,13 +620,32 @@ pub async fn add_comment(
         requester.user_id,
         "comment_added",
         &comment_diffs,
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
 
-    let (ticket_status, status_changed) = if row.status == "waiting_on_requester"
+    let ctx = ApprovalContext {
+        schema: &schema,
+        config: &state.config,
+        tenant_id: requester.tenant_id,
+        actor_id: requester.user_id,
+        request_id,
+    };
+    // A ticket that still needs approval keeps its status; the comment is stored all the same.
+    let resumes = row.status == "waiting_on_requester"
         && schema.has_active_open_status(ticket_type, "in_progress")
-    {
+        && approvals::gate_error(
+            &mut tx,
+            &ctx,
+            ticket_id,
+            ticket_type,
+            row.details.as_object().unwrap_or(&Map::new()),
+            Some(&row.status),
+            "in_progress",
+        )
+        .await?
+        .is_none();
+    let (ticket_status, status_changed) = if resumes {
         let next_status = "in_progress";
         sqlx::query(
             "UPDATE tickets
@@ -630,7 +668,7 @@ pub async fn add_comment(
             requester.user_id,
             "status_changed",
             &status_diffs,
-            request_id.as_deref(),
+            request_id,
         )
         .await?;
 
@@ -671,6 +709,16 @@ pub async fn add_comment(
     )
     .await?;
 
+    approvals::after_status_write(
+        &mut tx,
+        &ctx,
+        ticket_id,
+        ticket_type,
+        status_changed.is_some(),
+        &ApprovalEffects::default(),
+    )
+    .await?;
+
     tx.commit().await?;
 
     Ok((
@@ -706,7 +754,7 @@ pub async fn cancel_ticket(
     Path(ticket_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, requester.tenant_id).await?;
@@ -745,7 +793,7 @@ pub async fn cancel_ticket(
         requester.user_id,
         "status_changed",
         &diffs,
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
 
@@ -775,6 +823,23 @@ pub async fn cancel_ticket(
             priority_escalated: None,
             status_changed: Some((&row.status, &cancel_status)),
         },
+    )
+    .await?;
+
+    let ctx = ApprovalContext {
+        schema: &schema,
+        config: &state.config,
+        tenant_id: requester.tenant_id,
+        actor_id: requester.user_id,
+        request_id,
+    };
+    approvals::after_status_write(
+        &mut tx,
+        &ctx,
+        ticket_id,
+        ticket_type,
+        true,
+        &ApprovalEffects::default(),
     )
     .await?;
 
@@ -856,7 +921,7 @@ pub async fn add_participant(
     Json(req): Json<AddPortalParticipantRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let email = validate_and_normalize_email(&req.email)?;
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
     let ticket = lock_own_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
@@ -877,7 +942,7 @@ pub async fn add_participant(
         ticket.is_archived,
         &email,
         requester.user_id,
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
     let participant: PortalParticipant =
@@ -914,7 +979,7 @@ pub async fn remove_participant(
     Path((ticket_id, participant_id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    let request_id = extract_request_id(&headers);
+    let request_id = request_id(&headers);
 
     let mut tx = state.pool.begin().await?;
     lock_own_portal_ticket(&mut *tx, ticket_id, requester.user_id).await?;
@@ -935,7 +1000,7 @@ pub async fn remove_participant(
         &mut tx,
         participant_id,
         requester.user_id,
-        request_id.as_deref(),
+        request_id,
     )
     .await?;
     tx.commit().await?;
@@ -997,7 +1062,7 @@ pub(crate) async fn lock_portal_ticket<'e>(
 ) -> Result<PortalTicketLockRow, ApiError> {
     let sql = format!(
         "SELECT ticket_key, title, requester_id, assignee_id, assignee_group_id,
-                ticket_type, status, is_archived
+                ticket_type, status, details, is_archived
          FROM tickets
          WHERE id = $1
            AND {}
@@ -1045,13 +1110,4 @@ async fn lock_own_portal_ticket<'e>(
     } else {
         Err(ApiError::NotFound)
     }
-}
-
-fn extract_request_id(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get("x-request-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
 }

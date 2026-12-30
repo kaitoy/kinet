@@ -1124,6 +1124,39 @@ impl TicketSchemaSnapshot {
             .collect();
         Value::Object(filtered)
     }
+
+    /// Return `(label, readable value)` of the active requester-visible fields set in `details`,
+    /// in display order.
+    pub fn portal_detail_labels(
+        &self,
+        ticket_type: TicketType,
+        details: &Value,
+    ) -> Vec<(String, String)> {
+        self.detail_fields_for_type(ticket_type)
+            .into_iter()
+            .filter(|f| f.definition.is_active && f.definition.requester_visible)
+            .filter_map(|f| {
+                let readable = |value: &Value| match value {
+                    Value::String(raw) => f
+                        .options
+                        .iter()
+                        .find(|opt| opt.option_key == *raw)
+                        .map_or_else(|| raw.clone(), |opt| opt.label.clone()),
+                    Value::Bool(true) => "Yes".to_string(),
+                    Value::Bool(false) => "No".to_string(),
+                    other => other.to_string(),
+                };
+                let text = match details.get(&f.definition.field_key)? {
+                    Value::Null => return None,
+                    Value::Array(items) => {
+                        items.iter().map(readable).collect::<Vec<_>>().join(", ")
+                    }
+                    value => readable(value),
+                };
+                (!text.is_empty()).then(|| (f.definition.label.clone(), text))
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]

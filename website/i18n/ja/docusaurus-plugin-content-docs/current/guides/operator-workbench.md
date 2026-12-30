@@ -41,6 +41,7 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
   - `MYG` **My Groups** — 自分が所属するユーザーグループに割り当てられたチケット。
   - `UNA` **Unassigned** — 担当者もグループも未設定のチケット。
   - `WAT` **Watching** — 自分がウォッチしているチケット（[ウォッチャーと参加者](#watchers-and-participants) を参照）。
+  - `APR` **Pending My Approval** — いま自分の[承認](./approvals.md#approving-or-rejecting)を待っているチケット。
   - `Q` カスタムキュー — 管理者が **Queues** で作成した保存済みフィルタ。全員、または特定グループのメンバーにだけ表示されます。
 - **History**:
   - `ARC` **Archive Search** — アクティブおよびアーカイブ済みチケットを横断する PostgreSQL 全履歴検索。
@@ -49,6 +50,7 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
   - `USR` **Users** — ユーザー作成、ロール変更、無効化、パスワードリセット。
   - `GRP` **User Groups** — チケットの割り当てに使うオペレーターグループの管理。
   - `QUE` **Queues** — **Views** に表示するカスタムキューの管理。
+  - `POL` **Approval Policies** — 承認が必要な Change Request・Request の条件と承認者の管理。
   - `FLD` **Ticket Fields** — カスタム項目、ステータスワークフロー、優先度選択肢の管理。
 
 ## ワークスペースタブ {#workspace-tabs}
@@ -86,6 +88,7 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
 - **Title** と、テキスト・数値・日時のカスタム列: セルにマウスを乗せるか `Tab` で移動し、鉛筆ボタンをクリックします。`Enter` で保存、`Escape` で取り消しです。フォーカスを外したときも保存されます。
 - フォーカス中のセルで `F2` を押すと、マウスを使わずに編集を始められます。[キーボードショートカット](keyboard-shortcuts.md#inline-cell-editing-shortcuts)も参照してください。
 - 空のタイトルや必須項目の削除など、許可されない値のときは編集欄が開いたままになり、赤いマークで理由が表示されます。
+- [承認](./approvals.md)が済んでいないステータスへの変更も同じように拒否されます。承認済みチケットのタイトルと詳細項目は一覧では変更できないため、**Ticket Detail** で編集してください。
 - 他の人が先に同じ項目を変更していた場合、変更は元に戻り、**Ticket Detail** での編集と同じく同期通知トレイに競合が表示されます。
 - 複数選択と複数行のカスタム項目は一覧では読み取り専用です。**Ticket Detail** で編集してください。
 

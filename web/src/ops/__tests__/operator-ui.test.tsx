@@ -1398,12 +1398,12 @@ describe('Operator Workspace UI components', () => {
 
   it('renders TicketSidebar with All Tickets, all six ITSM ticket types, live counts, and Archive Search', () => {
     const onSelectView = vi.fn();
-    const onOpenArchive = vi.fn();
+    const onNavigate = vi.fn();
 
     render(
       <TicketSidebar
         selectedView="problem"
-        archiveOpen={false}
+        activeView="tickets"
         totalCount={15}
         countsByType={{
           incident: 4,
@@ -1414,7 +1414,7 @@ describe('Operator Workspace UI components', () => {
           request: 3,
         }}
         onSelectView={onSelectView}
-        onOpenArchive={onOpenArchive}
+        onNavigate={onNavigate}
       />,
     );
 
@@ -1432,7 +1432,7 @@ describe('Operator Workspace UI components', () => {
     expect(onSelectView).toHaveBeenCalledWith('incident');
 
     fireEvent.click(within(nav).getByRole('button', { name: /archive search/i }));
-    expect(onOpenArchive).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith('archive');
   });
 
   it('implements WAI-ARIA tabs pattern, sibling close buttons, middle-click close, and keyboard navigation in WorkspaceTabs', () => {
@@ -1568,17 +1568,15 @@ describe('Operator Workspace UI components', () => {
     expect(onFiltersChange).toHaveBeenCalledWith({ ticketType: 'incident' });
   });
 
-  it('renders TicketSidebar Users navigation under Administration only when showUsersNav and onOpenUsers are provided', () => {
+  it('renders TicketSidebar Users navigation under Administration only when showAdminNav is set', () => {
     const onSelectView = vi.fn();
-    const onOpenArchive = vi.fn();
-    const onOpenUsers = vi.fn();
+    const onNavigate = vi.fn();
 
     const { rerender } = render(
       <TicketSidebar
         selectedView="problem"
-        archiveOpen={false}
-        usersOpen={true}
-        showUsersNav={true}
+        activeView="users"
+        showAdminNav
         totalCount={5}
         countsByType={{
           incident: 2,
@@ -1589,8 +1587,7 @@ describe('Operator Workspace UI components', () => {
           request: 0,
         }}
         onSelectView={onSelectView}
-        onOpenArchive={onOpenArchive}
-        onOpenUsers={onOpenUsers}
+        onNavigate={onNavigate}
       />,
     );
 
@@ -1606,14 +1603,13 @@ describe('Operator Workspace UI components', () => {
     ).toBeNull();
 
     fireEvent.click(usersBtn);
-    expect(onOpenUsers).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith('users');
 
     rerender(
       <TicketSidebar
         selectedView="problem"
-        archiveOpen={false}
-        usersOpen={false}
-        showUsersNav={false}
+        activeView="tickets"
+        showAdminNav={false}
         totalCount={5}
         countsByType={{
           incident: 2,
@@ -1624,8 +1620,7 @@ describe('Operator Workspace UI components', () => {
           request: 0,
         }}
         onSelectView={onSelectView}
-        onOpenArchive={onOpenArchive}
-        onOpenUsers={onOpenUsers}
+        onNavigate={onNavigate}
       />,
     );
 
@@ -1635,7 +1630,7 @@ describe('Operator Workspace UI components', () => {
     rerender(
       <TicketSidebar
         selectedView="problem"
-        archiveOpen={false}
+        activeView="tickets"
         totalCount={5}
         countsByType={{
           incident: 2,
@@ -1646,7 +1641,7 @@ describe('Operator Workspace UI components', () => {
           request: 0,
         }}
         onSelectView={onSelectView}
-        onOpenArchive={onOpenArchive}
+        onNavigate={onNavigate}
       />,
     );
 
@@ -1655,7 +1650,7 @@ describe('Operator Workspace UI components', () => {
   });
 
   it('renders TicketSidebar Delivery Queue navigation only for admins and marks it active', () => {
-    const onOpenDeliveryQueue = vi.fn();
+    const onNavigate = vi.fn();
     const counts = {
       incident: 2,
       change_request: 0,
@@ -1668,14 +1663,12 @@ describe('Operator Workspace UI components', () => {
     const { rerender } = render(
       <TicketSidebar
         selectedView="incident"
-        archiveOpen={false}
-        deliveryQueueOpen={true}
-        showUsersNav={true}
+        activeView="deliveryQueue"
+        showAdminNav
         totalCount={5}
         countsByType={counts}
         onSelectView={vi.fn()}
-        onOpenArchive={vi.fn()}
-        onOpenDeliveryQueue={onOpenDeliveryQueue}
+        onNavigate={onNavigate}
       />,
     );
 
@@ -1689,19 +1682,17 @@ describe('Operator Workspace UI components', () => {
     ).toBeNull();
 
     fireEvent.click(queueBtn);
-    expect(onOpenDeliveryQueue).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith('deliveryQueue');
 
     rerender(
       <TicketSidebar
         selectedView="incident"
-        archiveOpen={false}
-        deliveryQueueOpen={false}
-        showUsersNav={false}
+        activeView="tickets"
+        showAdminNav={false}
         totalCount={5}
         countsByType={counts}
         onSelectView={vi.fn()}
-        onOpenArchive={vi.fn()}
-        onOpenDeliveryQueue={onOpenDeliveryQueue}
+        onNavigate={onNavigate}
       />,
     );
 

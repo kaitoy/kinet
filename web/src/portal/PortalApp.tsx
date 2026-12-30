@@ -1,34 +1,44 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ClipboardCheck } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
+import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { KineticLogoMark, RoleBadge } from '@/shared/DesignPrimitives';
 import { ProfileView } from '@/shared/ProfileView';
 import { SessionBanner } from '@/shared/SessionBanner';
 import { UserProfileMenu } from '@/shared/UserProfileMenu';
 import { apiFetch } from '@/shared/api';
-import { buildListQuery, lastPageOffset, LIST_PAGE_SIZE } from '@/shared/listQuery';
 import { NotificationBell } from '@/shared/notifications/NotificationBell';
 import { NotificationHistoryView } from '@/shared/notifications/NotificationHistoryView';
 import { NotificationsProvider } from '@/shared/notifications/NotificationsContext';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
 import type {
+  NotificationRecord,
   NotificationType,
-  Page,
   PortalTicketRecord,
   TicketSchemaBundle,
 } from '@/shared/types';
+import { PortalApprovals } from './PortalApprovals';
 import { PortalCreateTicket } from './PortalCreateTicket';
 import { PortalTicketDetail } from './PortalTicketDetail';
 import { PortalTicketList } from './PortalTicketList';
-import { getPortalErrorMessage, isAbortError } from './portalFormat';
+import { usePortalPage } from './usePortalPage';
 
 const PORTAL_NOTIFICATION_TYPES: readonly NotificationType[] = [
   'ticket_created',
   'ticket_status_changed',
   'public_comment_added',
+  'approval_requested',
 ];
+
+/** Page a notification leads to. Approvers usually cannot open the ticket itself. */
+function notificationPath(notification: NotificationRecord): string {
+  return notification.notification_type === 'approval_requested'
+    ? '/portal/approvals'
+    : `/portal/tickets/${encodeURIComponent(notification.ticket_id)}`;
+}
 
 function PortalTicketDetailRoute({
   schema,
@@ -67,15 +77,15 @@ export default function PortalApp() {
   // `RequireRole` only renders the portal for a signed-in requester.
   const currentUserId = user?.id ?? '';
   const navigate = useNavigate();
-  const listControllerRef = useRef<AbortController | null>(null);
-
-  /** Offset requested last, which a retry or a return to the list asks for again. */
-  const offsetRef = useRef(0);
-
-  const [page, setPage] = useState<Page<PortalTicketRecord> | null>(null);
+  const {
+    page,
+    setPage,
+    loading,
+    error: listError,
+    load: loadTickets,
+    reload: reloadTickets,
+  } = usePortalPage<PortalTicketRecord>('/api/v1/portal/tickets', 'Unable to load your tickets.');
   const [schema, setSchema] = useState<TicketSchemaBundle>(DEFAULT_TICKET_SCHEMA);
-  const [loading, setLoading] = useState(true);
-  const [listError, setListError] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = 'Requester Portal | kinet';
@@ -99,50 +109,6 @@ export default function PortalApp() {
     };
   }, []);
 
-  const loadTickets = useCallback((offset: number) => {
-    offsetRef.current = offset;
-    listControllerRef.current?.abort();
-    const controller = new AbortController();
-    listControllerRef.current = controller;
-
-    setLoading(true);
-    setListError(null);
-
-    const query = buildListQuery({ limit: LIST_PAGE_SIZE, offset });
-    void apiFetch<Page<PortalTicketRecord>>(`/api/v1/portal/tickets?${query}`, {
-      signal: controller.signal,
-    })
-      .then((data) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        const lastOffset = lastPageOffset(data);
-        if (lastOffset === null) {
-          setPage(data);
-        } else {
-          loadTickets(lastOffset);
-        }
-      })
-      .catch((err) => {
-        if (isAbortError(err) || controller.signal.aborted) {
-          return;
-        }
-        setListError(getPortalErrorMessage(err, 'Unable to load your tickets.'));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      });
-  }, []);
-
-  useEffect(() => {
-    loadTickets(0);
-    return () => {
-      listControllerRef.current?.abort();
-    };
-  }, [loadTickets]);
-
   const handleCreated = useCallback(
     (created: PortalTicketRecord) => {
       // The new ticket is the first one of the first page.
@@ -160,12 +126,12 @@ export default function PortalApp() {
           items: prev.items.map((item) => (item.id === updated.id ? updated : item)),
         },
     );
-  }, []);
+  }, [setPage]);
 
   const handleBackToList = useCallback(() => {
     navigate('/portal');
-    loadTickets(offsetRef.current);
-  }, [navigate, loadTickets]);
+    reloadTickets();
+  }, [navigate, reloadTickets]);
 
   return (
     <NotificationsProvider userId={user?.id ?? null}>
@@ -194,10 +160,12 @@ export default function PortalApp() {
               </div>
 
               <nav aria-label="Requester portal" className="flex flex-wrap items-center gap-2.5">
+                <Button type="button" variant="outline" onClick={() => navigate('/portal/approvals')}>
+                  <ClipboardCheck className="size-4" aria-hidden="true" focusable="false" />
+                  <span>My Approvals</span>
+                </Button>
                 <NotificationBell
-                  onOpenTicket={(notification) =>
-                    navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)
-                  }
+                  onOpenTicket={(notification) => navigate(notificationPath(notification))}
                   onOpenHistory={() => navigate('/portal/notifications')}
                 />
                 <UserProfileMenu
@@ -243,7 +211,7 @@ export default function PortalApp() {
                       navigate(`/portal/tickets/${encodeURIComponent(ticketId)}`)
                     }
                     onNewTicket={() => navigate('/portal/new')}
-                    onRetry={() => loadTickets(offsetRef.current)}
+                    onRetry={reloadTickets}
                     onOffsetChange={loadTickets}
                     currentUserId={currentUserId}
                   />
@@ -270,6 +238,7 @@ export default function PortalApp() {
                   />
                 }
               />
+              <Route path="approvals" element={<PortalApprovals onBack={handleBackToList} />} />
               <Route
                 path="notifications"
                 element={
@@ -279,9 +248,7 @@ export default function PortalApp() {
                     backLabel="Back to My Tickets"
                     onBack={handleBackToList}
                     onOpenPreferences={() => navigate('/portal/profile')}
-                    onOpenTicket={(notification) =>
-                      navigate(`/portal/tickets/${encodeURIComponent(notification.ticket_id)}`)
-                    }
+                    onOpenTicket={(notification) => navigate(notificationPath(notification))}
                   />
                 }
               />

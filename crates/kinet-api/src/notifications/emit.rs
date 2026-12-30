@@ -1,4 +1,4 @@
-//! Transactional emission of unified 7-event in-app and outbound email notifications,
+//! Transactional emission of unified in-app and outbound email notifications,
 //! plus demotion and deactivation cleanup.
 
 use std::collections::{HashMap, HashSet};
@@ -89,6 +89,7 @@ impl RecipientSet {
 }
 
 /// Specific ticket events produced by a single write operation.
+#[derive(Default)]
 pub(crate) struct TicketNotificationChange<'a> {
     /// Whether this mutation newly created the ticket (not an idempotent replay).
     pub ticket_created: bool,
@@ -123,6 +124,25 @@ struct NotificationPrefRow {
     user_id: Uuid,
     notification_type: String,
     email_enabled: bool,
+}
+
+/// Notify `user_ids` (never the actor) of an approval event, described by `summary`.
+///
+/// The caller picks recipients whose role allows `kind`.
+pub(crate) async fn emit_approval_notifications(
+    tx: &mut Transaction<'_, Postgres>,
+    schema: &TicketSchemaSnapshot,
+    ctx: &TicketNotificationContext<'_>,
+    kind: NotificationType,
+    user_ids: &[Uuid],
+    summary: &str,
+) -> Result<(), ApiError> {
+    let mut recipients = RecipientSet::new(ctx.max_recipients_per_event);
+    for &user_id in user_ids.iter().filter(|&&id| id != ctx.actor_id) {
+        recipients.insert(user_id, kind);
+    }
+    let change = TicketNotificationChange::default();
+    deliver_notifications(tx, schema, ctx, &change, recipients, None, Some(summary)).await
 }
 
 /// Emit deduplicated in-app notifications and matching transactional `notification_outbox`
@@ -308,9 +328,36 @@ pub(crate) async fn emit_ticket_notifications(
         }
     }
 
+    let comment_body = change.comment_added.map(|(_, body)| body);
+    deliver_notifications(
+        tx,
+        schema,
+        ctx,
+        change,
+        recipients,
+        group_info,
+        comment_body,
+    )
+    .await
+}
+
+/// Store the in-app notifications of `recipients` and queue their emails.
+///
+/// `text` is the comment body, or the summary of an approval event.
+async fn deliver_notifications(
+    tx: &mut Transaction<'_, Postgres>,
+    schema: &TicketSchemaSnapshot,
+    ctx: &TicketNotificationContext<'_>,
+    change: &TicketNotificationChange<'_>,
+    recipients: RecipientSet,
+    group_info: Option<(Uuid, String)>,
+    text: Option<&str>,
+) -> Result<(), ApiError> {
     if recipients.is_empty() {
         return Ok(());
     }
+    let status_change = change.status_changed.filter(|(from, to)| from != to);
+    let priority_escalation = change.priority_escalated.filter(|(from, to)| from != to);
     if recipients.truncated {
         tracing::warn!(
             ticket_id = %ctx.ticket_id,
@@ -336,8 +383,6 @@ pub(crate) async fn emit_ticket_notifications(
             schema.priority_label(to_priority),
         )
     });
-    let comment_body = change.comment_added.map(|(_, body)| body);
-
     let mut formatted_content: HashMap<
         NotificationType,
         (String, Option<String>, serde_json::Value),
@@ -369,9 +414,10 @@ pub(crate) async fn emit_ticket_notifications(
                 _ => None,
             };
             let comment_ref = match kind {
-                NotificationType::PublicCommentAdded | NotificationType::InternalCommentAdded => {
-                    comment_body
-                }
+                NotificationType::PublicCommentAdded
+                | NotificationType::InternalCommentAdded
+                | NotificationType::ApprovalRequested
+                | NotificationType::ApprovalDecided => text,
                 _ => None,
             };
             format_notification_content(
@@ -493,7 +539,10 @@ pub(crate) async fn emit_ticket_notifications(
         if !kind.is_allowed_for_role(*role) {
             continue;
         }
-        if *role == Role::Requester && !ctx.ticket_type.is_portal() {
+        if *role == Role::Requester
+            && !ctx.ticket_type.is_portal()
+            && kind != NotificationType::ApprovalRequested
+        {
             continue;
         }
         if opted_out.contains(&(recipient_id, kind.as_str().to_string())) {
@@ -523,8 +572,10 @@ pub(crate) async fn emit_ticket_notifications(
                 None
             };
         let email_comment_body = match kind {
-            NotificationType::PublicCommentAdded => comment_body,
-            NotificationType::InternalCommentAdded if role.is_workbench_role() => comment_body,
+            NotificationType::PublicCommentAdded
+            | NotificationType::ApprovalRequested
+            | NotificationType::ApprovalDecided => text,
+            NotificationType::InternalCommentAdded if role.is_workbench_role() => text,
             _ => None,
         };
 
@@ -806,9 +857,11 @@ pub(crate) async fn purge_workbench_notifications_for_demoted_user(
                    'ticket_assigned',
                    'ticket_group_assigned',
                    'internal_comment_added',
-                   'priority_escalated'
+                   'priority_escalated',
+                   'approval_decided'
                )
-               OR NOT EXISTS (
+               -- Approvers keep their requests: the portal lists those by approver.
+               OR n.notification_type <> 'approval_requested' AND NOT EXISTS (
                    SELECT 1
                    FROM tickets t
                    WHERE t.id = n.ticket_id
@@ -825,6 +878,8 @@ pub(crate) async fn purge_workbench_notifications_for_demoted_user(
         "DELETE FROM notification_outbox o
          WHERE o.recipient_user_id = $1
            AND o.status = 'pending'
+           -- The delivery worker checks these against the recipient's pending steps.
+           AND o.notification_type <> 'approval_requested'
            AND (
                o.notification_type NOT IN (
                    'ticket_created',

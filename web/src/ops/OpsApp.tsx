@@ -69,6 +69,7 @@ import {
   type TicketType,
 } from '@/shared/types';
 import { TicketSchemaProvider } from './TicketSchemaContext';
+import { ApprovalPoliciesView } from './components/ApprovalPoliciesView';
 import { ArchiveSearchView } from './components/ArchiveSearchView';
 import { CommandPalette } from './components/CommandPalette';
 import { ConflictToast } from './components/ConflictToast';
@@ -77,7 +78,7 @@ import { DeliveryQueueView } from './components/DeliveryQueueView';
 import { FieldCustomizationView } from './components/FieldCustomizationView';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
-import { TicketSidebar, type SidebarTicketView } from './components/TicketSidebar';
+import { TicketSidebar, type OpsView, type SidebarTicketView } from './components/TicketSidebar';
 import { QueuesView } from './components/QueuesView';
 import { UserGroupsView } from './components/UserGroupsView';
 import { useSidebarQueues, type SidebarQueueView } from './sidebarQueues';
@@ -227,17 +228,6 @@ export function OpsWorkspaceShell(props: OpsWorkspaceShellProps) {
     </NotificationsProvider>
   );
 }
-
-type OpsView =
-  | 'tickets'
-  | 'archive'
-  | 'notifications'
-  | 'profile'
-  | 'users'
-  | 'groups'
-  | 'queues'
-  | 'fields'
-  | 'deliveryQueue';
 
 const OPS_PROFILE_PATH = '/ops/profile';
 const OPS_TICKET_DEEP_LINK_RE = /^\/ops\/tickets\/([^/]+)$/;
@@ -395,9 +385,9 @@ function OpsWorkspaceShellContent({
           return;
         }
         // Any other filter change (or Clear) turns the queue into an ordinary filtered list.
-        // The list has no Watching column filter, so drop it instead of hiding it there.
+        // The list has no column filters for these, so drop them instead of hiding them there.
         setQueueView(null);
-        const { watcherId: _watcherId, ...visible } = next;
+        const { watcherId: _watcherId, approverId: _approverId, ...visible } = next;
         setFilters(visible);
         return;
       }
@@ -874,29 +864,17 @@ function OpsWorkspaceShellContent({
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 min-[901px]:grid-cols-[15rem_minmax(0,1fr)]">
               <TicketSidebar
                 selectedView={selectedSidebarView}
-                archiveOpen={activeView === 'archive'}
-                notificationsOpen={activeView === 'notifications'}
+                activeView={activeView}
                 unreadNotificationCount={unreadCount}
-                usersOpen={activeView === 'users'}
-                fieldsOpen={activeView === 'fields'}
-                groupsOpen={activeView === 'groups'}
-                queuesOpen={activeView === 'queues'}
-                deliveryQueueOpen={activeView === 'deliveryQueue'}
-                showUsersNav={isAdmin}
+                showAdminNav={isAdmin}
                 totalCount={totalActiveTickets}
                 countsByType={countsByType}
                 queues={sidebarQueues}
                 onSelectView={handleSelectSidebarView}
-                onOpenArchive={() => {
+                onNavigate={(next) => {
                   setArchiveTargetRequest(null);
-                  navigateToView('archive');
+                  navigateToView(next);
                 }}
-                onOpenNotifications={() => navigateToView('notifications')}
-                onOpenUsers={isAdmin ? () => navigateToView('users') : undefined}
-                onOpenFields={isAdmin ? () => navigateToView('fields') : undefined}
-                onOpenGroups={isAdmin ? () => navigateToView('groups') : undefined}
-                onOpenQueues={isAdmin ? () => navigateToView('queues') : undefined}
-                onOpenDeliveryQueue={isAdmin ? () => navigateToView('deliveryQueue') : undefined}
               />
 
               <div
@@ -959,6 +937,13 @@ function OpsWorkspaceShellContent({
                     schema={ticketSchema}
                     onBackToActive={() => navigateToView('tickets')}
                   />
+                ) : activeView === 'approvalPolicies' && isAdmin ? (
+                  <ApprovalPoliciesView
+                    users={users}
+                    groups={groups}
+                    schema={ticketSchema}
+                    onBackToActive={() => navigateToView('tickets')}
+                  />
                 ) : activeView === 'fields' && isAdmin ? (
                   <FieldCustomizationView onBackToActive={() => navigateToView('tickets')} />
                 ) : activeView === 'deliveryQueue' && isAdmin ? (
@@ -1007,6 +992,7 @@ function OpsWorkspaceShellContent({
                         links={detail.links}
                         attachments={detail.attachments}
                         watchers={detail.watchers}
+                        approvals={detail.approvals}
                         currentUserId={user?.id ?? ''}
                         operators={operators}
                         usersById={usersById}

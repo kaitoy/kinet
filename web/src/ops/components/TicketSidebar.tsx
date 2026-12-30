@@ -12,28 +12,38 @@ import type { SidebarQueue, SidebarQueueView } from '../sidebarQueues';
 /** Ticket queue selection in the Operator Workbench sidebar. */
 export type SidebarTicketView = 'all' | TicketType | SidebarQueueView;
 
+/** Main view of the Operator Workbench. */
+export type OpsView =
+  | 'tickets'
+  | 'archive'
+  | 'notifications'
+  | 'profile'
+  | 'users'
+  | 'groups'
+  | 'queues'
+  | 'approvalPolicies'
+  | 'fields'
+  | 'deliveryQueue';
+
+const ADMIN_ITEMS: readonly { view: OpsView; prefix: string; label: string }[] = [
+  { view: 'users', prefix: 'USR', label: 'Users' },
+  { view: 'groups', prefix: 'GRP', label: 'User Groups' },
+  { view: 'queues', prefix: 'QUE', label: 'Queues' },
+  { view: 'approvalPolicies', prefix: 'POL', label: 'Approval Policies' },
+  { view: 'fields', prefix: 'FLD', label: 'Ticket Fields' },
+  { view: 'deliveryQueue', prefix: 'EML', label: 'Delivery Queue' },
+];
+
 /** Props for {@link TicketSidebar}. */
 export interface TicketSidebarProps {
   /** Currently selected ticket type queue (`'all'` for All Tickets). */
   selectedView: SidebarTicketView;
-  /** Whether the Archive Search view is currently active. */
-  archiveOpen: boolean;
-  /** Whether the Notifications history view is currently active. */
-  notificationsOpen?: boolean;
+  /** View on screen. A ticket queue is highlighted only in `tickets` and `profile`. */
+  activeView: OpsView;
   /** Unread system notification count displayed as a badge on the Notifications nav item. */
   unreadNotificationCount?: number;
-  /** Whether the User Management view is currently active. */
-  usersOpen?: boolean;
-  /** Whether the Ticket Fields customization view is currently active. */
-  fieldsOpen?: boolean;
-  /** Whether the User Groups management view is currently active. */
-  groupsOpen?: boolean;
-  /** Whether the Queues management view is currently active. */
-  queuesOpen?: boolean;
-  /** Whether the Delivery Queue admin view is currently active. */
-  deliveryQueueOpen?: boolean;
-  /** Whether the Administration navigation section should be shown (admin-only). */
-  showUsersNav?: boolean;
+  /** Whether to show the Administration section (admins only). */
+  showAdminNav?: boolean;
   /** Total active ticket count across all types from local SQLite. */
   totalCount: number;
   /** Active ticket counts keyed by ITSM ticket type from local SQLite. */
@@ -42,20 +52,8 @@ export interface TicketSidebarProps {
   queues?: readonly SidebarQueue[];
   /** Called when the operator selects All Tickets or a specific ticket type. */
   onSelectView: (view: SidebarTicketView) => void;
-  /** Called when the operator selects Archive Search in the sidebar. */
-  onOpenArchive: () => void;
-  /** Called when the operator selects Notifications in the sidebar. */
-  onOpenNotifications?: () => void;
-  /** Called when an admin selects Users in the sidebar. */
-  onOpenUsers?: () => void;
-  /** Called when an admin selects Ticket Fields in the sidebar. */
-  onOpenFields?: () => void;
-  /** Called when an admin selects User Groups in the sidebar. */
-  onOpenGroups?: () => void;
-  /** Called when an admin selects Queues in the sidebar. */
-  onOpenQueues?: () => void;
-  /** Called when an admin selects Delivery Queue in the sidebar. */
-  onOpenDeliveryQueue?: () => void;
+  /** Called when the operator selects a view other than a ticket queue. */
+  onNavigate: (view: OpsView) => void;
 }
 
 const TICKET_TYPE_PREFIX_CLASSES: Record<TicketType, string> = {
@@ -134,43 +132,20 @@ function SidebarNavButton({
  * Left navigation sidebar for the Operator Workbench displaying All Tickets,
  * the six ITSM ticket types and built-in/custom queues with live active counts,
  * Archive Search and Notifications history access, and admin-only Users,
- * User Groups, Queues, Ticket Fields & Delivery Queue navigation.
+ * User Groups, Queues, Approval Policies, Ticket Fields & Delivery Queue navigation.
  */
 export function TicketSidebar({
   selectedView,
-  archiveOpen,
-  notificationsOpen = false,
+  activeView,
   unreadNotificationCount,
-  usersOpen = false,
-  fieldsOpen = false,
-  groupsOpen = false,
-  queuesOpen = false,
-  deliveryQueueOpen = false,
-  showUsersNav = false,
+  showAdminNav = false,
   totalCount,
   countsByType,
   queues = [],
   onSelectView,
-  onOpenArchive,
-  onOpenNotifications,
-  onOpenUsers,
-  onOpenFields,
-  onOpenGroups,
-  onOpenQueues,
-  onOpenDeliveryQueue,
+  onNavigate,
 }: TicketSidebarProps) {
-  const showQueueSelection =
-    !archiveOpen &&
-    !notificationsOpen &&
-    !usersOpen &&
-    !fieldsOpen &&
-    !groupsOpen &&
-    !queuesOpen &&
-    !deliveryQueueOpen;
-  const showAdminSection = Boolean(
-    showUsersNav &&
-      (onOpenUsers || onOpenFields || onOpenGroups || onOpenQueues || onOpenDeliveryQueue),
-  );
+  const showQueueSelection = activeView === 'tickets' || activeView === 'profile';
 
   return (
     <aside
@@ -241,31 +216,25 @@ export function TicketSidebar({
           <ul className="flex flex-col gap-1 max-[900px]:flex-row max-[900px]:flex-wrap">
             <li>
               <SidebarNavButton
-                active={archiveOpen}
+                active={activeView === 'archive'}
                 prefix="ARC"
                 label="Archive Search"
-                onClick={onOpenArchive}
+                onClick={() => onNavigate('archive')}
               />
             </li>
-            {onOpenNotifications && (
-              <li>
-                <SidebarNavButton
-                  active={notificationsOpen}
-                  prefix="NTF"
-                  label="Notifications"
-                  count={
-                    unreadNotificationCount && unreadNotificationCount > 0
-                      ? unreadNotificationCount
-                      : undefined
-                  }
-                  onClick={onOpenNotifications}
-                />
-              </li>
-            )}
+            <li>
+              <SidebarNavButton
+                active={activeView === 'notifications'}
+                prefix="NTF"
+                label="Notifications"
+                count={unreadNotificationCount || undefined}
+                onClick={() => onNavigate('notifications')}
+              />
+            </li>
           </ul>
         </div>
 
-        {showAdminSection && (
+        {showAdminNav && (
           <>
             <Separator />
             <div className="flex flex-col gap-1.5">
@@ -273,56 +242,16 @@ export function TicketSidebar({
                 Administration
               </h2>
               <ul className="flex flex-col gap-1 max-[900px]:flex-row max-[900px]:flex-wrap">
-                {onOpenUsers && (
-                  <li>
+                {ADMIN_ITEMS.map(({ view, prefix, label }) => (
+                  <li key={view}>
                     <SidebarNavButton
-                      active={usersOpen}
-                      prefix="USR"
-                      label="Users"
-                      onClick={onOpenUsers}
+                      active={activeView === view}
+                      prefix={prefix}
+                      label={label}
+                      onClick={() => onNavigate(view)}
                     />
                   </li>
-                )}
-                {onOpenGroups && (
-                  <li>
-                    <SidebarNavButton
-                      active={groupsOpen}
-                      prefix="GRP"
-                      label="User Groups"
-                      onClick={onOpenGroups}
-                    />
-                  </li>
-                )}
-                {onOpenQueues && (
-                  <li>
-                    <SidebarNavButton
-                      active={queuesOpen}
-                      prefix="QUE"
-                      label="Queues"
-                      onClick={onOpenQueues}
-                    />
-                  </li>
-                )}
-                {onOpenFields && (
-                  <li>
-                    <SidebarNavButton
-                      active={fieldsOpen}
-                      prefix="FLD"
-                      label="Ticket Fields"
-                      onClick={onOpenFields}
-                    />
-                  </li>
-                )}
-                {onOpenDeliveryQueue && (
-                  <li>
-                    <SidebarNavButton
-                      active={deliveryQueueOpen}
-                      prefix="EML"
-                      label="Delivery Queue"
-                      onClick={onOpenDeliveryQueue}
-                    />
-                  </li>
-                )}
+                ))}
               </ul>
             </div>
           </>
