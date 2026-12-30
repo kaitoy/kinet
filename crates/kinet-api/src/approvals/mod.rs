@@ -1,0 +1,1019 @@
+//! Multi-step approvals of Change Requests and Requests.
+//!
+//! An active policy whose criteria match a ticket attaches one approval step when the ticket
+//! enters the policy's trigger status. Until the step passes, the ticket cannot enter the gated
+//! statuses. Every code path that writes a ticket's status must go through this module:
+//!
+//! 1. [`plan_patch`] or [`gate_error`] before the write, to reject or redirect the status;
+//! 2. [`after_status_write`] after it, to attach, restart, or cancel steps.
+//!
+//! Callers hold the ticket's row lock, which also serializes decisions on its steps.
+
+pub mod policies;
+pub mod routes;
+
+use chrono::Utc;
+use serde_json::{json, Map, Value};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::config::Config;
+use crate::domain::TicketType;
+use crate::error::ApiError;
+use crate::notifications::emit::{
+    emit_approval_notifications, emit_ticket_notifications, TicketNotificationChange,
+    TicketNotificationContext,
+};
+use crate::notifications::NotificationType;
+use crate::schema::TicketSchemaSnapshot;
+use crate::tickets::insert_ticket_audit_log;
+use crate::AppState;
+
+/// Build the router for approval policies, ticket approval steps, and decisions.
+pub fn router() -> axum::Router<AppState> {
+    policies::router().merge(routes::router())
+}
+
+/// Who changes a ticket, and the settings the change needs.
+#[derive(Clone, Copy)]
+pub(crate) struct ApprovalContext<'a> {
+    pub schema: &'a TicketSchemaSnapshot,
+    pub config: &'a Config,
+    pub actor_id: Uuid,
+    pub request_id: Option<&'a str>,
+}
+
+/// Ticket columns approvals depend on.
+#[derive(Debug, sqlx::FromRow)]
+pub(crate) struct ApprovalTicket {
+    id: Uuid,
+    tenant_id: Uuid,
+    ticket_key: String,
+    ticket_type: String,
+    title: String,
+    description: String,
+    status: String,
+    details: Value,
+    assignee_id: Option<Uuid>,
+    assignee_group_id: Option<Uuid>,
+    requester_id: Option<Uuid>,
+    is_archived: bool,
+}
+
+impl ApprovalTicket {
+    /// Load a ticket of the tenant and lock its row.
+    async fn lock(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        ticket_id: Uuid,
+    ) -> Result<Self, ApiError> {
+        sqlx::query_as(
+            "SELECT id, tenant_id, ticket_key, ticket_type, title, description, status, details,
+                    assignee_id, assignee_group_id, requester_id, is_archived
+             FROM tickets
+             WHERE id = $1 AND tenant_id = $2
+             FOR UPDATE",
+        )
+        .bind(ticket_id)
+        .bind(tenant_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(ApiError::NotFound)
+    }
+
+    fn ticket_type(&self) -> Result<TicketType, ApiError> {
+        Ok(TicketType::parse(&self.ticket_type)?)
+    }
+
+    fn details(&self) -> Map<String, Value> {
+        self.details.as_object().cloned().unwrap_or_default()
+    }
+
+    fn notification_context<'a>(
+        &'a self,
+        ctx: &ApprovalContext<'a>,
+    ) -> Result<TicketNotificationContext<'a>, ApiError> {
+        Ok(TicketNotificationContext {
+            ticket_id: self.id,
+            tenant_id: self.tenant_id,
+            ticket_key: &self.ticket_key,
+            ticket_type: self.ticket_type()?,
+            title: &self.title,
+            description: &self.description,
+            actor_id: ctx.actor_id,
+            current_assignee_id: self.assignee_id,
+            current_assignee_group_id: self.assignee_group_id,
+            current_requester_id: self.requester_id,
+            app_base_url: ctx.config.app_base_url.as_deref(),
+            email_config: &ctx.config.email_worker,
+            max_recipients_per_event: ctx.config.notification_max_recipients_per_event,
+        })
+    }
+}
+
+/// A step that has not been cancelled.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct LiveStep {
+    id: Uuid,
+    policy_id: Option<Uuid>,
+    from_policy: bool,
+    step_order: i32,
+    title: String,
+    trigger_status: String,
+    gated_statuses: Vec<String>,
+    on_approved_status: Option<String>,
+    on_rejected_status: Option<String>,
+    quorum_mode: String,
+    required_count: i32,
+    status: String,
+    requested_by: Uuid,
+    has_approval: bool,
+    has_decision: bool,
+}
+
+impl LiveStep {
+    fn passed(&self) -> bool {
+        matches!(self.status.as_str(), "approved" | "overridden")
+    }
+
+    fn pending(&self) -> bool {
+        self.status == "pending"
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct PolicyRule {
+    id: Uuid,
+    name: String,
+    criteria: Value,
+    trigger_status: String,
+    gated_statuses: Vec<String>,
+    on_approved_status: Option<String>,
+    on_rejected_status: Option<String>,
+    quorum_mode: String,
+    required_count: i32,
+    step_order: i32,
+}
+
+/// Rules of a step about to be attached.
+struct NewStep<'a> {
+    policy_id: Option<Uuid>,
+    step_order: i32,
+    title: &'a str,
+    trigger_status: &'a str,
+    gated_statuses: &'a [String],
+    on_approved_status: Option<&'a str>,
+    on_rejected_status: Option<&'a str>,
+    quorum_mode: &'a str,
+    /// Used by `min_count` only.
+    required_count: i32,
+}
+
+/// Whether tickets of this type can have approvals.
+pub(crate) const fn supports_approvals(ticket_type: TicketType) -> bool {
+    matches!(ticket_type, TicketType::ChangeRequest | TicketType::Request)
+}
+
+fn is_emergency_change(ticket_type: TicketType, details: &Map<String, Value>) -> bool {
+    ticket_type == TicketType::ChangeRequest
+        && details.get("change_type").and_then(Value::as_str) == Some("emergency")
+}
+
+/// Compare free text loosely, so `Access ` cannot dodge a policy for `access`.
+fn criteria_match(criteria: &Value, details: &Map<String, Value>) -> bool {
+    fn text(value: &Value) -> String {
+        match value {
+            Value::String(s) => s.trim().to_lowercase(),
+            other => other.to_string(),
+        }
+    }
+    criteria.as_object().is_some_and(|criteria| {
+        criteria.iter().all(|(key, expected)| {
+            let expected = text(expected);
+            match details.get(key) {
+                Some(Value::Array(items)) => items.iter().any(|item| text(item) == expected),
+                Some(actual) => text(actual) == expected,
+                None => false,
+            }
+        })
+    })
+}
+
+/// Number of approvals a step with `approvers` approvers needs.
+fn required_approvals(quorum_mode: &str, min_count: i32, approvers: usize) -> i32 {
+    match quorum_mode {
+        "any" => 1,
+        "all" => i32::try_from(approvers).unwrap_or(i32::MAX).max(1),
+        _ => min_count.max(1),
+    }
+}
+
+/// Outcome of the votes: the quorum is reached, can no longer be reached, or is still open.
+///
+/// Only a rejection can fail a step. One with too few approvers stays pending until an admin
+/// changes them.
+fn quorum_outcome(
+    required: i64,
+    approved: i64,
+    rejected: i64,
+    pending: i64,
+) -> Option<&'static str> {
+    if approved >= required {
+        Some("approved")
+    } else if rejected > 0 && approved + pending < required {
+        Some("rejected")
+    } else {
+        None
+    }
+}
+
+async fn live_steps(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket_id: Uuid,
+) -> Result<Vec<LiveStep>, ApiError> {
+    Ok(sqlx::query_as(
+        "SELECT a.id, a.policy_id, a.from_policy, a.step_order, a.title, a.trigger_status,
+                a.gated_statuses, a.on_approved_status, a.on_rejected_status, a.quorum_mode,
+                a.required_count, a.status, a.requested_by,
+                EXISTS (SELECT 1 FROM ticket_approval_decisions d
+                        WHERE d.approval_id = a.id AND d.decision = 'approved') AS has_approval,
+                EXISTS (SELECT 1 FROM ticket_approval_decisions d
+                        WHERE d.approval_id = a.id AND d.decision <> 'pending') AS has_decision
+         FROM ticket_approvals a
+         WHERE a.ticket_id = $1 AND a.status <> 'cancelled'
+         ORDER BY a.step_order, a.id",
+    )
+    .bind(ticket_id)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+async fn matching_policies(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    ticket_type: TicketType,
+    details: &Map<String, Value>,
+) -> Result<Vec<PolicyRule>, ApiError> {
+    let mut policies: Vec<PolicyRule> = sqlx::query_as(
+        "SELECT id, name, criteria, trigger_status, gated_statuses, on_approved_status,
+                on_rejected_status, quorum_mode, required_count, step_order
+         FROM approval_policies
+         WHERE tenant_id = $1 AND ticket_type = $2 AND is_active
+         ORDER BY step_order, id",
+    )
+    .bind(tenant_id)
+    .bind(ticket_type.as_str())
+    .fetch_all(&mut **tx)
+    .await?;
+    policies.retain(|policy| criteria_match(&policy.criteria, details));
+    Ok(policies)
+}
+
+/// Explain why the ticket may not move from `from` (`None` when it is being created) to `to`,
+/// or return `None` when it may.
+///
+/// Moving between two statuses behind the same gate is free, so tickets that were already past
+/// it when a policy appeared are not stuck.
+fn find_blocker(
+    schema: &TicketSchemaSnapshot,
+    ticket_type: TicketType,
+    steps: &[LiveStep],
+    policies: &[PolicyRule],
+    from: Option<&str>,
+    to: &str,
+) -> Option<String> {
+    let enters = |gated: &[String]| {
+        gated.iter().any(|s| s == to) && !from.is_some_and(|from| gated.iter().any(|s| s == from))
+    };
+    let to_label = schema.status_label(ticket_type, to);
+    if let Some(step) = steps
+        .iter()
+        .find(|step| !step.passed() && enters(&step.gated_statuses))
+    {
+        return Some(format!(
+            "'{}' must be approved before the ticket can move to '{to_label}' (currently {})",
+            step.title, step.status
+        ));
+    }
+    policies
+        .iter()
+        .find(|policy| {
+            enters(&policy.gated_statuses)
+                && !steps.iter().any(|step| step.policy_id == Some(policy.id))
+        })
+        .map(|policy| {
+            format!(
+                "approval policy '{}' applies: move the ticket to '{}' to request approval before '{to_label}'",
+                policy.name,
+                schema.status_label(ticket_type, &policy.trigger_status)
+            )
+        })
+}
+
+/// Explain why approvals forbid moving a ticket to `to`, or return `None` when they do not.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn gate_error(
+    tx: &mut Transaction<'_, Postgres>,
+    schema: &TicketSchemaSnapshot,
+    tenant_id: Uuid,
+    ticket_id: Uuid,
+    ticket_type: TicketType,
+    details: &Map<String, Value>,
+    from: Option<&str>,
+    to: &str,
+) -> Result<Option<String>, ApiError> {
+    if !supports_approvals(ticket_type) {
+        return Ok(None);
+    }
+    let steps = live_steps(tx, ticket_id).await?;
+    let policies = matching_policies(tx, tenant_id, ticket_type, details).await?;
+    Ok(find_blocker(
+        schema,
+        ticket_type,
+        &steps,
+        &policies,
+        from,
+        to,
+    ))
+}
+
+/// Status and details of a ticket before or after an edit.
+#[derive(Clone, Copy)]
+pub(crate) struct TicketState<'a> {
+    pub status: &'a str,
+    pub details: &'a Map<String, Value>,
+}
+
+/// What approvals make of a ticket edit.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PatchPlan {
+    /// Status to store, which differs from the requested one when approval has to restart.
+    pub status: String,
+    /// Whether the edit voids the approvals given so far.
+    pub restart: bool,
+}
+
+/// Decide the status an edited ticket ends up in.
+///
+/// `content_changed` tells whether the title, description, or details changed. Such an edit voids
+/// approvals already given and sends a ticket that is past the gate back to be approved again.
+///
+/// # Errors
+/// [`ApiError::BusinessConflict`] when the requested status still needs approval.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn plan_patch(
+    tx: &mut Transaction<'_, Postgres>,
+    schema: &TicketSchemaSnapshot,
+    tenant_id: Uuid,
+    ticket_id: Uuid,
+    ticket_type: TicketType,
+    old: TicketState<'_>,
+    new: TicketState<'_>,
+    content_changed: bool,
+) -> Result<PatchPlan, ApiError> {
+    let mut plan = PatchPlan {
+        status: new.status.to_string(),
+        restart: false,
+    };
+    if !supports_approvals(ticket_type) || (!content_changed && old.status == new.status) {
+        return Ok(plan);
+    }
+    let steps = live_steps(tx, ticket_id).await?;
+    let policies = matching_policies(tx, tenant_id, ticket_type, new.details).await?;
+    let was_closed = schema.is_closed_status(ticket_type, old.status);
+    let past = |gated: &[String]| gated.iter().any(|s| s == new.status);
+    let mut send_back_to = None;
+
+    if content_changed && !was_closed && !schema.is_closed_status(ticket_type, new.status) {
+        let emergency = is_emergency_change(ticket_type, new.details);
+        let overridden = steps.iter().any(|step| step.status == "overridden");
+        if !(emergency && overridden) {
+            let reviewed: Vec<&LiveStep> = steps
+                .iter()
+                .filter(|s| s.status == "overridden" || (s.status != "rejected" && s.has_approval))
+                .collect();
+            plan.restart = !reviewed.is_empty();
+            send_back_to = reviewed
+                .iter()
+                .find(|step| past(&step.gated_statuses))
+                .map(|step| step.trigger_status.as_str());
+            if send_back_to.is_none() {
+                // The edit made a policy apply to a ticket that is already past its gate.
+                send_back_to = policies
+                    .iter()
+                    .find(|policy| {
+                        past(&policy.gated_statuses)
+                            && !criteria_match(&policy.criteria, old.details)
+                            && !steps.iter().any(|step| step.policy_id == Some(policy.id))
+                    })
+                    .map(|policy| policy.trigger_status.as_str());
+                plan.restart |= send_back_to.is_some();
+            }
+        }
+    }
+
+    if let Some(trigger) = send_back_to {
+        plan.status = if schema.has_active_open_status(ticket_type, trigger) {
+            trigger.to_string()
+        } else {
+            schema.default_initial_status(ticket_type)?.to_string()
+        };
+    } else if old.status != new.status {
+        if let Some(reason) = find_blocker(
+            schema,
+            ticket_type,
+            &steps,
+            &policies,
+            Some(old.status),
+            new.status,
+        ) {
+            if was_closed && new.status == schema.reopen_target_status(ticket_type)? {
+                // Reopening must stay possible, so start over instead.
+                plan.status = schema.default_initial_status(ticket_type)?.to_string();
+            } else {
+                return Err(ApiError::BusinessConflict(reason));
+            }
+        }
+    }
+    Ok(plan)
+}
+
+/// Bring the approval steps of a ticket in line with the status that was just written.
+///
+/// Set `status_changed` also for a new ticket. `restart` comes from [`PatchPlan::restart`].
+pub(crate) async fn after_status_write(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ApprovalContext<'_>,
+    tenant_id: Uuid,
+    ticket_id: Uuid,
+    status_changed: bool,
+    restart: bool,
+) -> Result<(), ApiError> {
+    if !status_changed && !restart {
+        return Ok(());
+    }
+    let ticket = ApprovalTicket::lock(tx, tenant_id, ticket_id).await?;
+    let ticket_type = ticket.ticket_type()?;
+    if !supports_approvals(ticket_type) {
+        return Ok(());
+    }
+    let steps = live_steps(tx, ticket_id).await?;
+    if ctx.schema.is_closed_status(ticket_type, &ticket.status) {
+        for step in steps.iter().filter(|step| step.pending()) {
+            cancel_step(tx, ctx, &ticket, step, "ticket closed").await?;
+        }
+        return Ok(());
+    }
+
+    let details = ticket.details();
+    let emergency = is_emergency_change(ticket_type, &details);
+    let reason = if restart {
+        "ticket changed after approval"
+    } else {
+        "approval requested again"
+    };
+    let mut attached = Vec::new();
+    let mut kept_policies = Vec::new();
+    for step in &steps {
+        let affected = restart || step.trigger_status == ticket.status;
+        let keep = !affected
+            || (step.status == "overridden" && emergency)
+            || (!step.from_policy && step.pending() && !step.has_decision);
+        if keep {
+            kept_policies.extend(step.policy_id);
+            continue;
+        }
+        cancel_step(tx, ctx, &ticket, step, reason).await?;
+        if !step.from_policy {
+            let approvers: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT approver_id FROM ticket_approval_decisions
+                 WHERE approval_id = $1 ORDER BY id",
+            )
+            .bind(step.id)
+            .fetch_all(&mut **tx)
+            .await?;
+            let copy = NewStep {
+                policy_id: None,
+                step_order: step.step_order,
+                title: &step.title,
+                trigger_status: &step.trigger_status,
+                gated_statuses: &step.gated_statuses,
+                on_approved_status: None,
+                on_rejected_status: None,
+                quorum_mode: &step.quorum_mode,
+                required_count: step.required_count,
+            };
+            attached.push(insert_step(tx, ctx, &ticket, &copy, &approvers).await?);
+        }
+    }
+
+    for policy in matching_policies(tx, tenant_id, ticket_type, &details).await? {
+        if policy.trigger_status != ticket.status || kept_policies.contains(&policy.id) {
+            continue;
+        }
+        let (users, groups): (Vec<Uuid>, Vec<Uuid>) = sqlx::query_as(
+            "SELECT COALESCE(array_agg(user_id) FILTER (WHERE user_id IS NOT NULL), '{}'),
+                    COALESCE(array_agg(group_id) FILTER (WHERE group_id IS NOT NULL), '{}')
+             FROM approval_policy_approvers WHERE policy_id = $1",
+        )
+        .bind(policy.id)
+        .fetch_one(&mut **tx)
+        .await?;
+        let approvers = expand_approvers(tx, tenant_id, &users, &groups).await?;
+        let step = NewStep {
+            policy_id: Some(policy.id),
+            step_order: policy.step_order,
+            title: &policy.name,
+            trigger_status: &policy.trigger_status,
+            gated_statuses: &policy.gated_statuses,
+            on_approved_status: policy.on_approved_status.as_deref(),
+            on_rejected_status: policy.on_rejected_status.as_deref(),
+            quorum_mode: &policy.quorum_mode,
+            required_count: policy.required_count,
+        };
+        attached.push(insert_step(tx, ctx, &ticket, &step, &approvers).await?);
+    }
+    notify_current_approvers(tx, ctx, &ticket, |step| attached.contains(&step.id)).await
+}
+
+/// Active users among `users` and the members of `groups`, without duplicates.
+async fn expand_approvers(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    users: &[Uuid],
+    groups: &[Uuid],
+) -> Result<Vec<Uuid>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM users
+         WHERE tenant_id = $1 AND is_active
+           AND (id = ANY($2)
+                OR id IN (SELECT user_id FROM user_group_members
+                          WHERE tenant_id = $1 AND group_id = ANY($3)))
+         ORDER BY id",
+    )
+    .bind(tenant_id)
+    .bind(users)
+    .bind(groups)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+async fn insert_step(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ApprovalContext<'_>,
+    ticket: &ApprovalTicket,
+    step: &NewStep<'_>,
+    approvers: &[Uuid],
+) -> Result<Uuid, ApiError> {
+    let id = Uuid::now_v7();
+    let required = required_approvals(step.quorum_mode, step.required_count, approvers.len());
+    sqlx::query(
+        "INSERT INTO ticket_approvals (
+             id, tenant_id, ticket_id, policy_id, from_policy, step_order, title, trigger_status,
+             gated_statuses, on_approved_status, on_rejected_status, quorum_mode, required_count,
+             requested_by, is_archived
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+    )
+    .bind(id)
+    .bind(ticket.tenant_id)
+    .bind(ticket.id)
+    .bind(step.policy_id)
+    .bind(step.policy_id.is_some())
+    .bind(step.step_order)
+    .bind(step.title)
+    .bind(step.trigger_status)
+    .bind(step.gated_statuses)
+    .bind(step.on_approved_status)
+    .bind(step.on_rejected_status)
+    .bind(step.quorum_mode)
+    .bind(required)
+    .bind(ctx.actor_id)
+    .bind(ticket.is_archived)
+    .execute(&mut **tx)
+    .await?;
+    insert_approvers(tx, ticket, id, approvers).await?;
+    log(
+        tx,
+        ctx,
+        ticket,
+        "approval_requested",
+        json!({
+            "approval": { "before": null, "after": step.title },
+            "approver_ids": { "before": null, "after": approvers },
+            "required_count": { "before": null, "after": required },
+        }),
+    )
+    .await?;
+    Ok(id)
+}
+
+/// Add pending decisions for `approvers`; existing ones stay as they are.
+async fn insert_approvers(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket: &ApprovalTicket,
+    approval_id: Uuid,
+    approvers: &[Uuid],
+) -> Result<(), ApiError> {
+    let ids: Vec<Uuid> = approvers.iter().map(|_| Uuid::now_v7()).collect();
+    sqlx::query(
+        "INSERT INTO ticket_approval_decisions (id, tenant_id, approval_id, approver_id, is_archived)
+         SELECT new.id, $3, $4, new.approver_id, $5
+         FROM unnest($1::uuid[], $2::uuid[]) AS new (id, approver_id)
+         ON CONFLICT (approval_id, approver_id) DO NOTHING",
+    )
+    .bind(&ids)
+    .bind(approvers)
+    .bind(ticket.tenant_id)
+    .bind(approval_id)
+    .bind(ticket.is_archived)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn log(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ApprovalContext<'_>,
+    ticket: &ApprovalTicket,
+    action: &str,
+    diffs: Value,
+) -> Result<(), ApiError> {
+    insert_ticket_audit_log(tx, ticket.id, ctx.actor_id, action, &diffs, ctx.request_id).await?;
+    Ok(())
+}
+
+async fn set_step_status(
+    tx: &mut Transaction<'_, Postgres>,
+    step_id: Uuid,
+    status: &str,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE ticket_approvals
+         SET status = $2, decided_at = COALESCE(decided_at, NOW()), updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(step_id)
+    .bind(status)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn cancel_step(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ApprovalContext<'_>,
+    ticket: &ApprovalTicket,
+    step: &LiveStep,
+    reason: &str,
+) -> Result<(), ApiError> {
+    set_step_status(tx, step.id, "cancelled").await?;
+    log(
+        tx,
+        ctx,
+        ticket,
+        "approval_cancelled",
+        json!({
+            "approval": { "before": step.title, "after": step.title },
+            "approval_status": { "before": step.status, "after": "cancelled" },
+            "reason": { "before": null, "after": reason },
+        }),
+    )
+    .await
+}
+
+/// Ask the approvers of the steps whose turn it is, limited to the steps `wanted` accepts.
+async fn notify_current_approvers(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ApprovalContext<'_>,
+    ticket: &ApprovalTicket,
+    wanted: impl Fn(&LiveStep) -> bool,
+) -> Result<(), ApiError> {
+    let steps = live_steps(tx, ticket.id).await?;
+    let current = steps
+        .iter()
+        .filter(|s| s.pending())
+        .map(|s| s.step_order)
+        .min();
+    for step in steps
+        .iter()
+        .filter(|s| s.pending() && Some(s.step_order) == current && wanted(s))
+    {
+        let approvers: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT d.approver_id
+             FROM ticket_approval_decisions d
+             JOIN users u ON u.id = d.approver_id
+             WHERE d.approval_id = $1 AND d.decision = 'pending' AND u.is_active
+             ORDER BY d.id",
+        )
+        .bind(step.id)
+        .fetch_all(&mut **tx)
+        .await?;
+        emit_approval_notifications(
+            tx,
+            ctx.schema,
+            &ticket.notification_context(ctx)?,
+            NotificationType::ApprovalRequested,
+            &approvers,
+            &step.title,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// An approver's vote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Vote {
+    Approve,
+    Reject,
+}
+
+/// Record the caller's vote on a step and apply its consequences.
+///
+/// # Errors
+/// [`ApiError::NotFound`] unless the caller is an approver of the step in their tenant, and
+/// [`ApiError::BusinessConflict`] when the step is not waiting for their vote.
+pub(crate) async fn decide(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ApprovalContext<'_>,
+    tenant_id: Uuid,
+    approval_id: Uuid,
+    vote: Vote,
+    comment: Option<&str>,
+) -> Result<(), ApiError> {
+    let ticket_id: Uuid = sqlx::query_scalar(
+        "SELECT a.ticket_id
+         FROM ticket_approvals a
+         JOIN ticket_approval_decisions d ON d.approval_id = a.id
+         WHERE a.id = $1 AND a.tenant_id = $2 AND d.approver_id = $3",
+    )
+    .bind(approval_id)
+    .bind(tenant_id)
+    .bind(ctx.actor_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let ticket = ApprovalTicket::lock(tx, tenant_id, ticket_id).await?;
+    let conflict = |message: &str| Err(ApiError::BusinessConflict(message.to_string()));
+
+    let steps = live_steps(tx, ticket_id).await?;
+    let Some(step) = steps.iter().find(|s| s.id == approval_id && s.pending()) else {
+        return conflict("this approval is no longer pending");
+    };
+    if steps
+        .iter()
+        .any(|s| s.pending() && s.step_order < step.step_order)
+    {
+        return conflict("an earlier approval step is still pending");
+    }
+    let decision = match vote {
+        Vote::Approve => "approved",
+        Vote::Reject => "rejected",
+    };
+    let updated = sqlx::query(
+        "UPDATE ticket_approval_decisions
+         SET decision = $3, comment = $4, decided_at = $5
+         WHERE approval_id = $1 AND approver_id = $2 AND decision = 'pending'",
+    )
+    .bind(approval_id)
+    .bind(ctx.actor_id)
+    .bind(decision)
+    .bind(comment)
+    .bind(Utc::now())
+    .execute(&mut **tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        // Also covers an approver removed while this request waited for the ticket lock.
+        return conflict("you have already decided on this approval");
+    }
+    log(
+        tx,
+        ctx,
+        &ticket,
+        &format!("approval_{decision}"),
+        json!({
+            "approval": { "before": step.title, "after": step.title },
+            "decision": { "before": "pending", "after": decision },
+            "comment": { "before": null, "after": comment },
+        }),
+    )
+    .await?;
+    resolve_step(tx, ctx, &ticket, step, comment).await
+}
+
+/// Close `step` if its votes settle it, then move on to the next step or status.
+async fn resolve_step(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ApprovalContext<'_>,
+    ticket: &ApprovalTicket,
+    step: &LiveStep,
+    comment: Option<&str>,
+) -> Result<(), ApiError> {
+    let (required, approved, rejected, pending): (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT a.required_count::bigint,
+                COUNT(*) FILTER (WHERE d.decision = 'approved'),
+                COUNT(*) FILTER (WHERE d.decision = 'rejected'),
+                COUNT(*) FILTER (WHERE d.decision = 'pending')
+         FROM ticket_approvals a
+         LEFT JOIN ticket_approval_decisions d ON d.approval_id = a.id
+         WHERE a.id = $1
+         GROUP BY a.id",
+    )
+    .bind(step.id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let Some(outcome) = quorum_outcome(required, approved, rejected, pending) else {
+        return Ok(());
+    };
+    set_step_status(tx, step.id, outcome).await?;
+
+    let interested: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users
+         WHERE id = ANY($1) AND is_active AND role IN ('operator', 'admin')",
+    )
+    .bind([Some(step.requested_by), ticket.assignee_id])
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut summary = format!("{}: {outcome}", step.title);
+    if let Some(comment) = comment {
+        summary = format!("{summary} - {comment}");
+    }
+    emit_approval_notifications(
+        tx,
+        ctx.schema,
+        &ticket.notification_context(ctx)?,
+        NotificationType::ApprovalDecided,
+        &interested,
+        &summary,
+    )
+    .await?;
+
+    if outcome == "rejected" {
+        for other in live_steps(tx, ticket.id).await? {
+            if other.pending() && other.trigger_status == step.trigger_status {
+                cancel_step(tx, ctx, ticket, &other, "another step was rejected").await?;
+            }
+        }
+        if let Some(target) = &step.on_rejected_status {
+            auto_transition(tx, ctx, ticket, &step.trigger_status, target).await?;
+        }
+        return Ok(());
+    }
+    advance(tx, ctx, ticket, step).await
+}
+
+/// After `step` passed or was cancelled: ask the next approvers, or move the ticket when every
+/// step requested in the same status has passed.
+async fn advance(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ApprovalContext<'_>,
+    ticket: &ApprovalTicket,
+    step: &LiveStep,
+) -> Result<(), ApiError> {
+    let steps = live_steps(tx, ticket.id).await?;
+    // Steps of the same order already know that it is their turn.
+    notify_current_approvers(tx, ctx, ticket, |s| s.step_order > step.step_order).await?;
+
+    let round: Vec<&LiveStep> = steps
+        .iter()
+        .filter(|s| s.trigger_status == step.trigger_status)
+        .collect();
+    if !round.iter().all(|s| s.passed()) {
+        return Ok(());
+    }
+    let last_order = round
+        .iter()
+        .filter(|s| s.from_policy)
+        .map(|s| s.step_order)
+        .max();
+    let target = round
+        .iter()
+        .filter(|s| Some(s.step_order) == last_order)
+        .find_map(|s| s.on_approved_status.as_deref());
+    if let Some(target) = target {
+        auto_transition(tx, ctx, ticket, &step.trigger_status, target).await?;
+    }
+    Ok(())
+}
+
+/// Move a ticket that is still in `trigger_status` to `target`. The decision stands even when
+/// the move is impossible (`target` was deactivated, or another gate blocks it).
+async fn auto_transition(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ApprovalContext<'_>,
+    ticket: &ApprovalTicket,
+    trigger_status: &str,
+    target: &str,
+) -> Result<(), ApiError> {
+    let ticket_type = ticket.ticket_type()?;
+    if ticket.status != trigger_status || target == ticket.status {
+        return Ok(());
+    }
+    if ctx
+        .schema
+        .validate_status(ticket_type, target, None)
+        .is_err()
+    {
+        tracing::warn!(ticket_id = %ticket.id, target, "approval target status is not available");
+        return Ok(());
+    }
+    let blocked = gate_error(
+        tx,
+        ctx.schema,
+        ticket.tenant_id,
+        ticket.id,
+        ticket_type,
+        &ticket.details(),
+        Some(&ticket.status),
+        target,
+    )
+    .await?;
+    if blocked.is_some() {
+        return Ok(());
+    }
+
+    let closed_at = ctx
+        .schema
+        .is_closed_status(ticket_type, target)
+        .then(Utc::now);
+    sqlx::query(
+        "UPDATE tickets
+         SET status = $2, closed_at = $3, version = version + 1, updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(ticket.id)
+    .bind(target)
+    .bind(closed_at)
+    .execute(&mut **tx)
+    .await?;
+    log(
+        tx,
+        ctx,
+        ticket,
+        "status_changed",
+        json!({ "status": { "before": ticket.status, "after": target } }),
+    )
+    .await?;
+    emit_ticket_notifications(
+        tx,
+        ctx.schema,
+        &ticket.notification_context(ctx)?,
+        &TicketNotificationChange {
+            ticket_created: false,
+            newly_assigned_user_id: None,
+            newly_assigned_group_id: None,
+            comment_added: None,
+            priority_escalated: None,
+            status_changed: Some((&ticket.status, target)),
+        },
+    )
+    .await?;
+    after_status_write(tx, ctx, ticket.tenant_id, ticket.id, true, false).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quorum_settles_only_when_the_result_is_certain() {
+        // (required, approved, rejected, pending)
+        assert_eq!(quorum_outcome(1, 1, 0, 2), Some("approved"));
+        assert_eq!(quorum_outcome(1, 0, 2, 1), None);
+        assert_eq!(quorum_outcome(1, 0, 3, 0), Some("rejected"));
+        assert_eq!(quorum_outcome(3, 2, 1, 0), Some("rejected"));
+        assert_eq!(quorum_outcome(3, 0, 1, 2), Some("rejected"));
+        assert_eq!(quorum_outcome(2, 1, 1, 1), None);
+        assert_eq!(quorum_outcome(2, 2, 1, 0), Some("approved"));
+        // Too few approvers never reject by themselves, and never approve either.
+        assert_eq!(quorum_outcome(1, 0, 0, 0), None);
+        assert_eq!(quorum_outcome(3, 1, 0, 1), None);
+
+        assert_eq!(required_approvals("any", 5, 3), 1);
+        assert_eq!(required_approvals("all", 1, 3), 3);
+        assert_eq!(required_approvals("all", 1, 0), 1);
+        assert_eq!(required_approvals("min_count", 2, 3), 2);
+    }
+
+    #[test]
+    fn criteria_ignore_case_and_need_every_entry() {
+        let details = json!({ "request_category": " Access", "risk": "high", "tags": ["a", "b"] });
+        let details = details.as_object().unwrap();
+        for matching in [
+            json!({}),
+            json!({ "request_category": "access" }),
+            json!({ "request_category": "ACCESS", "risk": "high" }),
+            json!({ "tags": "b" }),
+        ] {
+            assert!(criteria_match(&matching, details), "{matching}");
+        }
+        for other in [
+            json!({ "request_category": "access", "risk": "low" }),
+            json!({ "missing": "x" }),
+            json!({ "tags": "c" }),
+        ] {
+            assert!(!criteria_match(&other, details), "{other}");
+        }
+    }
+}

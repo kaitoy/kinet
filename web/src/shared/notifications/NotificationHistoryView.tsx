@@ -85,6 +85,10 @@ const NOTIFICATION_TYPE_BADGE_CLASSES: Record<NotificationType, string> = {
     'border-[var(--color-internal-border)] bg-[var(--color-internal-surface)] text-[var(--color-ink)]',
   priority_escalated:
     'border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+  approval_requested:
+    'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+  approval_decided:
+    'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
 };
 
 function isAbortError(error: unknown): boolean {

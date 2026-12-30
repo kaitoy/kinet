@@ -57,6 +57,91 @@ export type ApiMeta = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseApprovalPolicyResponse = {
+    /**
+     * Approval policy returned by the admin endpoints.
+     */
+    data?: {
+        /**
+         * User groups whose members approve.
+         */
+        approver_group_ids: Array<string>;
+        /**
+         * Approvers named directly.
+         */
+        approver_user_ids: Array<string>;
+        /**
+         * Creation timestamp.
+         */
+        created_at: string;
+        /**
+         * Detail field key to expected value; the policy applies when every entry matches.
+         */
+        criteria: {
+            [key: string]: unknown;
+        };
+        /**
+         * Statuses the ticket cannot enter before approval.
+         */
+        gated_statuses: Array<string>;
+        /**
+         * Policy UUID.
+         */
+        id: string;
+        /**
+         * Whether the policy applies to tickets.
+         */
+        is_active: boolean;
+        /**
+         * Display name, also the title of the steps it attaches.
+         */
+        name: string;
+        /**
+         * Status the ticket moves to once every step is approved; `null` leaves it in place.
+         */
+        on_approved_status?: string | null;
+        /**
+         * Status the ticket moves to when the step is rejected; `null` leaves it in place.
+         */
+        on_rejected_status?: string | null;
+        /**
+         * `any`, `all`, or `min_count`.
+         */
+        quorum_mode: string;
+        /**
+         * Approvals needed in `min_count` mode.
+         */
+        required_count: number;
+        /**
+         * Steps run in ascending order; equal numbers run in parallel.
+         */
+        step_order: number;
+        /**
+         * `change_request` or `request`.
+         */
+        ticket_type: string;
+        /**
+         * Entering this status requests approval.
+         */
+        trigger_status: string;
+        /**
+         * Last update timestamp.
+         */
+        updated_at: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseAttachmentDownloadLink = {
     /**
      * Same-origin URL that downloads one attachment without an `Authorization` header.
@@ -595,6 +680,99 @@ export type ApiResponseNotificationRecord = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponsePageApprovalPolicyResponse = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * User groups whose members approve.
+             */
+            approver_group_ids: Array<string>;
+            /**
+             * Approvers named directly.
+             */
+            approver_user_ids: Array<string>;
+            /**
+             * Creation timestamp.
+             */
+            created_at: string;
+            /**
+             * Detail field key to expected value; the policy applies when every entry matches.
+             */
+            criteria: {
+                [key: string]: unknown;
+            };
+            /**
+             * Statuses the ticket cannot enter before approval.
+             */
+            gated_statuses: Array<string>;
+            /**
+             * Policy UUID.
+             */
+            id: string;
+            /**
+             * Whether the policy applies to tickets.
+             */
+            is_active: boolean;
+            /**
+             * Display name, also the title of the steps it attaches.
+             */
+            name: string;
+            /**
+             * Status the ticket moves to once every step is approved; `null` leaves it in place.
+             */
+            on_approved_status?: string | null;
+            /**
+             * Status the ticket moves to when the step is rejected; `null` leaves it in place.
+             */
+            on_rejected_status?: string | null;
+            /**
+             * `any`, `all`, or `min_count`.
+             */
+            quorum_mode: string;
+            /**
+             * Approvals needed in `min_count` mode.
+             */
+            required_count: number;
+            /**
+             * Steps run in ascending order; equal numbers run in parallel.
+             */
+            step_order: number;
+            /**
+             * `change_request` or `request`.
+             */
+            ticket_type: string;
+            /**
+             * Entering this status requests approval.
+             */
+            trigger_status: string;
+            /**
+             * Last update timestamp.
+             */
+            updated_at: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponsePageAuditLogItem = {
     /**
      * One page of a list, returned by every list endpoint.
@@ -732,6 +910,78 @@ export type ApiResponsePageManagedUserResponse = {
              * Timestamp when the user account was last updated.
              */
             updated_at: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePagePortalApprovalItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * Whether the caller may vote now.
+             */
+            actionable: boolean;
+            /**
+             * The caller's comment.
+             */
+            comment?: string | null;
+            /**
+             * When approval was requested.
+             */
+            created_at: string;
+            /**
+             * When the caller voted.
+             */
+            decided_at?: string | null;
+            /**
+             * The caller's vote: `pending`, `approved`, or `rejected`.
+             */
+            decision: string;
+            /**
+             * Ticket fields that are set and marked as visible to requesters.
+             */
+            fields: Array<PortalApprovalField>;
+            /**
+             * Approval step UUID.
+             */
+            id: string;
+            requester_name?: string | null;
+            /**
+             * `pending`, `approved`, `rejected`, `cancelled`, or `overridden`.
+             */
+            status: string;
+            ticket_description: string;
+            ticket_key: string;
+            ticket_status_label: string;
+            ticket_title: string;
+            /**
+             * `change_request` or `request`.
+             */
+            ticket_type: string;
+            /**
+             * What is being approved.
+             */
+            title: string;
         }>;
         limit: number;
         offset: number;
@@ -971,6 +1221,89 @@ export type ApiResponsePageTenantUserItem = {
             id: string;
             is_active: boolean;
             role: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageTicketApprovalResponse = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * Creation timestamp.
+             */
+            created_at: string;
+            /**
+             * When the step left `pending`.
+             */
+            decided_at?: string | null;
+            /**
+             * Approvers and their votes.
+             */
+            decisions: Array<ApprovalDecisionItem>;
+            /**
+             * Whether a policy attached the step; only admins may change those.
+             */
+            from_policy: boolean;
+            /**
+             * Statuses the ticket cannot enter before approval.
+             */
+            gated_statuses: Array<string>;
+            /**
+             * Approval step UUID.
+             */
+            id: string;
+            /**
+             * Policy that attached the step, unless it was added by hand or the policy was deleted.
+             */
+            policy_id?: string | null;
+            /**
+             * `any`, `all`, or `min_count`.
+             */
+            quorum_mode: string;
+            /**
+             * User whose action requested the approval.
+             */
+            requested_by: string;
+            /**
+             * Number of approvals the step needs.
+             */
+            required_count: number;
+            /**
+             * `pending`, `approved`, `rejected`, `cancelled`, or `overridden`.
+             */
+            status: string;
+            /**
+             * Steps run in ascending order; equal numbers run in parallel.
+             */
+            step_order: number;
+            /**
+             * Ticket the step belongs to.
+             */
+            ticket_id: string;
+            /**
+             * What is being approved.
+             */
+            title: string;
         }>;
         limit: number;
         offset: number;
@@ -1635,6 +1968,81 @@ export type ApiResponseTenantResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseTicketApprovalResponse = {
+    /**
+     * One approval step of a ticket with its approvers' votes.
+     */
+    data?: {
+        /**
+         * Creation timestamp.
+         */
+        created_at: string;
+        /**
+         * When the step left `pending`.
+         */
+        decided_at?: string | null;
+        /**
+         * Approvers and their votes.
+         */
+        decisions: Array<ApprovalDecisionItem>;
+        /**
+         * Whether a policy attached the step; only admins may change those.
+         */
+        from_policy: boolean;
+        /**
+         * Statuses the ticket cannot enter before approval.
+         */
+        gated_statuses: Array<string>;
+        /**
+         * Approval step UUID.
+         */
+        id: string;
+        /**
+         * Policy that attached the step, unless it was added by hand or the policy was deleted.
+         */
+        policy_id?: string | null;
+        /**
+         * `any`, `all`, or `min_count`.
+         */
+        quorum_mode: string;
+        /**
+         * User whose action requested the approval.
+         */
+        requested_by: string;
+        /**
+         * Number of approvals the step needs.
+         */
+        required_count: number;
+        /**
+         * `pending`, `approved`, `rejected`, `cancelled`, or `overridden`.
+         */
+        status: string;
+        /**
+         * Steps run in ascending order; equal numbers run in parallel.
+         */
+        step_order: number;
+        /**
+         * Ticket the step belongs to.
+         */
+        ticket_id: string;
+        /**
+         * What is being approved.
+         */
+        title: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseTicketAttachmentRecord = {
     /**
      * Attachment metadata record returned by upload, detail, and portal endpoints.
@@ -2075,6 +2483,151 @@ export type ApiResponseVerifyEmailResponse = {
 };
 
 /**
+ * One approver's vote on an approval step.
+ */
+export type ApprovalDecisionItem = {
+    /**
+     * Approver user UUID.
+     */
+    approver_id: string;
+    /**
+     * Comment given with the vote.
+     */
+    comment?: string | null;
+    /**
+     * When the approver voted.
+     */
+    decided_at?: string | null;
+    /**
+     * `pending`, `approved`, or `rejected`.
+     */
+    decision: string;
+    /**
+     * Decision UUID.
+     */
+    id: string;
+};
+
+/**
+ * Request payload for creating or replacing an approval policy
+ * (see [`ApprovalPolicyResponse`] for the fields).
+ */
+export type ApprovalPolicyRequest = {
+    approver_group_ids?: Array<string>;
+    approver_user_ids?: Array<string>;
+    /**
+     * Detail field key to expected string value; omit to match every ticket of the type.
+     */
+    criteria?: {
+        [key: string]: unknown;
+    };
+    gated_statuses: Array<string>;
+    /**
+     * Defaults to `true`.
+     */
+    is_active?: boolean | null;
+    name: string;
+    on_approved_status?: string | null;
+    on_rejected_status?: string | null;
+    quorum_mode: QuorumMode;
+    /**
+     * Required in `min_count` mode and ignored otherwise.
+     */
+    required_count?: number | null;
+    /**
+     * Defaults to 1.
+     */
+    step_order?: number | null;
+    /**
+     * `change_request` or `request`.
+     */
+    ticket_type: string;
+    trigger_status: string;
+};
+
+/**
+ * Approval policy returned by the admin endpoints.
+ */
+export type ApprovalPolicyResponse = {
+    /**
+     * User groups whose members approve.
+     */
+    approver_group_ids: Array<string>;
+    /**
+     * Approvers named directly.
+     */
+    approver_user_ids: Array<string>;
+    /**
+     * Creation timestamp.
+     */
+    created_at: string;
+    /**
+     * Detail field key to expected value; the policy applies when every entry matches.
+     */
+    criteria: {
+        [key: string]: unknown;
+    };
+    /**
+     * Statuses the ticket cannot enter before approval.
+     */
+    gated_statuses: Array<string>;
+    /**
+     * Policy UUID.
+     */
+    id: string;
+    /**
+     * Whether the policy applies to tickets.
+     */
+    is_active: boolean;
+    /**
+     * Display name, also the title of the steps it attaches.
+     */
+    name: string;
+    /**
+     * Status the ticket moves to once every step is approved; `null` leaves it in place.
+     */
+    on_approved_status?: string | null;
+    /**
+     * Status the ticket moves to when the step is rejected; `null` leaves it in place.
+     */
+    on_rejected_status?: string | null;
+    /**
+     * `any`, `all`, or `min_count`.
+     */
+    quorum_mode: string;
+    /**
+     * Approvals needed in `min_count` mode.
+     */
+    required_count: number;
+    /**
+     * Steps run in ascending order; equal numbers run in parallel.
+     */
+    step_order: number;
+    /**
+     * `change_request` or `request`.
+     */
+    ticket_type: string;
+    /**
+     * Entering this status requests approval.
+     */
+    trigger_status: string;
+    /**
+     * Last update timestamp.
+     */
+    updated_at: string;
+};
+
+/**
+ * An approver's vote as sent by clients.
+ */
+export const ApprovalVote = { APPROVE: 'approve', REJECT: 'reject' } as const;
+
+/**
+ * An approver's vote as sent by clients.
+ */
+export type ApprovalVote = typeof ApprovalVote[keyof typeof ApprovalVote];
+
+/**
  * Same-origin URL that downloads one attachment without an `Authorization` header.
  */
 export type AttachmentDownloadLink = {
@@ -2305,6 +2858,34 @@ export type CompleteSignupRequest = {
 };
 
 /**
+ * Request payload for adding an approval step to a ticket by hand.
+ */
+export type CreateApprovalRequest = {
+    /**
+     * User groups whose current members approve.
+     */
+    approver_group_ids?: Array<string>;
+    approver_user_ids?: Array<string>;
+    /**
+     * Statuses the ticket cannot enter before approval.
+     */
+    gated_statuses: Array<string>;
+    quorum_mode: QuorumMode;
+    /**
+     * Required in `min_count` mode and ignored otherwise.
+     */
+    required_count?: number | null;
+    /**
+     * Defaults to one after the last step.
+     */
+    step_order?: number | null;
+    /**
+     * What is being approved (1..=200 characters).
+     */
+    title: string;
+};
+
+/**
  * Request payload for `POST /api/v1/schema/fields`.
  */
 export type CreateFieldRequest = {
@@ -2486,6 +3067,17 @@ export type CrudOp = {
         [key: string]: unknown;
     } | null;
     table: string;
+};
+
+/**
+ * Request payload for deciding on an approval step.
+ */
+export type DecideApprovalRequest = {
+    /**
+     * Up to 2000 characters; required to reject.
+     */
+    comment?: string | null;
+    decision: ApprovalVote;
 };
 
 /**
@@ -3078,13 +3670,84 @@ export const NotificationType = {
     TICKET_STATUS_CHANGED: 'ticket_status_changed',
     PUBLIC_COMMENT_ADDED: 'public_comment_added',
     INTERNAL_COMMENT_ADDED: 'internal_comment_added',
-    PRIORITY_ESCALATED: 'priority_escalated'
+    PRIORITY_ESCALATED: 'priority_escalated',
+    APPROVAL_REQUESTED: 'approval_requested',
+    APPROVAL_DECIDED: 'approval_decided'
 } as const;
 
 /**
  * Supported unified in-app and outbound email notification event types.
  */
 export type NotificationType = typeof NotificationType[keyof typeof NotificationType];
+
+/**
+ * Request payload for overriding the approvals of an emergency change.
+ */
+export type OverrideApprovalsRequest = {
+    /**
+     * Why the change cannot wait for approval (1..=2000 characters).
+     */
+    reason: string;
+};
+
+/**
+ * Label and readable value of a requester-visible ticket field.
+ */
+export type PortalApprovalField = {
+    label: string;
+    value: string;
+};
+
+/**
+ * An approval step assigned to the caller, with what they may know about its ticket.
+ */
+export type PortalApprovalItem = {
+    /**
+     * Whether the caller may vote now.
+     */
+    actionable: boolean;
+    /**
+     * The caller's comment.
+     */
+    comment?: string | null;
+    /**
+     * When approval was requested.
+     */
+    created_at: string;
+    /**
+     * When the caller voted.
+     */
+    decided_at?: string | null;
+    /**
+     * The caller's vote: `pending`, `approved`, or `rejected`.
+     */
+    decision: string;
+    /**
+     * Ticket fields that are set and marked as visible to requesters.
+     */
+    fields: Array<PortalApprovalField>;
+    /**
+     * Approval step UUID.
+     */
+    id: string;
+    requester_name?: string | null;
+    /**
+     * `pending`, `approved`, `rejected`, `cancelled`, or `overridden`.
+     */
+    status: string;
+    ticket_description: string;
+    ticket_key: string;
+    ticket_status_label: string;
+    ticket_title: string;
+    /**
+     * `change_request` or `request`.
+     */
+    ticket_type: string;
+    /**
+     * What is being approved.
+     */
+    title: string;
+};
 
 /**
  * Response returned by `POST /api/v1/portal/tickets/{id}/comments`.
@@ -3244,6 +3907,20 @@ export type PublicCaptchaConfig = {
 };
 
 /**
+ * How many approvers of a step must approve.
+ */
+export const QuorumMode = {
+    ANY: 'any',
+    ALL: 'all',
+    MIN_COUNT: 'min_count'
+} as const;
+
+/**
+ * How many approvers of a step must approve.
+ */
+export type QuorumMode = typeof QuorumMode[keyof typeof QuorumMode];
+
+/**
  * Widget and verification mode used when [`CaptchaProvider::RecaptchaEnterprise`] is active.
  */
 export const RecaptchaMode = { CHECKBOX: 'checkbox', SCORE: 'score' } as const;
@@ -3266,6 +3943,20 @@ export type ReorderFieldsRequest = {
  */
 export type ReorderOptionsRequest = {
     option_ids: Array<string>;
+};
+
+/**
+ * Request payload for replacing the approvers of a pending step.
+ */
+export type ReplaceApproversRequest = {
+    /**
+     * User groups whose current members approve.
+     */
+    approver_group_ids?: Array<string>;
+    /**
+     * New approvers. Those who already voted stay approvers in any case.
+     */
+    approver_user_ids?: Array<string>;
 };
 
 /**
@@ -3532,6 +4223,68 @@ export type TenantUserItem = {
     id: string;
     is_active: boolean;
     role: string;
+};
+
+/**
+ * One approval step of a ticket with its approvers' votes.
+ */
+export type TicketApprovalResponse = {
+    /**
+     * Creation timestamp.
+     */
+    created_at: string;
+    /**
+     * When the step left `pending`.
+     */
+    decided_at?: string | null;
+    /**
+     * Approvers and their votes.
+     */
+    decisions: Array<ApprovalDecisionItem>;
+    /**
+     * Whether a policy attached the step; only admins may change those.
+     */
+    from_policy: boolean;
+    /**
+     * Statuses the ticket cannot enter before approval.
+     */
+    gated_statuses: Array<string>;
+    /**
+     * Approval step UUID.
+     */
+    id: string;
+    /**
+     * Policy that attached the step, unless it was added by hand or the policy was deleted.
+     */
+    policy_id?: string | null;
+    /**
+     * `any`, `all`, or `min_count`.
+     */
+    quorum_mode: string;
+    /**
+     * User whose action requested the approval.
+     */
+    requested_by: string;
+    /**
+     * Number of approvals the step needs.
+     */
+    required_count: number;
+    /**
+     * `pending`, `approved`, `rejected`, `cancelled`, or `overridden`.
+     */
+    status: string;
+    /**
+     * Steps run in ascending order; equal numbers run in parallel.
+     */
+    step_order: number;
+    /**
+     * Ticket the step belongs to.
+     */
+    ticket_id: string;
+    /**
+     * What is being approved.
+     */
+    title: string;
 };
 
 /**
@@ -4402,6 +5155,304 @@ export type AdminSendSmtpTestEmailResponses = {
 };
 
 export type AdminSendSmtpTestEmailResponse = AdminSendSmtpTestEmailResponses[keyof AdminSendSmtpTestEmailResponses];
+
+export type ApprovalPoliciesListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/approval-policies';
+};
+
+export type ApprovalPoliciesListErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type ApprovalPoliciesListError = ApprovalPoliciesListErrors[keyof ApprovalPoliciesListErrors];
+
+export type ApprovalPoliciesListResponses = {
+    /**
+     * One page of the list
+     */
+    200: ApiResponsePageApprovalPolicyResponse;
+};
+
+export type ApprovalPoliciesListResponse = ApprovalPoliciesListResponses[keyof ApprovalPoliciesListResponses];
+
+export type ApprovalPoliciesCreateData = {
+    body: ApprovalPolicyRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/approval-policies';
+};
+
+export type ApprovalPoliciesCreateErrors = {
+    /**
+     * Validation error, or unknown status, field, user, or group
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type ApprovalPoliciesCreateError = ApprovalPoliciesCreateErrors[keyof ApprovalPoliciesCreateErrors];
+
+export type ApprovalPoliciesCreateResponses = {
+    /**
+     * Created approval policy
+     */
+    201: ApiResponseApprovalPolicyResponse;
+};
+
+export type ApprovalPoliciesCreateResponse = ApprovalPoliciesCreateResponses[keyof ApprovalPoliciesCreateResponses];
+
+export type ApprovalPoliciesDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Policy UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approval-policies/{id}';
+};
+
+export type ApprovalPoliciesDeleteErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Policy not found
+     */
+    404: ErrorResponse;
+};
+
+export type ApprovalPoliciesDeleteError = ApprovalPoliciesDeleteErrors[keyof ApprovalPoliciesDeleteErrors];
+
+export type ApprovalPoliciesDeleteResponses = {
+    /**
+     * Policy deleted
+     */
+    204: void;
+};
+
+export type ApprovalPoliciesDeleteResponse = ApprovalPoliciesDeleteResponses[keyof ApprovalPoliciesDeleteResponses];
+
+export type ApprovalPoliciesUpdateData = {
+    body: ApprovalPolicyRequest;
+    path: {
+        /**
+         * Policy UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approval-policies/{id}';
+};
+
+export type ApprovalPoliciesUpdateErrors = {
+    /**
+     * Validation error, or unknown status, field, user, or group
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Policy not found
+     */
+    404: ErrorResponse;
+};
+
+export type ApprovalPoliciesUpdateError = ApprovalPoliciesUpdateErrors[keyof ApprovalPoliciesUpdateErrors];
+
+export type ApprovalPoliciesUpdateResponses = {
+    /**
+     * Replaced approval policy
+     */
+    200: ApiResponseApprovalPolicyResponse;
+};
+
+export type ApprovalPoliciesUpdateResponse = ApprovalPoliciesUpdateResponses[keyof ApprovalPoliciesUpdateResponses];
+
+export type ApprovalsReplaceApproversData = {
+    body: ReplaceApproversRequest;
+    path: {
+        /**
+         * Approval step UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/approvers';
+};
+
+export type ApprovalsReplaceApproversErrors = {
+    /**
+     * Unknown approvers, or fewer than the step needs
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required, or admin role for a policy's step
+     */
+    403: ErrorResponse;
+    /**
+     * Approval step not found
+     */
+    404: ErrorResponse;
+    /**
+     * The step is no longer pending
+     */
+    409: ErrorResponse;
+};
+
+export type ApprovalsReplaceApproversError = ApprovalsReplaceApproversErrors[keyof ApprovalsReplaceApproversErrors];
+
+export type ApprovalsReplaceApproversResponses = {
+    /**
+     * Approval step with its new approvers
+     */
+    200: ApiResponseTicketApprovalResponse;
+};
+
+export type ApprovalsReplaceApproversResponse = ApprovalsReplaceApproversResponses[keyof ApprovalsReplaceApproversResponses];
+
+export type ApprovalsCancelData = {
+    body?: never;
+    path: {
+        /**
+         * Approval step UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/cancel';
+};
+
+export type ApprovalsCancelErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required, or admin role for a policy's step
+     */
+    403: ErrorResponse;
+    /**
+     * Approval step not found
+     */
+    404: ErrorResponse;
+    /**
+     * The step is already cancelled, or its ticket is closed
+     */
+    409: ErrorResponse;
+};
+
+export type ApprovalsCancelError = ApprovalsCancelErrors[keyof ApprovalsCancelErrors];
+
+export type ApprovalsCancelResponses = {
+    /**
+     * Cancelled approval step
+     */
+    200: ApiResponseTicketApprovalResponse;
+};
+
+export type ApprovalsCancelResponse = ApprovalsCancelResponses[keyof ApprovalsCancelResponses];
+
+export type ApprovalsDecideData = {
+    body: DecideApprovalRequest;
+    path: {
+        /**
+         * Approval step UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/decide';
+};
+
+export type ApprovalsDecideErrors = {
+    /**
+     * Rejection without a comment, or a comment that is too long
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * No such step among the caller's approvals
+     */
+    404: ErrorResponse;
+    /**
+     * The step is not waiting for the caller's vote
+     */
+    409: ErrorResponse;
+};
+
+export type ApprovalsDecideError = ApprovalsDecideErrors[keyof ApprovalsDecideErrors];
+
+export type ApprovalsDecideResponses = {
+    /**
+     * Approval step after the vote
+     */
+    200: ApiResponseTicketApprovalResponse;
+};
+
+export type ApprovalsDecideResponse = ApprovalsDecideResponses[keyof ApprovalsDecideResponses];
 
 export type AttachmentsDownloadWithTokenData = {
     body?: never;
@@ -5830,6 +6881,103 @@ export type PlatformListTenantUsersResponses = {
 
 export type PlatformListTenantUsersResponse = PlatformListTenantUsersResponses[keyof PlatformListTenantUsersResponses];
 
+export type PortalListApprovalsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/portal/approvals';
+};
+
+export type PortalListApprovalsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+};
+
+export type PortalListApprovalsError = PortalListApprovalsErrors[keyof PortalListApprovalsErrors];
+
+export type PortalListApprovalsResponses = {
+    /**
+     * One page of the list
+     */
+    200: ApiResponsePagePortalApprovalItem;
+};
+
+export type PortalListApprovalsResponse = PortalListApprovalsResponses[keyof PortalListApprovalsResponses];
+
+export type PortalDecideApprovalData = {
+    body: DecideApprovalRequest;
+    path: {
+        /**
+         * Approval step UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/portal/approvals/{id}/decide';
+};
+
+export type PortalDecideApprovalErrors = {
+    /**
+     * Rejection without a comment, or a comment that is too long
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Requester role required
+     */
+    403: ErrorResponse;
+    /**
+     * No such step among the caller's approvals
+     */
+    404: ErrorResponse;
+    /**
+     * The step is not waiting for the caller's vote
+     */
+    409: ErrorResponse;
+};
+
+export type PortalDecideApprovalError = PortalDecideApprovalErrors[keyof PortalDecideApprovalErrors];
+
+export type PortalDecideApprovalResponses = {
+    /**
+     * Vote recorded
+     */
+    204: void;
+};
+
+export type PortalDecideApprovalResponse = PortalDecideApprovalResponses[keyof PortalDecideApprovalResponses];
+
 export type PortalAbortAttachmentUploadData = {
     body?: never;
     path: {
@@ -7163,7 +8311,7 @@ export type SyncUploadErrors = {
      */
     405: ErrorResponse;
     /**
-     * Optimistic locking field conflict
+     * Optimistic locking field conflict, or a status that still needs approval
      */
     409: ErrorResponse;
 };
@@ -7464,6 +8612,150 @@ export type TicketsGetDetailResponses = {
 };
 
 export type TicketsGetDetailResponse = TicketsGetDetailResponses[keyof TicketsGetDetailResponses];
+
+export type TicketsListApprovalsData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/tickets/{id}/approvals';
+};
+
+export type TicketsListApprovalsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+};
+
+export type TicketsListApprovalsError = TicketsListApprovalsErrors[keyof TicketsListApprovalsErrors];
+
+export type TicketsListApprovalsResponses = {
+    /**
+     * One page of the list
+     */
+    200: ApiResponsePageTicketApprovalResponse;
+};
+
+export type TicketsListApprovalsResponse = TicketsListApprovalsResponses[keyof TicketsListApprovalsResponses];
+
+export type TicketsCreateApprovalData = {
+    body: CreateApprovalRequest;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/tickets/{id}/approvals';
+};
+
+export type TicketsCreateApprovalErrors = {
+    /**
+     * Validation error, or a ticket that cannot have approvals
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+};
+
+export type TicketsCreateApprovalError = TicketsCreateApprovalErrors[keyof TicketsCreateApprovalErrors];
+
+export type TicketsCreateApprovalResponses = {
+    /**
+     * Created approval step
+     */
+    201: ApiResponseTicketApprovalResponse;
+};
+
+export type TicketsCreateApprovalResponse = TicketsCreateApprovalResponses[keyof TicketsCreateApprovalResponses];
+
+export type TicketsOverrideApprovalsData = {
+    body: OverrideApprovalsRequest;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/tickets/{id}/approvals/override';
+};
+
+export type TicketsOverrideApprovalsErrors = {
+    /**
+     * Missing reason, no approval to override, or not an open emergency change
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+};
+
+export type TicketsOverrideApprovalsError = TicketsOverrideApprovalsErrors[keyof TicketsOverrideApprovalsErrors];
+
+export type TicketsOverrideApprovalsResponses = {
+    /**
+     * Approvals overridden
+     */
+    204: void;
+};
+
+export type TicketsOverrideApprovalsResponse = TicketsOverrideApprovalsResponses[keyof TicketsOverrideApprovalsResponses];
 
 export type AttachmentsListData = {
     body?: never;

@@ -52,6 +52,7 @@ struct EligibilityRow {
     email_verified: bool,
     email_matches: bool,
     portal_accessible: bool,
+    is_approver: bool,
 }
 
 /// Check whether an outbox recipient is currently eligible to receive the given notification type
@@ -64,7 +65,8 @@ struct EligibilityRow {
 /// - Accounts whose current `users.email` no longer matches `expected_recipient` (case-insensitive, trimmed)
 ///   are never eligible, preventing stale queued or dead-letter mail from reaching a replaced mailbox.
 /// - Invalid roles/notification types or event types disallowed for the user's role are rejected.
-/// - For `requester` recipients, `ticket_id` must be `Some` and satisfy `portal_access_predicate`.
+/// - For `requester` recipients, `ticket_id` must be `Some` and satisfy `portal_access_predicate`;
+///   approval requests instead need a pending approval step that names them.
 ///
 /// Reused by both the delivery worker's send-time guard and admin dead-letter manual retry.
 pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
@@ -100,7 +102,13 @@ pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
                      WHERE t.id = $2
                        AND {portal_predicate}
                  )
-             END AS portal_accessible
+             END AS portal_accessible,
+             EXISTS (
+                 SELECT 1
+                 FROM ticket_approvals a
+                 JOIN ticket_approval_decisions d ON d.approval_id = a.id
+                 WHERE a.ticket_id = $2 AND a.status = 'pending' AND d.approver_id = u.id
+             ) AS is_approver
          FROM users u
          JOIN tenants tn ON tn.id = u.tenant_id
          WHERE u.id = $1"
@@ -128,7 +136,11 @@ pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
     }
 
     if role == Role::Requester {
-        return Ok(ticket_id.is_some() && row.portal_accessible);
+        return Ok(if parsed_type == NotificationType::ApprovalRequested {
+            row.is_approver
+        } else {
+            ticket_id.is_some() && row.portal_accessible
+        });
     }
 
     Ok(true)

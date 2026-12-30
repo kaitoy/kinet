@@ -4,6 +4,7 @@ use axum::response::IntoResponse;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
+use crate::approvals::{self, ApprovalContext};
 use crate::auth::OperatorUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
@@ -20,9 +21,10 @@ struct ReopenLockRow {
     ticket_type: String,
     status: String,
     is_archived: bool,
+    details: Value,
 }
 
-/// Reopen a closed or archived ticket, restoring it, its comments, and connected links to active sync.
+/// Reopen a closed or archived ticket (in its initial status when approvals block the usual one), restoring it, its comments, and connected links to active sync.
 #[utoipa::path(
     post,
     path = "/api/v1/tickets/{id}/reopen",
@@ -57,7 +59,7 @@ pub async fn handle_reopen(
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
 
     let row: ReopenLockRow = sqlx::query_as(
-        "SELECT ticket_type, status, is_archived
+        "SELECT ticket_type, status, is_archived, details
          FROM tickets
          WHERE id = $1 AND tenant_id = $2
          FOR UPDATE",
@@ -76,7 +78,21 @@ pub async fn handle_reopen(
         )));
     }
 
-    let target_status = schema.reopen_target_status(ticket_type)?;
+    let mut target_status = schema.reopen_target_status(ticket_type)?;
+    let blocked = approvals::gate_error(
+        &mut tx,
+        &schema,
+        operator.tenant_id,
+        ticket_id,
+        ticket_type,
+        row.details.as_object().unwrap_or(&Map::new()),
+        Some(&row.status),
+        target_status,
+    )
+    .await?;
+    if blocked.is_some() {
+        target_status = schema.default_initial_status(ticket_type)?;
+    }
     let update_sql = format!(
         "UPDATE tickets
          SET status = $2,
@@ -145,6 +161,15 @@ pub async fn handle_reopen(
         },
     )
     .await?;
+
+    let ctx = ApprovalContext {
+        schema: &schema,
+        config: &state.config,
+        actor_id: operator.user_id,
+        request_id: request_id.as_deref(),
+    };
+    approvals::after_status_write(&mut tx, &ctx, operator.tenant_id, ticket_id, true, false)
+        .await?;
 
     tx.commit().await?;
 

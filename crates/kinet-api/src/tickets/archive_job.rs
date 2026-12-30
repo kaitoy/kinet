@@ -16,10 +16,11 @@ pub struct ArchiveStats {
     pub archived_links: u64,
     pub archived_attachments: u64,
     pub archived_watchers: u64,
+    pub archived_approvals: u64,
 }
 
 /// Archive tickets closed longer than `retention_days`, along with their comments, attachments,
-/// watchers, and fully-archived links, inside one transaction guarded by a PostgreSQL advisory lock.
+/// watchers, approvals, and fully-archived links, inside one transaction guarded by a PostgreSQL advisory lock.
 ///
 /// Clears PostgreSQL's `statement_timeout` locally for the duration of the sweep transaction
 /// (`SET LOCAL statement_timeout = 0`) so large multi-tenant sweeps are not canceled by
@@ -51,6 +52,7 @@ pub async fn run_archive_sweep(
             archived_links: 0,
             archived_attachments: 0,
             archived_watchers: 0,
+            archived_approvals: 0,
         });
     }
 
@@ -116,6 +118,25 @@ pub async fn run_archive_sweep(
     .await?
     .rows_affected();
 
+    let archived_approvals = sqlx::query(
+        "UPDATE ticket_approvals
+         SET is_archived = TRUE
+         WHERE is_archived = FALSE
+           AND ticket_id IN (SELECT id FROM tickets WHERE is_archived = TRUE)",
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+
+    sqlx::query(
+        "UPDATE ticket_approval_decisions
+         SET is_archived = TRUE
+         WHERE is_archived = FALSE
+           AND approval_id IN (SELECT id FROM ticket_approvals WHERE is_archived = TRUE)",
+    )
+    .execute(&mut *tx)
+    .await?;
+
     tx.commit().await?;
 
     Ok(ArchiveStats {
@@ -125,6 +146,7 @@ pub async fn run_archive_sweep(
         archived_links,
         archived_attachments,
         archived_watchers,
+        archived_approvals,
     })
 }
 
@@ -145,6 +167,7 @@ pub fn spawn_archive_scheduler(pool: PgPool, retention_days: i64) -> tokio::task
                             archived_links = stats.archived_links,
                             archived_attachments = stats.archived_attachments,
                             archived_watchers = stats.archived_watchers,
+                            archived_approvals = stats.archived_approvals,
                             retention_days,
                             "daily archive sweep completed"
                         );

@@ -830,6 +830,8 @@ export const NOTIFICATION_TYPES = [
   'public_comment_added',
   'internal_comment_added',
   'priority_escalated',
+  'approval_requested',
+  'approval_decided',
 ] as const;
 
 /** Event category describing why a system notification was emitted. */

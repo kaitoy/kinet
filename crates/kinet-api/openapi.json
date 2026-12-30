@@ -517,6 +517,590 @@
         ]
       }
     },
+    "/api/v1/approval-policies": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "List approval policies, by ticket type and step order by default. Fields: `id`, `name`,\n`ticket_type`, `step_order`, `is_active`.",
+        "operationId": "approval_policies_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_ApprovalPolicyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Create an approval policy. It applies to tickets that enter its trigger status from now on.",
+        "operationId": "approval_policies_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalPolicyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created approval policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_ApprovalPolicyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, or unknown status, field, user, or group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/approval-policies/{id}": {
+      "put": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Replace an approval policy. Steps already attached to tickets keep the old rules.",
+        "operationId": "approval_policies_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Policy UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalPolicyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Replaced approval policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_ApprovalPolicyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, or unknown status, field, user, or group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Policy not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Delete an approval policy. Steps already attached to tickets stay in force.",
+        "operationId": "approval_policies_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Policy UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Policy deleted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Policy not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/approvals/{id}/approvers": {
+      "put": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Replace the approvers of a pending step, for example when one of them left. Admins only for\nsteps attached by a policy.",
+        "operationId": "approvals_replace_approvers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Approval step UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceApproversRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Approval step with its new approvers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketApprovalResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown approvers, or fewer than the step needs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required, or admin role for a policy's step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Approval step not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The step is no longer pending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/approvals/{id}/cancel": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Cancel an approval step. Steps attached by a policy can be cancelled by admins only, and the\nticket then has to request approval again.",
+        "operationId": "approvals_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Approval step UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled approval step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketApprovalResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required, or admin role for a policy's step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Approval step not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The step is already cancelled, or its ticket is closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/approvals/{id}/decide": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Approve or reject an approval step as one of its approvers.",
+        "operationId": "approvals_decide",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Approval step UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Approval step after the vote",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketApprovalResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejection without a comment, or a comment that is too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such step among the caller's approvals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The step is not waiting for the caller's vote",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/attachments/download": {
       "get": {
         "tags": [
@@ -3113,6 +3697,197 @@
           },
           "404": {
             "description": "Tenant not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/portal/approvals": {
+      "get": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "List the approval steps assigned to the calling requester, newest first by default.",
+        "description": "Fields: `id`, `status`, `decision`, `actionable`, `ticket_key`, `created_at`.",
+        "operationId": "portal_list_approvals",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_PortalApprovalItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/portal/approvals/{id}/decide": {
+      "post": {
+        "tags": [
+          "portal"
+        ],
+        "summary": "Approve or reject an approval step as a requester who is one of its approvers.",
+        "operationId": "portal_decide_approval",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Approval step UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Vote recorded"
+          },
+          "400": {
+            "description": "Rejection without a comment, or a comment that is too long",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requester role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such step among the caller's approvals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The step is not waiting for the caller's vote",
             "content": {
               "application/json": {
                 "schema": {
@@ -5750,7 +6525,7 @@
             }
           },
           "409": {
-            "description": "Optimistic locking field conflict",
+            "description": "Optimistic locking field conflict, or a status that still needs approval",
             "content": {
               "application/json": {
                 "schema": {
@@ -6286,6 +7061,293 @@
           },
           "403": {
             "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tickets/{id}/approvals": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "List the approval steps of a ticket, including cancelled ones, in step order by default.",
+        "description": "Fields: `id`, `status`, `step_order`, `created_at`.",
+        "operationId": "tickets_list_approvals",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_TicketApprovalResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Add an approval step to an open Change Request or Request by hand.",
+        "operationId": "tickets_create_approval",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created approval step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketApprovalResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, or a ticket that cannot have approvals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tickets/{id}/approvals/override": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Let an emergency change proceed without the approvals it needs.",
+        "operationId": "tickets_override_approvals",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverrideApprovalsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Approvals overridden"
+          },
+          "400": {
+            "description": "Missing reason, no approval to override, or not an open emergency change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -7019,7 +8081,7 @@
         "tags": [
           "tickets"
         ],
-        "summary": "Reopen a closed or archived ticket, restoring it, its comments, and connected links to active sync.",
+        "summary": "Reopen a closed or archived ticket (in its initial status when approvals block the usual one), restoring it, its comments, and connected links to active sync.",
         "operationId": "tickets_reopen",
         "parameters": [
           {
@@ -8386,6 +9448,138 @@
           }
         }
       },
+      "ApiResponse_ApprovalPolicyResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Approval policy returned by the admin endpoints.",
+            "required": [
+              "id",
+              "name",
+              "ticket_type",
+              "criteria",
+              "trigger_status",
+              "gated_statuses",
+              "quorum_mode",
+              "required_count",
+              "step_order",
+              "is_active",
+              "approver_user_ids",
+              "approver_group_ids",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "approver_group_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "User groups whose members approve."
+              },
+              "approver_user_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Approvers named directly."
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Creation timestamp."
+              },
+              "criteria": {
+                "type": "object",
+                "description": "Detail field key to expected value; the policy applies when every entry matches."
+              },
+              "gated_statuses": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Statuses the ticket cannot enter before approval."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Policy UUID."
+              },
+              "is_active": {
+                "type": "boolean",
+                "description": "Whether the policy applies to tickets."
+              },
+              "name": {
+                "type": "string",
+                "description": "Display name, also the title of the steps it attaches."
+              },
+              "on_approved_status": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Status the ticket moves to once every step is approved; `null` leaves it in place."
+              },
+              "on_rejected_status": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Status the ticket moves to when the step is rejected; `null` leaves it in place."
+              },
+              "quorum_mode": {
+                "type": "string",
+                "description": "`any`, `all`, or `min_count`."
+              },
+              "required_count": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Approvals needed in `min_count` mode."
+              },
+              "step_order": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Steps run in ascending order; equal numbers run in parallel."
+              },
+              "ticket_type": {
+                "type": "string",
+                "description": "`change_request` or `request`."
+              },
+              "trigger_status": {
+                "type": "string",
+                "description": "Entering this status requests approval."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Last update timestamp."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_AttachmentDownloadLink": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -9326,6 +10520,166 @@
           }
         }
       },
+      "ApiResponse_Page_ApprovalPolicyResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Approval policy returned by the admin endpoints.",
+                  "required": [
+                    "id",
+                    "name",
+                    "ticket_type",
+                    "criteria",
+                    "trigger_status",
+                    "gated_statuses",
+                    "quorum_mode",
+                    "required_count",
+                    "step_order",
+                    "is_active",
+                    "approver_user_ids",
+                    "approver_group_ids",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "approver_group_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "description": "User groups whose members approve."
+                    },
+                    "approver_user_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "description": "Approvers named directly."
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Creation timestamp."
+                    },
+                    "criteria": {
+                      "type": "object",
+                      "description": "Detail field key to expected value; the policy applies when every entry matches."
+                    },
+                    "gated_statuses": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Statuses the ticket cannot enter before approval."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Policy UUID."
+                    },
+                    "is_active": {
+                      "type": "boolean",
+                      "description": "Whether the policy applies to tickets."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Display name, also the title of the steps it attaches."
+                    },
+                    "on_approved_status": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Status the ticket moves to once every step is approved; `null` leaves it in place."
+                    },
+                    "on_rejected_status": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Status the ticket moves to when the step is rejected; `null` leaves it in place."
+                    },
+                    "quorum_mode": {
+                      "type": "string",
+                      "description": "`any`, `all`, or `min_count`."
+                    },
+                    "required_count": {
+                      "type": "integer",
+                      "format": "int32",
+                      "description": "Approvals needed in `min_count` mode."
+                    },
+                    "step_order": {
+                      "type": "integer",
+                      "format": "int32",
+                      "description": "Steps run in ascending order; equal numbers run in parallel."
+                    },
+                    "ticket_type": {
+                      "type": "string",
+                      "description": "`change_request` or `request`."
+                    },
+                    "trigger_status": {
+                      "type": "string",
+                      "description": "Entering this status requests approval."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Last update timestamp."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_Page_AuditLogItem": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -9629,6 +10983,148 @@
                       "type": "string",
                       "format": "date-time",
                       "description": "Timestamp when the user account was last updated."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_PortalApprovalItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "An approval step assigned to the caller, with what they may know about its ticket.",
+                  "required": [
+                    "id",
+                    "title",
+                    "status",
+                    "decision",
+                    "actionable",
+                    "created_at",
+                    "ticket_key",
+                    "ticket_type",
+                    "ticket_title",
+                    "ticket_description",
+                    "ticket_status_label",
+                    "fields"
+                  ],
+                  "properties": {
+                    "actionable": {
+                      "type": "boolean",
+                      "description": "Whether the caller may vote now."
+                    },
+                    "comment": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The caller's comment."
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When approval was requested."
+                    },
+                    "decided_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "When the caller voted."
+                    },
+                    "decision": {
+                      "type": "string",
+                      "description": "The caller's vote: `pending`, `approved`, or `rejected`."
+                    },
+                    "fields": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PortalApprovalField"
+                      },
+                      "description": "Ticket fields that are set and marked as visible to requesters."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Approval step UUID."
+                    },
+                    "requester_name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "`pending`, `approved`, `rejected`, `cancelled`, or `overridden`."
+                    },
+                    "ticket_description": {
+                      "type": "string"
+                    },
+                    "ticket_key": {
+                      "type": "string"
+                    },
+                    "ticket_status_label": {
+                      "type": "string"
+                    },
+                    "ticket_title": {
+                      "type": "string"
+                    },
+                    "ticket_type": {
+                      "type": "string",
+                      "description": "`change_request` or `request`."
+                    },
+                    "title": {
+                      "type": "string",
+                      "description": "What is being approved."
                     }
                   }
                 }
@@ -10136,6 +11632,154 @@
                     },
                     "role": {
                       "type": "string"
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_TicketApprovalResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "One approval step of a ticket with its approvers' votes.",
+                  "required": [
+                    "id",
+                    "ticket_id",
+                    "from_policy",
+                    "step_order",
+                    "title",
+                    "gated_statuses",
+                    "quorum_mode",
+                    "required_count",
+                    "status",
+                    "requested_by",
+                    "created_at",
+                    "decisions"
+                  ],
+                  "properties": {
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Creation timestamp."
+                    },
+                    "decided_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "When the step left `pending`."
+                    },
+                    "decisions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ApprovalDecisionItem"
+                      },
+                      "description": "Approvers and their votes."
+                    },
+                    "from_policy": {
+                      "type": "boolean",
+                      "description": "Whether a policy attached the step; only admins may change those."
+                    },
+                    "gated_statuses": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Statuses the ticket cannot enter before approval."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Approval step UUID."
+                    },
+                    "policy_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid",
+                      "description": "Policy that attached the step, unless it was added by hand or the policy was deleted."
+                    },
+                    "quorum_mode": {
+                      "type": "string",
+                      "description": "`any`, `all`, or `min_count`."
+                    },
+                    "requested_by": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "User whose action requested the approval."
+                    },
+                    "required_count": {
+                      "type": "integer",
+                      "format": "int32",
+                      "description": "Number of approvals the step needs."
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "`pending`, `approved`, `rejected`, `cancelled`, or `overridden`."
+                    },
+                    "step_order": {
+                      "type": "integer",
+                      "format": "int32",
+                      "description": "Steps run in ascending order; equal numbers run in parallel."
+                    },
+                    "ticket_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Ticket the step belongs to."
+                    },
+                    "title": {
+                      "type": "string",
+                      "description": "What is being approved."
                     }
                   }
                 }
@@ -11477,6 +13121,126 @@
           }
         }
       },
+      "ApiResponse_TicketApprovalResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One approval step of a ticket with its approvers' votes.",
+            "required": [
+              "id",
+              "ticket_id",
+              "from_policy",
+              "step_order",
+              "title",
+              "gated_statuses",
+              "quorum_mode",
+              "required_count",
+              "status",
+              "requested_by",
+              "created_at",
+              "decisions"
+            ],
+            "properties": {
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Creation timestamp."
+              },
+              "decided_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When the step left `pending`."
+              },
+              "decisions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ApprovalDecisionItem"
+                },
+                "description": "Approvers and their votes."
+              },
+              "from_policy": {
+                "type": "boolean",
+                "description": "Whether a policy attached the step; only admins may change those."
+              },
+              "gated_statuses": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Statuses the ticket cannot enter before approval."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Approval step UUID."
+              },
+              "policy_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Policy that attached the step, unless it was added by hand or the policy was deleted."
+              },
+              "quorum_mode": {
+                "type": "string",
+                "description": "`any`, `all`, or `min_count`."
+              },
+              "requested_by": {
+                "type": "string",
+                "format": "uuid",
+                "description": "User whose action requested the approval."
+              },
+              "required_count": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Number of approvals the step needs."
+              },
+              "status": {
+                "type": "string",
+                "description": "`pending`, `approved`, `rejected`, `cancelled`, or `overridden`."
+              },
+              "step_order": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Steps run in ascending order; equal numbers run in parallel."
+              },
+              "ticket_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Ticket the step belongs to."
+              },
+              "title": {
+                "type": "string",
+                "description": "What is being approved."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_TicketAttachmentRecord": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -12312,6 +14076,247 @@
           }
         }
       },
+      "ApprovalDecisionItem": {
+        "type": "object",
+        "description": "One approver's vote on an approval step.",
+        "required": [
+          "id",
+          "approver_id",
+          "decision"
+        ],
+        "properties": {
+          "approver_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Approver user UUID."
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Comment given with the vote."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the approver voted."
+          },
+          "decision": {
+            "type": "string",
+            "description": "`pending`, `approved`, or `rejected`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Decision UUID."
+          }
+        }
+      },
+      "ApprovalPolicyRequest": {
+        "type": "object",
+        "description": "Request payload for creating or replacing an approval policy\n(see [`ApprovalPolicyResponse`] for the fields).",
+        "required": [
+          "name",
+          "ticket_type",
+          "trigger_status",
+          "gated_statuses",
+          "quorum_mode"
+        ],
+        "properties": {
+          "approver_group_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "approver_user_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "criteria": {
+            "type": "object",
+            "description": "Detail field key to expected string value; omit to match every ticket of the type."
+          },
+          "gated_statuses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "is_active": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Defaults to `true`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "on_approved_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on_rejected_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quorum_mode": {
+            "$ref": "#/components/schemas/QuorumMode"
+          },
+          "required_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Required in `min_count` mode and ignored otherwise."
+          },
+          "step_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Defaults to 1."
+          },
+          "ticket_type": {
+            "type": "string",
+            "description": "`change_request` or `request`."
+          },
+          "trigger_status": {
+            "type": "string"
+          }
+        }
+      },
+      "ApprovalPolicyResponse": {
+        "type": "object",
+        "description": "Approval policy returned by the admin endpoints.",
+        "required": [
+          "id",
+          "name",
+          "ticket_type",
+          "criteria",
+          "trigger_status",
+          "gated_statuses",
+          "quorum_mode",
+          "required_count",
+          "step_order",
+          "is_active",
+          "approver_user_ids",
+          "approver_group_ids",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "approver_group_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "User groups whose members approve."
+          },
+          "approver_user_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Approvers named directly."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Creation timestamp."
+          },
+          "criteria": {
+            "type": "object",
+            "description": "Detail field key to expected value; the policy applies when every entry matches."
+          },
+          "gated_statuses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Statuses the ticket cannot enter before approval."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Policy UUID."
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "Whether the policy applies to tickets."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name, also the title of the steps it attaches."
+          },
+          "on_approved_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Status the ticket moves to once every step is approved; `null` leaves it in place."
+          },
+          "on_rejected_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Status the ticket moves to when the step is rejected; `null` leaves it in place."
+          },
+          "quorum_mode": {
+            "type": "string",
+            "description": "`any`, `all`, or `min_count`."
+          },
+          "required_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Approvals needed in `min_count` mode."
+          },
+          "step_order": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Steps run in ascending order; equal numbers run in parallel."
+          },
+          "ticket_type": {
+            "type": "string",
+            "description": "`change_request` or `request`."
+          },
+          "trigger_status": {
+            "type": "string",
+            "description": "Entering this status requests approval."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last update timestamp."
+          }
+        }
+      },
+      "ApprovalVote": {
+        "type": "string",
+        "description": "An approver's vote as sent by clients.",
+        "enum": [
+          "approve",
+          "reject"
+        ]
+      },
       "AttachmentDownloadLink": {
         "type": "object",
         "description": "Same-origin URL that downloads one attachment without an `Authorization` header.",
@@ -12684,6 +14689,62 @@
           }
         }
       },
+      "CreateApprovalRequest": {
+        "type": "object",
+        "description": "Request payload for adding an approval step to a ticket by hand.",
+        "required": [
+          "title",
+          "quorum_mode",
+          "gated_statuses"
+        ],
+        "properties": {
+          "approver_group_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "User groups whose current members approve."
+          },
+          "approver_user_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "gated_statuses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Statuses the ticket cannot enter before approval."
+          },
+          "quorum_mode": {
+            "$ref": "#/components/schemas/QuorumMode"
+          },
+          "required_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Required in `min_count` mode and ignored otherwise."
+          },
+          "step_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Defaults to one after the last step."
+          },
+          "title": {
+            "type": "string",
+            "description": "What is being approved (1..=200 characters)."
+          }
+        }
+      },
       "CreateFieldRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/schema/fields`.",
@@ -13035,6 +15096,25 @@
           },
           "table": {
             "type": "string"
+          }
+        }
+      },
+      "DecideApprovalRequest": {
+        "type": "object",
+        "description": "Request payload for deciding on an approval step.",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 2000 characters; required to reject."
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ApprovalVote"
           }
         }
       },
@@ -13983,8 +16063,129 @@
           "ticket_status_changed",
           "public_comment_added",
           "internal_comment_added",
-          "priority_escalated"
+          "priority_escalated",
+          "approval_requested",
+          "approval_decided"
         ]
+      },
+      "OverrideApprovalsRequest": {
+        "type": "object",
+        "description": "Request payload for overriding the approvals of an emergency change.",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why the change cannot wait for approval (1..=2000 characters)."
+          }
+        }
+      },
+      "PortalApprovalField": {
+        "type": "object",
+        "description": "Label and readable value of a requester-visible ticket field.",
+        "required": [
+          "label",
+          "value"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalApprovalItem": {
+        "type": "object",
+        "description": "An approval step assigned to the caller, with what they may know about its ticket.",
+        "required": [
+          "id",
+          "title",
+          "status",
+          "decision",
+          "actionable",
+          "created_at",
+          "ticket_key",
+          "ticket_type",
+          "ticket_title",
+          "ticket_description",
+          "ticket_status_label",
+          "fields"
+        ],
+        "properties": {
+          "actionable": {
+            "type": "boolean",
+            "description": "Whether the caller may vote now."
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller's comment."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When approval was requested."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the caller voted."
+          },
+          "decision": {
+            "type": "string",
+            "description": "The caller's vote: `pending`, `approved`, or `rejected`."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalApprovalField"
+            },
+            "description": "Ticket fields that are set and marked as visible to requesters."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Approval step UUID."
+          },
+          "requester_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `approved`, `rejected`, `cancelled`, or `overridden`."
+          },
+          "ticket_description": {
+            "type": "string"
+          },
+          "ticket_key": {
+            "type": "string"
+          },
+          "ticket_status_label": {
+            "type": "string"
+          },
+          "ticket_title": {
+            "type": "string"
+          },
+          "ticket_type": {
+            "type": "string",
+            "description": "`change_request` or `request`."
+          },
+          "title": {
+            "type": "string",
+            "description": "What is being approved."
+          }
+        }
       },
       "PortalCommentResponse": {
         "type": "object",
@@ -14207,6 +16408,15 @@
           }
         }
       },
+      "QuorumMode": {
+        "type": "string",
+        "description": "How many approvers of a step must approve.",
+        "enum": [
+          "any",
+          "all",
+          "min_count"
+        ]
+      },
       "RecaptchaMode": {
         "type": "string",
         "description": "Widget and verification mode used when [`CaptchaProvider::RecaptchaEnterprise`] is active.",
@@ -14248,6 +16458,28 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        }
+      },
+      "ReplaceApproversRequest": {
+        "type": "object",
+        "description": "Request payload for replacing the approvers of a pending step.",
+        "properties": {
+          "approver_group_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "User groups whose current members approve."
+          },
+          "approver_user_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "New approvers. Those who already voted stay approvers in any case."
           }
         }
       },
@@ -14679,6 +16911,102 @@
           },
           "role": {
             "type": "string"
+          }
+        }
+      },
+      "TicketApprovalResponse": {
+        "type": "object",
+        "description": "One approval step of a ticket with its approvers' votes.",
+        "required": [
+          "id",
+          "ticket_id",
+          "from_policy",
+          "step_order",
+          "title",
+          "gated_statuses",
+          "quorum_mode",
+          "required_count",
+          "status",
+          "requested_by",
+          "created_at",
+          "decisions"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Creation timestamp."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the step left `pending`."
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalDecisionItem"
+            },
+            "description": "Approvers and their votes."
+          },
+          "from_policy": {
+            "type": "boolean",
+            "description": "Whether a policy attached the step; only admins may change those."
+          },
+          "gated_statuses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Statuses the ticket cannot enter before approval."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Approval step UUID."
+          },
+          "policy_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Policy that attached the step, unless it was added by hand or the policy was deleted."
+          },
+          "quorum_mode": {
+            "type": "string",
+            "description": "`any`, `all`, or `min_count`."
+          },
+          "requested_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "User whose action requested the approval."
+          },
+          "required_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of approvals the step needs."
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `approved`, `rejected`, `cancelled`, or `overridden`."
+          },
+          "step_order": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Steps run in ascending order; equal numbers run in parallel."
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Ticket the step belongs to."
+          },
+          "title": {
+            "type": "string",
+            "description": "What is being approved."
           }
         }
       },
@@ -15855,6 +18183,10 @@
     {
       "name": "platform",
       "description": "Super admin tenant management and impersonation history"
+    },
+    {
+      "name": "approvals",
+      "description": "Approval policies, approval steps of tickets, and decisions"
     },
     {
       "name": "queues",

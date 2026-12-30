@@ -10,6 +10,7 @@ use sqlx::{PgExecutor, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::approvals::{self, ApprovalContext};
 use crate::auth::{validate_and_normalize_email, RequesterUser};
 use crate::domain::{
     validate_comment_body, validate_ticket_description, validate_ticket_title, CommentVisibility,
@@ -222,6 +223,7 @@ pub(crate) struct PortalTicketLockRow {
     pub(crate) assignee_group_id: Option<Uuid>,
     pub(crate) ticket_type: String,
     pub(crate) status: String,
+    pub(crate) details: Value,
     pub(crate) is_archived: bool,
 }
 
@@ -430,6 +432,15 @@ pub async fn create_ticket(
     )
     .await?;
 
+    let ctx = ApprovalContext {
+        schema: &schema,
+        config: &state.config,
+        actor_id: requester.user_id,
+        request_id: request_id.as_deref(),
+    };
+    approvals::after_status_write(&mut tx, &ctx, requester.tenant_id, ticket_id, true, false)
+        .await?;
+
     tx.commit().await?;
 
     ticket.details = schema.filter_portal_details(ticket_type, &ticket.details);
@@ -605,9 +616,22 @@ pub async fn add_comment(
     )
     .await?;
 
-    let (ticket_status, status_changed) = if row.status == "waiting_on_requester"
+    // A ticket that still needs approval keeps its status; the comment is stored all the same.
+    let resumes = row.status == "waiting_on_requester"
         && schema.has_active_open_status(ticket_type, "in_progress")
-    {
+        && approvals::gate_error(
+            &mut tx,
+            &schema,
+            requester.tenant_id,
+            ticket_id,
+            ticket_type,
+            row.details.as_object().unwrap_or(&Map::new()),
+            Some(&row.status),
+            "in_progress",
+        )
+        .await?
+        .is_none();
+    let (ticket_status, status_changed) = if resumes {
         let next_status = "in_progress";
         sqlx::query(
             "UPDATE tickets
@@ -668,6 +692,22 @@ pub async fn add_comment(
             priority_escalated: None,
             status_changed,
         },
+    )
+    .await?;
+
+    let ctx = ApprovalContext {
+        schema: &schema,
+        config: &state.config,
+        actor_id: requester.user_id,
+        request_id: request_id.as_deref(),
+    };
+    approvals::after_status_write(
+        &mut tx,
+        &ctx,
+        requester.tenant_id,
+        ticket_id,
+        status_changed.is_some(),
+        false,
     )
     .await?;
 
@@ -777,6 +817,15 @@ pub async fn cancel_ticket(
         },
     )
     .await?;
+
+    let ctx = ApprovalContext {
+        schema: &schema,
+        config: &state.config,
+        actor_id: requester.user_id,
+        request_id: request_id.as_deref(),
+    };
+    approvals::after_status_write(&mut tx, &ctx, requester.tenant_id, ticket_id, true, false)
+        .await?;
 
     tx.commit().await?;
 
@@ -997,7 +1046,7 @@ pub(crate) async fn lock_portal_ticket<'e>(
 ) -> Result<PortalTicketLockRow, ApiError> {
     let sql = format!(
         "SELECT ticket_key, title, requester_id, assignee_id, assignee_group_id,
-                ticket_type, status, is_archived
+                ticket_type, status, details, is_archived
          FROM tickets
          WHERE id = $1
            AND {}
