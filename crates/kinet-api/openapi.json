@@ -10448,6 +10448,7 @@
             "required": [
               "id",
               "ticket_id",
+              "path",
               "notification_type",
               "title",
               "payload",
@@ -10483,6 +10484,10 @@
               "notification_type": {
                 "$ref": "#/components/schemas/NotificationType",
                 "description": "Event category describing why this notification was emitted."
+              },
+              "path": {
+                "type": "string",
+                "description": "Web app path the notification leads to for the recipient's role."
               },
               "payload": {
                 "type": "object",
@@ -15998,6 +16003,7 @@
         "required": [
           "id",
           "ticket_id",
+          "path",
           "notification_type",
           "title",
           "payload",
@@ -16033,6 +16039,10 @@
           "notification_type": {
             "$ref": "#/components/schemas/NotificationType",
             "description": "Event category describing why this notification was emitted."
+          },
+          "path": {
+            "type": "string",
+            "description": "Web app path the notification leads to for the recipient's role."
           },
           "payload": {
             "type": "object",

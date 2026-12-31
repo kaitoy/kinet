@@ -9,16 +9,17 @@ import { ProfileView } from '@/shared/ProfileView';
 import { SessionBanner } from '@/shared/SessionBanner';
 import { UserProfileMenu } from '@/shared/UserProfileMenu';
 import { apiFetch } from '@/shared/api';
+import { getNotificationPreferences } from '@/shared/notifications/api';
 import { NotificationBell } from '@/shared/notifications/NotificationBell';
 import { NotificationHistoryView } from '@/shared/notifications/NotificationHistoryView';
 import { NotificationsProvider } from '@/shared/notifications/NotificationsContext';
 import { useWorkspaceTheme } from '@/shared/theme';
 import { DEFAULT_TICKET_SCHEMA } from '@/shared/ticketSchema';
-import type {
-  NotificationRecord,
-  NotificationType,
-  PortalTicketRecord,
-  TicketSchemaBundle,
+import {
+  NOTIFICATION_TYPES,
+  type NotificationType,
+  type PortalTicketRecord,
+  type TicketSchemaBundle,
 } from '@/shared/types';
 import { PortalApprovals } from './PortalApprovals';
 import { PortalCreateTicket } from './PortalCreateTicket';
@@ -26,18 +27,38 @@ import { PortalTicketDetail } from './PortalTicketDetail';
 import { PortalTicketList } from './PortalTicketList';
 import { usePortalPage } from './usePortalPage';
 
-const PORTAL_NOTIFICATION_TYPES: readonly NotificationType[] = [
-  'ticket_created',
-  'ticket_status_changed',
-  'public_comment_added',
-  'approval_requested',
-];
+function PortalNotificationsRoute({ onBack }: { onBack: () => void }) {
+  const navigate = useNavigate();
+  // Offers every type until the API tells which ones the user's role may receive.
+  const [allowedTypes, setAllowedTypes] =
+    useState<readonly NotificationType[]>(NOTIFICATION_TYPES);
 
-/** Page a notification leads to. Approvers usually cannot open the ticket itself. */
-function notificationPath(notification: NotificationRecord): string {
-  return notification.notification_type === 'approval_requested'
-    ? '/portal/approvals'
-    : `/portal/tickets/${encodeURIComponent(notification.ticket_id)}`;
+  useEffect(() => {
+    const controller = new AbortController();
+    void getNotificationPreferences(controller.signal)
+      .then(({ items }) => {
+        if (!controller.signal.aborted) {
+          setAllowedTypes(items.map((item) => item.notification_type));
+        }
+      })
+      .catch(() => {
+        // The filter keeps offering every type.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  return (
+    <NotificationHistoryView
+      workspaceKey="portal"
+      allowedTypes={allowedTypes}
+      backLabel="Back to My Tickets"
+      onBack={onBack}
+      onOpenPreferences={() => navigate('/portal/profile')}
+      onOpenTicket={(notification) => navigate(notification.path)}
+    />
+  );
 }
 
 function PortalTicketDetailRoute({
@@ -165,7 +186,7 @@ export default function PortalApp() {
                   <span>My Approvals</span>
                 </Button>
                 <NotificationBell
-                  onOpenTicket={(notification) => navigate(notificationPath(notification))}
+                  onOpenTicket={(notification) => navigate(notification.path)}
                   onOpenHistory={() => navigate('/portal/notifications')}
                 />
                 <UserProfileMenu
@@ -241,16 +262,7 @@ export default function PortalApp() {
               <Route path="approvals" element={<PortalApprovals onBack={handleBackToList} />} />
               <Route
                 path="notifications"
-                element={
-                  <NotificationHistoryView
-                    workspaceKey="portal"
-                    allowedTypes={PORTAL_NOTIFICATION_TYPES}
-                    backLabel="Back to My Tickets"
-                    onBack={handleBackToList}
-                    onOpenPreferences={() => navigate('/portal/profile')}
-                    onOpenTicket={(notification) => navigate(notificationPath(notification))}
-                  />
-                }
+                element={<PortalNotificationsRoute onBack={handleBackToList} />}
               />
               <Route
                 path="profile"

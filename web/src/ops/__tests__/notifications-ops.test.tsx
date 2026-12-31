@@ -177,6 +177,7 @@ function makeNotification(overrides: Partial<NotificationRecord> = {}): Notifica
   return {
     id: '01950000-0000-7000-8000-000000001001',
     ticket_id: ACTIVE_TICKET.id,
+    path: `/ops/tickets/${ACTIVE_TICKET.id}`,
     actor_id: '01950000-0000-7000-8000-000000000011',
     notification_type: 'ticket_assigned',
     title: 'Assigned to INC-101',

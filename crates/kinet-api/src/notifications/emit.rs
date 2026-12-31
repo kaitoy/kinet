@@ -14,7 +14,7 @@ use crate::error::ApiError;
 use crate::notifications::smtp::SMTP_SETTINGS_SINGLETON_ID;
 use crate::notifications::{
     format_email_content, format_notification_content, sanitize_header_value, EmailContentInput,
-    NotificationType,
+    NotificationType, RequesterRequirement, ALL_NOTIFICATION_TYPES,
 };
 use crate::schema::TicketSchemaSnapshot;
 
@@ -540,8 +540,8 @@ async fn deliver_notifications(
             continue;
         }
         if *role == Role::Requester
+            && kind.requester_requirement() == Some(RequesterRequirement::TicketAccess)
             && !ctx.ticket_type.is_portal()
-            && kind != NotificationType::ApprovalRequested
         {
             continue;
         }
@@ -848,57 +848,48 @@ pub(crate) async fn purge_workbench_notifications_for_demoted_user(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
 ) -> Result<(), ApiError> {
-    let portal_predicate = crate::portal::routes::portal_access_predicate("t", 1);
-    let notif_sql = format!(
-        "DELETE FROM notifications n
-         WHERE n.user_id = $1
-           AND (
-               n.notification_type IN (
-                   'ticket_assigned',
-                   'ticket_group_assigned',
-                   'internal_comment_added',
-                   'priority_escalated',
-                   'approval_decided'
-               )
-               -- Approvers keep their requests: the portal lists those by approver.
-               OR n.notification_type <> 'approval_requested' AND NOT EXISTS (
-                   SELECT 1
-                   FROM tickets t
-                   WHERE t.id = n.ticket_id
-                     AND {portal_predicate}
-               )
-           )"
-    );
-    sqlx::query(&notif_sql)
-        .bind(user_id)
-        .execute(&mut **tx)
-        .await?;
+    let types_requiring = |requirement| -> Vec<&'static str> {
+        ALL_NOTIFICATION_TYPES
+            .iter()
+            .filter(|kind| kind.requester_requirement() == Some(requirement))
+            .map(NotificationType::as_str)
+            .collect()
+    };
+    let approver_types = types_requiring(RequesterRequirement::Approver);
+    let ticket_access_types = types_requiring(RequesterRequirement::TicketAccess);
 
-    let outbox_sql = format!(
-        "DELETE FROM notification_outbox o
-         WHERE o.recipient_user_id = $1
-           AND o.status = 'pending'
-           -- The delivery worker checks these against the recipient's pending steps.
-           AND o.notification_type <> 'approval_requested'
-           AND (
-               o.notification_type NOT IN (
-                   'ticket_created',
-                   'ticket_status_changed',
-                   'public_comment_added'
-               )
-               OR o.ticket_id IS NULL
-               OR NOT EXISTS (
-                   SELECT 1
-                   FROM tickets t
-                   WHERE t.id = o.ticket_id
-                     AND {portal_predicate}
-               )
-           )"
+    // Both tables keep the same rows: approver types (`$2`), whose pending step the delivery
+    // worker checks at send time, and ticket access types (`$3`) on a portal-accessible ticket.
+    let portal_predicate = crate::portal::routes::portal_access_predicate("t", 1);
+    let purge_predicate = format!(
+        "NOT (
+             n.ticket_id IS NOT NULL
+             AND (
+                 n.notification_type = ANY($2)
+                 OR (
+                     n.notification_type = ANY($3)
+                     AND EXISTS (
+                         SELECT 1
+                         FROM tickets t
+                         WHERE t.id = n.ticket_id
+                           AND {portal_predicate}
+                     )
+                 )
+             )
+         )"
     );
-    sqlx::query(&outbox_sql)
-        .bind(user_id)
-        .execute(&mut **tx)
-        .await?;
+
+    for delete_from in [
+        "DELETE FROM notifications n WHERE n.user_id = $1",
+        "DELETE FROM notification_outbox n WHERE n.recipient_user_id = $1 AND n.status = 'pending'",
+    ] {
+        sqlx::query(&format!("{delete_from} AND {purge_predicate}"))
+            .bind(user_id)
+            .bind(&approver_types)
+            .bind(&ticket_access_types)
+            .execute(&mut **tx)
+            .await?;
+    }
     Ok(())
 }
 

@@ -273,6 +273,7 @@ async fn list_notifications_scoping_defaults_and_unread_count(pool: PgPool) {
     assert_eq!(items[1]["id"], id_low.to_string());
     assert_eq!(items[2]["id"], id_older.to_string());
     assert_eq!(items[3]["id"], id_read.to_string());
+    assert_eq!(items[0]["path"], format!("/ops/tickets/{ticket_id}"));
 
     // Pagination smaller than unread count still reports full unread_count and total.
     let resp_paged = common::send_request(
@@ -342,6 +343,10 @@ async fn list_notifications_scoping_defaults_and_unread_count(pool: PgPool) {
     assert_eq!(body["total"], 1);
     assert_eq!(body["unread_count"], 1);
     assert_eq!(body["items"][0]["id"], req_notif.to_string());
+    assert_eq!(
+        body["items"][0]["path"],
+        format!("/portal/tickets/{ticket_id}")
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]

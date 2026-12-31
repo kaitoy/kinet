@@ -182,8 +182,6 @@ async fn load_preferences_conn(
     }
 
     let items = NotificationType::allowed_for_role(role)
-        .iter()
-        .copied()
         .map(|notification_type| NotificationPreferenceItem {
             notification_type,
             email_enabled: stored_map.get(&notification_type).copied().unwrap_or(true),

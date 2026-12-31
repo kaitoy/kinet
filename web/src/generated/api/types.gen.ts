@@ -649,6 +649,10 @@ export type ApiResponseNotificationRecord = {
          */
         notification_type: NotificationType;
         /**
+         * Web app path the notification leads to for the recipient's role.
+         */
+        path: string;
+        /**
          * Structured metadata describing the ticket, group, status, or priority transition.
          */
         payload: {
@@ -3640,6 +3644,10 @@ export type NotificationRecord = {
      * Event category describing why this notification was emitted.
      */
     notification_type: NotificationType;
+    /**
+     * Web app path the notification leads to for the recipient's role.
+     */
+    path: string;
     /**
      * Structured metadata describing the ticket, group, status, or priority transition.
      */

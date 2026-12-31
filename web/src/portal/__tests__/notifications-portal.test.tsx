@@ -36,6 +36,7 @@ const INQUIRY_TICKET: PortalTicketRecord<'inquiry'> = {
 const PORTAL_NOTIFICATION: NotificationRecord = {
   id: '01950000-0000-7000-8000-000000002001',
   ticket_id: INQUIRY_TICKET.id,
+  path: `/portal/tickets/${INQUIRY_TICKET.id}`,
   actor_id: '01950000-0000-7000-8000-000000000010',
   notification_type: 'ticket_status_changed',
   title: 'INQ-12 status changed to In Progress',
@@ -107,6 +108,7 @@ describe('Requester Portal notifications integration', () => {
             { notification_type: 'ticket_created', email_enabled: true },
             { notification_type: 'ticket_status_changed', email_enabled: true },
             { notification_type: 'public_comment_added', email_enabled: true },
+            { notification_type: 'approval_requested', email_enabled: true },
           ],
         });
       }
@@ -197,6 +199,37 @@ describe('Requester Portal notifications integration', () => {
     expect(screen.queryByTestId('notification-bell-badge')).toBeNull();
   });
 
+  it('opens the page the API gives for a notification', async () => {
+    installFetchMock([
+      {
+        ...PORTAL_NOTIFICATION,
+        notification_type: 'approval_requested',
+        title: 'Your approval is requested on CHG-7',
+        path: '/portal/approvals',
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={['/portal']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/portal/*" element={<PortalApp />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByTestId('notification-bell-badge');
+    fireEvent.click(screen.getByTestId('notification-bell'));
+    fireEvent.click(
+      within(screen.getByTestId('notification-panel')).getByRole('button', {
+        name: /your approval is requested on CHG-7/i,
+      }),
+    );
+
+    expect(await screen.findByRole('heading', { name: /^my approvals$/i })).toBeTruthy();
+  });
+
   it('navigates to /portal/notifications with Status changed type filter and returns to /portal via Back to My Tickets', async () => {
     installFetchMock([PORTAL_NOTIFICATION]);
 
@@ -221,18 +254,21 @@ describe('Requester Portal notifications integration', () => {
     const historyRegion = await screen.findByRole('region', { name: /^notifications$/i });
     expect(within(historyRegion).getByRole('heading', { name: /^notifications$/i })).toBeTruthy();
 
-    // Type filter is scoped to the 3 portal notification types only.
+    // Type filter is scoped to the types the preferences API returns for the requester.
     fireEvent.click(screen.getByTestId('data-table-header-notification_type'));
     const typeFilterTrigger = screen.getByRole('combobox', { name: 'Filter Type' });
     fireEvent.click(typeFilterTrigger);
     const listbox = screen.getByRole('listbox');
-    const optionLabels = within(listbox)
-      .getAllByRole('option')
-      .map((opt) => opt.textContent?.trim());
+    const getOptionLabels = () =>
+      within(listbox)
+        .getAllByRole('option')
+        .map((opt) => opt.textContent?.trim());
+    await waitFor(() => expect(getOptionLabels()).not.toContain('Assigned to you'));
+    const optionLabels = getOptionLabels();
     expect(optionLabels).toContain('Ticket created');
     expect(optionLabels).toContain('Status changed');
     expect(optionLabels).toContain('Public comment');
-    expect(optionLabels).not.toContain('Assigned to you');
+    expect(optionLabels).toContain('Approval requested');
     expect(optionLabels).not.toContain('Group assigned');
     expect(optionLabels).not.toContain('Internal note');
     expect(optionLabels).not.toContain('Priority escalated');
