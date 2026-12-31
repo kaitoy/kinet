@@ -120,20 +120,24 @@ fn is_emergency_change(ticket_type: TicketType, details: &Map<String, Value>) ->
         && details.get("change_type").and_then(Value::as_str) == Some("emergency")
 }
 
-/// Compare free text loosely, so `Access ` cannot dodge a policy for `access`.
-fn criteria_match(criteria: &Value, details: &Map<String, Value>) -> bool {
-    fn text(value: &Value) -> String {
-        match value {
-            Value::String(s) => s.trim().to_lowercase(),
-            other => other.to_string(),
-        }
+/// Text of a criterion or detail value for a loose comparison, so `Access ` cannot dodge a policy
+/// for `access`.
+fn comparable_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.trim().to_lowercase(),
+        other => other.to_string(),
     }
+}
+
+fn criteria_match(criteria: &Value, details: &Map<String, Value>) -> bool {
     criteria.as_object().is_some_and(|criteria| {
         criteria.iter().all(|(key, expected)| {
-            let expected = text(expected);
+            let expected = comparable_text(expected);
             match details.get(key) {
-                Some(Value::Array(items)) => items.iter().any(|item| text(item) == expected),
-                Some(actual) => text(actual) == expected,
+                Some(Value::Array(items)) => {
+                    items.iter().any(|item| comparable_text(item) == expected)
+                }
+                Some(actual) => comparable_text(actual) == expected,
                 None => false,
             }
         })

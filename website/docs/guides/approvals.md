@@ -79,6 +79,7 @@ Policies apply from the moment they are saved:
 - Tickets waiting in the request status must leave it and return to request the approval. If an edit of a ticket's details makes a policy match there, the approval is requested right away.
 - Editing, deactivating, or deleting a policy does not change steps that were already added.
 - Statuses that an active policy uses cannot be deactivated or deleted. Change or deactivate the policy first.
+- Detail fields and options in the conditions of an active policy cannot be deleted. They can be deactivated, but the policy then no longer applies to new tickets, because the value cannot be chosen for them.
 
 :::tip Let portal approvers see what they approve
 Approvers in the portal see the title, description, and requester, plus the detail fields marked **Requester-visible**. The built-in Change Request fields, such as **Risk Level** and **Rollback Plan**, are hidden by default. Make them visible under [Administration → Ticket Fields](./administration.md#ticket-fields-customization) if requesters approve changes.

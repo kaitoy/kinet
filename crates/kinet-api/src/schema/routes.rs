@@ -14,7 +14,7 @@ use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::approvals::policies::{check_status_change, StatusChange};
+use crate::approvals::policies::{check_criterion_deletion, check_status_change, StatusChange};
 use crate::auth::routes::is_unique_violation;
 use crate::auth::{AdminUser, OperatorUser, RequesterUser, TenantUser};
 use crate::error::{ApiError, ErrorResponse};
@@ -745,7 +745,7 @@ pub async fn reorder_fields(
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "Field definition not found", body = ErrorResponse),
-        (status = 409, description = "Field is referenced by existing or archived tickets", body = ErrorResponse),
+        (status = 409, description = "Field is referenced by existing or archived tickets, or by an active approval policy", body = ErrorResponse),
     )
 )]
 pub async fn delete_field(
@@ -785,6 +785,14 @@ pub async fn delete_field(
             current.field_key
         )));
     }
+    check_criterion_deletion(
+        &mut tx,
+        admin.tenant_id,
+        &current.scope,
+        &current.field_key,
+        None,
+    )
+    .await?;
 
     sqlx::query("DELETE FROM ticket_field_definitions WHERE id = $1")
         .bind(field_id)
@@ -1443,6 +1451,16 @@ pub async fn delete_option(
             "Option '{}' is used by existing tickets and cannot be deleted; deactivate it instead.",
             current.option_key
         )));
+    }
+    if parent.storage_kind == "detail" {
+        check_criterion_deletion(
+            &mut tx,
+            admin.tenant_id,
+            &parent.scope,
+            &parent.field_key,
+            Some(&current.option_key),
+        )
+        .await?;
     }
 
     let mut diffs = Map::new();

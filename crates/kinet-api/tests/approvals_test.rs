@@ -357,7 +357,7 @@ async fn quorums_reject_once_they_cannot_be_reached(pool: PgPool) {
         };
         assert_eq!(w.status(id).await, target, "{mode} {votes}");
         let uri = format!("/api/v1/approval-policies/{policy}");
-        let (status, _) = call(&w.app, Method::DELETE, &uri, None, &w.admin.auth).await;
+        let (status, _) = w.delete(&uri).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
 }
@@ -1043,6 +1043,34 @@ impl World {
     async fn put(&self, uri: &str, body: Value) -> (StatusCode, Value) {
         call(&self.app, Method::PUT, uri, Some(body), &self.admin.auth).await
     }
+
+    async fn delete(&self, uri: &str) -> (StatusCode, Value) {
+        call(&self.app, Method::DELETE, uri, None, &self.admin.auth).await
+    }
+
+    /// Stored criteria of a policy.
+    async fn criteria(&self, policy: Uuid) -> Value {
+        sqlx::query_scalar("SELECT criteria FROM approval_policies WHERE id = $1")
+            .bind(policy)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// URI of an option of a Change Request field.
+    async fn option_uri(&self, field_key: &str, option_key: &str) -> String {
+        let id: Uuid = sqlx::query_scalar(
+            "SELECT o.id FROM ticket_field_options o
+             JOIN ticket_field_definitions f ON f.id = o.field_definition_id
+             WHERE f.scope = 'change_request' AND f.field_key = $1 AND o.option_key = $2",
+        )
+        .bind(field_key)
+        .bind(option_key)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        format!("/api/v1/schema/options/{id}")
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -1235,24 +1263,8 @@ async fn policies_can_be_deactivated_and_ignore_inactive_groups(pool: PgPool) {
 async fn statuses_an_active_policy_uses_cannot_be_taken_away(pool: PgPool) {
     let w = World::new(pool).await;
     let policy = w.policy(json!({})).await;
-    let option = |key: &'static str| {
-        let pool = w.pool.clone();
-        async move {
-            let id: Uuid = sqlx::query_scalar(
-                "SELECT o.id FROM ticket_field_options o
-                 JOIN ticket_field_definitions f ON f.id = o.field_definition_id
-                 WHERE f.scope = 'change_request' AND f.storage_kind = 'status'
-                   AND o.option_key = $1",
-            )
-            .bind(key)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            format!("/api/v1/schema/options/{id}")
-        }
-    };
-    let submitted = option("submitted").await;
-    let scheduled = option("scheduled").await;
+    let submitted = w.option_uri("status", "submitted").await;
+    let scheduled = w.option_uri("status", "scheduled").await;
     let change = |uri: String, body: Value| {
         let (app, auth) = (w.app.clone(), w.admin.auth.clone());
         async move { call(&app, Method::PATCH, &uri, Some(body), &auth).await }
@@ -1267,16 +1279,95 @@ async fn statuses_an_active_policy_uses_cannot_be_taken_away(pool: PgPool) {
         assert_eq!(status, StatusCode::CONFLICT, "{body}: {reply}");
         assert!(reply["message"].as_str().unwrap().contains("CAB"));
     }
-    let (status, _) = call(&w.app, Method::DELETE, &submitted, None, &w.admin.auth).await;
+    let (status, _) = w.delete(&submitted).await;
     assert_eq!(status, StatusCode::CONFLICT);
     // Other edits are fine, and so is everything once the policy is gone.
     let (status, reply) = change(submitted.clone(), json!({ "label": "Sent" })).await;
     assert_eq!(status, StatusCode::OK, "{reply}");
     let uri = format!("/api/v1/approval-policies/{policy}");
-    let (status, _) = call(&w.app, Method::DELETE, &uri, None, &w.admin.auth).await;
+    let (status, _) = w.delete(&uri).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, reply) = change(submitted, json!({ "is_active": false })).await;
     assert_eq!(status, StatusCode::OK, "{reply}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn criteria_of_an_active_policy_cannot_be_deleted(pool: PgPool) {
+    let w = World::new(pool).await;
+    // The option is found regardless of case and surrounding spaces, and saved as its key.
+    let criteria = json!({ "change_type": " Normal " });
+    let policy = w.policy(json!({ "criteria": criteria })).await;
+    assert_eq!(w.criteria(policy).await, json!({ "change_type": "normal" }));
+    let field: Uuid = sqlx::query_scalar(
+        "SELECT id FROM ticket_field_definitions
+         WHERE scope = 'change_request' AND field_key = 'change_type'",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    let normal = w.option_uri("change_type", "normal").await;
+    let standard = w.option_uri("change_type", "standard").await;
+    let field = format!("/api/v1/schema/fields/{field}");
+
+    for uri in [&normal, &field] {
+        let (status, reply) = w.delete(uri).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{uri}: {reply}");
+        assert!(reply["message"].as_str().unwrap().contains("CAB"));
+    }
+    // Options that no policy names can go, and deactivating stays allowed.
+    let (status, reply) = w.delete(&standard).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{reply}");
+    let body = Some(json!({ "is_active": false }));
+    let (status, reply) = call(&w.app, Method::PATCH, &normal, body, &w.admin.auth).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+
+    // An inactive policy does not hold the option, but cannot be activated without it.
+    let uri = format!("/api/v1/approval-policies/{policy}");
+    let mut body = json!({
+        "name": "CAB", "ticket_type": "change_request", "criteria": criteria,
+        "trigger_status": "submitted", "gated_statuses": ["scheduled"],
+        "quorum_mode": "any", "approver_user_ids": [w.manager.id],
+    });
+    // A deactivated option is still a valid criterion.
+    let (status, reply) = w.put(&uri, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    body["is_active"] = json!(false);
+    let (status, reply) = w.put(&uri, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let (status, reply) = w.delete(&normal).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{reply}");
+    body["is_active"] = json!(true);
+    let (status, reply) = w.put(&uri, body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+    let (status, reply) = w.delete(&field).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{reply}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_migration_turns_saved_select_criteria_into_option_keys(pool: PgPool) {
+    let w = World::new(pool).await;
+    let policy = w.policy(json!({})).await;
+    let unconditional = w.policy(json!({ "name": "All", "criteria": {} })).await;
+    // As older versions saved them. Free text stays as it was entered.
+    sqlx::query("UPDATE approval_policies SET criteria = $2 WHERE id = $1")
+        .bind(policy)
+        .bind(json!({ "change_type": " Normal\t", "rollback_plan": " Restore Backup " }))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+
+    sqlx::raw_sql(include_str!(
+        "../migrations/0027_canonical_policy_criteria.sql"
+    ))
+    .execute(&w.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        w.criteria(policy).await,
+        json!({ "change_type": "normal", "rollback_plan": " Restore Backup " })
+    );
+    assert_eq!(w.criteria(unconditional).await, json!({}));
 }
 
 #[sqlx::test(migrations = "./migrations")]
