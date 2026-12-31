@@ -1965,3 +1965,268 @@ async fn update_my_totp_waits_for_concurrent_tenant_mfa_enforcement(pool: sqlx::
     assert!(still_enabled);
     assert!(still_secret.is_some());
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn enroll_challenge_rejected_after_mfa_disable_reset_or_tenant_policy_relax(
+    pool: sqlx::PgPool,
+) {
+    let (app, state) = common::test_app(pool.clone());
+    let tenant_id = create_tenant(&pool, "enrollguard", true, false).await;
+    let admin_id = common::create_tenant_user(
+        &pool,
+        tenant_id,
+        "admin@enrollguard.example",
+        "Guard Admin",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let user_id = common::create_tenant_user(
+        &pool,
+        tenant_id,
+        "user@enrollguard.example",
+        "Guard User",
+        "UserPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let admin_auth = format!(
+        "Bearer {}",
+        state
+            .jwt
+            .issue_access_token(admin_id, Role::Admin, tenant_id)
+            .unwrap()
+    );
+    let user_session = common::Session::login(
+        &app,
+        "enrollguard",
+        "user@enrollguard.example",
+        "UserPass123!",
+    )
+    .await
+    .expect("initial user session");
+
+    // 1. Admin disables MFA mid-enroll-challenge via PATCH /api/v1/users/{id}.
+    let (en_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{user_id}"),
+        Some(json!({ "totp_enabled": true })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(en_st, StatusCode::OK);
+
+    let (l1_st, l1_hdrs, l1_body) = login_raw(
+        &app,
+        "enrollguard",
+        "user@enrollguard.example",
+        "UserPass123!",
+        None,
+    )
+    .await;
+    assert_eq!(l1_st, StatusCode::OK, "login 1: {l1_body}");
+    assert_eq!(l1_body["mode"], "enroll");
+    let secret1 = l1_body["secret"].as_str().unwrap().to_string();
+    let ch1 = common::extract_cookie_value(&l1_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+
+    let (dis1_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{user_id}"),
+        Some(json!({ "totp_enabled": false })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(dis1_st, StatusCode::OK);
+
+    let (v1_st, v1_hdrs, v1_body) = login_totp_raw(
+        &app,
+        &code_for_step(&secret1, current_step()),
+        false,
+        Some(&ch1),
+    )
+    .await;
+    assert_eq!(v1_st, StatusCode::UNAUTHORIZED, "verify 1: {v1_body}");
+    assert_eq!(v1_body["code"], "totp_challenge_expired");
+    assert_cookie_cleared(&v1_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
+    let (db_en1, db_sec1): (bool, Option<String>) =
+        sqlx::query_as("SELECT totp_enabled, totp_secret FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!db_en1);
+    assert!(db_sec1.is_none());
+
+    // 2. User disables MFA in another session mid-enroll-challenge via PATCH /api/v1/auth/me/totp.
+    let (en2_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{user_id}"),
+        Some(json!({ "totp_enabled": true })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(en2_st, StatusCode::OK);
+
+    let (l2_st, l2_hdrs, l2_body) = login_raw(
+        &app,
+        "enrollguard",
+        "user@enrollguard.example",
+        "UserPass123!",
+        None,
+    )
+    .await;
+    assert_eq!(l2_st, StatusCode::OK, "login 2: {l2_body}");
+    assert_eq!(l2_body["mode"], "enroll");
+    let secret2 = l2_body["secret"].as_str().unwrap().to_string();
+    let ch2 = common::extract_cookie_value(&l2_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+
+    let (dis2_st, dis2_body) = user_session
+        .call(
+            &app,
+            Method::PATCH,
+            "/api/v1/auth/me/totp",
+            Some(json!({ "enabled": false, "current_password": "UserPass123!" })),
+        )
+        .await;
+    assert_eq!(dis2_st, StatusCode::OK, "self disable: {dis2_body}");
+
+    let (v2_st, v2_hdrs, v2_body) = login_totp_raw(
+        &app,
+        &code_for_step(&secret2, current_step()),
+        false,
+        Some(&ch2),
+    )
+    .await;
+    assert_eq!(v2_st, StatusCode::UNAUTHORIZED, "verify 2: {v2_body}");
+    assert_eq!(v2_body["code"], "totp_challenge_expired");
+    assert_cookie_cleared(&v2_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
+    let (db_en2, db_sec2): (bool, Option<String>) =
+        sqlx::query_as("SELECT totp_enabled, totp_secret FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!db_en2);
+    assert!(db_sec2.is_none());
+
+    // 3. Admin runs POST /api/v1/users/{id}/reset-totp mid-enroll-challenge (totp_enabled stays true).
+    let (en3_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{user_id}"),
+        Some(json!({ "totp_enabled": true })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(en3_st, StatusCode::OK);
+
+    let (l3_st, l3_hdrs, l3_body) = login_raw(
+        &app,
+        "enrollguard",
+        "user@enrollguard.example",
+        "UserPass123!",
+        None,
+    )
+    .await;
+    assert_eq!(l3_st, StatusCode::OK, "login 3: {l3_body}");
+    assert_eq!(l3_body["mode"], "enroll");
+    let secret3 = l3_body["secret"].as_str().unwrap().to_string();
+    let ch3 = common::extract_cookie_value(&l3_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+
+    let (rst_st, rst_body) = common::call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/users/{user_id}/reset-totp"),
+        None,
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(rst_st, StatusCode::OK, "reset-totp: {rst_body}");
+
+    let (v3_st, v3_hdrs, v3_body) = login_totp_raw(
+        &app,
+        &code_for_step(&secret3, current_step()),
+        false,
+        Some(&ch3),
+    )
+    .await;
+    assert_eq!(v3_st, StatusCode::UNAUTHORIZED, "verify 3: {v3_body}");
+    assert_eq!(v3_body["code"], "totp_challenge_expired");
+    assert_cookie_cleared(&v3_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
+    let (db_en3, db_sec3): (bool, Option<String>) =
+        sqlx::query_as("SELECT totp_enabled, totp_secret FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(db_en3);
+    assert!(db_sec3.is_none());
+
+    // 4. Tenant disables require_mfa mid-enroll-challenge while user.totp_enabled is false
+    //    (epoch is unchanged, exercising the totp_enabled || tenant_require_mfa guard directly).
+    let (off_user_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{user_id}"),
+        Some(json!({ "totp_enabled": false })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(off_user_st, StatusCode::OK);
+    let (req_on_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        "/api/v1/tenant/settings",
+        Some(json!({ "require_mfa": true })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(req_on_st, StatusCode::OK);
+
+    let (l4_st, l4_hdrs, l4_body) = login_raw(
+        &app,
+        "enrollguard",
+        "user@enrollguard.example",
+        "UserPass123!",
+        None,
+    )
+    .await;
+    assert_eq!(l4_st, StatusCode::OK, "login 4: {l4_body}");
+    assert_eq!(l4_body["mode"], "enroll");
+    let secret4 = l4_body["secret"].as_str().unwrap().to_string();
+    let ch4 = common::extract_cookie_value(&l4_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+
+    let (req_off_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        "/api/v1/tenant/settings",
+        Some(json!({ "require_mfa": false })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(req_off_st, StatusCode::OK);
+
+    let (v4_st, v4_hdrs, v4_body) = login_totp_raw(
+        &app,
+        &code_for_step(&secret4, current_step()),
+        false,
+        Some(&ch4),
+    )
+    .await;
+    assert_eq!(v4_st, StatusCode::UNAUTHORIZED, "verify 4: {v4_body}");
+    assert_eq!(v4_body["code"], "totp_challenge_expired");
+    assert_cookie_cleared(&v4_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
+    let (db_en4, db_sec4): (bool, Option<String>) =
+        sqlx::query_as("SELECT totp_enabled, totp_secret FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!db_en4);
+    assert!(db_sec4.is_none());
+}

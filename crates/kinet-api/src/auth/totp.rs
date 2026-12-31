@@ -63,6 +63,8 @@ pub struct TotpChallengePayload {
     pub pending_secret: Option<String>,
     /// Password hash verified during step 1 to invalidate the challenge if the password changes.
     pub expected_password_hash: String,
+    /// Device epoch observed during step 1 to invalidate the challenge after MFA resets, disables, password changes, or competing enrollments.
+    pub expected_device_epoch: i64,
     /// Unix timestamp (seconds) when this challenge expires.
     pub exp: i64,
 }
@@ -591,6 +593,7 @@ mod tests {
             mode: TotpChallengeMode::Enroll,
             pending_secret: Some("JBSWY3DPEHPK3PXP".to_string()),
             expected_password_hash: "$argon2id$hash".to_string(),
+            expected_device_epoch: 3,
             exp: now + TOTP_CHALLENGE_TTL_SECS,
         };
 

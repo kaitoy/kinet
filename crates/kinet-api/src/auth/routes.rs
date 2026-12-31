@@ -246,9 +246,11 @@ struct LoginLockedUserRow {
 struct LoginTotpUserRow {
     id: Uuid,
     is_active: bool,
+    totp_enabled: bool,
     totp_secret: Option<String>,
     totp_last_step: Option<i64>,
     totp_device_epoch: i64,
+    tenant_require_mfa: bool,
     password_hash: String,
 }
 
@@ -441,6 +443,7 @@ pub async fn login(
             mode,
             pending_secret,
             expected_password_hash: live.password_hash,
+            expected_device_epoch: live.totp_device_epoch,
             exp: now_unix + totp::TOTP_CHALLENGE_TTL_SECS,
         };
         let challenge_cookie =
@@ -511,7 +514,8 @@ pub async fn login_totp(
     let user: Option<LoginTotpUserRow> = sqlx::query_as(
         "SELECT u.id,
                 u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
-                u.totp_secret, u.totp_last_step, u.totp_device_epoch,
+                u.totp_enabled, u.totp_secret, u.totp_last_step, u.totp_device_epoch,
+                COALESCE(t.require_mfa, FALSE) AS tenant_require_mfa,
                 c.password_hash
          FROM users u
          JOIN user_credentials c ON c.user_id = u.id
@@ -527,7 +531,9 @@ pub async fn login_totp(
         drop(tx);
         return totp_challenge_expired_response(state.config.cookie_secure);
     };
-    if user.password_hash != challenge.expected_password_hash {
+    if user.password_hash != challenge.expected_password_hash
+        || user.totp_device_epoch != challenge.expected_device_epoch
+    {
         drop(tx);
         return totp_challenge_expired_response(state.config.cookie_secure);
     }
@@ -538,7 +544,7 @@ pub async fn login_totp(
 
     let secret_plain = match challenge.mode {
         TotpChallengeMode::Enroll => {
-            if user.totp_secret.is_some() {
+            if !(user.totp_enabled || user.tenant_require_mfa) || user.totp_secret.is_some() {
                 drop(tx);
                 return totp_challenge_expired_response(state.config.cookie_secure);
             }
