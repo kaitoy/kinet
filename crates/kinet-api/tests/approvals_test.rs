@@ -659,6 +659,36 @@ async fn requesters_withdraw_new_requests_without_approval(pool: PgPool) {
     assert_eq!(body["version"], 2);
     assert_eq!(body["closed_at"], body["updated_at"]);
     assert_eq!(w.step_statuses(id).await, ["cancelled"]);
+
+    // Withdrawing is no approval: reopening asks for it, by endpoint and by sync upload.
+    let reopen = format!("/api/v1/tickets/{id}/reopen");
+    let (status, body) = w.post(&reopen, json!({}), &w.operator.auth).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "new");
+    assert_eq!(w.step_statuses(id).await, ["cancelled", "pending"]);
+
+    let (status, body) = w.post(&uri, json!({}), &w.requester.auth).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = w.patch(id, json!({ "status": "in_progress" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(w.status(id).await, "new");
+    assert_eq!(
+        w.step_statuses(id).await,
+        ["cancelled", "cancelled", "pending"]
+    );
+
+    // Once approved, closing and reopening keeps the approval.
+    w.approve(&w.last_step(id).await, &w.manager).await;
+    assert_eq!(w.status(id).await, "in_progress");
+    let (status, body) = w.patch(id, json!({ "status": "cancelled" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = w.post(&reopen, json!({}), &w.operator.auth).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "in_progress");
+    assert_eq!(
+        w.step_statuses(id).await,
+        ["cancelled", "cancelled", "approved"]
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]

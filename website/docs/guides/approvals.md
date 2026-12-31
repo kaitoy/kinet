@@ -75,7 +75,7 @@ Administrators manage policies under **Administration → Approval Policies** (`
 
 Policies apply from the moment they are saved:
 
-- Tickets already in a blocked status can carry on.
+- Open tickets already in a blocked status can carry on. Closed tickets that were never approved need approval once they are reopened.
 - Tickets waiting in the request status must leave it and return to request the approval. If an edit of a ticket's details makes a policy match there, the approval is requested right away.
 - Editing, deactivating, or deleting a policy does not change steps that were already added.
 - Statuses that an active policy uses cannot be deactivated or deleted. Change or deactivate the policy first.

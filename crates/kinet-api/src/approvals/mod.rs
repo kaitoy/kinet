@@ -242,8 +242,9 @@ async fn matching_policies(
 /// Explain why the ticket may not move from `from` (`None` when it is being created) to `to`,
 /// or return `None` when it may.
 ///
-/// Moving between two statuses behind the same gate is free, so tickets that were already past
-/// it when a policy appeared are not stuck.
+/// Moving from an open status to another one behind the same gate is free, so tickets that were
+/// already past it when a policy appeared are not stuck. A closed status proves nothing, because
+/// requesters may withdraw a request without approval.
 fn find_blocker(
     schema: &TicketSchemaSnapshot,
     ticket_type: TicketType,
@@ -252,6 +253,7 @@ fn find_blocker(
     from: Option<&str>,
     to: &str,
 ) -> Option<String> {
+    let from = from.filter(|from| !schema.is_closed_status(ticket_type, from));
     let enters = |gated: &[String]| {
         gated.iter().any(|s| s == to) && !from.is_some_and(|from| gated.iter().any(|s| s == from))
     };
