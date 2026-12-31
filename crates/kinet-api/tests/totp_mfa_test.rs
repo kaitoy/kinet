@@ -1179,3 +1179,723 @@ async fn login_rechecks_mfa_and_device_epoch_under_row_lock(pool: sqlx::PgPool) 
     assert!(body2.get("access_token").is_none());
     assert!(find_set_cookie(&hdrs2, "kinet_refresh").is_none());
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn self_service_profile_totp_enable_disable_and_impersonation_guard(pool: sqlx::PgPool) {
+    let (app, _state) = common::test_app(pool.clone());
+    let tenant_id = create_tenant(&pool, "selfco", true, false).await;
+    let user_id = common::create_tenant_user(
+        &pool,
+        tenant_id,
+        "self@selfco.example",
+        "Self User",
+        "SelfPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    common::create_tenant_user(
+        &pool,
+        DEFAULT_TENANT_ID,
+        "sa-self@platform.example",
+        "Super Self",
+        "SuperPass123!",
+        Role::SuperAdmin,
+        true,
+    )
+    .await;
+
+    let session = common::Session::login(&app, "selfco", "self@selfco.example", "SelfPass123!")
+        .await
+        .expect("initial login");
+
+    // 1. Wrong current password -> 400 and records a login failure.
+    let (bad_st, bad_body) = session
+        .call(
+            &app,
+            Method::PATCH,
+            "/api/v1/auth/me/totp",
+            Some(json!({ "enabled": true, "current_password": "WrongPassword123!" })),
+        )
+        .await;
+    assert_eq!(bad_st, StatusCode::BAD_REQUEST, "body: {bad_body}");
+    assert_eq!(bad_body["message"], "current password is incorrect");
+    let failed_count: i32 = sqlx::query_scalar(
+        "SELECT failed_count FROM login_attempts WHERE scope = 'account' AND scope_key = $1",
+    )
+    .bind(account_scope_key("selfco", "self@selfco.example"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(failed_count, 1);
+
+    // 2. Valid password enables MFA without revoking the active session and clears failures.
+    let (en_st, en_body) = session
+        .call(
+            &app,
+            Method::PATCH,
+            "/api/v1/auth/me/totp",
+            Some(json!({ "enabled": true, "current_password": "SelfPass123!" })),
+        )
+        .await;
+    assert_eq!(en_st, StatusCode::OK, "enable: {en_body}");
+    assert_eq!(en_body["totp_enabled"], true);
+    assert_eq!(en_body["totp_enrolled"], false);
+    assert_eq!(en_body["totp_required_by_tenant"], false);
+    assert_no_secret_fields(&en_body);
+
+    let remaining_failures: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM login_attempts WHERE scope = 'account' AND scope_key = $1",
+    )
+    .bind(account_scope_key("selfco", "self@selfco.example"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining_failures, 0);
+
+    let (me_st, me_body) = session
+        .call(&app, Method::GET, "/api/v1/auth/me", None)
+        .await;
+    assert_eq!(me_st, StatusCode::OK);
+    assert_eq!(me_body["totp_enabled"], true);
+    assert_eq!(me_body["totp_enrolled"], false);
+
+    // 3. Enroll with remember_device = true and confirm enabling again preserves secret.
+    let (l_st, l_hdrs, l_body) =
+        login_raw(&app, "selfco", "self@selfco.example", "SelfPass123!", None).await;
+    assert_eq!(l_st, StatusCode::OK);
+    assert_eq!(l_body["mode"], "enroll");
+    let secret = l_body["secret"].as_str().unwrap().to_string();
+    let ch = common::extract_cookie_value(&l_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let (v_st, v_hdrs, v_body) = login_totp_raw(
+        &app,
+        &code_for_step(&secret, current_step()),
+        true,
+        Some(&ch),
+    )
+    .await;
+    assert_eq!(v_st, StatusCode::OK, "enroll complete: {v_body}");
+    let device_cookie = common::extract_cookie_value(&v_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let enrolled_bearer = format!("Bearer {}", v_body["access_token"].as_str().unwrap());
+
+    let secret_before: String = sqlx::query_scalar("SELECT totp_secret FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (keep_st, keep_body) = common::call(
+        &app,
+        Method::PATCH,
+        "/api/v1/auth/me/totp",
+        Some(json!({ "enabled": true, "current_password": "SelfPass123!" })),
+        &enrolled_bearer,
+    )
+    .await;
+    assert_eq!(keep_st, StatusCode::OK);
+    assert_eq!(keep_body["totp_enabled"], true);
+    assert_eq!(keep_body["totp_enrolled"], true);
+    let secret_after: String = sqlx::query_scalar("SELECT totp_secret FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(secret_after, secret_before);
+
+    let epoch_before: i64 = sqlx::query_scalar("SELECT totp_device_epoch FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // 4. Disabling clears secret & last_step, bumps epoch, clears device cookie, keeps session.
+    let dis_resp = common::send_request(
+        &app,
+        Method::PATCH,
+        "/api/v1/auth/me/totp",
+        Some(json!({ "enabled": false, "current_password": "SelfPass123!" })),
+        Some(&enrolled_bearer),
+        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie}")),
+    )
+    .await;
+    let (dis_st, dis_hdrs, dis_body) = common::read_response_json(dis_resp).await;
+    assert_eq!(dis_st, StatusCode::OK, "disable: {dis_body}");
+    assert_eq!(dis_body["totp_enabled"], false);
+    assert_eq!(dis_body["totp_enrolled"], false);
+    assert_no_secret_fields(&dis_body);
+    assert_cookie_cleared(&dis_hdrs, TOTP_DEVICE_COOKIE_NAME);
+
+    let (db_enabled, db_secret, db_last_step, db_epoch): (bool, Option<String>, Option<i64>, i64) =
+        sqlx::query_as(
+            "SELECT totp_enabled, totp_secret, totp_last_step, totp_device_epoch
+             FROM users WHERE id = $1",
+        )
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!db_enabled);
+    assert!(db_secret.is_none());
+    assert!(db_last_step.is_none());
+    assert_eq!(db_epoch, epoch_before + 1);
+
+    let (still_st, _) =
+        common::call(&app, Method::GET, "/api/v1/auth/me", None, &enrolled_bearer).await;
+    assert_eq!(still_st, StatusCode::OK);
+
+    // Re-enabling MFA must not allow the old remembered-device cookie to skip enrollment.
+    let (re_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        "/api/v1/auth/me/totp",
+        Some(json!({ "enabled": true, "current_password": "SelfPass123!" })),
+        &enrolled_bearer,
+    )
+    .await;
+    assert_eq!(re_st, StatusCode::OK);
+    let (after_re_st, _, after_re_body) = login_raw(
+        &app,
+        "selfco",
+        "self@selfco.example",
+        "SelfPass123!",
+        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie}")),
+    )
+    .await;
+    assert_eq!(after_re_st, StatusCode::OK);
+    assert_eq!(after_re_body["totp_required"], true);
+    assert_eq!(after_re_body["mode"], "enroll");
+
+    // 5. Impersonated sessions are rejected with 403 Forbidden.
+    let mut sa = common::Session::login(&app, "", "sa-self@platform.example", "SuperPass123!")
+        .await
+        .expect("super admin login");
+    let imp_st = sa
+        .change(&app, "impersonate", Some(json!({ "user_id": user_id })))
+        .await;
+    assert_eq!(imp_st, StatusCode::OK);
+    let (imp_totp_st, _) = sa
+        .call(
+            &app,
+            Method::PATCH,
+            "/api/v1/auth/me/totp",
+            Some(json!({ "enabled": false, "current_password": "SelfPass123!" })),
+        )
+        .await;
+    assert_eq!(imp_totp_st, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn tenant_mfa_enforcement_from_tenant_admin_and_super_admin(pool: sqlx::PgPool) {
+    let (app, _state) = common::test_app(pool.clone());
+    let tenant_id = create_tenant(&pool, "enforceco", true, false).await;
+    common::create_tenant_user(
+        &pool,
+        tenant_id,
+        "admin@enforceco.example",
+        "Tenant Admin",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    common::create_tenant_user(
+        &pool,
+        tenant_id,
+        "op@enforceco.example",
+        "Tenant Operator",
+        "OperatorPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    common::create_tenant_user(
+        &pool,
+        DEFAULT_TENANT_ID,
+        "sa-enforce@platform.example",
+        "Root Admin",
+        "RootPass123!",
+        Role::SuperAdmin,
+        true,
+    )
+    .await;
+
+    let admin_session = common::Session::login(
+        &app,
+        "enforceco",
+        "admin@enforceco.example",
+        "AdminPass123!",
+    )
+    .await
+    .expect("admin login");
+    let op_session = common::Session::login(
+        &app,
+        "enforceco",
+        "op@enforceco.example",
+        "OperatorPass123!",
+    )
+    .await
+    .expect("op login");
+
+    // Initial settings show require_mfa = false.
+    let (get_st, get_body) = admin_session
+        .call(&app, Method::GET, "/api/v1/tenant/settings", None)
+        .await;
+    assert_eq!(get_st, StatusCode::OK, "get settings: {get_body}");
+    assert_eq!(get_body["require_mfa"], false);
+    assert!(get_body["updated_at"].is_string());
+
+    // Empty PATCH returns 400.
+    let (empty_st, _) = admin_session
+        .call(
+            &app,
+            Method::PATCH,
+            "/api/v1/tenant/settings",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(empty_st, StatusCode::BAD_REQUEST);
+
+    // Tenant admin enables require_mfa; active sessions remain valid.
+    let (patch_st, patch_body) = admin_session
+        .call(
+            &app,
+            Method::PATCH,
+            "/api/v1/tenant/settings",
+            Some(json!({ "require_mfa": true })),
+        )
+        .await;
+    assert_eq!(patch_st, StatusCode::OK, "patch settings: {patch_body}");
+    assert_eq!(patch_body["require_mfa"], true);
+
+    let (op_me_st, op_me_body) = op_session
+        .call(&app, Method::GET, "/api/v1/auth/me", None)
+        .await;
+    assert_eq!(op_me_st, StatusCode::OK);
+    assert_eq!(op_me_body["totp_required_by_tenant"], true);
+    assert_eq!(op_me_body["totp_enrolled"], false);
+
+    // Self-disable is rejected with 409 while tenant requires MFA.
+    let (dis_st, dis_body) = op_session
+        .call(
+            &app,
+            Method::PATCH,
+            "/api/v1/auth/me/totp",
+            Some(json!({ "enabled": false, "current_password": "OperatorPass123!" })),
+        )
+        .await;
+    assert_eq!(dis_st, StatusCode::CONFLICT, "conflict: {dis_body}");
+
+    // Next login prompts enroll challenge.
+    let (login_st, _, login_body) = login_raw(
+        &app,
+        "enforceco",
+        "op@enforceco.example",
+        "OperatorPass123!",
+        None,
+    )
+    .await;
+    assert_eq!(login_st, StatusCode::OK);
+    assert_eq!(login_body["totp_required"], true);
+    assert_eq!(login_body["mode"], "enroll");
+
+    // Super admin sees require_mfa on platform tenant endpoints, can toggle it without revoking sessions.
+    let mut sa_session =
+        common::Session::login(&app, "", "sa-enforce@platform.example", "RootPass123!")
+            .await
+            .expect("super admin login");
+    let (t_list_st, t_list_body) = sa_session
+        .call(
+            &app,
+            Method::GET,
+            "/api/v1/platform/tenants?q=require_mfa:eq:true",
+            None,
+        )
+        .await;
+    assert_eq!(t_list_st, StatusCode::OK, "list tenants: {t_list_body}");
+    assert_eq!(t_list_body["total"], 1);
+    assert_eq!(t_list_body["items"][0]["id"], tenant_id.to_string());
+    assert_eq!(t_list_body["items"][0]["require_mfa"], true);
+
+    let (t_off_st, t_off_body) = sa_session
+        .call(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/platform/tenants/{tenant_id}"),
+            Some(json!({ "require_mfa": false })),
+        )
+        .await;
+    assert_eq!(t_off_st, StatusCode::OK, "platform off: {t_off_body}");
+    assert_eq!(t_off_body["require_mfa"], false);
+
+    let (op_me2_st, op_me2_body) = op_session
+        .call(&app, Method::GET, "/api/v1/auth/me", None)
+        .await;
+    assert_eq!(op_me2_st, StatusCode::OK);
+    assert_eq!(op_me2_body["totp_required_by_tenant"], false);
+
+    let (t_on_st, t_on_body) = sa_session
+        .call(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/platform/tenants/{tenant_id}"),
+            Some(json!({ "require_mfa": true })),
+        )
+        .await;
+    assert_eq!(t_on_st, StatusCode::OK, "platform on: {t_on_body}");
+    assert_eq!(t_on_body["require_mfa"], true);
+
+    // Super admin browsing the enforced tenant remains independent of tenant MFA enforcement.
+    assert_eq!(
+        sa_session
+            .change(&app, "tenant", Some(json!({ "tenant_id": tenant_id })))
+            .await,
+        StatusCode::OK
+    );
+    let (sa_me_st, sa_me_body) = sa_session
+        .call(&app, Method::GET, "/api/v1/auth/me", None)
+        .await;
+    assert_eq!(sa_me_st, StatusCode::OK);
+    assert_eq!(sa_me_body["totp_required_by_tenant"], false);
+
+    let (sa_en_st, sa_en_body) = sa_session
+        .call(
+            &app,
+            Method::PATCH,
+            "/api/v1/auth/me/totp",
+            Some(json!({ "enabled": true, "current_password": "RootPass123!" })),
+        )
+        .await;
+    assert_eq!(sa_en_st, StatusCode::OK, "sa enable: {sa_en_body}");
+    assert_eq!(sa_en_body["totp_enabled"], true);
+
+    let (sa_dis_st, sa_dis_body) = sa_session
+        .call(
+            &app,
+            Method::PATCH,
+            "/api/v1/auth/me/totp",
+            Some(json!({ "enabled": false, "current_password": "RootPass123!" })),
+        )
+        .await;
+    assert_eq!(sa_dis_st, StatusCode::OK, "sa disable: {sa_dis_body}");
+    assert_eq!(sa_dis_body["totp_enabled"], false);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let tenant_id = create_tenant(&pool, "adminmfa", true, false).await;
+    let admin_id = common::create_tenant_user(
+        &pool,
+        tenant_id,
+        "admin@adminmfa.example",
+        "Admin",
+        "AdminPass123!",
+        Role::Admin,
+        true,
+    )
+    .await;
+    let op1_id = common::create_tenant_user(
+        &pool,
+        tenant_id,
+        "op1@adminmfa.example",
+        "Op One",
+        "OpOnePass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let op2_id = common::create_tenant_user(
+        &pool,
+        tenant_id,
+        "op2@adminmfa.example",
+        "Op Two",
+        "OpTwoPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let admin_auth = format!(
+        "Bearer {}",
+        state
+            .jwt
+            .issue_access_token(admin_id, Role::Admin, tenant_id)
+            .unwrap()
+    );
+
+    // Enroll op1 with a remembered device cookie and active session.
+    sqlx::query("UPDATE users SET totp_enabled = TRUE WHERE id = $1")
+        .bind(op1_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (l1_st, l1_hdrs, l1_body) = login_raw(
+        &app,
+        "adminmfa",
+        "op1@adminmfa.example",
+        "OpOnePass123!",
+        None,
+    )
+    .await;
+    assert_eq!(l1_st, StatusCode::OK);
+    let secret1 = l1_body["secret"].as_str().unwrap().to_string();
+    let ch1 = common::extract_cookie_value(&l1_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let (en1_st, en1_hdrs, en1_body) = login_totp_raw(
+        &app,
+        &code_for_step(&secret1, current_step()),
+        true,
+        Some(&ch1),
+    )
+    .await;
+    assert_eq!(en1_st, StatusCode::OK);
+    let op1_device_1 = common::extract_cookie_value(&en1_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let op1_refresh_1 = common::extract_cookie_value(&en1_hdrs, "kinet_refresh").unwrap();
+    let op1_bearer_1 = format!("Bearer {}", en1_body["access_token"].as_str().unwrap());
+
+    let op2_session =
+        common::Session::login(&app, "adminmfa", "op2@adminmfa.example", "OpTwoPass123!")
+            .await
+            .expect("op2 login");
+
+    // 1. List users with filter and sort on totp_enrolled / totp_enabled.
+    let (filter_st, filter_body) = common::call(
+        &app,
+        Method::GET,
+        "/api/v1/users?q=totp_enrolled:eq:true",
+        None,
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(filter_st, StatusCode::OK, "filter: {filter_body}");
+    assert_eq!(filter_body["total"], 1);
+    assert_eq!(filter_body["items"][0]["id"], op1_id.to_string());
+    assert_eq!(filter_body["items"][0]["totp_enabled"], true);
+    assert_eq!(filter_body["items"][0]["totp_enrolled"], true);
+    assert_no_secret_fields(&filter_body["items"][0]);
+
+    let (sort_st, sort_body) = common::call(
+        &app,
+        Method::GET,
+        "/api/v1/users?s=-totp_enabled,email",
+        None,
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(sort_st, StatusCode::OK, "sort: {sort_body}");
+    assert_eq!(sort_body["total"], 3);
+    assert_eq!(sort_body["items"][0]["id"], op1_id.to_string());
+
+    // 2. Enabling MFA for op2 leaves active session valid and prompts enroll on next login.
+    let (on_st, on_body) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{op2_id}"),
+        Some(json!({ "totp_enabled": true })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(on_st, StatusCode::OK, "enable op2: {on_body}");
+    assert_eq!(on_body["totp_enabled"], true);
+    assert_eq!(on_body["totp_enrolled"], false);
+    assert_no_secret_fields(&on_body);
+
+    let (op2_me_st, _) = op2_session
+        .call(&app, Method::GET, "/api/v1/auth/me", None)
+        .await;
+    assert_eq!(op2_me_st, StatusCode::OK);
+    let (op2_login_st, _, op2_login_body) = login_raw(
+        &app,
+        "adminmfa",
+        "op2@adminmfa.example",
+        "OpTwoPass123!",
+        None,
+    )
+    .await;
+    assert_eq!(op2_login_st, StatusCode::OK);
+    assert_eq!(op2_login_body["totp_required"], true);
+    assert_eq!(op2_login_body["mode"], "enroll");
+
+    // 3. Setting totp_enabled: true on already-enrolled op1 preserves secret.
+    let (op1_secret_before, op1_epoch_before): (String, i64) =
+        sqlx::query_as("SELECT totp_secret, totp_device_epoch FROM users WHERE id = $1")
+            .bind(op1_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (keep_st, keep_body) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{op1_id}"),
+        Some(json!({ "totp_enabled": true })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(keep_st, StatusCode::OK);
+    assert_eq!(keep_body["totp_enrolled"], true);
+    let (op1_secret_after, op1_epoch_after): (String, i64) =
+        sqlx::query_as("SELECT totp_secret, totp_device_epoch FROM users WHERE id = $1")
+            .bind(op1_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(op1_secret_after, op1_secret_before);
+    assert_eq!(op1_epoch_after, op1_epoch_before);
+
+    // 4. Turning totp_enabled: false while tenant requires MFA returns 409 Conflict.
+    let (req_on_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        "/api/v1/tenant/settings",
+        Some(json!({ "require_mfa": true })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(req_on_st, StatusCode::OK);
+
+    let (conf_st, conf_body) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{op1_id}"),
+        Some(json!({ "totp_enabled": false })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(conf_st, StatusCode::CONFLICT, "conflict: {conf_body}");
+
+    // 5. With require_mfa = false, turning totp_enabled: false clears secret, bumps epoch, keeps sessions.
+    let (req_off_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        "/api/v1/tenant/settings",
+        Some(json!({ "require_mfa": false })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(req_off_st, StatusCode::OK);
+
+    let (off_st, off_body) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{op1_id}"),
+        Some(json!({ "totp_enabled": false })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(off_st, StatusCode::OK, "disable op1: {off_body}");
+    assert_eq!(off_body["totp_enabled"], false);
+    assert_eq!(off_body["totp_enrolled"], false);
+
+    let (db_en, db_sec, db_last, db_ep): (bool, Option<String>, Option<i64>, i64) = sqlx::query_as(
+        "SELECT totp_enabled, totp_secret, totp_last_step, totp_device_epoch
+         FROM users WHERE id = $1",
+    )
+    .bind(op1_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!db_en);
+    assert!(db_sec.is_none());
+    assert!(db_last.is_none());
+    assert_eq!(db_ep, op1_epoch_before + 1);
+
+    let (still_me_st, _) =
+        common::call(&app, Method::GET, "/api/v1/auth/me", None, &op1_bearer_1).await;
+    assert_eq!(still_me_st, StatusCode::OK);
+    let still_ref = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={op1_refresh_1}")),
+    )
+    .await;
+    assert_eq!(still_ref.status(), StatusCode::OK);
+
+    // 6. Re-enable & enroll op1, then POST /api/v1/users/{id}/reset-totp:
+    //    preserves totp_enabled, clears secret/last_step, invalidates device, revokes ALL sessions.
+    let (reen_st, _) = common::call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{op1_id}"),
+        Some(json!({ "totp_enabled": true })),
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(reen_st, StatusCode::OK);
+
+    // Old device cookie cannot bypass MFA after admin disabled it earlier.
+    let (l2_st, l2_hdrs, l2_body) = login_raw(
+        &app,
+        "adminmfa",
+        "op1@adminmfa.example",
+        "OpOnePass123!",
+        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={op1_device_1}")),
+    )
+    .await;
+    assert_eq!(l2_st, StatusCode::OK);
+    assert_eq!(l2_body["totp_required"], true);
+    assert_eq!(l2_body["mode"], "enroll");
+    let secret2 = l2_body["secret"].as_str().unwrap().to_string();
+    let ch2 = common::extract_cookie_value(&l2_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let (en2_st, en2_hdrs, en2_body) = login_totp_raw(
+        &app,
+        &code_for_step(&secret2, current_step()),
+        true,
+        Some(&ch2),
+    )
+    .await;
+    assert_eq!(en2_st, StatusCode::OK);
+    let op1_device_2 = common::extract_cookie_value(&en2_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let op1_refresh_2 = common::extract_cookie_value(&en2_hdrs, "kinet_refresh").unwrap();
+    let op1_bearer_2 = format!("Bearer {}", en2_body["access_token"].as_str().unwrap());
+
+    let (rst_st, rst_body) = common::call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/users/{op1_id}/reset-totp"),
+        None,
+        &admin_auth,
+    )
+    .await;
+    assert_eq!(rst_st, StatusCode::OK, "reset-totp: {rst_body}");
+    assert_eq!(rst_body["totp_enabled"], true);
+    assert_eq!(rst_body["totp_enrolled"], false);
+    assert_no_secret_fields(&rst_body);
+
+    let (r_en, r_sec, r_last): (bool, Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT totp_enabled, totp_secret, totp_last_step FROM users WHERE id = $1")
+            .bind(op1_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(r_en);
+    assert!(r_sec.is_none());
+    assert!(r_last.is_none());
+
+    // Active access and refresh tokens are revoked immediately.
+    let (rev_me_st, _) =
+        common::call(&app, Method::GET, "/api/v1/auth/me", None, &op1_bearer_2).await;
+    assert_eq!(rev_me_st, StatusCode::UNAUTHORIZED);
+    let rev_ref = common::send_request(
+        &app,
+        Method::POST,
+        "/api/v1/auth/refresh",
+        None,
+        None,
+        Some(&format!("kinet_refresh={op1_refresh_2}")),
+    )
+    .await;
+    assert_eq!(rev_ref.status(), StatusCode::UNAUTHORIZED);
+
+    // Remembered device is invalidated and next login prompts enroll.
+    let (l3_st, _, l3_body) = login_raw(
+        &app,
+        "adminmfa",
+        "op1@adminmfa.example",
+        "OpOnePass123!",
+        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={op1_device_2}")),
+    )
+    .await;
+    assert_eq!(l3_st, StatusCode::OK);
+    assert_eq!(l3_body["totp_required"], true);
+    assert_eq!(l3_body["mode"], "enroll");
+}

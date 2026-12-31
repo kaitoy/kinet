@@ -1,4 +1,4 @@
-//! Platform administration (`/api/v1/platform/*`), for super admins only.
+//! Platform administration (`/api/v1/platform/*`) and tenant-wide settings (`/api/v1/tenant/settings`).
 
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
@@ -11,7 +11,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::routes::{is_unique_violation, revoke_all_active_tokens};
-use crate::auth::{Role, SuperAdminUser};
+use crate::auth::{AdminUser, Role, SuperAdminUser};
 use crate::error::{ApiError, ErrorResponse};
 use crate::groups::{validate_name, validate_slug};
 use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
@@ -25,7 +25,7 @@ const MAX_SLUG_CHARS: usize = 63;
 /// ponytail: a fixed list; make it configurable if a deployment uses other aliases.
 const RESERVED_SLUGS: [&str; 5] = ["admin", "api", "app", "staging", "www"];
 const TENANT_COLUMNS: &str =
-    "t.id, t.slug, t.display_name, t.is_active, t.created_at, t.updated_at,
+    "t.id, t.slug, t.display_name, t.is_active, t.require_mfa, t.created_at, t.updated_at,
      (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) AS user_count";
 /// Whether an impersonation ended, is in progress, or ran out with its session.
 const IMPERSONATION_STATE: &str = "(CASE
@@ -44,6 +44,7 @@ const TENANT_LIST: &[ListColumn] = &[
     ListColumn::new("display_name", "t.display_name", ColumnKind::Text)
         .sorted_by("lower(t.display_name)"),
     ListColumn::new("is_active", "t.is_active", ColumnKind::Bool),
+    ListColumn::new("require_mfa", "t.require_mfa", ColumnKind::Bool),
     ListColumn::new(
         "user_count",
         "(SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id)",
@@ -98,6 +99,10 @@ pub fn router() -> Router<AppState> {
             get(list_tenant_users),
         )
         .route("/api/v1/platform/impersonations", get(list_impersonations))
+        .route(
+            "/api/v1/tenant/settings",
+            get(get_tenant_settings).patch(update_tenant_settings),
+        )
 }
 
 /// Tenant as managed by super admins.
@@ -109,6 +114,8 @@ pub struct TenantResponse {
     pub display_name: String,
     /// Users of an inactive tenant cannot sign in or refresh their session.
     pub is_active: bool,
+    /// Whether all members of this tenant must authenticate with TOTP MFA.
+    pub require_mfa: bool,
     pub user_count: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -132,6 +139,26 @@ pub struct UpdateTenantRequest {
     pub display_name: Option<String>,
     #[serde(default)]
     pub is_active: Option<bool>,
+    /// Whether all members of this tenant must authenticate with TOTP MFA.
+    #[serde(default)]
+    pub require_mfa: Option<bool>,
+}
+
+/// Tenant-wide security settings returned by `GET` and `PATCH /api/v1/tenant/settings`.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
+pub struct TenantSettingsResponse {
+    /// Whether all members of the tenant must authenticate with TOTP MFA.
+    pub require_mfa: bool,
+    /// Timestamp when the tenant settings were last updated.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Request payload for `PATCH /api/v1/tenant/settings`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateTenantSettingsRequest {
+    /// Whether all members of the tenant must authenticate with TOTP MFA.
+    #[serde(default)]
+    pub require_mfa: Option<bool>,
 }
 
 /// User of a tenant, listed to pick whom to impersonate.
@@ -160,7 +187,7 @@ pub struct ImpersonationItem {
     pub in_progress: bool,
 }
 
-/// List tenants. Fields: `id`, `slug`, `display_name`, `is_active`, `user_count`, `created_at`.
+/// List tenants. Fields: `id`, `slug`, `display_name`, `is_active`, `require_mfa`, `user_count`, `created_at`.
 #[utoipa::path(
     get,
     path = "/api/v1/platform/tenants",
@@ -348,7 +375,7 @@ pub(crate) async fn create_tenant_tx(
     })
 }
 
-/// Rename, disable, or re-enable a tenant.
+/// Rename, disable, re-enable, or change MFA enforcement for a tenant.
 #[utoipa::path(
     patch,
     path = "/api/v1/platform/tenants/{id}",
@@ -387,6 +414,7 @@ pub async fn update_tenant(
         "UPDATE tenants t
          SET display_name = COALESCE($2, display_name),
              is_active = COALESCE($3, is_active),
+             require_mfa = COALESCE($4, require_mfa),
              updated_at = NOW()
          WHERE t.id = $1
          RETURNING {TENANT_COLUMNS}"
@@ -394,6 +422,7 @@ pub async fn update_tenant(
     .bind(id)
     .bind(&display_name)
     .bind(req.is_active)
+    .bind(req.require_mfa)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -432,10 +461,77 @@ pub async fn update_tenant(
     Ok(ApiOk(tenant))
 }
 
+/// Get the current tenant's security settings.
+#[utoipa::path(
+    get,
+    path = "/api/v1/tenant/settings",
+    operation_id = "tenant_get_settings",
+    tag = "tenant",
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Tenant security settings", body = ApiResponse<TenantSettingsResponse>),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Admin role required", body = ErrorResponse),
+    )
+)]
+pub async fn get_tenant_settings(
+    State(state): State<AppState>,
+    AdminUser(admin): AdminUser,
+) -> Result<ApiOk<TenantSettingsResponse>, ApiError> {
+    let settings: TenantSettingsResponse =
+        sqlx::query_as("SELECT require_mfa, updated_at FROM tenants WHERE id = $1")
+            .bind(admin.tenant_id)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    Ok(ApiOk(settings))
+}
+
+/// Update the current tenant's security settings without revoking active sessions.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/tenant/settings",
+    operation_id = "tenant_update_settings",
+    tag = "tenant",
+    security(("bearer_auth" = [])),
+    request_body = UpdateTenantSettingsRequest,
+    responses(
+        (status = 200, description = "Updated tenant security settings", body = ApiResponse<TenantSettingsResponse>),
+        (status = 400, description = "Validation error", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Admin role required", body = ErrorResponse),
+    )
+)]
+pub async fn update_tenant_settings(
+    State(state): State<AppState>,
+    AdminUser(admin): AdminUser,
+    Json(req): Json<UpdateTenantSettingsRequest>,
+) -> Result<ApiOk<TenantSettingsResponse>, ApiError> {
+    if req.require_mfa.is_none() {
+        return Err(ApiError::Validation(
+            "at least one field must be provided".to_string(),
+        ));
+    }
+
+    let settings: TenantSettingsResponse = sqlx::query_as(
+        "UPDATE tenants
+         SET require_mfa = COALESCE($2, require_mfa),
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING require_mfa, updated_at",
+    )
+    .bind(admin.tenant_id)
+    .bind(req.require_mfa)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(ApiOk(settings))
+}
+
 /// List a tenant's users, to choose whom to impersonate.
 ///
-/// Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`, `created_at`,
-/// `updated_at`.
+/// Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`, `totp_enabled`,
+/// `totp_enrolled`, `created_at`, `updated_at`.
 #[utoipa::path(
     get,
     path = "/api/v1/platform/tenants/{id}/users",

@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -45,6 +45,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me).patch(update_me))
+        .route("/api/v1/auth/me/totp", patch(update_my_totp))
         .route("/api/v1/auth/me/password", post(change_my_password))
         .merge(crate::auth::email_verification::router())
 }
@@ -199,6 +200,15 @@ pub struct UpdateMyProfileRequest {
     pub avatar_style: String,
 }
 
+/// Request payload for `PATCH /api/v1/auth/me/totp`.
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateMyTotpRequest {
+    /// Whether TOTP multi-factor authentication should be enabled for the account.
+    pub enabled: bool,
+    /// Current account password required to confirm the change.
+    pub current_password: String,
+}
+
 /// Request payload for `POST /api/v1/auth/me/password`.
 #[derive(Deserialize, ToSchema)]
 pub struct ChangeMyPasswordRequest {
@@ -314,7 +324,7 @@ pub(crate) fn tenant_of_host(state: &AppState, headers: &HeaderMap) -> Option<St
     tag = "auth",
     request_body = LoginRequest,
     responses(
-        (status = 200, description = "Authenticated session with Bearer access token", body = ApiResponse<AuthTokenResponse>),
+        (status = 200, description = "Authenticated session or pending TOTP challenge", body = ApiResponse<LoginResponse>),
         (status = 400, description = "Invalid input", body = ErrorResponse),
         (status = 401, description = "Invalid credentials", body = ErrorResponse),
         (status = 403, description = "Account or tenant is inactive", body = ErrorResponse),
@@ -834,22 +844,7 @@ pub async fn me(
         return Err(ApiError::Unauthorized);
     };
 
-    let role = Role::parse(&row.role)?;
-    let avatar_style = AvatarStyle::parse(&row.avatar_style)?;
-    Ok(ApiOk(UserProfileResponse {
-        id: row.id,
-        display_name: row.display_name,
-        email: row.email,
-        role: role.as_str(),
-        is_active: row.is_active,
-        email_verified: row.email_verified_at.is_some(),
-        email_verified_at: row.email_verified_at,
-        avatar_style: avatar_style.as_str(),
-        avatar_updated_at: row.avatar_updated_at,
-        totp_enabled: row.totp_enabled,
-        totp_enrolled: row.totp_enrolled,
-        totp_required_by_tenant: row.totp_required_by_tenant,
-    }))
+    Ok(ApiOk(user_row_to_profile(row)?))
 }
 
 /// Update the authenticated user's own avatar style preference without revoking active sessions.
@@ -902,9 +897,20 @@ pub async fn update_me(
         };
     };
 
+    Ok(ApiOk(user_row_to_profile(row)?))
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct UpdateMyTotpLockedRow {
+    password_hash: String,
+    is_active: bool,
+    tenant_require_mfa: bool,
+}
+
+fn user_row_to_profile(row: UserRow) -> Result<UserProfileResponse, ApiError> {
     let role = Role::parse(&row.role)?;
     let avatar_style = AvatarStyle::parse(&row.avatar_style)?;
-    Ok(ApiOk(UserProfileResponse {
+    Ok(UserProfileResponse {
         id: row.id,
         display_name: row.display_name,
         email: row.email,
@@ -917,7 +923,145 @@ pub async fn update_me(
         totp_enabled: row.totp_enabled,
         totp_enrolled: row.totp_enrolled,
         totp_required_by_tenant: row.totp_required_by_tenant,
-    }))
+    })
+}
+
+/// Enable or disable TOTP multi-factor authentication for the authenticated user.
+///
+/// Requires the current account password. Wrong current passwords count as failed sign-ins and
+/// return `400`, because `401` tells clients that the session itself is invalid. Active sessions
+/// remain signed in; disabling MFA clears the stored secret, bumps `totp_device_epoch`, and sends
+/// a clearing `kinet_totp_device` cookie.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/auth/me/totp",
+    operation_id = "auth_update_my_totp",
+    tag = "auth",
+    security(("bearer_auth" = [])),
+    request_body = UpdateMyTotpRequest,
+    responses(
+        (status = 200, description = "Updated authenticated user profile", body = ApiResponse<UserProfileResponse>),
+        (status = 400, description = "Current password is incorrect", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Account or tenant is inactive, or not allowed while impersonating", body = ErrorResponse),
+        (status = 409, description = "Two-factor authentication is required by the tenant", body = ErrorResponse),
+        (status = 429, description = "Too many failed attempts; see Retry-After header", body = ErrorResponse),
+        (status = 503, description = "Password hashing capacity temporarily exhausted; see Retry-After header", body = ErrorResponse),
+    )
+)]
+pub async fn update_my_totp(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    ClientIp(client_ip): ClientIp,
+    Json(req): Json<UpdateMyTotpRequest>,
+) -> Result<Response, ApiError> {
+    if auth.impersonation_event_id.is_some() {
+        return Err(ApiError::Forbidden);
+    }
+
+    let account: OwnCredentialsRow = sqlx::query_as(
+        "SELECT u.email, COALESCE(t.slug, '') AS tenant_slug, c.password_hash
+         FROM users u
+         JOIN user_credentials c ON c.user_id = u.id
+         LEFT JOIN tenants t ON t.id = u.tenant_id
+         WHERE u.id = $1",
+    )
+    .bind(auth.user_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(ApiError::Unauthorized)?;
+    let email = normalize_email(&account.email);
+
+    rate_limit::check_login_allowed(&state.pool, &account.tenant_slug, &email, client_ip).await?;
+    let valid_password = verify_password_counting_failures(
+        &state,
+        &account.tenant_slug,
+        &email,
+        client_ip,
+        req.current_password,
+        Some(&account.password_hash),
+    )
+    .await?;
+    if !valid_password {
+        return Err(ApiError::Validation(
+            "current password is incorrect".to_string(),
+        ));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let live: UpdateMyTotpLockedRow = sqlx::query_as(
+        "SELECT c.password_hash,
+                u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
+                COALESCE(t.require_mfa, FALSE) AS tenant_require_mfa
+         FROM users u
+         JOIN user_credentials c ON c.user_id = u.id
+         LEFT JOIN tenants t ON t.id = u.tenant_id
+         WHERE u.id = $1
+         FOR UPDATE OF u",
+    )
+    .bind(auth.user_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::Unauthorized)?;
+
+    if live.password_hash != account.password_hash {
+        return Err(ApiError::Unauthorized);
+    }
+    if !live.is_active {
+        return Err(ApiError::Forbidden);
+    }
+    if !req.enabled && live.tenant_require_mfa {
+        return Err(ApiError::BusinessConflict(
+            "two-factor authentication is required by your tenant".to_string(),
+        ));
+    }
+
+    let row: UserRow = if req.enabled {
+        sqlx::query_as(
+            "UPDATE users
+             SET totp_enabled = TRUE,
+                 updated_at = NOW()
+             WHERE id = $1
+             RETURNING id, tenant_id, display_name, email, role, is_active, email_verified_at,
+                       avatar_style, avatar_updated_at, token_version,
+                       totp_enabled, (totp_secret IS NOT NULL) AS totp_enrolled,
+                       $2 AS totp_required_by_tenant",
+        )
+        .bind(auth.user_id)
+        .bind(live.tenant_require_mfa)
+        .fetch_one(&mut *tx)
+        .await?
+    } else {
+        sqlx::query_as(
+            "UPDATE users
+             SET totp_enabled = FALSE,
+                 totp_secret = NULL,
+                 totp_last_step = NULL,
+                 totp_device_epoch = totp_device_epoch + 1,
+                 updated_at = NOW()
+             WHERE id = $1
+             RETURNING id, tenant_id, display_name, email, role, is_active, email_verified_at,
+                       avatar_style, avatar_updated_at, token_version,
+                       totp_enabled, (totp_secret IS NOT NULL) AS totp_enrolled,
+                       $2 AS totp_required_by_tenant",
+        )
+        .bind(auth.user_id)
+        .bind(live.tenant_require_mfa)
+        .fetch_one(&mut *tx)
+        .await?
+    };
+
+    rate_limit::clear_account_failures_tx(&mut tx, &account.tenant_slug, &email).await?;
+    tx.commit().await?;
+
+    let mut resp = ApiOk(user_row_to_profile(row)?).into_response();
+    if !req.enabled {
+        resp.headers_mut().append(
+            header::SET_COOKIE,
+            totp::clear_device_cookie(state.config.cookie_secure)?,
+        );
+    }
+    Ok(resp)
 }
 
 /// Change the caller's own password, end all their sessions, and start a new one for this client.
