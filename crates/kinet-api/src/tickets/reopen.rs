@@ -1,28 +1,17 @@
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::IntoResponse;
-use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-use crate::approvals::{self, ApprovalContext, TicketState};
+use crate::approvals::{self, TicketState};
 use crate::auth::OperatorUser;
-use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
-use crate::notifications::emit::{
-    emit_ticket_notifications, TicketNotificationChange, TicketNotificationContext,
-};
-use crate::response::{request_id, ApiOk, ApiResponse};
+use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
+use crate::tickets::change::{ChangeContext, LockedTicket};
+use crate::tickets::status::transition_status;
 use crate::tickets::{TicketRecord, TICKET_COLUMNS};
 use crate::AppState;
-
-#[derive(Debug, sqlx::FromRow)]
-struct ReopenLockRow {
-    ticket_type: String,
-    status: String,
-    is_archived: bool,
-    details: Value,
-}
 
 /// Reopen a closed or archived ticket (in its initial status when approvals block the usual one), restoring it, its comments, and connected links to active sync.
 #[utoipa::path(
@@ -51,35 +40,17 @@ pub async fn handle_reopen(
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
 
-    let row: ReopenLockRow = sqlx::query_as(
-        "SELECT ticket_type, status, is_archived, details
-         FROM tickets
-         WHERE id = $1 AND tenant_id = $2
-         FOR UPDATE",
-    )
-    .bind(ticket_id)
-    .bind(operator.tenant_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ApiError::NotFound)?;
-
-    let ticket_type = TicketType::parse(&row.ticket_type)?;
-    if !schema.is_closed_status(ticket_type, &row.status) {
+    let ticket = LockedTicket::lock(&mut tx, operator.tenant_id, ticket_id).await?;
+    let ticket_type = ticket.ticket_type()?;
+    if !schema.is_closed_status(ticket_type, &ticket.status) {
         return Err(ApiError::Validation(format!(
             "ticket is already in open status '{}'",
-            row.status
+            ticket.status
         )));
     }
 
-    let ctx = ApprovalContext {
-        schema: &schema,
-        config: &state.config,
-        tenant_id: operator.tenant_id,
-        actor_id: operator.user_id,
-        request_id: request_id(&headers),
-    };
-    let no_details = Map::new();
-    let details = row.details.as_object().unwrap_or(&no_details);
+    let ctx = ChangeContext::new(&state, &schema, operator, &headers);
+    let details = ticket.details();
     // Falls back to the initial status when approvals block the usual one.
     let plan = approvals::plan_patch(
         &mut tx,
@@ -87,90 +58,25 @@ pub async fn handle_reopen(
         ticket_id,
         ticket_type,
         TicketState {
-            status: &row.status,
-            details,
+            status: &ticket.status,
+            details: &details,
         },
         TicketState {
             status: schema.reopen_target_status(ticket_type)?,
-            details,
+            details: &details,
         },
         false,
     )
     .await?;
-    let target_status = plan.status.as_str();
-    let update_sql = format!(
-        "UPDATE tickets
-         SET status = $2,
-             closed_at = NULL,
-             is_archived = FALSE,
-             version = version + 1,
-             updated_at = NOW()
-         WHERE id = $1
-         RETURNING {TICKET_COLUMNS}"
-    );
-    let updated_ticket: TicketRecord = sqlx::query_as(&update_sql)
-        .bind(ticket_id)
-        .bind(target_status)
-        .fetch_one(&mut *tx)
-        .await?;
-
-    crate::tickets::unarchive_ticket_relations(&mut tx, ticket_id).await?;
-
-    let mut diffs = Map::new();
-    diffs.insert(
-        "status".to_string(),
-        json!({ "before": row.status, "after": target_status }),
-    );
-    if row.is_archived {
-        diffs.insert(
-            "is_archived".to_string(),
-            json!({ "before": true, "after": false }),
-        );
-    }
-
-    crate::tickets::insert_ticket_audit_log(
-        &mut tx,
-        ticket_id,
-        operator.user_id,
-        "reopened",
-        &Value::Object(diffs),
-        ctx.request_id,
-    )
+    transition_status(&mut tx, &ctx, &ticket, &plan, None).await?;
+    let reopened: TicketRecord = sqlx::query_as(&format!(
+        "SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1"
+    ))
+    .bind(ticket_id)
+    .fetch_one(&mut *tx)
     .await?;
-
-    emit_ticket_notifications(
-        &mut tx,
-        &schema,
-        &TicketNotificationContext {
-            ticket_id,
-            tenant_id: operator.tenant_id,
-            ticket_key: &updated_ticket.ticket_key,
-            ticket_type,
-            title: &updated_ticket.title,
-            description: &updated_ticket.description,
-            actor_id: operator.user_id,
-            current_assignee_id: updated_ticket.assignee_id,
-            current_assignee_group_id: updated_ticket.assignee_group_id,
-            current_requester_id: updated_ticket.requester_id,
-            app_base_url: state.config.app_base_url.as_deref(),
-            email_config: &state.config.email_worker,
-            max_recipients_per_event: state.config.notification_max_recipients_per_event,
-        },
-        &TicketNotificationChange {
-            ticket_created: false,
-            newly_assigned_user_id: None,
-            newly_assigned_group_id: None,
-            comment_added: None,
-            priority_escalated: None,
-            status_changed: Some((&row.status, target_status)),
-        },
-    )
-    .await?;
-
-    approvals::after_status_write(&mut tx, &ctx, ticket_id, ticket_type, true, &plan.effects)
-        .await?;
 
     tx.commit().await?;
 
-    Ok(ApiOk(updated_ticket))
+    Ok(ApiOk(reopened))
 }
