@@ -1089,6 +1089,8 @@ export interface NotificationRecord {
   id: string;
   /** Identifier of the ticket associated with this notification. */
   ticket_id: string;
+  /** Web app path the notification leads to for the recipient's role. */
+  path: string;
   /** Identifier of the user who triggered the notification, if any. */
   actor_id: string | null;
   /** Event category describing why this notification was emitted. */

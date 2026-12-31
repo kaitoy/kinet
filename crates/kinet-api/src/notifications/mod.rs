@@ -47,13 +47,6 @@ const ALL_NOTIFICATION_TYPES: [NotificationType; 9] = [
     NotificationType::ApprovalDecided,
 ];
 
-const REQUESTER_NOTIFICATION_TYPES: [NotificationType; 4] = [
-    NotificationType::TicketCreated,
-    NotificationType::TicketStatusChanged,
-    NotificationType::PublicCommentAdded,
-    NotificationType::ApprovalRequested,
-];
-
 /// Condition a [`Role::Requester`] recipient must satisfy to receive a [`NotificationType`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RequesterRequirement {
@@ -138,12 +131,10 @@ impl NotificationType {
     }
 
     /// Return the notification event types allowed for `role` in canonical order.
-    pub const fn allowed_for_role(role: Role) -> &'static [NotificationType] {
-        match role {
-            Role::SuperAdmin => &[],
-            Role::Requester => &REQUESTER_NOTIFICATION_TYPES,
-            Role::Operator | Role::Admin => &ALL_NOTIFICATION_TYPES,
-        }
+    pub fn allowed_for_role(role: Role) -> impl Iterator<Item = NotificationType> {
+        ALL_NOTIFICATION_TYPES
+            .into_iter()
+            .filter(move |kind| kind.is_allowed_for_role(role))
     }
 
     /// Return whether `self` is permitted to be delivered to a user with `role`.
@@ -156,6 +147,18 @@ impl NotificationType {
     }
 }
 
+/// Return the web app path a notification leads to for a recipient with `role`.
+pub(crate) fn notification_path(kind: NotificationType, role: Role, ticket_id: Uuid) -> String {
+    if role.is_workbench_role() {
+        format!("/ops/tickets/{ticket_id}")
+    } else if kind.requester_requirement() == Some(RequesterRequirement::Approver) {
+        // Approvers may not be able to open the ticket itself.
+        "/portal/approvals".to_string()
+    } else {
+        format!("/portal/tickets/{ticket_id}")
+    }
+}
+
 /// Serialized notification record returned by the notifications REST API.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct NotificationRecord {
@@ -163,6 +166,8 @@ pub struct NotificationRecord {
     pub id: Uuid,
     /// Identifier of the ticket associated with this notification.
     pub ticket_id: Uuid,
+    /// Web app path the notification leads to for the recipient's role.
+    pub path: String,
     /// Identifier of the user who triggered the notification, if any.
     pub actor_id: Option<Uuid>,
     /// Event category describing why this notification was emitted.
@@ -616,14 +621,8 @@ pub(crate) fn format_email_content(input: &EmailContentInput<'_>) -> RenderedEma
         .map(|s| s.trim_end_matches('/'))
         .filter(|s| !s.is_empty())
         .map(|base| {
-            if is_workbench {
-                format!("{base}/ops/tickets/{}", input.ticket_id)
-            } else if input.kind.requester_requirement() == Some(RequesterRequirement::Approver) {
-                // Approvers may not be able to open the ticket itself.
-                format!("{base}/portal/approvals")
-            } else {
-                format!("{base}/portal/tickets/{}", input.ticket_id)
-            }
+            let path = notification_path(input.kind, input.recipient_role, input.ticket_id);
+            format!("{base}{path}")
         });
     if let Some(ref url) = deep_link {
         sections.push(format!("View ticket: {url}"));
@@ -812,10 +811,10 @@ mod tests {
     fn role_allowed_notification_types_enforces_portal_boundary() {
         use crate::auth::Role;
 
-        let requester_types = NotificationType::allowed_for_role(Role::Requester);
+        let allowed = |role| NotificationType::allowed_for_role(role).collect::<Vec<_>>();
         assert_eq!(
-            requester_types,
-            &[
+            allowed(Role::Requester),
+            [
                 NotificationType::TicketCreated,
                 NotificationType::TicketStatusChanged,
                 NotificationType::PublicCommentAdded,
@@ -842,11 +841,9 @@ mod tests {
             NotificationType::ApprovalRequested,
             NotificationType::ApprovalDecided,
         ];
-        assert_eq!(
-            NotificationType::allowed_for_role(Role::Operator),
-            &all_types
-        );
-        assert_eq!(NotificationType::allowed_for_role(Role::Admin), &all_types);
+        assert_eq!(allowed(Role::Operator), all_types);
+        assert_eq!(allowed(Role::Admin), all_types);
+        assert!(allowed(Role::SuperAdmin).is_empty());
         for kind in all_types {
             assert!(kind.is_allowed_for_role(Role::Operator));
             assert!(kind.is_allowed_for_role(Role::Admin));
@@ -855,49 +852,26 @@ mod tests {
     }
 
     #[test]
-    fn requester_requirement_matches_allowed_types_and_deep_links() {
-        use crate::auth::Role;
-
-        assert_eq!(
-            NotificationType::TicketCreated.requester_requirement(),
-            Some(RequesterRequirement::TicketAccess)
-        );
-        assert_eq!(
-            NotificationType::TicketStatusChanged.requester_requirement(),
-            Some(RequesterRequirement::TicketAccess)
-        );
-        assert_eq!(
-            NotificationType::PublicCommentAdded.requester_requirement(),
-            Some(RequesterRequirement::TicketAccess)
-        );
+    fn requester_requirement_separates_ticket_access_from_approver_types() {
+        for kind in [
+            NotificationType::TicketCreated,
+            NotificationType::TicketStatusChanged,
+            NotificationType::PublicCommentAdded,
+        ] {
+            assert_eq!(
+                kind.requester_requirement(),
+                Some(RequesterRequirement::TicketAccess)
+            );
+        }
         assert_eq!(
             NotificationType::ApprovalRequested.requester_requirement(),
             Some(RequesterRequirement::Approver)
         );
-        for workbench_only in [
-            NotificationType::TicketAssigned,
-            NotificationType::TicketGroupAssigned,
-            NotificationType::InternalCommentAdded,
-            NotificationType::PriorityEscalated,
-            NotificationType::ApprovalDecided,
-        ] {
-            assert_eq!(workbench_only.requester_requirement(), None);
-        }
+    }
 
-        let from_requirement: Vec<NotificationType> = ALL_NOTIFICATION_TYPES
-            .into_iter()
-            .filter(|kind| kind.requester_requirement().is_some())
-            .collect();
-        assert_eq!(
-            from_requirement.as_slice(),
-            NotificationType::allowed_for_role(Role::Requester)
-        );
-        for kind in ALL_NOTIFICATION_TYPES {
-            assert_eq!(
-                kind.is_allowed_for_role(Role::Requester),
-                kind.requester_requirement().is_some()
-            );
-        }
+    #[test]
+    fn approval_request_email_links_requesters_to_the_approvals_page() {
+        use crate::auth::Role;
 
         let approval_email = format_email_content(&EmailContentInput {
             outbox_id: Uuid::now_v7(),

@@ -4,7 +4,7 @@
 
 **Goal:** Define in one place on `NotificationType` what a requester needs to receive each notification type, and use that single source of truth across enqueue checks, email worker eligibility, demotion cleanup, and email deep links.
 
-**Architecture:** Introduce `RequesterRequirement` (`TicketAccess`, `Approver`) and `NotificationType::requester_requirement(self) -> Option<RequesterRequirement>` in `crates/kinet-api/src/notifications/mod.rs`. Replace hardcoded `ApprovalRequested` checks and SQL notification-type literals in `emit.rs`, `worker.rs`, and `mod.rs` with exhaustive matches and bound slices derived from `NotificationType::allowed_for_role(Role::Requester)`.
+**Architecture:** Introduce `RequesterRequirement` (`TicketAccess`, `Approver`) and `NotificationType::requester_requirement(self) -> Option<RequesterRequirement>` in `crates/kinet-api/src/notifications/mod.rs`. Replace hardcoded `ApprovalRequested` checks and SQL notification-type literals in `emit.rs`, `worker.rs`, and `mod.rs` with checks and bound slices derived from `requester_requirement()`.
 
 **Tech Stack:** Rust (`kinet-api`), SQLx (PostgreSQL).
 
@@ -14,7 +14,7 @@
 
 - Follow `AGENTS.md`: English-only docs/comments/commits; `///` doc comments on all new public symbols; `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` must pass.
 - Preserve canonical ordering of `NotificationType::allowed_for_role(Role::Requester)`.
-- No DB migration, API contract, or frontend changes.
+- No DB migration. The only API contract change is the added `NotificationRecord.path` (Task 3).
 
 ## Review Focus
 
@@ -41,7 +41,7 @@
     - `Some(RequesterRequirement::TicketAccess)` for `TicketCreated`, `TicketStatusChanged`, `PublicCommentAdded`
     - `Some(RequesterRequirement::Approver)` for `ApprovalRequested`
     - `None` for `TicketAssigned`, `TicketGroupAssigned`, `InternalCommentAdded`, `PriorityEscalated`, `ApprovalDecided`
-  - Assert `ALL_NOTIFICATION_TYPES` filtered by `requester_requirement().is_some()` equals `NotificationType::allowed_for_role(Role::Requester)` and agrees with `is_allowed_for_role(Role::Requester)`.
+  - Assert the exact list `NotificationType::allowed_for_role` returns for each role.
   - Assert `format_email_content` routes `ApprovalRequested` for `Role::Requester` to `/portal/approvals`.
 
 - [ ] **Step 2: Run unit test to verify it fails**
@@ -52,7 +52,8 @@
   - Add documented `pub enum RequesterRequirement { TicketAccess, Approver }`.
   - Add documented `pub const fn requester_requirement(self) -> Option<RequesterRequirement>`.
   - Update `is_allowed_for_role` so `Role::Requester` delegates to `self.requester_requirement().is_some()`.
-  - Update `format_email_content` deep-link branch to check `input.kind.requester_requirement() == Some(RequesterRequirement::Approver)`.
+  - Delete `REQUESTER_NOTIFICATION_TYPES` and derive `allowed_for_role` by filtering `ALL_NOTIFICATION_TYPES`.
+  - Add `notification_path(kind, role, ticket_id)` and build the `format_email_content` deep link from it.
 
 - [ ] **Step 4: Run unit tests to verify they pass**
   - Run: `cargo test --lib notifications::tests`
@@ -80,8 +81,8 @@
 
 - [ ] **Step 3: Refactor `deliver_notifications`, `purge_workbench_notifications_for_demoted_user`, and `is_outbox_recipient_eligible`**
   - In `crates/kinet-api/src/notifications/emit.rs`:
-    - Replace the `Role::Requester` guard in `deliver_notifications` with a `match kind.requester_requirement()`.
-    - In `purge_workbench_notifications_for_demoted_user`, partition `NotificationType::allowed_for_role(Role::Requester)` by `requester_requirement()` into `approver_types: Vec<&str>` and `ticket_access_types: Vec<&str>`, bind both arrays, and use a single helper `demoted_delete_condition(alias, &portal_predicate)` for both `notifications` and `notification_outbox`.
+    - Replace the `Role::Requester` guard in `deliver_notifications` with a check of `kind.requester_requirement()`.
+    - In `purge_workbench_notifications_for_demoted_user`, filter `ALL_NOTIFICATION_TYPES` by `requester_requirement()` into `approver_types: Vec<&str>` and `ticket_access_types: Vec<&str>`, bind both arrays, and use a single `purge_predicate` for both `notifications` and `notification_outbox`.
   - In `crates/kinet-api/src/notifications/worker.rs`:
     - Replace the `Role::Requester` check in `is_outbox_recipient_eligible` with `match parsed_type.requester_requirement()`.
 
@@ -90,3 +91,16 @@
   - Run `cargo clippy --all-targets -- -D warnings`
   - Run `cargo test`
   - Expected: all checks and tests pass with 0 warnings and 0 failures.
+
+---
+
+### Task 3: Drive the portal from the API
+
+**Files:**
+- Modify: `crates/kinet-api/src/notifications/routes.rs`, `web/src/shared/types.ts`, `web/src/portal/PortalApp.tsx`
+- Regenerate: `crates/kinet-api/openapi.json`, `web/src/generated/api/`
+- Test: `crates/kinet-api/tests/notifications_api_test.rs`, `web/src/portal/__tests__/notifications-portal.test.tsx`
+
+- [ ] **Step 1: Return `path` on `NotificationRecord` from `notification_path`, then regenerate the OpenAPI spec and TypeScript bindings**
+- [ ] **Step 2: In `PortalApp.tsx`, navigate to `notification.path` and take the history filter types from `GET /api/v1/notifications/preferences`**
+- [ ] **Step 3: Run the backend suite, `pnpm run build`, and `pnpm test --run`**

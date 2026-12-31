@@ -14,7 +14,7 @@ use crate::error::ApiError;
 use crate::notifications::smtp::SMTP_SETTINGS_SINGLETON_ID;
 use crate::notifications::{
     format_email_content, format_notification_content, sanitize_header_value, EmailContentInput,
-    NotificationType, RequesterRequirement,
+    NotificationType, RequesterRequirement, ALL_NOTIFICATION_TYPES,
 };
 use crate::schema::TicketSchemaSnapshot;
 
@@ -539,14 +539,11 @@ async fn deliver_notifications(
         if !kind.is_allowed_for_role(*role) {
             continue;
         }
-        if *role == Role::Requester {
-            match kind.requester_requirement() {
-                Some(RequesterRequirement::TicketAccess) if !ctx.ticket_type.is_portal() => {
-                    continue;
-                }
-                Some(RequesterRequirement::TicketAccess | RequesterRequirement::Approver) => {}
-                None => continue,
-            }
+        if *role == Role::Requester
+            && kind.requester_requirement() == Some(RequesterRequirement::TicketAccess)
+            && !ctx.ticket_type.is_portal()
+        {
+            continue;
         }
         if opted_out.contains(&(recipient_id, kind.as_str().to_string())) {
             continue;
@@ -845,76 +842,54 @@ async fn fetch_portal_subscribers_cached<'a>(
     Ok(cache.as_deref().unwrap_or(&[]))
 }
 
-/// Build the SQL predicate selecting rows a demoted user may no longer retain.
-///
-/// Both `notifications` and pending `notification_outbox` rows use this exact rule:
-/// keep rows tied to a ticket whose type either only requires approver status (`$2`,
-/// verified against pending approval steps at send time) or requires portal ticket access
-/// (`$3`) and satisfies `portal_predicate`; delete everything else.
-fn demoted_user_purge_predicate(alias: &str, portal_predicate: &str) -> String {
-    format!(
-        "NOT (
-             {alias}.ticket_id IS NOT NULL
-             AND (
-                 {alias}.notification_type = ANY($2)
-                 OR (
-                     {alias}.notification_type = ANY($3)
-                     AND EXISTS (
-                         SELECT 1
-                         FROM tickets t
-                         WHERE t.id = {alias}.ticket_id
-                           AND {portal_predicate}
-                     )
-                 )
-             )
-         )"
-    )
-}
-
 /// Delete workbench-only and portal-inaccessible in-app notifications and pending outbox rows
 /// when a user loses workbench access.
 pub(crate) async fn purge_workbench_notifications_for_demoted_user(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
 ) -> Result<(), ApiError> {
-    let mut approver_types = Vec::new();
-    let mut ticket_access_types = Vec::new();
-    for &kind in NotificationType::allowed_for_role(Role::Requester) {
-        match kind.requester_requirement() {
-            Some(RequesterRequirement::Approver) => approver_types.push(kind.as_str()),
-            Some(RequesterRequirement::TicketAccess) => ticket_access_types.push(kind.as_str()),
-            None => {}
-        }
-    }
+    let types_requiring = |requirement| -> Vec<&'static str> {
+        ALL_NOTIFICATION_TYPES
+            .iter()
+            .filter(|kind| kind.requester_requirement() == Some(requirement))
+            .map(NotificationType::as_str)
+            .collect()
+    };
+    let approver_types = types_requiring(RequesterRequirement::Approver);
+    let ticket_access_types = types_requiring(RequesterRequirement::TicketAccess);
 
+    // Both tables keep the same rows: approver types (`$2`), whose pending step the delivery
+    // worker checks at send time, and ticket access types (`$3`) on a portal-accessible ticket.
     let portal_predicate = crate::portal::routes::portal_access_predicate("t", 1);
-
-    let notif_predicate = demoted_user_purge_predicate("n", &portal_predicate);
-    let notif_sql = format!(
-        "DELETE FROM notifications n
-         WHERE n.user_id = $1
-           AND {notif_predicate}"
+    let purge_predicate = format!(
+        "NOT (
+             n.ticket_id IS NOT NULL
+             AND (
+                 n.notification_type = ANY($2)
+                 OR (
+                     n.notification_type = ANY($3)
+                     AND EXISTS (
+                         SELECT 1
+                         FROM tickets t
+                         WHERE t.id = n.ticket_id
+                           AND {portal_predicate}
+                     )
+                 )
+             )
+         )"
     );
-    sqlx::query(&notif_sql)
-        .bind(user_id)
-        .bind(&approver_types)
-        .bind(&ticket_access_types)
-        .execute(&mut **tx)
-        .await?;
 
-    let outbox_predicate = demoted_user_purge_predicate("o", &portal_predicate);
-    let outbox_sql = format!(
-        "DELETE FROM notification_outbox o
-         WHERE o.recipient_user_id = $1
-           AND o.status = 'pending'
-           AND {outbox_predicate}"
-    );
-    sqlx::query(&outbox_sql)
-        .bind(user_id)
-        .bind(&approver_types)
-        .bind(&ticket_access_types)
-        .execute(&mut **tx)
-        .await?;
+    for delete_from in [
+        "DELETE FROM notifications n WHERE n.user_id = $1",
+        "DELETE FROM notification_outbox n WHERE n.recipient_user_id = $1 AND n.status = 'pending'",
+    ] {
+        sqlx::query(&format!("{delete_from} AND {purge_predicate}"))
+            .bind(user_id)
+            .bind(&approver_types)
+            .bind(&ticket_access_types)
+            .execute(&mut **tx)
+            .await?;
+    }
     Ok(())
 }
 

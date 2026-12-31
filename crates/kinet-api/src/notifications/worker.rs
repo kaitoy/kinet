@@ -139,10 +139,8 @@ pub async fn is_outbox_recipient_eligible<'e, E: sqlx::PgExecutor<'e>>(
 
     if role == Role::Requester {
         return Ok(match parsed_type.requester_requirement() {
-            Some(RequesterRequirement::TicketAccess) => {
-                ticket_id.is_some() && row.portal_accessible
-            }
-            Some(RequesterRequirement::Approver) => ticket_id.is_some() && row.is_approver,
+            Some(RequesterRequirement::TicketAccess) => row.portal_accessible,
+            Some(RequesterRequirement::Approver) => row.is_approver,
             None => false,
         });
     }

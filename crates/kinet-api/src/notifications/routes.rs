@@ -12,11 +12,11 @@ use sqlx::{Postgres, QueryBuilder};
 use utoipa::IntoParams;
 use uuid::Uuid;
 
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, Role};
 use crate::error::{ApiError, ErrorResponse};
 use crate::notifications::{
-    MarkAllReadResponse, NotificationListResponse, NotificationRecord, NotificationType,
-    UpdateNotificationRequest,
+    notification_path, MarkAllReadResponse, NotificationListResponse, NotificationRecord,
+    NotificationType, UpdateNotificationRequest,
 };
 use crate::query::{parse_list_query, FilterOp, FilterSpec, SortSpec};
 use crate::response::{ApiOk, ApiResponse};
@@ -69,11 +69,12 @@ struct NotificationRow {
 }
 
 impl NotificationRow {
-    fn into_record(self) -> Result<NotificationRecord, ApiError> {
+    fn into_record(self, role: Role) -> Result<NotificationRecord, ApiError> {
         let notification_type = NotificationType::parse(&self.notification_type)?;
         Ok(NotificationRecord {
             id: self.id,
             ticket_id: self.ticket_id,
+            path: notification_path(notification_type, role, self.ticket_id),
             actor_id: self.actor_id,
             notification_type,
             title: self.title,
@@ -189,7 +190,7 @@ pub async fn list_notifications(
     let rows: Vec<NotificationRow> = select_qb.build_query_as().fetch_all(&state.pool).await?;
     let items = rows
         .into_iter()
-        .map(NotificationRow::into_record)
+        .map(|row| row.into_record(auth_user.role))
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(ApiOk(NotificationListResponse {
@@ -239,7 +240,7 @@ pub async fn update_notification(
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    Ok(ApiOk(row.into_record()?))
+    Ok(ApiOk(row.into_record(auth_user.role)?))
 }
 
 /// Mark all unread notifications belonging to the authenticated user as read.
