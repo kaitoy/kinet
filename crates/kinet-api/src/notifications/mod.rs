@@ -54,6 +54,15 @@ const REQUESTER_NOTIFICATION_TYPES: [NotificationType; 4] = [
     NotificationType::ApprovalRequested,
 ];
 
+/// Condition a [`Role::Requester`] recipient must satisfy to receive a [`NotificationType`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RequesterRequirement {
+    /// The requester must be able to open the ticket in the portal.
+    TicketAccess,
+    /// The requester must be an approver of a pending approval step on the ticket.
+    Approver,
+}
+
 /// Supported unified in-app and outbound email notification event types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -112,6 +121,22 @@ impl NotificationType {
         }
     }
 
+    /// Return what a [`Role::Requester`] needs to receive this notification, or `None` if it is
+    /// restricted to workbench roles.
+    pub const fn requester_requirement(self) -> Option<RequesterRequirement> {
+        match self {
+            Self::TicketCreated | Self::TicketStatusChanged | Self::PublicCommentAdded => {
+                Some(RequesterRequirement::TicketAccess)
+            }
+            Self::ApprovalRequested => Some(RequesterRequirement::Approver),
+            Self::TicketAssigned
+            | Self::TicketGroupAssigned
+            | Self::InternalCommentAdded
+            | Self::PriorityEscalated
+            | Self::ApprovalDecided => None,
+        }
+    }
+
     /// Return the notification event types allowed for `role` in canonical order.
     pub const fn allowed_for_role(role: Role) -> &'static [NotificationType] {
         match role {
@@ -122,8 +147,12 @@ impl NotificationType {
     }
 
     /// Return whether `self` is permitted to be delivered to a user with `role`.
-    pub fn is_allowed_for_role(self, role: Role) -> bool {
-        Self::allowed_for_role(role).contains(&self)
+    pub const fn is_allowed_for_role(self, role: Role) -> bool {
+        match role {
+            Role::SuperAdmin => false,
+            Role::Requester => self.requester_requirement().is_some(),
+            Role::Operator | Role::Admin => true,
+        }
     }
 }
 
@@ -589,7 +618,7 @@ pub(crate) fn format_email_content(input: &EmailContentInput<'_>) -> RenderedEma
         .map(|base| {
             if is_workbench {
                 format!("{base}/ops/tickets/{}", input.ticket_id)
-            } else if input.kind == NotificationType::ApprovalRequested {
+            } else if input.kind.requester_requirement() == Some(RequesterRequirement::Approver) {
                 // Approvers may not be able to open the ticket itself.
                 format!("{base}/portal/approvals")
             } else {
@@ -823,6 +852,74 @@ mod tests {
             assert!(kind.is_allowed_for_role(Role::Admin));
             assert_eq!(NotificationType::parse(kind.as_str()).unwrap(), kind);
         }
+    }
+
+    #[test]
+    fn requester_requirement_matches_allowed_types_and_deep_links() {
+        use crate::auth::Role;
+
+        assert_eq!(
+            NotificationType::TicketCreated.requester_requirement(),
+            Some(RequesterRequirement::TicketAccess)
+        );
+        assert_eq!(
+            NotificationType::TicketStatusChanged.requester_requirement(),
+            Some(RequesterRequirement::TicketAccess)
+        );
+        assert_eq!(
+            NotificationType::PublicCommentAdded.requester_requirement(),
+            Some(RequesterRequirement::TicketAccess)
+        );
+        assert_eq!(
+            NotificationType::ApprovalRequested.requester_requirement(),
+            Some(RequesterRequirement::Approver)
+        );
+        for workbench_only in [
+            NotificationType::TicketAssigned,
+            NotificationType::TicketGroupAssigned,
+            NotificationType::InternalCommentAdded,
+            NotificationType::PriorityEscalated,
+            NotificationType::ApprovalDecided,
+        ] {
+            assert_eq!(workbench_only.requester_requirement(), None);
+        }
+
+        let from_requirement: Vec<NotificationType> = ALL_NOTIFICATION_TYPES
+            .into_iter()
+            .filter(|kind| kind.requester_requirement().is_some())
+            .collect();
+        assert_eq!(
+            from_requirement.as_slice(),
+            NotificationType::allowed_for_role(Role::Requester)
+        );
+        for kind in ALL_NOTIFICATION_TYPES {
+            assert_eq!(
+                kind.is_allowed_for_role(Role::Requester),
+                kind.requester_requirement().is_some()
+            );
+        }
+
+        let approval_email = format_email_content(&EmailContentInput {
+            outbox_id: Uuid::now_v7(),
+            kind: NotificationType::ApprovalRequested,
+            ticket_id: Uuid::now_v7(),
+            ticket_key: "CHG-10",
+            ticket_type: TicketType::ChangeRequest,
+            ticket_title: "DB migration",
+            description: "",
+            actor_display_name: Some("Ops"),
+            recipient_role: Role::Requester,
+            group_name: None,
+            status_change: None,
+            priority_change: None,
+            comment_body: Some("Security sign-off"),
+            app_base_url: Some("https://kinet.example.com"),
+            smtp_from_email: None,
+        });
+        assert_eq!(
+            approval_email.deep_link.as_deref(),
+            Some("https://kinet.example.com/portal/approvals")
+        );
     }
 
     #[test]

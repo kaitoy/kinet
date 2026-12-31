@@ -1169,6 +1169,15 @@ async fn demoting_operator_to_requester_purges_workbench_and_inaccessible_notifi
         "REQ-1 status changed",
     )
     .await;
+    let _approval_decided_on_own = seed_notif(
+        &pool,
+        demoted_id,
+        own_inquiry_id,
+        actor_id,
+        "approval_decided",
+        "Approval decided on INQ-1",
+    )
+    .await;
 
     // Notifications that MUST be kept on demotion:
     let kept_own_inquiry = seed_notif(
@@ -1187,6 +1196,15 @@ async fn demoting_operator_to_requester_purges_workbench_and_inaccessible_notifi
         actor_id,
         "ticket_status_changed",
         "REQ-2 status changed to In Progress",
+    )
+    .await;
+    let kept_approval_requested = seed_notif(
+        &pool,
+        demoted_id,
+        incident_id,
+        actor_id,
+        "approval_requested",
+        "Your approval is requested on INC-1",
     )
     .await;
 
@@ -1223,11 +1241,12 @@ async fn demoting_operator_to_requester_purges_workbench_and_inaccessible_notifi
     .unwrap();
     assert_eq!(
         remaining_demoted.len(),
-        2,
-        "expected only accessible portal status notifications to remain"
+        3,
+        "expected only accessible portal status and approval_requested notifications to remain"
     );
     assert!(remaining_demoted.contains(&kept_own_inquiry));
     assert!(remaining_demoted.contains(&kept_participant_request));
+    assert!(remaining_demoted.contains(&kept_approval_requested));
 
     let other_still_exists: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM notifications WHERE id = $1)")
@@ -2234,7 +2253,7 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
     async fn seed_outbox(
         pool: &PgPool,
         user_id: Uuid,
-        ticket_id: Uuid,
+        ticket_id: Option<Uuid>,
         kind: &str,
         status: &str,
     ) -> Uuid {
@@ -2261,7 +2280,7 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
     let _p_assigned = seed_outbox(
         &pool,
         demoted_id,
-        own_inquiry_id,
+        Some(own_inquiry_id),
         "ticket_assigned",
         "pending",
     )
@@ -2269,7 +2288,7 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
     let _p_internal = seed_outbox(
         &pool,
         demoted_id,
-        own_inquiry_id,
+        Some(own_inquiry_id),
         "internal_comment_added",
         "pending",
     )
@@ -2277,15 +2296,25 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
     let _p_priority = seed_outbox(
         &pool,
         demoted_id,
-        own_inquiry_id,
+        Some(own_inquiry_id),
         "priority_escalated",
         "pending",
     )
     .await;
+    let _p_approval_decided = seed_outbox(
+        &pool,
+        demoted_id,
+        Some(own_inquiry_id),
+        "approval_decided",
+        "pending",
+    )
+    .await;
+    let _p_orphaned_approval =
+        seed_outbox(&pool, demoted_id, None, "approval_requested", "pending").await;
     let _p_inc = seed_outbox(
         &pool,
         demoted_id,
-        incident_id,
+        Some(incident_id),
         "ticket_status_changed",
         "pending",
     )
@@ -2293,7 +2322,7 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
     let _p_other = seed_outbox(
         &pool,
         demoted_id,
-        other_request_id,
+        Some(other_request_id),
         "ticket_status_changed",
         "pending",
     )
@@ -2303,7 +2332,7 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
     let k_own_comment = seed_outbox(
         &pool,
         demoted_id,
-        own_inquiry_id,
+        Some(own_inquiry_id),
         "public_comment_added",
         "pending",
     )
@@ -2311,15 +2340,23 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
     let k_part_created = seed_outbox(
         &pool,
         demoted_id,
-        participant_request_id,
+        Some(participant_request_id),
         "ticket_created",
+        "pending",
+    )
+    .await;
+    let k_approval_requested = seed_outbox(
+        &pool,
+        demoted_id,
+        Some(incident_id),
+        "approval_requested",
         "pending",
     )
     .await;
     let k_sent = seed_outbox(
         &pool,
         demoted_id,
-        incident_id,
+        Some(incident_id),
         "internal_comment_added",
         "sent",
     )
@@ -2327,7 +2364,7 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
     let k_failed = seed_outbox(
         &pool,
         demoted_id,
-        incident_id,
+        Some(incident_id),
         "priority_escalated",
         "failed",
     )
@@ -2337,17 +2374,23 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
     let _deact_pending = seed_outbox(
         &pool,
         deactivate_id,
-        own_inquiry_id,
+        Some(own_inquiry_id),
         "public_comment_added",
         "pending",
     )
     .await;
-    let k_deact_sent =
-        seed_outbox(&pool, deactivate_id, incident_id, "ticket_assigned", "sent").await;
+    let k_deact_sent = seed_outbox(
+        &pool,
+        deactivate_id,
+        Some(incident_id),
+        "ticket_assigned",
+        "sent",
+    )
+    .await;
     let k_deact_failed = seed_outbox(
         &pool,
         deactivate_id,
-        incident_id,
+        Some(incident_id),
         "priority_escalated",
         "failed",
     )
@@ -2357,7 +2400,7 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
     let k_other_user = seed_outbox(
         &pool,
         admin_id,
-        incident_id,
+        Some(incident_id),
         "internal_comment_added",
         "pending",
     )
@@ -2382,8 +2425,14 @@ async fn demotion_and_deactivation_purge_pending_outbox_rows(pool: PgPool) {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(remaining_demoted.len(), 4);
-    for id in [k_own_comment, k_part_created, k_sent, k_failed] {
+    assert_eq!(remaining_demoted.len(), 5);
+    for id in [
+        k_own_comment,
+        k_part_created,
+        k_approval_requested,
+        k_sent,
+        k_failed,
+    ] {
         assert!(remaining_demoted.contains(&id), "missing kept row {id}");
     }
 
