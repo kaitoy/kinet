@@ -17,12 +17,14 @@ import {
 import { getAuthSessionIdentityKey } from '@/shared/opsStorage';
 import type { UserGroupRecord, UserRecord } from '@/shared/types';
 import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
+import { selectRadixOption } from '@/test-utils/radix';
 
 const ACME = {
   id: 'tenant-acme',
   slug: 'acme',
   display_name: 'Acme Inc.',
   is_active: true,
+  require_mfa: false,
   user_count: 1,
   created_at: '2026-12-26T00:00:00Z',
   updated_at: '2026-12-26T00:00:00Z',
@@ -379,6 +381,64 @@ describe('Platform Administration', () => {
     clear.mockClear();
     cleanup();
     await waitFor(() => expect(clear).toHaveBeenCalled());
+  });
+
+  it('displays MFA status in TenantsView and filters by require_mfa', async () => {
+    const globex = {
+      ...ACME,
+      id: 'tenant-globex',
+      slug: 'globex',
+      display_name: 'Globex Corp.',
+      require_mfa: true,
+    };
+    mockFetch({
+      '/api/v1/auth/refresh': () => jsonResponse(session()),
+      '/api/v1/platform/tenants': () => jsonResponse(pageOf([ACME, globex])),
+    });
+    renderApp('/platform/tenants');
+
+    const acmeRow = (await screen.findByRole('link', { name: 'Acme Inc.' })).closest('tr')!;
+    const globexRow = screen.getByRole('link', { name: 'Globex Corp.' }).closest('tr')!;
+    expect(within(acmeRow).getByText('Optional')).toBeTruthy();
+    expect(within(globexRow).getByText('Required')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('data-table-header-require_mfa'));
+    selectRadixOption('Filter MFA', 'Required');
+    await waitFor(() =>
+      expect(requests.at(-1)?.url).toContain('q=require_mfa%3Aeq%3Atrue'),
+    );
+  });
+
+  it('toggles Require multi-factor authentication on TenantDetailView via PATCH', async () => {
+    let requireMfa = false;
+    mockFetch({
+      '/api/v1/auth/refresh': () => jsonResponse(session()),
+      '/api/v1/platform/tenants': () => jsonResponse(pageOf([{ ...ACME, require_mfa: requireMfa }])),
+      '/api/v1/platform/tenants/tenant-acme': () => {
+        const last = requests.at(-1);
+        if (last?.method === 'PATCH' && typeof last.body === 'object' && last.body !== null) {
+          requireMfa = Boolean((last.body as { require_mfa?: boolean }).require_mfa);
+        }
+        return jsonResponse({ ...ACME, require_mfa: requireMfa });
+      },
+      '/api/v1/platform/tenants/tenant-acme/users': () => jsonResponse(pageOf([])),
+    });
+    renderApp('/platform/tenants/tenant-acme');
+
+    const mfaSwitch = await screen.findByRole('switch', {
+      name: /require multi-factor authentication/i,
+    });
+    expect(mfaSwitch.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(mfaSwitch);
+    await waitFor(() =>
+      expect(requests).toContainEqual({
+        url: '/api/v1/platform/tenants/tenant-acme',
+        method: 'PATCH',
+        body: { require_mfa: true },
+      }),
+    );
+    await waitFor(() => expect(mfaSwitch.getAttribute('aria-checked')).toBe('true'));
   });
 });
 

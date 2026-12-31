@@ -1,7 +1,8 @@
-import { AlertCircle, Plus } from 'lucide-react';
+import { AlertCircle, Plus, ShieldCheck } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -79,6 +80,33 @@ const COLUMNS: readonly PlatformColumn<PlatformTenant>[] = [
     filter: ACTIVE_FILTER,
     noTruncate: true,
     cell: (tenant) => <UserStatusBadge isActive={tenant.is_active} />,
+  },
+  {
+    id: 'require_mfa',
+    header: 'MFA',
+    sortField: 'require_mfa',
+    filterField: 'require_mfa',
+    filter: {
+      kind: 'select',
+      allLabel: 'All MFA policies',
+      options: [
+        { value: 'true', label: 'Required' },
+        { value: 'false', label: 'Optional' },
+      ],
+    },
+    noTruncate: true,
+    cell: (tenant) =>
+      tenant.require_mfa ? (
+        <Badge
+          variant="outline"
+          className="gap-1 border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] font-mono text-[0.71875rem] leading-[1.3913] text-[var(--color-resolved-fg)] forced-colors:border-[CanvasText]"
+        >
+          <ShieldCheck className="size-3 shrink-0" aria-hidden="true" focusable="false" />
+          <span>Required</span>
+        </Badge>
+      ) : (
+        <span className="text-xs text-muted-foreground">Optional</span>
+      ),
   },
   {
     id: 'created_at',

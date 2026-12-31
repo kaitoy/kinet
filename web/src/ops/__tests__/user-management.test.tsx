@@ -2,10 +2,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAuthSession, clearAuthSession, getCurrentUser, setAccessToken } from '../../shared/api';
 import type { ManagedUserRecord, Page } from '../../shared/types';
+import { ReadOnlyProvider } from '../readOnly';
 import {
   CreateUserDialog,
   EditUserDialog,
   ResetPasswordDialog,
+  ResetTotpDialog,
   ToggleUserActiveDialog,
 } from '../components/UserManagementDialogs';
 import { UserManagementView } from '../components/UserManagementView';
@@ -80,6 +82,9 @@ describe('UserManagementView and accessible dialogs', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/tenant/settings') {
+        return jsonResponse({ require_mfa: false, updated_at: '2026-12-31T00:00:00Z' });
+      }
       requestedUrls.push(url);
       if (shouldFail) {
         shouldFail = false;
@@ -119,6 +124,7 @@ describe('UserManagementView and accessible dialogs', () => {
       'Email',
       'Role',
       'Status',
+      '2FA',
       'Created',
       'Updated',
       'Actions',
@@ -741,6 +747,9 @@ describe('UserManagementView and accessible dialogs', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/tenant/settings') {
+        return jsonResponse({ require_mfa: false, updated_at: '2026-12-31T00:00:00Z' });
+      }
       if (url.startsWith('/api/v1/users/') && init?.method === 'PATCH') {
         returnEmptyTailPage = true;
         return jsonResponse({ ...inactiveRequester, is_active: false });
@@ -1117,12 +1126,17 @@ describe('UserManagementView and accessible dialogs', () => {
     vi.useFakeTimers();
     try {
       let resolveFetch!: (res: Response) => void;
-      globalThis.fetch = vi.fn(
-        () =>
-          new Promise<Response>((resolve) => {
-            resolveFetch = resolve;
-          }),
-      ) as typeof fetch;
+      globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/v1/tenant/settings') {
+          return Promise.resolve(
+            jsonResponse({ require_mfa: false, updated_at: '2026-12-31T00:00:00Z' }),
+          );
+        }
+        return new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        });
+      }) as typeof fetch;
 
       render(
         <UserManagementView
@@ -1277,5 +1291,352 @@ describe('UserManagementView and accessible dialogs', () => {
       );
     });
     expect(getCurrentUser()?.avatar_style).toBe('critter');
+  });
+
+  it('renders 2FA badges, filters/sorts by totp_enrolled, and toggles totp_enabled in EditUserDialog', async () => {
+    const enrolledAdmin = makeManagedUser({
+      ...adminSelf,
+      totp_enabled: true,
+      totp_enrolled: true,
+    });
+    const pendingBob = makeManagedUser({
+      ...operatorBob,
+      totp_enabled: true,
+      totp_enrolled: false,
+    });
+    const offCarol = makeManagedUser({
+      ...inactiveRequester,
+      is_active: true,
+      totp_enabled: false,
+      totp_enrolled: false,
+    });
+
+    applyAuthSession({
+      access_token: 'admin-token',
+      token_type: 'Bearer',
+      expires_in: 900,
+      attachments: { enabled: false, max_bytes: 0, part_bytes: 0, single_upload_max_bytes: 0 },
+      user: {
+        id: enrolledAdmin.id,
+        display_name: enrolledAdmin.display_name,
+        email: enrolledAdmin.email,
+        role: 'admin',
+        is_active: true,
+        avatar_style: 'emblem',
+        totp_enabled: true,
+        totp_enrolled: true,
+      },
+    });
+
+    const userUrls: string[] = [];
+    const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let usersList: ManagedUserRecord[] = [enrolledAdmin, pendingBob, offCarol];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (url === '/api/v1/tenant/settings') {
+        return jsonResponse({ require_mfa: false, updated_at: '2026-12-31T00:00:00Z' });
+      }
+      if (url.startsWith('/api/v1/users') && method === 'GET') {
+        userUrls.push(url);
+        return jsonResponse({ items: usersList, total: usersList.length, limit: 25, offset: 0 });
+      }
+      if (url.startsWith('/api/v1/users/') && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        patchCalls.push({ url, body });
+        const target = usersList.find((u) => url.endsWith(`/${u.id}`))!;
+        const updated: ManagedUserRecord = {
+          ...target,
+          ...body,
+          totp_enrolled: body.totp_enabled === false ? false : target.totp_enrolled,
+        };
+        usersList = usersList.map((u) => (u.id === updated.id ? updated : u));
+        return jsonResponse(updated);
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    const onSelfSessionRevoked = vi.fn();
+    render(
+      <UserManagementView
+        currentUserId={enrolledAdmin.id}
+        onBackToActive={vi.fn()}
+        onSelfSessionRevoked={onSelfSessionRevoked}
+      />,
+    );
+
+    await screen.findByText('Ada Lovelace');
+
+    const adaRow = screen.getByText('Ada Lovelace').closest('tr')!;
+    const bobRow = screen.getByText('Bob Operator').closest('tr')!;
+    const carolRow = screen.getByText('Carol Requester').closest('tr')!;
+
+    expect(within(adaRow).getByText('2FA')).toBeTruthy();
+    expect(within(bobRow).getByText('Pending')).toBeTruthy();
+    expect(within(carolRow).getByText('Off')).toBeTruthy();
+
+    // Reset 2FA button only renders for enrolled users
+    expect(within(adaRow).getByRole('button', { name: /reset 2fa for ada lovelace/i })).toBeTruthy();
+    expect(within(bobRow).queryByRole('button', { name: /reset 2fa/i })).toBeNull();
+    expect(within(carolRow).queryByRole('button', { name: /reset 2fa/i })).toBeNull();
+
+    // Filter and sort on the 2FA column
+    fireEvent.click(screen.getByTestId('data-table-header-totp_enrolled'));
+    selectRadixOption('Filter 2FA', 'Enrolled');
+    fireEvent.click(screen.getByRole('button', { name: 'Sort ascending' }));
+    await waitFor(() => {
+      expect(userUrls.at(-1)).toBe(
+        '/api/v1/users?q=totp_enrolled%3Aeq%3Atrue&s=totp_enrolled&limit=25&offset=0',
+      );
+    });
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // Edit Carol (unenrolled, off) -> enable 2FA
+    fireEvent.click(screen.getByRole('button', { name: /edit carol requester/i }));
+    let dialog = screen.getByRole('dialog', { name: /edit user/i });
+    const carolSwitch = within(dialog).getByRole('switch', { name: /two-factor authentication/i });
+    expect(carolSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(
+      within(dialog).getByText(/set up an authenticator app at their next sign-in/i),
+    ).toBeTruthy();
+    fireEvent.click(carolSwitch);
+    fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(patchCalls[0]).toEqual({
+        url: `/api/v1/users/${offCarol.id}`,
+        body: { totp_enabled: true },
+      });
+    });
+
+    // Edit self (Ada, enrolled) -> disable 2FA syncs updateCurrentUser without revoking session
+    fireEvent.click(screen.getByRole('button', { name: /edit ada lovelace/i }));
+    dialog = screen.getByRole('dialog', { name: /edit user/i });
+    const adaSwitch = within(dialog).getByRole('switch', { name: /two-factor authentication/i });
+    expect(adaSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(
+      within(dialog).getByText(/clears the authenticator and invalidates remembered devices/i),
+    ).toBeTruthy();
+    fireEvent.click(adaSwitch);
+    fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(patchCalls[1]).toEqual({
+        url: `/api/v1/users/${enrolledAdmin.id}`,
+        body: { totp_enabled: false },
+      });
+    });
+    expect(onSelfSessionRevoked).not.toHaveBeenCalled();
+    expect(getCurrentUser()?.totp_enabled).toBe(false);
+    expect(getCurrentUser()?.totp_enrolled).toBe(false);
+  });
+
+  it('locks totp_enabled on and shows Pending for unenrolled users when tenant enforces MFA', async () => {
+    const offBob = makeManagedUser({
+      ...operatorBob,
+      totp_enabled: false,
+      totp_enrolled: false,
+    });
+    const patchCalls: Array<Record<string, unknown>> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/tenant/settings') {
+        return jsonResponse({ require_mfa: true, updated_at: '2026-12-31T00:00:00Z' });
+      }
+      if (url.startsWith('/api/v1/users') && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({ items: [offBob], total: 1, limit: 25, offset: 0 });
+      }
+      if (url.startsWith('/api/v1/users/') && init?.method === 'PATCH') {
+        patchCalls.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return jsonResponse({ ...offBob, ...patchCalls.at(-1) });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    render(
+      <UserManagementView
+        currentUserId={adminSelf.id}
+        onBackToActive={vi.fn()}
+        onSelfSessionRevoked={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('Bob Operator');
+    const bobRow = screen.getByText('Bob Operator').closest('tr')!;
+    await waitFor(() => {
+      expect(within(bobRow).getByText('Pending')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /edit bob operator/i }));
+    const dialog = screen.getByRole('dialog', { name: /edit user/i });
+    const mfaSwitch = within(dialog).getByRole('switch', {
+      name: /two-factor authentication/i,
+    }) as HTMLButtonElement;
+    expect(mfaSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(mfaSwitch.disabled).toBe(true);
+    expect(
+      within(dialog).getByText(
+        'Required by tenant security policy. To recover a lost authenticator app, use Reset 2FA.',
+      ),
+    ).toBeTruthy();
+
+    fireEvent.change(within(dialog).getByLabelText(/display name/i), {
+      target: { value: 'Bob Updated' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(patchCalls).toEqual([{ display_name: 'Bob Updated' }]);
+    });
+  });
+
+  it('resets 2FA via ResetTotpDialog, handles errors inline, hides Reset 2FA in read-only mode, and invokes onSelfSessionRevoked for self', async () => {
+    const enrolledSelf = makeManagedUser({
+      ...adminSelf,
+      totp_enabled: true,
+      totp_enrolled: true,
+    });
+    const enrolledBob = makeManagedUser({
+      ...operatorBob,
+      totp_enabled: true,
+      totp_enrolled: true,
+    });
+
+    const resetCalls: string[] = [];
+    let failOnce = true;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/tenant/settings') {
+        return jsonResponse({ require_mfa: false, updated_at: '2026-12-31T00:00:00Z' });
+      }
+      if (url.startsWith('/api/v1/users') && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({
+          items: [enrolledSelf, enrolledBob],
+          total: 2,
+          limit: 25,
+          offset: 0,
+        });
+      }
+      if (url.endsWith('/reset-totp') && init?.method === 'POST') {
+        resetCalls.push(url);
+        if (failOnce) {
+          failOnce = false;
+          return jsonResponse({ code: 'internal_error', message: 'Reset failed' }, 500);
+        }
+        const target = url.includes(enrolledSelf.id) ? enrolledSelf : enrolledBob;
+        return jsonResponse({ ...target, totp_enrolled: false });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    const onSelfSessionRevoked = vi.fn();
+    const { rerender } = render(
+      <ReadOnlyProvider value={true}>
+        <UserManagementView
+          currentUserId={enrolledSelf.id}
+          onBackToActive={vi.fn()}
+          onSelfSessionRevoked={onSelfSessionRevoked}
+        />
+      </ReadOnlyProvider>,
+    );
+
+    await screen.findByText('Bob Operator');
+    expect(screen.queryByRole('button', { name: /reset 2fa/i })).toBeNull();
+
+    rerender(
+      <ReadOnlyProvider value={false}>
+        <UserManagementView
+          currentUserId={enrolledSelf.id}
+          onBackToActive={vi.fn()}
+          onSelfSessionRevoked={onSelfSessionRevoked}
+        />
+      </ReadOnlyProvider>,
+    );
+
+    // 1. Reset Bob's 2FA -> inline error first, then succeeds with status banner
+    fireEvent.click(await screen.findByRole('button', { name: /reset 2fa for bob operator/i }));
+    let dialog = screen.getByRole('alertdialog', { name: /reset 2fa for bob operator\?/i });
+    expect(dialog.textContent).toMatch(/all active sessions will be signed out immediately/i);
+    expect(dialog.textContent).not.toMatch(/this is your own account/i);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /^reset 2fa$/i }));
+    const errAlert = await within(dialog).findByRole('alert');
+    expect(errAlert.textContent).toContain('Reset failed');
+    expect(onSelfSessionRevoked).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /^reset 2fa$/i }));
+    const banner = await screen.findByRole('status');
+    expect(banner.textContent).toContain(
+      'Reset 2FA for Bob Operator (bob@kinet.local). Active sessions have been revoked.',
+    );
+    expect(resetCalls.slice(0, 2)).toEqual([
+      `/api/v1/users/${enrolledBob.id}/reset-totp`,
+      `/api/v1/users/${enrolledBob.id}/reset-totp`,
+    ]);
+    expect(onSelfSessionRevoked).not.toHaveBeenCalled();
+
+    // 2. Reset own 2FA -> displays self warning and calls onSelfSessionRevoked
+    fireEvent.click(screen.getByRole('button', { name: /reset 2fa for ada lovelace/i }));
+    dialog = screen.getByRole('alertdialog', { name: /reset 2fa for ada lovelace\?/i });
+    expect(dialog.textContent).toMatch(/this is your own account — you will be signed out immediately/i);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /^reset 2fa$/i }));
+    await waitFor(() => {
+      expect(onSelfSessionRevoked).toHaveBeenCalledTimes(1);
+    });
+    expect(resetCalls.at(-1)).toBe(`/api/v1/users/${enrolledSelf.id}/reset-totp`);
+  });
+
+  it('keeps ResetTotpDialog open and ignores stale settlement after close', async () => {
+    const enrolledBob = makeManagedUser({
+      ...operatorBob,
+      totp_enabled: true,
+      totp_enrolled: true,
+    });
+    let resolveReset!: (res: Response) => void;
+    globalThis.fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveReset = resolve;
+        }),
+    ) as typeof fetch;
+
+    const onClose = vi.fn();
+    const onResetComplete = vi.fn();
+    const { rerender } = render(
+      <ResetTotpDialog
+        open={true}
+        user={enrolledBob}
+        currentUserId={adminSelf.id}
+        onClose={onClose}
+        onResetComplete={onResetComplete}
+      />,
+    );
+
+    const dialog = screen.getByRole('alertdialog', { name: /reset 2fa for bob operator\?/i });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^reset 2fa$/i }));
+    expect(
+      (within(dialog).getByRole('button', { name: /^cancel$/i }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+
+    rerender(
+      <ResetTotpDialog
+        open={false}
+        user={null}
+        currentUserId={adminSelf.id}
+        onClose={onClose}
+        onResetComplete={onResetComplete}
+      />,
+    );
+    resolveReset(jsonResponse({ ...enrolledBob, totp_enrolled: false }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onResetComplete).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

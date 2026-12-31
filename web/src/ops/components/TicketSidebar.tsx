@@ -19,6 +19,7 @@ export type OpsView =
   | 'notifications'
   | 'profile'
   | 'users'
+  | 'security'
   | 'groups'
   | 'queues'
   | 'approvalPolicies'
@@ -27,6 +28,7 @@ export type OpsView =
 
 const ADMIN_ITEMS: readonly { view: OpsView; prefix: string; label: string }[] = [
   { view: 'users', prefix: 'USR', label: 'Users' },
+  { view: 'security', prefix: 'SEC', label: 'Security' },
   { view: 'groups', prefix: 'GRP', label: 'User Groups' },
   { view: 'queues', prefix: 'QUE', label: 'Queues' },
   { view: 'approvalPolicies', prefix: 'POL', label: 'Approval Policies' },
@@ -131,7 +133,7 @@ function SidebarNavButton({
 /**
  * Left navigation sidebar for the Operator Workbench displaying All Tickets,
  * the six ITSM ticket types and built-in/custom queues with live active counts,
- * Archive Search and Notifications history access, and admin-only Users,
+ * Archive Search and Notifications history access, and admin-only Users, Security,
  * User Groups, Queues, Approval Policies, Ticket Fields & Delivery Queue navigation.
  */
 export function TicketSidebar({

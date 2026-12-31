@@ -1,4 +1,4 @@
-import { AlertCircle, Power, UserCog } from 'lucide-react';
+import { AlertCircle, Power, ShieldCheck, UserCog } from 'lucide-react';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
@@ -17,6 +17,8 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Separator } from '@/components/ui/separator';
+import { Switch } from '@/components/ui/switch';
 import { RoleBadge, UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
 import {
   USER_ROLES,
@@ -51,7 +53,9 @@ export function TenantDetailView() {
   const [name, setName] = useState('');
   useEffect(() => setName(tenant?.display_name ?? ''), [tenant?.display_name]);
 
-  async function save(changes: Partial<Pick<PlatformTenant, 'display_name' | 'is_active'>>) {
+  async function save(
+    changes: Partial<Pick<PlatformTenant, 'display_name' | 'is_active' | 'require_mfa'>>,
+  ) {
     if (await run(tenantPath, 'PATCH', changes)) {
       tenantResource.reload();
     }
@@ -156,32 +160,67 @@ export function TenantDetailView() {
           }
         />
         {tenant && (
-          <form
-            aria-label="Tenant settings"
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(event: FormEvent<HTMLFormElement>) => {
-              event.preventDefault();
-              void save({ display_name: name });
-            }}
-          >
-            <div className="flex min-w-64 flex-col gap-1">
-              <Label htmlFor={`${idPrefix}-name`}>Display name</Label>
-              <Input
-                id={`${idPrefix}-name`}
-                required
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </div>
-            <Button
-              type="submit"
-              size="compact"
-              disabled={pending || !name.trim() || name.trim() === tenant.display_name}
+          <>
+            <form
+              aria-label="Tenant settings"
+              className="flex flex-wrap items-end gap-2"
+              onSubmit={(event: FormEvent<HTMLFormElement>) => {
+                event.preventDefault();
+                void save({ display_name: name });
+              }}
             >
-              Save
-            </Button>
-            <UserStatusBadge isActive={tenant.is_active} />
-          </form>
+              <div className="flex min-w-64 flex-col gap-1">
+                <Label htmlFor={`${idPrefix}-name`}>Display name</Label>
+                <Input
+                  id={`${idPrefix}-name`}
+                  required
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </div>
+              <Button
+                type="submit"
+                size="compact"
+                disabled={pending || !name.trim() || name.trim() === tenant.display_name}
+              >
+                Save
+              </Button>
+              <UserStatusBadge isActive={tenant.is_active} />
+            </form>
+            <Separator />
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck
+                    className="size-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                    focusable="false"
+                  />
+                  <Label
+                    htmlFor={`${idPrefix}-require-mfa`}
+                    className="text-sm font-semibold text-foreground"
+                  >
+                    Require multi-factor authentication
+                  </Label>
+                </div>
+                <Switch
+                  id={`${idPrefix}-require-mfa`}
+                  checked={tenant.require_mfa}
+                  disabled={pending}
+                  aria-describedby={`${idPrefix}-require-mfa-desc`}
+                  onCheckedChange={(checked) => void save({ require_mfa: checked })}
+                />
+              </div>
+              <p
+                id={`${idPrefix}-require-mfa-desc`}
+                className="text-xs leading-relaxed text-muted-foreground"
+              >
+                When enabled, members without an authenticator app must enroll at their next
+                password sign-in and cannot disable MFA on their Profile. Existing active sessions
+                remain signed in.
+              </p>
+            </div>
+          </>
         )}
       </Card>
 

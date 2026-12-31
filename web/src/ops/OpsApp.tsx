@@ -76,6 +76,7 @@ import { ConflictToast } from './components/ConflictToast';
 import { CreateTicketModal } from './components/CreateTicketModal';
 import { DeliveryQueueView } from './components/DeliveryQueueView';
 import { FieldCustomizationView } from './components/FieldCustomizationView';
+import { SecuritySettingsView } from './components/SecuritySettingsView';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
 import { TicketSidebar, type OpsView, type SidebarTicketView } from './components/TicketSidebar';
@@ -922,6 +923,8 @@ function OpsWorkspaceShellContent({
                     onBackToActive={() => navigateToView('tickets')}
                     onSelfSessionRevoked={() => void onSignOut()}
                   />
+                ) : activeView === 'security' && isAdmin ? (
+                  <SecuritySettingsView onBackToActive={() => navigateToView('tickets')} />
                 ) : activeView === 'groups' && isAdmin ? (
                   <UserGroupsView
                     groups={groups}
