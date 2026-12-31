@@ -28,6 +28,7 @@ import {
 } from './DesignPrimitives';
 import { ChangePasswordCard } from './ChangePasswordCard';
 import { ConnectedAppsCard } from './ConnectedAppsCard';
+import { TwoFactorCard } from './TwoFactorCard';
 import { UserAvatar } from './UserAvatar';
 import {
   ApiClientError,
@@ -85,8 +86,10 @@ export interface ProfileViewProps {
  * Displays read-only account attributes (including email verification state and a
  * resend action for unverified tenant accounts) and lets the user upload or remove a
  * custom avatar image, choose their generated fallback avatar style (`Kinet Emblem` or
- * `Kinetic Critter`), change their password via {@link ChangePasswordCard}, disconnect AI apps via
- * {@link ConnectedAppsCard}, and manage email notification preferences via the embedded {@link NotificationPreferencesCard}.
+ * `Kinetic Critter`), change their password via {@link ChangePasswordCard}, manage
+ * two-factor authentication via {@link TwoFactorCard}, disconnect AI apps via
+ * {@link ConnectedAppsCard}, and manage email notification preferences via the embedded
+ * {@link NotificationPreferencesCard}.
  * Zero PowerSync/WASM imports.
  */
 export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProps) {
@@ -614,8 +617,9 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
         </CardContent>
       </Card>
 
-      {/* The server rejects password changes while impersonating. */}
+      {/* The server rejects password and MFA changes while impersonating. */}
       {!impersonatedBy && <ChangePasswordCard />}
+      {!impersonatedBy && <TwoFactorCard />}
 
       {/* Super admins cannot connect apps. */}
       {user.role !== 'super_admin' && <ConnectedAppsCard key={user.id} />}
