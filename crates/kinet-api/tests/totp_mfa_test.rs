@@ -1044,3 +1044,138 @@ async fn startup_key_rotation_reencrypts_totp_secret(pool: sqlx::PgPool) {
     .await;
     assert_eq!(ok_st, StatusCode::OK);
 }
+
+async fn wait_for_blocked_lock(pool: &sqlx::PgPool) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1
+                 FROM pg_locks l
+                 JOIN pg_stat_activity a ON a.pid = l.pid
+                 WHERE a.datname = current_database()
+                   AND NOT l.granted
+             )",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if blocked {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for login() to block on FOR UPDATE OF u"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn login_rechecks_mfa_and_device_epoch_under_row_lock(pool: sqlx::PgPool) {
+    let (app, _state) = common::test_app(pool.clone());
+    let user_id = common::create_local_user(
+        &pool,
+        "toctou@example.com",
+        "Toctou User",
+        "ToctouPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+
+    // 1. Enabling totp_enabled while login() waits for FOR UPDATE OF u must return a challenge, not a session.
+    let mut blocker_tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .fetch_one(&mut *blocker_tx)
+        .await
+        .unwrap();
+
+    let app_clone = app.clone();
+    let login_task = tokio::spawn(async move {
+        login_raw(
+            &app_clone,
+            "default",
+            "toctou@example.com",
+            "ToctouPass123!",
+            None,
+        )
+        .await
+    });
+    wait_for_blocked_lock(&pool).await;
+
+    sqlx::query("UPDATE users SET totp_enabled = TRUE WHERE id = $1")
+        .bind(user_id)
+        .execute(&mut *blocker_tx)
+        .await
+        .unwrap();
+    blocker_tx.commit().await.unwrap();
+
+    let (st1, hdrs1, body1) = login_task.await.unwrap();
+    assert_eq!(st1, StatusCode::OK, "expected challenge, got: {body1}");
+    assert_eq!(body1["totp_required"], true);
+    assert_eq!(body1["mode"], "enroll");
+    assert!(body1.get("access_token").is_none());
+    assert!(find_set_cookie(&hdrs1, "kinet_refresh").is_none());
+
+    // Complete enrollment with remember_device = true to obtain a valid device cookie.
+    let secret = body1["secret"].as_str().unwrap().to_string();
+    let ch1 = common::extract_cookie_value(&hdrs1, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let (en_st, en_hdrs, _) = login_totp_raw(
+        &app,
+        &code_for_step(&secret, current_step()),
+        true,
+        Some(&ch1),
+    )
+    .await;
+    assert_eq!(en_st, StatusCode::OK);
+    let device_cookie = common::extract_cookie_value(&en_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+
+    // 2. Clearing totp_secret and bumping totp_device_epoch (reset-totp) while remembered-device
+    //    login() waits for FOR UPDATE OF u must return an enroll challenge, not bypass MFA.
+    let mut blocker_tx2 = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .fetch_one(&mut *blocker_tx2)
+        .await
+        .unwrap();
+
+    let app_clone2 = app.clone();
+    let cookie_header = format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie}");
+    let login_task2 = tokio::spawn(async move {
+        login_raw(
+            &app_clone2,
+            "default",
+            "toctou@example.com",
+            "ToctouPass123!",
+            Some(&cookie_header),
+        )
+        .await
+    });
+    wait_for_blocked_lock(&pool).await;
+
+    sqlx::query(
+        "UPDATE users
+         SET totp_secret = NULL,
+             totp_last_step = NULL,
+             totp_device_epoch = totp_device_epoch + 1
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .execute(&mut *blocker_tx2)
+    .await
+    .unwrap();
+    blocker_tx2.commit().await.unwrap();
+
+    let (st2, hdrs2, body2) = login_task2.await.unwrap();
+    assert_eq!(
+        st2,
+        StatusCode::OK,
+        "expected enroll challenge, got: {body2}"
+    );
+    assert_eq!(body2["totp_required"], true);
+    assert_eq!(body2["mode"], "enroll");
+    assert!(body2.get("access_token").is_none());
+    assert!(find_set_cookie(&hdrs2, "kinet_refresh").is_none());
+}

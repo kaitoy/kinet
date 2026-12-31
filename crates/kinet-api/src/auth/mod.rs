@@ -215,8 +215,10 @@ pub async fn seed_operator(
 }
 
 /// Create or update an active account with `role`, in the default tenant unless it is a super
-/// admin, who belongs to no tenant. Updating an account signs it out everywhere, because this is
-/// the only way to reset a super admin's password.
+/// admin, who belongs to no tenant. Updating an account signs it out everywhere, clears any stored
+/// TOTP secret (while preserving `totp_enabled` so the user must re-enroll), and bumps
+/// `totp_device_epoch` to invalidate remembered-device cookies, because this is the only way to
+/// recover a super admin's password or lost authenticator.
 pub async fn seed_user_with_role(
     pool: &PgPool,
     email: &str,

@@ -219,9 +219,15 @@ struct OwnCredentialsRow {
 struct LoginCredentialsRow {
     id: Uuid,
     password_hash: String,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct LoginLockedUserRow {
+    id: Uuid,
+    password_hash: String,
     is_active: bool,
     totp_enabled: bool,
-    totp_secret: Option<String>,
+    totp_enrolled: bool,
     totp_device_epoch: i64,
     tenant_require_mfa: bool,
 }
@@ -337,10 +343,7 @@ pub async fn login(
 
     // Perform credential lookup and CPU-bound Argon2id verification before opening a DB transaction or locking rows.
     let creds: Option<LoginCredentialsRow> = sqlx::query_as(
-        "SELECT u.id, c.password_hash,
-                u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
-                u.totp_enabled, u.totp_secret, u.totp_device_epoch,
-                COALESCE(t.require_mfa, FALSE) AS tenant_require_mfa
+        "SELECT u.id, c.password_hash
          FROM users u
          JOIN user_credentials c ON c.user_id = u.id
          LEFT JOIN tenants t ON t.id = u.tenant_id
@@ -365,21 +368,50 @@ pub async fn login(
         return Err(ApiError::Unauthorized);
     };
 
-    if !creds.is_active {
+    // Re-read active status, password hash, and MFA state under the user row lock so concurrent
+    // password changes, resets, deactivations, or MFA toggles during Argon2id cannot be bypassed.
+    let mut tx = state.pool.begin().await?;
+    let live: Option<LoginLockedUserRow> = sqlx::query_as(
+        "SELECT u.id, c.password_hash,
+                u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
+                u.totp_enabled, (u.totp_secret IS NOT NULL) AS totp_enrolled,
+                u.totp_device_epoch,
+                COALESCE(t.require_mfa, FALSE) AS tenant_require_mfa
+         FROM users u
+         JOIN user_credentials c ON c.user_id = u.id
+         LEFT JOIN tenants t ON t.id = u.tenant_id
+         WHERE u.id = $1
+         FOR UPDATE OF u",
+    )
+    .bind(creds.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(live) = live else {
+        drop(tx);
+        return Err(ApiError::Unauthorized);
+    };
+    if live.password_hash != creds.password_hash {
+        drop(tx);
+        return Err(ApiError::Unauthorized);
+    }
+    if !live.is_active {
+        drop(tx);
         return Err(ApiError::Forbidden);
     }
 
     let now_unix = Utc::now().timestamp();
-    let mfa_required = creds.totp_enabled || creds.tenant_require_mfa;
+    let mfa_required = live.totp_enabled || live.tenant_require_mfa;
     let device_remembered = totp::decode_device_cookie(&state.cipher, &headers, now_unix)
         .is_some_and(|payload| {
-            payload.user_id == creds.id
-                && payload.device_epoch == creds.totp_device_epoch
-                && creds.totp_secret.is_some()
+            payload.user_id == live.id
+                && payload.device_epoch == live.totp_device_epoch
+                && live.totp_enrolled
         });
 
     if mfa_required && !device_remembered {
-        let (mode, pending_secret, otpauth_uri, secret) = if creds.totp_secret.is_some() {
+        drop(tx);
+        let (mode, pending_secret, otpauth_uri, secret) = if live.totp_enrolled {
             (TotpChallengeMode::Verify, None, None, None)
         } else {
             let generated = totp::generate_secret_base32();
@@ -393,12 +425,12 @@ pub async fn login(
         };
 
         let payload = TotpChallengePayload {
-            user_id: creds.id,
+            user_id: live.id,
             tenant_slug: tenant,
             email,
             mode,
             pending_secret,
-            expected_password_hash: creds.password_hash,
+            expected_password_hash: live.password_hash,
             exp: now_unix + totp::TOTP_CHALLENGE_TTL_SECS,
         };
         let challenge_cookie =
@@ -420,9 +452,8 @@ pub async fn login(
         return Ok(resp);
     }
 
-    let mut tx = state.pool.begin().await?;
     rate_limit::clear_account_failures_tx(&mut tx, &tenant, &email).await?;
-    let mut resp = open_session(&state, tx, creds.id, Some(&creds.password_hash), None).await?;
+    let mut resp = open_session(&state, tx, live.id, Some(&creds.password_hash), None).await?;
     resp.headers_mut().append(
         header::SET_COOKIE,
         totp::clear_challenge_cookie(state.config.cookie_secure)?,
