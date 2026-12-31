@@ -900,6 +900,14 @@ pub async fn update_me(
     Ok(ApiOk(user_row_to_profile(row)?))
 }
 
+#[derive(sqlx::FromRow)]
+struct UpdateMyTotpAccountRow {
+    tenant_id: Option<Uuid>,
+    email: String,
+    tenant_slug: String,
+    password_hash: String,
+}
+
 #[derive(Debug, sqlx::FromRow)]
 struct UpdateMyTotpLockedRow {
     password_hash: String,
@@ -930,8 +938,8 @@ fn user_row_to_profile(row: UserRow) -> Result<UserProfileResponse, ApiError> {
 ///
 /// Requires the current account password. Wrong current passwords count as failed sign-ins and
 /// return `400`, because `401` tells clients that the session itself is invalid. Active sessions
-/// remain signed in; disabling MFA clears the stored secret, bumps `totp_device_epoch`, and sends
-/// a clearing `kinet_totp_device` cookie.
+/// remain signed in; disabling MFA clears the stored secret, invalidates remembered devices, and
+/// sends a clearing `kinet_totp_device` cookie.
 #[utoipa::path(
     patch,
     path = "/api/v1/auth/me/totp",
@@ -959,8 +967,8 @@ pub async fn update_my_totp(
         return Err(ApiError::Forbidden);
     }
 
-    let account: OwnCredentialsRow = sqlx::query_as(
-        "SELECT u.email, COALESCE(t.slug, '') AS tenant_slug, c.password_hash
+    let account: UpdateMyTotpAccountRow = sqlx::query_as(
+        "SELECT u.tenant_id, u.email, COALESCE(t.slug, '') AS tenant_slug, c.password_hash
          FROM users u
          JOIN user_credentials c ON c.user_id = u.id
          LEFT JOIN tenants t ON t.id = u.tenant_id
@@ -989,6 +997,26 @@ pub async fn update_my_totp(
     }
 
     let mut tx = state.pool.begin().await?;
+    let locked_tenant_require_mfa = if !req.enabled {
+        if let Some(tenant_id) = account.tenant_id {
+            // Lock the tenant row before the user row (matching `tenants::update_tenant`) so
+            // concurrent MFA enforcement updates serialize without risking a deadlock.
+            Some(
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT require_mfa FROM tenants WHERE id = $1 FOR SHARE",
+                )
+                .bind(tenant_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(ApiError::Unauthorized)?,
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let live: UpdateMyTotpLockedRow = sqlx::query_as(
         "SELECT c.password_hash,
                 u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
@@ -1010,7 +1038,8 @@ pub async fn update_my_totp(
     if !live.is_active {
         return Err(ApiError::Forbidden);
     }
-    if !req.enabled && live.tenant_require_mfa {
+    let tenant_require_mfa = locked_tenant_require_mfa.unwrap_or(live.tenant_require_mfa);
+    if !req.enabled && tenant_require_mfa {
         return Err(ApiError::BusinessConflict(
             "two-factor authentication is required by your tenant".to_string(),
         ));
@@ -1028,7 +1057,7 @@ pub async fn update_my_totp(
                        $2 AS totp_required_by_tenant",
         )
         .bind(auth.user_id)
-        .bind(live.tenant_require_mfa)
+        .bind(tenant_require_mfa)
         .fetch_one(&mut *tx)
         .await?
     } else {
@@ -1046,7 +1075,7 @@ pub async fn update_my_totp(
                        $2 AS totp_required_by_tenant",
         )
         .bind(auth.user_id)
-        .bind(live.tenant_require_mfa)
+        .bind(tenant_require_mfa)
         .fetch_one(&mut *tx)
         .await?
     };

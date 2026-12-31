@@ -1899,3 +1899,69 @@ async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
     assert_eq!(l3_body["totp_required"], true);
     assert_eq!(l3_body["mode"], "enroll");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn update_my_totp_waits_for_concurrent_tenant_mfa_enforcement(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let tenant_id = create_tenant(&pool, "raceco", true, false).await;
+    let user_id = common::create_tenant_user(
+        &pool,
+        tenant_id,
+        "user@raceco.example",
+        "Race Member",
+        "RaceMemberPass123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let secret = generate_secret_base32();
+    sqlx::query("UPDATE users SET totp_enabled = TRUE, totp_secret = $1 WHERE id = $2")
+        .bind(state.cipher.encrypt(&secret).unwrap())
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let user_auth = format!(
+        "Bearer {}",
+        state
+            .jwt
+            .issue_access_token(user_id, Role::Operator, tenant_id)
+            .unwrap()
+    );
+
+    // Hold a row-level update lock on the tenant setting require_mfa = TRUE, then try to disable
+    // self MFA concurrently. `update_my_totp` must block on `tenants FOR SHARE` and return 409
+    // once enforcement commits, leaving `totp_secret` intact.
+    let mut blocker_tx = pool.begin().await.unwrap();
+    sqlx::query("UPDATE tenants SET require_mfa = TRUE WHERE id = $1")
+        .bind(tenant_id)
+        .execute(&mut *blocker_tx)
+        .await
+        .unwrap();
+
+    let app_clone = app.clone();
+    let disable_task = tokio::spawn(async move {
+        common::call(
+            &app_clone,
+            Method::PATCH,
+            "/api/v1/auth/me/totp",
+            Some(json!({ "enabled": false, "current_password": "RaceMemberPass123!" })),
+            &user_auth,
+        )
+        .await
+    });
+    wait_for_blocked_lock(&pool).await;
+    blocker_tx.commit().await.unwrap();
+
+    let (status, body) = disable_task.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "expected 409, got: {body}");
+
+    let (still_enabled, still_secret): (bool, Option<String>) =
+        sqlx::query_as("SELECT totp_enabled, totp_secret FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(still_enabled);
+    assert!(still_secret.is_some());
+}
