@@ -318,6 +318,8 @@ describe('Operator Workspace UI components', () => {
             affected_service: null,
           }),
         }),
+        expect.anything(),
+        { allowVoidingApproval: true },
       );
     });
 
