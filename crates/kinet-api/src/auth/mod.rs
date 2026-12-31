@@ -8,6 +8,8 @@ pub mod rate_limit;
 pub mod routes;
 /// Refresh-token rotation, tenant selection, and impersonation of the current session.
 pub mod session;
+/// RFC 6238 TOTP cryptography, encrypted MFA cookies, and secret key rotation.
+pub mod totp;
 
 use std::fmt;
 use std::str::FromStr;

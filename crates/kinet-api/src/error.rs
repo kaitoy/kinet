@@ -35,6 +35,9 @@ pub struct ErrorResponse {
 pub enum ApiError {
     #[error("unauthorized")]
     Unauthorized,
+    /// HTTP 401 unauthorized response carrying a specific machine-readable error code.
+    #[error("unauthorized ({code}): {message}")]
+    UnauthorizedCode { code: &'static str, message: String },
     #[error("forbidden")]
     Forbidden,
     #[error("not found")]
@@ -130,6 +133,9 @@ impl ApiError {
                 None,
                 None,
             ),
+            Self::UnauthorizedCode { code, message } => {
+                (StatusCode::UNAUTHORIZED, code, message, None, None)
+            }
             Self::Forbidden => (
                 StatusCode::FORBIDDEN,
                 "forbidden",
