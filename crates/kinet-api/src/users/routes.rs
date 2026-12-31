@@ -529,10 +529,15 @@ pub async fn reset_user_password(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query("UPDATE users SET updated_at = NOW() WHERE id = $1")
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE users
+         SET totp_device_epoch = totp_device_epoch + 1,
+             updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
 
     revoke_all_active_tokens(&mut tx, &[user_id]).await?;
     tx.commit().await?;

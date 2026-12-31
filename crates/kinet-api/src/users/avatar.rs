@@ -233,6 +233,9 @@ struct UserProfileRow {
     email_verified_at: Option<DateTime<Utc>>,
     avatar_style: String,
     avatar_updated_at: Option<DateTime<Utc>>,
+    totp_enabled: bool,
+    totp_enrolled: bool,
+    totp_required_by_tenant: bool,
 }
 
 impl UserProfileRow {
@@ -249,6 +252,9 @@ impl UserProfileRow {
             email_verified_at: self.email_verified_at,
             avatar_style: avatar_style.as_str(),
             avatar_updated_at: self.avatar_updated_at,
+            totp_enabled: self.totp_enabled,
+            totp_enrolled: self.totp_enrolled,
+            totp_required_by_tenant: self.totp_required_by_tenant,
         })
     }
 }
@@ -623,7 +629,9 @@ pub async fn upload_my_avatar(
          SET avatar_updated_at = NOW(),
              updated_at = NOW()
          WHERE id = $1
-         RETURNING id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at",
+         RETURNING id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at,
+                   totp_enabled, (totp_secret IS NOT NULL) AS totp_enrolled,
+                   COALESCE((SELECT t.require_mfa FROM tenants t WHERE t.id = users.tenant_id), FALSE) AS totp_required_by_tenant",
     )
     .bind(auth.user_id)
     .fetch_one(&mut *tx)
@@ -672,7 +680,9 @@ pub async fn delete_my_avatar(
          SET avatar_updated_at = NULL,
              updated_at = NOW()
          WHERE id = $1
-         RETURNING id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at",
+         RETURNING id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at,
+                   totp_enabled, (totp_secret IS NOT NULL) AS totp_enrolled,
+                   COALESCE((SELECT t.require_mfa FROM tenants t WHERE t.id = users.tenant_id), FALSE) AS totp_required_by_tenant",
     )
     .bind(auth.user_id)
     .fetch_one(&mut *tx)

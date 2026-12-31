@@ -252,6 +252,9 @@ pub async fn seed_user_with_role(
                  role = $4,
                  is_active = TRUE,
                  email_verified_at = COALESCE(email_verified_at, NOW()),
+                 totp_secret = NULL,
+                 totp_last_step = NULL,
+                 totp_device_epoch = totp_device_epoch + 1,
                  updated_at = NOW()
              WHERE id = $1",
         )

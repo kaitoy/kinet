@@ -18,6 +18,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::rate_limit::{self, ClientIp};
+use crate::auth::totp::{self, TotpChallengeMode, TotpChallengePayload, TotpDevicePayload};
 use crate::auth::{
     link_shadow_tickets_tx, normalize_email, password, session, AuthUser, AvatarStyle, Role,
 };
@@ -33,6 +34,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/.well-known/jwks.json", get(jwks))
         .route("/api/v1/auth/login", post(login))
+        .route("/api/v1/auth/login/totp", post(login_totp))
         .route("/api/v1/auth/login-options", get(login_options))
         .route("/api/v1/auth/refresh", post(session::refresh))
         .route("/api/v1/auth/tenant", post(session::select_tenant))
@@ -103,6 +105,12 @@ pub struct AuthUserSummary {
     pub avatar_style: &'static str,
     /// Timestamp when the user's custom avatar image was last updated (`None` when using a generated avatar).
     pub avatar_updated_at: Option<DateTime<Utc>>,
+    /// Whether TOTP multi-factor authentication is enabled for this user.
+    pub totp_enabled: bool,
+    /// Whether the user has completed TOTP authenticator enrollment.
+    pub totp_enrolled: bool,
+    /// Whether the user's tenant requires TOTP multi-factor authentication (always `false` for super admins).
+    pub totp_required_by_tenant: bool,
 }
 
 /// Access token response returned by `POST /api/v1/auth/login` and `POST /api/v1/auth/refresh`.
@@ -123,6 +131,43 @@ pub struct AuthTokenResponse {
     pub attachments: crate::attachments::AttachmentSettings,
 }
 
+/// Challenge payload returned by `POST /api/v1/auth/login` when a second TOTP step is required.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TotpChallengeResponse {
+    /// Always `true` when the caller must complete `POST /api/v1/auth/login/totp`.
+    pub totp_required: bool,
+    /// Whether the caller must enroll a new authenticator (`"enroll"`) or verify an existing one (`"verify"`).
+    pub mode: TotpChallengeMode,
+    /// Provisioning URI for authenticator apps during [`TotpChallengeMode::Enroll`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub otpauth_uri: Option<String>,
+    /// Base32 TOTP secret for manual entry during [`TotpChallengeMode::Enroll`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
+    /// Seconds until the pending challenge cookie expires.
+    pub expires_in: u64,
+}
+
+/// Untagged response payload returned by `POST /api/v1/auth/login`.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum LoginResponse {
+    /// Completed authentication session (when MFA is not required or the device is remembered).
+    Session(Box<AuthTokenResponse>),
+    /// Pending TOTP enrollment or verification challenge.
+    Challenge(TotpChallengeResponse),
+}
+
+/// Request payload for `POST /api/v1/auth/login/totp`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct VerifyLoginTotpRequest {
+    /// Six-digit RFC 6238 verification code (ASCII whitespace is ignored).
+    pub code: String,
+    /// When `true`, issues a 30-day remembered-device cookie scoped to this user.
+    #[serde(default)]
+    pub remember_device: bool,
+}
+
 /// User profile returned by `GET /api/v1/auth/me`, `PATCH /api/v1/auth/me`, and avatar endpoints.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct UserProfileResponse {
@@ -139,6 +184,12 @@ pub struct UserProfileResponse {
     pub avatar_style: &'static str,
     /// Timestamp when the user's custom avatar image was last updated (`None` when using a generated avatar).
     pub avatar_updated_at: Option<DateTime<Utc>>,
+    /// Whether TOTP multi-factor authentication is enabled for this user.
+    pub totp_enabled: bool,
+    /// Whether the user has completed TOTP authenticator enrollment.
+    pub totp_enrolled: bool,
+    /// Whether the user's tenant requires TOTP multi-factor authentication (always `false` for super admins).
+    pub totp_required_by_tenant: bool,
 }
 
 /// Request payload for `PATCH /api/v1/auth/me`.
@@ -168,6 +219,21 @@ struct OwnCredentialsRow {
 struct LoginCredentialsRow {
     id: Uuid,
     password_hash: String,
+    is_active: bool,
+    totp_enabled: bool,
+    totp_secret: Option<String>,
+    totp_device_epoch: i64,
+    tenant_require_mfa: bool,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct LoginTotpUserRow {
+    id: Uuid,
+    is_active: bool,
+    totp_secret: Option<String>,
+    totp_last_step: Option<i64>,
+    totp_device_epoch: i64,
+    password_hash: String,
 }
 
 /// Account columns behind a session or a profile.
@@ -183,6 +249,9 @@ pub(crate) struct UserRow {
     pub(crate) avatar_style: String,
     pub(crate) avatar_updated_at: Option<DateTime<Utc>>,
     pub(crate) token_version: i64,
+    pub(crate) totp_enabled: bool,
+    pub(crate) totp_enrolled: bool,
+    pub(crate) totp_required_by_tenant: bool,
 }
 
 /// Publish the active RS256 public key set for JWT verification.
@@ -252,7 +321,7 @@ pub async fn login(
     ClientIp(client_ip): ClientIp,
     headers: HeaderMap,
     Json(req): Json<LoginRequest>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Response, ApiError> {
     let email = normalize_email(&req.email);
     if email.is_empty() {
         return Err(ApiError::Validation("email must not be empty".to_string()));
@@ -268,7 +337,10 @@ pub async fn login(
 
     // Perform credential lookup and CPU-bound Argon2id verification before opening a DB transaction or locking rows.
     let creds: Option<LoginCredentialsRow> = sqlx::query_as(
-        "SELECT u.id, c.password_hash
+        "SELECT u.id, c.password_hash,
+                u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
+                u.totp_enabled, u.totp_secret, u.totp_device_epoch,
+                COALESCE(t.require_mfa, FALSE) AS tenant_require_mfa
          FROM users u
          JOIN user_credentials c ON c.user_id = u.id
          LEFT JOIN tenants t ON t.id = u.tenant_id
@@ -293,9 +365,269 @@ pub async fn login(
         return Err(ApiError::Unauthorized);
     };
 
+    if !creds.is_active {
+        return Err(ApiError::Forbidden);
+    }
+
+    let now_unix = Utc::now().timestamp();
+    let mfa_required = creds.totp_enabled || creds.tenant_require_mfa;
+    let device_remembered = totp::decode_device_cookie(&state.cipher, &headers, now_unix)
+        .is_some_and(|payload| {
+            payload.user_id == creds.id
+                && payload.device_epoch == creds.totp_device_epoch
+                && creds.totp_secret.is_some()
+        });
+
+    if mfa_required && !device_remembered {
+        let (mode, pending_secret, otpauth_uri, secret) = if creds.totp_secret.is_some() {
+            (TotpChallengeMode::Verify, None, None, None)
+        } else {
+            let generated = totp::generate_secret_base32();
+            let uri = totp::build_otpauth_uri(&tenant, &email, &generated);
+            (
+                TotpChallengeMode::Enroll,
+                Some(generated.clone()),
+                Some(uri),
+                Some(generated),
+            )
+        };
+
+        let payload = TotpChallengePayload {
+            user_id: creds.id,
+            tenant_slug: tenant,
+            email,
+            mode,
+            pending_secret,
+            expected_password_hash: creds.password_hash,
+            exp: now_unix + totp::TOTP_CHALLENGE_TTL_SECS,
+        };
+        let challenge_cookie =
+            totp::encode_challenge_cookie(&state.cipher, &payload, state.config.cookie_secure)?;
+
+        let mut resp = (
+            StatusCode::OK,
+            ApiOk(LoginResponse::Challenge(TotpChallengeResponse {
+                totp_required: true,
+                mode,
+                otpauth_uri,
+                secret,
+                expires_in: totp::TOTP_CHALLENGE_TTL_SECS as u64,
+            })),
+        )
+            .into_response();
+        resp.headers_mut()
+            .append(header::SET_COOKIE, challenge_cookie);
+        return Ok(resp);
+    }
+
     let mut tx = state.pool.begin().await?;
     rate_limit::clear_account_failures_tx(&mut tx, &tenant, &email).await?;
-    open_session(&state, tx, creds.id, Some(&creds.password_hash), None).await
+    let mut resp = open_session(&state, tx, creds.id, Some(&creds.password_hash), None).await?;
+    resp.headers_mut().append(
+        header::SET_COOKIE,
+        totp::clear_challenge_cookie(state.config.cookie_secure)?,
+    );
+    Ok(resp)
+}
+
+/// Complete a pending two-step TOTP enrollment or verification challenge and issue a session.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/login/totp",
+    operation_id = "auth_login_totp",
+    tag = "auth",
+    request_body = VerifyLoginTotpRequest,
+    responses(
+        (status = 200, description = "Authenticated session with Bearer access token", body = ApiResponse<AuthTokenResponse>),
+        (status = 400, description = "Malformed verification code", body = ErrorResponse),
+        (status = 401, description = "Invalid code or expired/invalid challenge", body = ErrorResponse),
+        (status = 403, description = "Account or tenant is inactive", body = ErrorResponse),
+        (status = 429, description = "Too many failed sign-in attempts; see Retry-After header", body = ErrorResponse),
+    )
+)]
+pub async fn login_totp(
+    State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
+    headers: HeaderMap,
+    Json(req): Json<VerifyLoginTotpRequest>,
+) -> Result<Response, ApiError> {
+    let now_unix = Utc::now().timestamp();
+    let Some(challenge) = totp::decode_challenge_cookie(&state.cipher, &headers, now_unix) else {
+        return totp_challenge_expired_response(state.config.cookie_secure);
+    };
+
+    rate_limit::check_login_allowed(
+        &state.pool,
+        &challenge.tenant_slug,
+        &challenge.email,
+        client_ip,
+    )
+    .await?;
+
+    let normalized_code = totp::normalize_totp_code(&req.code)?;
+
+    let mut tx = state.pool.begin().await?;
+    let user: Option<LoginTotpUserRow> = sqlx::query_as(
+        "SELECT u.id,
+                u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
+                u.totp_secret, u.totp_last_step, u.totp_device_epoch,
+                c.password_hash
+         FROM users u
+         JOIN user_credentials c ON c.user_id = u.id
+         LEFT JOIN tenants t ON t.id = u.tenant_id
+         WHERE u.id = $1
+         FOR UPDATE OF u",
+    )
+    .bind(challenge.user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(user) = user else {
+        drop(tx);
+        return totp_challenge_expired_response(state.config.cookie_secure);
+    };
+    if user.password_hash != challenge.expected_password_hash {
+        drop(tx);
+        return totp_challenge_expired_response(state.config.cookie_secure);
+    }
+    if !user.is_active {
+        drop(tx);
+        return forbidden_clearing_challenge(state.config.cookie_secure);
+    }
+
+    let secret_plain = match challenge.mode {
+        TotpChallengeMode::Enroll => {
+            if user.totp_secret.is_some() {
+                drop(tx);
+                return totp_challenge_expired_response(state.config.cookie_secure);
+            }
+            let Some(pending) = challenge.pending_secret else {
+                drop(tx);
+                return totp_challenge_expired_response(state.config.cookie_secure);
+            };
+            pending
+        }
+        TotpChallengeMode::Verify => {
+            let Some(encrypted) = user.totp_secret.as_deref() else {
+                drop(tx);
+                return totp_challenge_expired_response(state.config.cookie_secure);
+            };
+            state
+                .cipher
+                .decrypt(encrypted)
+                .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?
+        }
+    };
+
+    let Some(matched_step) = totp::verify_totp_code(
+        &secret_plain,
+        &normalized_code,
+        now_unix,
+        user.totp_last_step,
+    )?
+    else {
+        drop(tx);
+        rate_limit::record_login_failure(
+            &state.pool,
+            &state.config.login_rate_limit,
+            &challenge.tenant_slug,
+            &challenge.email,
+            client_ip,
+        )
+        .await?;
+        return Ok(totp_invalid_error().into_response());
+    };
+
+    let next_device_epoch = match challenge.mode {
+        TotpChallengeMode::Enroll => {
+            let encrypted = state
+                .cipher
+                .encrypt(&secret_plain)
+                .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?;
+            sqlx::query(
+                "UPDATE users
+                 SET totp_enabled = TRUE,
+                     totp_secret = $1,
+                     totp_last_step = $2,
+                     totp_device_epoch = totp_device_epoch + 1,
+                     updated_at = NOW()
+                 WHERE id = $3",
+            )
+            .bind(encrypted)
+            .bind(matched_step)
+            .bind(user.id)
+            .execute(&mut *tx)
+            .await?;
+            user.totp_device_epoch + 1
+        }
+        TotpChallengeMode::Verify => {
+            sqlx::query(
+                "UPDATE users
+                 SET totp_last_step = $1,
+                     updated_at = NOW()
+                 WHERE id = $2",
+            )
+            .bind(matched_step)
+            .bind(user.id)
+            .execute(&mut *tx)
+            .await?;
+            user.totp_device_epoch
+        }
+    };
+
+    rate_limit::clear_account_failures_tx(&mut tx, &challenge.tenant_slug, &challenge.email)
+        .await?;
+
+    let mut resp = open_session(
+        &state,
+        tx,
+        user.id,
+        Some(&challenge.expected_password_hash),
+        None,
+    )
+    .await?;
+    resp.headers_mut().append(
+        header::SET_COOKIE,
+        totp::clear_challenge_cookie(state.config.cookie_secure)?,
+    );
+    if req.remember_device {
+        let device_cookie = totp::encode_device_cookie(
+            &state.cipher,
+            &TotpDevicePayload {
+                user_id: user.id,
+                device_epoch: next_device_epoch,
+                exp: now_unix + totp::TOTP_DEVICE_TTL_SECS,
+            },
+            state.config.cookie_secure,
+        )?;
+        resp.headers_mut().append(header::SET_COOKIE, device_cookie);
+    }
+    Ok(resp)
+}
+
+fn totp_challenge_expired_response(secure: bool) -> Result<Response, ApiError> {
+    let cleared = totp::clear_challenge_cookie(secure)?;
+    let mut resp = ApiError::UnauthorizedCode {
+        code: "totp_challenge_expired",
+        message: "Your verification session expired. Please sign in again.".to_string(),
+    }
+    .into_response();
+    resp.headers_mut().append(header::SET_COOKIE, cleared);
+    Ok(resp)
+}
+
+fn forbidden_clearing_challenge(secure: bool) -> Result<Response, ApiError> {
+    let cleared = totp::clear_challenge_cookie(secure)?;
+    let mut resp = ApiError::Forbidden.into_response();
+    resp.headers_mut().append(header::SET_COOKIE, cleared);
+    Ok(resp)
+}
+
+fn totp_invalid_error() -> ApiError {
+    ApiError::UnauthorizedCode {
+        code: "totp_invalid",
+        message: "Invalid verification code.".to_string(),
+    }
 }
 
 /// Verify `password`, recording a failed sign-in for the account and client IP when it is wrong.
@@ -347,7 +679,9 @@ pub(crate) async fn open_session(
 ) -> Result<Response, ApiError> {
     let user: Option<UserRow> = sqlx::query_as(
         "SELECT u.id, u.display_name, u.email, u.role, u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
-                u.email_verified_at, u.avatar_style, u.avatar_updated_at, u.tenant_id, u.token_version
+                u.email_verified_at, u.avatar_style, u.avatar_updated_at, u.tenant_id, u.token_version,
+                u.totp_enabled, (u.totp_secret IS NOT NULL) AS totp_enrolled,
+                COALESCE(t.require_mfa, FALSE) AS totp_required_by_tenant
          FROM users u
          LEFT JOIN tenants t ON t.id = u.tenant_id
          WHERE u.id = $1
@@ -411,6 +745,7 @@ pub async fn logout(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let cleared = build_refresh_cookie_header("", 0, state.config.cookie_secure)?;
+    let cleared_challenge = totp::clear_challenge_cookie(state.config.cookie_secure)?;
 
     if let Some(raw_cookie) = extract_cookie(&headers, REFRESH_COOKIE_NAME) {
         let revoke_result = async {
@@ -422,11 +757,17 @@ pub async fn logout(
         if let Err(err) = revoke_result {
             let mut resp = ApiError::from(err).into_response();
             resp.headers_mut().append(header::SET_COOKIE, cleared);
+            resp.headers_mut()
+                .append(header::SET_COOKIE, cleared_challenge);
             return Ok(resp);
         }
     }
 
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cleared)]).into_response())
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    resp.headers_mut().append(header::SET_COOKIE, cleared);
+    resp.headers_mut()
+        .append(header::SET_COOKIE, cleared_challenge);
+    Ok(resp)
 }
 
 /// Return the profile of the currently authenticated user.
@@ -446,9 +787,13 @@ pub async fn me(
     auth: AuthUser,
 ) -> Result<impl IntoResponse, ApiError> {
     let row: Option<UserRow> = sqlx::query_as(
-        "SELECT id, tenant_id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at, token_version
-         FROM users
-         WHERE id = $1",
+        "SELECT u.id, u.tenant_id, u.display_name, u.email, u.role, u.is_active, u.email_verified_at,
+                u.avatar_style, u.avatar_updated_at, u.token_version,
+                u.totp_enabled, (u.totp_secret IS NOT NULL) AS totp_enrolled,
+                COALESCE(t.require_mfa, FALSE) AS totp_required_by_tenant
+         FROM users u
+         LEFT JOIN tenants t ON t.id = u.tenant_id
+         WHERE u.id = $1",
     )
     .bind(auth.user_id)
     .fetch_optional(&state.pool)
@@ -470,6 +815,9 @@ pub async fn me(
         email_verified_at: row.email_verified_at,
         avatar_style: avatar_style.as_str(),
         avatar_updated_at: row.avatar_updated_at,
+        totp_enabled: row.totp_enabled,
+        totp_enrolled: row.totp_enrolled,
+        totp_required_by_tenant: row.totp_required_by_tenant,
     }))
 }
 
@@ -501,7 +849,10 @@ pub async fn update_me(
              updated_at = NOW()
          WHERE id = $2
            AND is_active = TRUE
-         RETURNING id, tenant_id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at, token_version",
+         RETURNING id, tenant_id, display_name, email, role, is_active, email_verified_at,
+                   avatar_style, avatar_updated_at, token_version,
+                   totp_enabled, (totp_secret IS NOT NULL) AS totp_enrolled,
+                   COALESCE((SELECT t.require_mfa FROM tenants t WHERE t.id = users.tenant_id), FALSE) AS totp_required_by_tenant",
     )
     .bind(next_style.as_str())
     .bind(auth.user_id)
@@ -532,6 +883,9 @@ pub async fn update_me(
         email_verified_at: row.email_verified_at,
         avatar_style: avatar_style.as_str(),
         avatar_updated_at: row.avatar_updated_at,
+        totp_enabled: row.totp_enabled,
+        totp_enrolled: row.totp_enrolled,
+        totp_required_by_tenant: row.totp_required_by_tenant,
     }))
 }
 
@@ -615,6 +969,15 @@ pub async fn change_my_password(
         // The password was reset after it was verified above, which also ended this session.
         return Err(ApiError::Unauthorized);
     }
+    sqlx::query(
+        "UPDATE users
+         SET totp_device_epoch = totp_device_epoch + 1,
+             updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await?;
     open_session(&state, tx, auth.user_id, None, auth.tenant_id).await
 }
 
