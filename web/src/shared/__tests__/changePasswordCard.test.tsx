@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/auth/AuthContext';
 import {
@@ -40,6 +40,9 @@ describe('ChangePasswordCard', () => {
       if (url === '/api/v1/auth/refresh') {
         return refreshResponse ? refreshResponse() : jsonResponse(session);
       }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(session.user);
+      }
       if (url === '/api/v1/auth/me/password') {
         changes.push({
           body: JSON.parse(String(init?.body)),
@@ -56,11 +59,21 @@ describe('ChangePasswordCard', () => {
     );
   }
 
+  function getPasswordCard(): HTMLElement {
+    const heading = screen.getByRole('heading', { name: /^Password$/i });
+    const card = heading.closest('[data-slot="card"]');
+    if (!card) {
+      throw new Error('Password card not found');
+    }
+    return card as HTMLElement;
+  }
+
   function submit(current: string, next: string, confirm: string) {
-    fireEvent.change(screen.getByLabelText(/^Current password/), { target: { value: current } });
-    fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: next } });
-    fireEvent.change(screen.getByLabelText(/^Confirm new password/), { target: { value: confirm } });
-    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    const card = within(getPasswordCard());
+    fireEvent.change(card.getByLabelText(/^Current password/), { target: { value: current } });
+    fireEvent.change(card.getByLabelText(/^New password/), { target: { value: next } });
+    fireEvent.change(card.getByLabelText(/^Confirm new password/), { target: { value: confirm } });
+    fireEvent.click(card.getByRole('button', { name: 'Change password' }));
   }
 
   beforeEach(() => {
@@ -79,10 +92,11 @@ describe('ChangePasswordCard', () => {
   it('validates the fields before sending anything', () => {
     renderProfile();
     submit('', 'short', 'other');
-    expect(screen.getByText('Enter your current password.')).toBeTruthy();
-    expect(screen.getByText('Password must be at least 12 characters.')).toBeTruthy();
-    expect(screen.getByText('Passwords do not match.')).toBeTruthy();
-    expect(document.activeElement).toBe(screen.getByLabelText(/^Current password/));
+    const card = within(getPasswordCard());
+    expect(card.getByText('Enter your current password.')).toBeTruthy();
+    expect(card.getByText('Password must be at least 12 characters.')).toBeTruthy();
+    expect(card.getByText('Passwords do not match.')).toBeTruthy();
+    expect(document.activeElement).toBe(card.getByLabelText(/^Current password/));
     expect(changes).toEqual([]);
   });
 
@@ -91,8 +105,9 @@ describe('ChangePasswordCard', () => {
     const epoch = getSessionEpoch();
     submit('old-password', 'new-password', 'new-password');
 
+    const card = within(getPasswordCard());
     expect(
-      await screen.findByText('Password changed. Other sessions were signed out.'),
+      await card.findByText('Password changed. Other sessions were signed out.'),
     ).toBeTruthy();
     expect(changes).toEqual([
       {
@@ -102,7 +117,7 @@ describe('ChangePasswordCard', () => {
     ]);
     expect(getAuthSession()?.access_token).toBe('token-b');
     expect(getSessionEpoch()).toBe(epoch);
-    expect((screen.getByLabelText(/^Current password/) as HTMLInputElement).value).toBe('');
+    expect((card.getByLabelText(/^Current password/) as HTMLInputElement).value).toBe('');
   });
 
   it('shows a rejected current password and stays signed in', async () => {
