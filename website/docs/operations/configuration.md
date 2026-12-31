@@ -31,6 +31,7 @@ This page collects every environment variable and configuration file setting acr
 | `JWT_PUBLIC_KEY_PEM` | *(unset — derived from private key)* | SPKI or PKCS#1 PEM | Optional public key verified against `JWT_PRIVATE_KEY_PEM` at startup. |
 | `JWT_SECONDARY_PUBLIC_KEY_PEM` | *(unset)* | SPKI or PKCS#1 PEM | Previous public key published alongside the active key in `/.well-known/jwks.json` during zero-downtime key rotation. |
 | `APP_BASE_URL` | *(unset)* | `http://` or `https://` origin only (no path, query, fragment, or userinfo; single trailing `/` stripped) | Main public address. Tenants' own addresses are [subdomains](./deployment.md#tenant-subdomains) of it. Also used for clickable ticket deep links (`/ops/tickets/{id}`, `/portal/tickets/{id}`) and email threading header domains. Invalid values fail startup. When unset, emails omit links. |
+| `MCP_CLIENT_HOSTS` | `claude.ai` | Comma-separated host names | Whose MCP clients may [connect](../guides/ai-agents.md#other-clients) to `/mcp`: the hosts that serve their OAuth client metadata documents. Setting it replaces the default. The MCP server itself is on when `APP_BASE_URL` is set. |
 | `SIGNUP_ENABLED` | `false` | `true` or `false` | Lets visitors [create their own tenant](../concepts/tenants.md#sign-up). Also needs `APP_BASE_URL` and working SMTP settings; until all three are in place, the sign-in page does not offer it. |
 | `MAX_TENANTS` | *(unset)* | Integer of at least `1` | Most tenants the deployment may hold, counting `default` and inactive ones. At the limit, sign-up is no longer offered and super admins cannot add tenants. Existing tenants are unaffected. Unset means no limit. Set it when you open sign-up to the public. |
 | `SIGNUP_MAX_EMAILS_PER_HOUR` | `60` | Integer `>= 1` | Maximum self-service sign-up confirmation emails sent across the deployment per rolling hour. |
@@ -197,6 +198,7 @@ When someone clicks a download icon, the browser receives a link that is valid f
 | `PS_STORAGE_URI` | `postgresql://powersync:${POWERSYNC_STORAGE_PASSWORD:-powersync}@postgres-powersync-storage:5432/powersync_storage` | Overrides the bucket storage URI read by `powersync`. |
 | `STORAGE_*`, `ATTACHMENT_*`, `TENANT_MAX_ATTACHMENT_BYTES`, `MAX_OPEN_UPLOAD_SESSIONS_PER_USER` | Bundled `object-storage` service | Override to point the local stack at another bucket or adjust attachment upload limits and quotas; set `STORAGE_BUCKET=` (empty) to disable attachments. |
 | `APP_BASE_URL` | *(empty)* | Passed through to `kinet-api` for email deep links (defaults to `${APP_URL}` in `infra/aws/docker-compose.yml`). |
+| `MCP_CLIENT_HOSTS` | *(empty)* | Passed through to `kinet-api` for MCP clients. |
 | `SIGNUP_ENABLED`, `MAX_TENANTS` | *(empty)* | Passed through to `kinet-api` for self-service sign-up and the tenant limit. |
 | `SECRET_ENCRYPTION_KEY`, `SECRET_KEY_FILE`, `SECRET_ENCRYPTION_KEY_FALLBACKS` | *(empty)* | Passed through to `kinet-api` for secret encryption and key rotation. |
 | `SMTP_*` | *(empty — disabled)* | Optional startup overrides for outbound SMTP email settings. |

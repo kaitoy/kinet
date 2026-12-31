@@ -15,6 +15,7 @@ use kinet_api::notifications::smtp::{
     apply_smtp_env_overrides, rotate_smtp_password_key, EmailSender, LettreEmailSender,
 };
 use kinet_api::notifications::worker::{spawn_email_worker, EmailQueueWorker};
+use kinet_api::oauth::{ClientMetadataFetcher, ReqwestClientMetadataFetcher};
 use kinet_api::tickets::suggestions::SuggestionsRateLimiter;
 use kinet_api::{build_router, AppState};
 use sqlx::postgres::PgPoolOptions;
@@ -115,6 +116,11 @@ async fn main() -> anyhow::Result<()> {
                     .context("failed to initialize CAPTCHA verification HTTP client")?,
             );
 
+            let oauth_clients: Arc<dyn ClientMetadataFetcher> = Arc::new(
+                ReqwestClientMetadataFetcher::new()
+                    .context("failed to initialize OAuth client metadata HTTP client")?,
+            );
+
             let jwt = Arc::new(init_jwt_service(&config)?);
             let decision = config
                 .decision_api
@@ -186,6 +192,7 @@ async fn main() -> anyhow::Result<()> {
                 cipher,
                 email_sender,
                 captcha_verifier,
+                oauth_clients,
             });
             let listener = TcpListener::bind(addr)
                 .await

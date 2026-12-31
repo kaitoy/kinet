@@ -7,8 +7,11 @@ use utoipa::ToSchema;
 use crate::domain::DomainError;
 
 /// Audience visibility of a ticket comment (immutable once created).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 pub enum CommentVisibility {
     Public,
     Internal,

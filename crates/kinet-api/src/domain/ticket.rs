@@ -70,8 +70,11 @@ pub fn validate_details_json_size(details: &Map<String, Value>) -> Result<(), Ap
 }
 
 /// The six supported ITSM ticket classifications in kinet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 pub enum TicketType {
     Incident,
     ChangeRequest,

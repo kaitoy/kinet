@@ -711,8 +711,8 @@ pub(crate) async fn revoke_token(
 }
 
 /// Revoke every active session of the given users, bump `users.token_version` so existing access
-/// tokens are rejected immediately, and end any impersonations they were carrying out or targeted
-/// by.
+/// tokens are rejected immediately, disconnect their MCP apps, and end any impersonations they were
+/// carrying out or targeted by.
 ///
 /// Locks the users in id order, so that concurrent calls cannot deadlock.
 ///
@@ -727,6 +727,10 @@ pub(crate) async fn revoke_all_active_tokens(
         .execute(&mut **tx)
         .await?;
     sqlx::query("UPDATE users SET token_version = token_version + 1 WHERE id = ANY($1)")
+        .bind(user_ids)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("DELETE FROM oauth_connections WHERE user_id = ANY($1)")
         .bind(user_ids)
         .execute(&mut **tx)
         .await?;

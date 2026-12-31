@@ -8,12 +8,12 @@ import {
   type ListFilter,
 } from '@/shared/listQuery';
 import type { Page } from '@/shared/types';
-import { type PlatformResource, usePlatformResource } from '@/shared/usePlatformResource';
+import { type ApiResource, useApiResource } from '@/shared/useApiResource';
 
 const FILTER_DEBOUNCE_MS = 250;
 
 /** Result of {@link usePlatformList}. */
-export interface PlatformList<T> extends PlatformResource<Page<T>> {
+export interface PlatformList<T> extends ApiResource<Page<T>> {
   /** Whether another page than the one in `data` is on its way. */
   loading: boolean;
   /** Whether `data` is limited by a filter or search. */
@@ -55,7 +55,7 @@ export function usePlatformList<T>(path: string, search = ''): PlatformList<T> {
 
   const filters = JSON.parse(applied) as ListFilter[];
   const query = buildListQuery({ filters, sort, limit: LIST_PAGE_SIZE, offset });
-  const resource = usePlatformResource<Page<T>>(`${path}?${query}`);
+  const resource = useApiResource<Page<T>>(`${path}?${query}`);
   const { data, error, reload } = resource;
 
   const lastOffset = data && data.offset === offset ? lastPageOffset(data) : null;

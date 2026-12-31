@@ -158,6 +158,8 @@ services:
       # Outbound email notifications and secret encryption (leave SMTP_ENABLED empty/false to disable).
       # SMTP_PASSWORD is loaded from ./smtp.env.
       APP_BASE_URL: "${APP_BASE_URL:-${APP_URL}}"
+      # Hosts whose MCP clients may connect to /mcp (needs APP_BASE_URL); empty is claude.ai
+      MCP_CLIENT_HOSTS: "${MCP_CLIENT_HOSTS:-}"
       # Self-service sign-up (also needs APP_BASE_URL and SMTP); empty MAX_TENANTS is no limit
       SIGNUP_ENABLED: "${SIGNUP_ENABLED:-}"
       MAX_TENANTS: "${MAX_TENANTS:-}"

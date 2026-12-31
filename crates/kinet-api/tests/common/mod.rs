@@ -4,7 +4,6 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -12,18 +11,19 @@ use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
 use http_body_util::BodyExt;
-use kinet_api::auth::jwt::JwtService;
 use kinet_api::auth::password::hash_password;
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
 use kinet_api::captcha::{CaptchaVerifier, CaptchaVerifyError, ResolvedCaptchaConfig};
 use kinet_api::config::Config;
 use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
+use kinet_api::error::ApiError;
 use kinet_api::notifications::smtp::{
     BoxFuture, EmailSendError, EmailSender, EmailSession, OutboundEmailMessage, ResolvedSmtpConfig,
 };
-use kinet_api::tickets::suggestions::SuggestionsRateLimiter;
+use kinet_api::oauth::ClientMetadataFetcher;
 use kinet_api::{build_router, AppState};
+use reqwest::Url;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -229,6 +229,38 @@ impl CaptchaVerifier for MockCaptchaVerifier {
     }
 }
 
+/// Client metadata documents served by [`StaticClientMetadata`]: the real ones of Claude and Claude
+/// Code, reduced to the members that matter.
+pub const CLAUDE_CLIENT_ID: &str = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+pub const CLAUDE_CODE_CLIENT_ID: &str = "https://claude.ai/oauth/claude-code-client-metadata";
+
+/// Test double implementing [`ClientMetadataFetcher`] without touching the network.
+pub struct StaticClientMetadata;
+
+impl ClientMetadataFetcher for StaticClientMetadata {
+    fn fetch<'a>(&'a self, url: &'a Url) -> BoxFuture<'a, Result<Vec<u8>, ApiError>> {
+        let document = match url.as_str() {
+            CLAUDE_CLIENT_ID => json!({
+                "client_id": CLAUDE_CLIENT_ID,
+                "client_name": "Claude",
+                "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+            }),
+            CLAUDE_CODE_CLIENT_ID => json!({
+                "client_id": CLAUDE_CODE_CLIENT_ID,
+                "client_name": "Claude Code",
+                "redirect_uris": ["http://localhost/callback", "http://127.0.0.1/callback"],
+            }),
+            // A document that claims to be another client.
+            _ => json!({
+                "client_id": CLAUDE_CLIENT_ID,
+                "client_name": "Impostor",
+                "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+            }),
+        };
+        Box::pin(async move { Ok(document.to_string().into_bytes()) })
+    }
+}
+
 pub fn test_app(pool: PgPool) -> (Router, AppState) {
     let config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
     test_app_with_config(pool, config)
@@ -259,35 +291,17 @@ pub fn test_app_with_services(
     captcha_verifier: Arc<dyn CaptchaVerifier>,
     cipher: Arc<SecretCipher>,
 ) -> (Router, AppState) {
-    let jwt = Arc::new(
-        JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
-            .expect("ephemeral RS256 keypair generation should succeed"),
-    );
     let decision = config.decision_api.clone().map(|cfg| {
         Arc::new(DecisionClient::new(cfg).expect("valid test DecisionApiConfig should build"))
     });
-    let upload_limiter =
-        Arc::new(kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config));
-    let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
-        config.password_hash_max_concurrent,
-        Duration::from_millis(config.password_hash_acquire_timeout_ms),
-    ));
-    let suggestions_rate_limiter = Arc::new(SuggestionsRateLimiter::new(
-        config.suggestions_max_per_tenant_per_minute,
-    ));
     let state = AppState {
-        pool,
-        config: Arc::new(config),
-        jwt,
         decision,
-        suggestions_rate_limiter,
         storage: Some(Arc::new(object_store::memory::InMemory::new())),
-        upload_limiter,
-        password_limiter,
-        avatar_uploads: Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default()),
         cipher,
         email_sender,
         captcha_verifier,
+        oauth_clients: Arc::new(StaticClientMetadata),
+        ..AppState::for_test(pool, config)
     };
     let app = build_router(state.clone());
     (app, state)
@@ -580,6 +594,52 @@ pub async fn read_raw_json(resp: Response) -> (StatusCode, HeaderMap, Value) {
             .unwrap_or(Value::String(String::from_utf8_lossy(&bytes).to_string()))
     };
     (status, headers, json)
+}
+
+/// Sends one JSON-RPC message to the MCP endpoint.
+pub async fn mcp_rpc(
+    app: &Router,
+    token: Option<&str>,
+    method: &str,
+    params: Value,
+) -> (StatusCode, HeaderMap, Value) {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let auth = token.map(|token| format!("Bearer {token}"));
+    let headers = [
+        (header::HOST, "kinet.example.com"),
+        (header::ACCEPT, "application/json, text/event-stream"),
+        (
+            header::HeaderName::from_static("mcp-protocol-version"),
+            "2025-11-25",
+        ),
+    ];
+    let headers = headers
+        .into_iter()
+        .chain(auth.as_deref().map(|auth| (header::AUTHORIZATION, auth)));
+    read_raw_json(send_request_with_headers(app, Method::POST, "/mcp", Some(body), headers).await)
+        .await
+}
+
+/// Calls an MCP tool: `Ok` with its JSON, or `Err` with the error the agent sees.
+pub async fn mcp_tool(
+    app: &Router,
+    token: &str,
+    name: &str,
+    arguments: Value,
+) -> Result<Value, Value> {
+    let params = json!({ "name": name, "arguments": arguments });
+    let (status, _, body) = mcp_rpc(app, Some(token), "tools/call", params).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    if body["error"].is_object() {
+        return Err(body["error"].clone());
+    }
+    let text = body["result"]["content"][0]["text"].as_str().expect("text");
+    let value = serde_json::from_str(text).unwrap();
+    if body["result"]["isError"] == json!(true) {
+        Err(value)
+    } else {
+        Ok(value)
+    }
 }
 
 pub fn extract_set_cookies(headers: &HeaderMap) -> Vec<String> {

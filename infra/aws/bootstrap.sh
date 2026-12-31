@@ -179,6 +179,7 @@ env_lines = [
     f'STORAGE_REGION="{env_escape(os.environ.get("STORAGE_REGION", ""))}"',
     f'ATTACHMENT_MAX_BYTES="{env_escape(os.environ.get("ATTACHMENT_MAX_BYTES", "1073741824"))}"',
     f'ATTACHMENT_UPLOAD_CONCURRENCY="{env_escape(os.environ.get("ATTACHMENT_UPLOAD_CONCURRENCY", "2"))}"',
+    f'MCP_CLIENT_HOSTS="{env_escape(os.environ.get("MCP_CLIENT_HOSTS", ""))}"',
     f'SIGNUP_ENABLED="{env_escape(os.environ.get("SIGNUP_ENABLED", ""))}"',
     f'MAX_TENANTS="{env_escape(os.environ.get("MAX_TENANTS", ""))}"',
     f'SMTP_ENABLED="{env_escape(smtp_enabled)}"',

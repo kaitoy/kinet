@@ -308,10 +308,12 @@ fn map_group_fk(err: sqlx::Error) -> ApiError {
     }
 }
 
-/// Deserialize a field that is present (possibly `null`) as `Some`, so `#[serde(default)]` leaves
-/// an absent field as `None`.
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<Uuid>>, D::Error> {
-    Option::<Uuid>::deserialize(d).map(Some)
+/// Deserialize a field that is present as `Some`, so `#[serde(default)]` leaves an absent field as
+/// `None`. `null` is a value if `T` is an `Option`, and an error otherwise.
+pub(crate) fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 /// Accept only the allow-listed list filter keys, each with a non-empty string value.

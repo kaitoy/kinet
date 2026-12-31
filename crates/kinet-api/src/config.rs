@@ -60,7 +60,12 @@ pub struct Config {
     pub login_rate_limit: LoginRateLimitConfig,
     /// Optional application origin used to build deep links and `Message-ID` domains, and whose
     /// subdomains are the tenants' own addresses (`APP_BASE_URL`).
+    ///
+    /// Also the OAuth issuer and the origin of the MCP endpoint, which is off without it.
     pub app_base_url: Option<String>,
+    /// Hosts whose OAuth client metadata documents are trusted, i.e. which MCP clients may connect
+    /// (`MCP_CLIENT_HOSTS`, comma-separated, default `claude.ai`).
+    pub mcp_client_hosts: Vec<String>,
     /// Whether visitors may create their own tenant (`SIGNUP_ENABLED`, default `false`). Also
     /// needs `app_base_url` and working SMTP settings.
     pub signup_enabled: bool,
@@ -168,6 +173,7 @@ impl fmt::Debug for Config {
             )
             .field("login_rate_limit", &self.login_rate_limit)
             .field("app_base_url", &self.app_base_url)
+            .field("mcp_client_hosts", &self.mcp_client_hosts)
             .field("signup_enabled", &self.signup_enabled)
             .field("max_tenants", &self.max_tenants)
             .field(
@@ -510,6 +516,8 @@ impl Default for LoginRateLimitConfig {
     }
 }
 
+/// Default host of trusted MCP client metadata documents: that of Claude and Claude Code.
+const DEFAULT_MCP_CLIENT_HOSTS: &str = "claude.ai";
 /// Default maximum sign-up confirmation emails sent across the deployment per hour.
 pub const DEFAULT_SIGNUP_MAX_EMAILS_PER_HOUR: i64 = 60;
 
@@ -803,6 +811,12 @@ impl Config {
         let login_rate_limit = parse_login_rate_limit(&lookup)?;
 
         let app_base_url = parse_app_base_url(&lookup)?;
+        let mcp_client_hosts = optional_non_empty(&lookup, "MCP_CLIENT_HOSTS")
+            .unwrap_or_else(|| DEFAULT_MCP_CLIENT_HOSTS.to_string())
+            .split(',')
+            .map(|host| host.trim().to_ascii_lowercase())
+            .filter(|host| !host.is_empty())
+            .collect();
         let signup_enabled = parse_or_default(&lookup, "SIGNUP_ENABLED", false)?;
         let max_tenants: Option<i64> = parse_optional(&lookup, "MAX_TENANTS")?;
         if max_tenants.is_some_and(|limit| limit < 1) {
@@ -985,6 +999,7 @@ impl Config {
             password_hash_acquire_timeout_ms,
             login_rate_limit,
             app_base_url,
+            mcp_client_hosts,
             signup_enabled,
             max_tenants,
             signup_max_emails_per_hour,
@@ -1042,6 +1057,7 @@ impl Config {
             password_hash_acquire_timeout_ms: DEFAULT_PASSWORD_HASH_ACQUIRE_TIMEOUT_MS,
             login_rate_limit: LoginRateLimitConfig::default(),
             app_base_url: None,
+            mcp_client_hosts: vec![DEFAULT_MCP_CLIENT_HOSTS.to_string()],
             signup_enabled: false,
             max_tenants: None,
             signup_max_emails_per_hour: DEFAULT_SIGNUP_MAX_EMAILS_PER_HOUR,
@@ -2654,6 +2670,7 @@ mod tests {
             );
             assert_eq!(loaded.login_rate_limit, unset.login_rate_limit);
             assert_eq!(loaded.app_base_url, unset.app_base_url);
+            assert_eq!(loaded.mcp_client_hosts, unset.mcp_client_hosts);
             assert_eq!(loaded.signup_enabled, unset.signup_enabled);
             assert_eq!(loaded.max_tenants, unset.max_tenants);
             assert_eq!(

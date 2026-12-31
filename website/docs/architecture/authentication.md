@@ -13,6 +13,7 @@ kinet uses asymmetric **RS256** JWTs published through a standard RFC 7517 JWKS 
 |---|---|---|---|
 | **Access token (RS256 JWT)** | Held in browser memory; sent as `Authorization: Bearer <token>` | Up to 15 minutes (`JWT_ACCESS_TTL_SECS`, default `900`) | Authenticates API requests (`aud: kinet-api`) and—for `operator`, `admin`, and `super_admin` sessions only—PowerSync sync streams (`aud: kinet-powersync`). `requester` tokens carry only `aud: kinet-api` and are rejected by PowerSync. Carries `sub`, `iss`, `aud`, `exp`, `kinet_role`, `kinet_tenant`, and a per-user token version (`tv`). On every API request, `kinet-api` checks that the account and tenant are still active, the role and token version still match, and any `kinet_impersonation` is still in progress. |
 | **Refresh token (opaque)** | `kinet_refresh` `HttpOnly; SameSite=Lax; Path=/api/v1/auth` cookie (`Secure` when `COOKIE_SECURE=true`) | 30 days (`REFRESH_TTL_DAYS`, default `30`) | Rotated on every refresh; stored server-side only as a SHA-256 hash. |
+| **MCP tokens (opaque)** | Held by the connected AI app; sent to `/mcp` as `Authorization: Bearer <token>` | Access: like the JWT. Refresh: `REFRESH_TTL_DAYS`, renewed on every use | Let an [AI agent](../guides/ai-agents.md) act as the user at `/mcp` only; the REST API and PowerSync reject them. Stored only as SHA-256 hashes. |
 
 Passwords for local accounts are hashed with **Argon2id**.
 
@@ -55,6 +56,16 @@ sequenceDiagram
   PS->>API: GET /.well-known/jwks.json (cached public keys)
   PS-->>Browser: Authorized sync stream (operator/admin only)
 ```
+
+## OAuth 2.1 for MCP clients {#mcp-oauth}
+
+kinet is its own OAuth 2.1 authorization server for the [MCP endpoint](../guides/ai-agents.md). It is on when `APP_BASE_URL` is set, which is also the issuer.
+
+- **Discovery**: An unauthenticated request to `/mcp` gets a `401` that points to `/.well-known/oauth-protected-resource/mcp` (RFC 9728), which in turn names the authorization server described at `/.well-known/oauth-authorization-server` (RFC 8414).
+- **Clients** identify themselves with a Client ID Metadata Document. `kinet-api` downloads it over HTTPS, without following redirects, and only from the hosts in `MCP_CLIENT_HOSTS`, so it needs outbound access to them. Redirect addresses must match the document exactly, except for the port of an app on the user's own computer.
+- **Consent**: The signed-in user confirms each connection at `/oauth/authorize`, a page that cannot be embedded in other sites.
+- **Codes and tokens**: PKCE with `S256` is mandatory. Authorization codes work once, within 60 seconds. Refresh tokens rotate on every use. If a code is replayed, or a refresh token more than 30 seconds after its first use, the whole connection ends.
+- **Revocation**: Everything that revokes a user's sessions also ends their connections. Users can end single ones on their **Profile** page. The user's current role and status are checked on every request, so a [higher role](../guides/ai-agents.md#role-changes) applies to existing connections without new consent.
 
 ## Zero-downtime RS256 key rotation
 

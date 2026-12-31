@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch, getErrorMessage } from '@/shared/api';
 
-/** Result of {@link usePlatformResource}. */
-export interface PlatformResource<T> {
+/** Result of {@link useApiResource}. */
+export interface ApiResource<T> {
   /** Last loaded response, or `null` before the first one. */
   data: T | null;
   error: string | null;
   reload: () => void;
 }
 
-/** Loads a platform endpoint and reloads it when `path` changes, ignoring stale responses. */
-export function usePlatformResource<T>(path: string): PlatformResource<T> {
+/** Loads an API endpoint and reloads it when `path` changes, ignoring stale responses. */
+export function useApiResource<T>(path: string): ApiResource<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);

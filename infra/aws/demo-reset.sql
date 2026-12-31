@@ -35,6 +35,7 @@ LOCK TABLE
   schema_audit_logs,
   ticket_field_options,
   refresh_tokens,
+  oauth_connections,
   impersonation_events,
   user_identities,
   user_credentials,
@@ -72,6 +73,7 @@ DELETE FROM ticket_counters;
 
 -- 3. Revoke all active refresh sessions
 DELETE FROM refresh_tokens;
+DELETE FROM oauth_connections;
 DELETE FROM impersonation_events;
 
 -- 4. Remove sign-ups and every tenant but the default one, so they stop counting toward MAX_TENANTS.

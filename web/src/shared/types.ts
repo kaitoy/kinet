@@ -1126,3 +1126,26 @@ export interface MarkAllReadResponse {
   /** Number of notifications transitioned from unread to read. */
   updated_count: number;
 }
+
+/** App asking for access, returned by `GET /api/v1/oauth/authorization`. */
+export interface AuthorizationPreview {
+  /** Name the app gives itself. */
+  client_name: string;
+  /** Host that vouches for the app. */
+  client_host: string;
+  /** Host the browser returns to. */
+  redirect_host: string;
+  /** Whether that is the user's own computer. */
+  redirect_is_local: boolean;
+}
+
+/** App that may act as the user, returned by `GET /api/v1/oauth/connections`. */
+export interface OauthConnection {
+  id: string;
+  /** Name the app gave itself when the user connected it. */
+  client_name: string;
+  /** ISO-8601 UTC timestamp of the consent. */
+  created_at: string;
+  /** ISO-8601 UTC timestamp when the app last obtained tokens. */
+  last_used_at: string;
+}

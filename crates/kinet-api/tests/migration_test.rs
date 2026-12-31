@@ -1,16 +1,13 @@
 mod common;
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use axum::response::IntoResponse;
 use http_body_util::BodyExt;
-use kinet_api::auth::jwt::JwtService;
 use kinet_api::config::{Config, ConfigError};
 use kinet_api::error::{ApiError, FieldConflict};
-use kinet_api::{build_router, AppState};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -29,6 +26,8 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
         "login_attempts",
         "notification_outbox",
         "notifications",
+        "oauth_connections",
+        "oauth_tokens",
         "refresh_tokens",
         "smtp_settings",
         "ticket_audit_logs",
@@ -233,41 +232,7 @@ async fn migrations_create_schema_sequences_and_constraints(pool: sqlx::PgPool) 
 
 #[sqlx::test(migrations = "./migrations")]
 async fn healthz_and_readyz_return_200_ok(pool: sqlx::PgPool) {
-    let config = Arc::new(Config::for_test(
-        "postgres://kinet:kinet@localhost:5432/kinet",
-    ));
-    let jwt = Arc::new(
-        JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
-            .unwrap(),
-    );
-    let upload_limiter =
-        Arc::new(kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config));
-    let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
-        config.password_hash_max_concurrent,
-        std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
-    ));
-    let suggestions_rate_limiter = Arc::new(
-        kinet_api::tickets::suggestions::SuggestionsRateLimiter::new(
-            config.suggestions_max_per_tenant_per_minute,
-        ),
-    );
-    let app = build_router(AppState {
-        pool,
-        config,
-        jwt,
-        decision: None,
-        suggestions_rate_limiter,
-        storage: None,
-        upload_limiter,
-        password_limiter,
-        avatar_uploads: Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default()),
-        cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
-        email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
-        captcha_verifier: Arc::new(
-            kinet_api::captcha::verify::ReqwestCaptchaVerifier::new()
-                .expect("test captcha verifier"),
-        ),
-    });
+    let (app, _) = common::test_app(pool);
 
     let health_resp = app
         .clone()
@@ -391,38 +356,7 @@ fn config_from_lookup_rejects_wildcard_and_invalid_cors_origins() {
 async fn cors_preflight_allows_configured_origin_methods_and_headers(pool: sqlx::PgPool) {
     let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
     config.cors_allowed_origins = vec!["http://localhost:5173".to_string()];
-    let jwt = Arc::new(
-        JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
-            .unwrap(),
-    );
-    let upload_limiter =
-        Arc::new(kinet_api::attachments::UploadConcurrencyLimiter::from_config(&config));
-    let password_limiter = Arc::new(kinet_api::auth::password::PasswordHashLimiter::new(
-        config.password_hash_max_concurrent,
-        std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
-    ));
-    let suggestions_rate_limiter = Arc::new(
-        kinet_api::tickets::suggestions::SuggestionsRateLimiter::new(
-            config.suggestions_max_per_tenant_per_minute,
-        ),
-    );
-    let app = build_router(AppState {
-        pool,
-        config: Arc::new(config),
-        jwt,
-        decision: None,
-        suggestions_rate_limiter,
-        storage: None,
-        upload_limiter,
-        password_limiter,
-        avatar_uploads: Arc::new(kinet_api::users::avatar::AvatarUploadLimiter::default()),
-        cipher: Arc::new(kinet_api::crypto::SecretCipher::for_test_ephemeral()),
-        email_sender: Arc::new(kinet_api::notifications::smtp::LettreEmailSender),
-        captcha_verifier: Arc::new(
-            kinet_api::captcha::verify::ReqwestCaptchaVerifier::new()
-                .expect("test captcha verifier"),
-        ),
-    });
+    let (app, _) = common::test_app_with_config(pool, config);
 
     let preflight = app
         .clone()

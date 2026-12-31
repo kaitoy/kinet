@@ -1,6 +1,6 @@
 use axum::extract::FromRequestParts;
-use axum::http::header;
 use axum::http::request::Parts;
+use axum::http::{header, HeaderMap};
 use uuid::Uuid;
 
 use crate::auth::Role;
@@ -94,6 +94,15 @@ impl AuthUser {
     }
 }
 
+/// Return the token of an `Authorization: Bearer` header, or `None` when it is missing, empty or of
+/// another scheme.
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
+}
+
 impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
@@ -101,21 +110,7 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let raw_header = parts
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|val| val.to_str().ok())
-            .ok_or(ApiError::Unauthorized)?;
-
-        let (scheme, token) = raw_header.split_once(' ').ok_or(ApiError::Unauthorized)?;
-        if !scheme.eq_ignore_ascii_case("bearer") {
-            return Err(ApiError::Unauthorized);
-        }
-        let token = token.trim();
-        if token.is_empty() {
-            return Err(ApiError::Unauthorized);
-        }
-
+        let token = bearer_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
         Self::from_access_token(state, token).await
     }
 }
@@ -245,8 +240,6 @@ impl FromRequestParts<AppState> for SuperAdminUser {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use axum::body::Body;
     use axum::http::{header, Request, StatusCode};
     use axum::routing::get;
@@ -255,7 +248,6 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
-    use crate::auth::jwt::JwtService;
     use crate::config::Config;
 
     fn test_state() -> AppState {
@@ -263,38 +255,7 @@ mod tests {
         let pool = PgPoolOptions::new()
             .connect_lazy(&config.database_url)
             .expect("lazy pool");
-        let jwt = Arc::new(
-            JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
-                .unwrap(),
-        );
-        let upload_limiter = Arc::new(crate::attachments::UploadConcurrencyLimiter::from_config(
-            &config,
-        ));
-        let password_limiter = Arc::new(crate::auth::password::PasswordHashLimiter::new(
-            config.password_hash_max_concurrent,
-            std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
-        ));
-        let suggestions_rate_limiter =
-            Arc::new(crate::tickets::suggestions::SuggestionsRateLimiter::new(
-                config.suggestions_max_per_tenant_per_minute,
-            ));
-        AppState {
-            pool,
-            config: Arc::new(config),
-            jwt,
-            decision: None,
-            suggestions_rate_limiter,
-            storage: None,
-            upload_limiter,
-            password_limiter,
-            avatar_uploads: Arc::new(crate::users::avatar::AvatarUploadLimiter::default()),
-            cipher: Arc::new(crate::crypto::SecretCipher::for_test_ephemeral()),
-            email_sender: Arc::new(crate::notifications::smtp::LettreEmailSender),
-            captcha_verifier: Arc::new(
-                crate::captcha::verify::ReqwestCaptchaVerifier::new()
-                    .expect("test captcha verifier"),
-            ),
-        }
+        AppState::for_test(pool, config)
     }
 
     #[tokio::test]

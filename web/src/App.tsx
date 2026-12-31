@@ -11,6 +11,7 @@ import {
 } from '@/shared/types';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import LoginPage from './auth/LoginPage';
+import OAuthAuthorizePage from './auth/OAuthAuthorizePage';
 import SignupPage from './auth/SignupPage';
 import SignupVerifyPage from './auth/SignupVerifyPage';
 import VerifyEmailPage from './auth/VerifyEmailPage';
@@ -25,6 +26,9 @@ function homeRouteForRole(role: UserRole): string {
   }
   return isWorkbenchRole(role) ? '/ops' : '/portal';
 }
+
+/** Consent page that MCP clients open; every role may be sent back to it after signing in. */
+const CONSENT_PATH = '/oauth/authorize';
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const SAFE_ORIGIN = 'http://local.invalid';
@@ -55,8 +59,9 @@ function hasUnsafePathSegment(pathname: string): boolean {
 
 /**
  * Validates a post-login redirect location captured in `location.state.from` and returns it
- * only when it is a safe, relative, normalized, same-workspace path matching `role`; otherwise
- * returns the role's default home route (`/platform`, `/ops`, or `/portal`).
+ * only when it is a safe, relative, normalized, same-workspace path matching `role`, or the consent
+ * page for connecting an app; otherwise returns the role's default home route (`/platform`, `/ops`,
+ * or `/portal`).
  */
 export function resolveSafePostLoginRoute(from: unknown, role: UserRole): string {
   const fallback = homeRouteForRole(role);
@@ -87,7 +92,7 @@ export function resolveSafePostLoginRoute(from: unknown, role: UserRole): string
     return fallback;
   }
 
-  const allowedPrefix = fallback;
+  const allowedPrefix = pathname === CONSENT_PATH ? CONSENT_PATH : fallback;
   if (pathname !== allowedPrefix && !pathname.startsWith(`${allowedPrefix}/`)) {
     return fallback;
   }
@@ -209,6 +214,14 @@ export function AppRoutes() {
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/signup/verify" element={<SignupVerifyPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
+      <Route
+        path={CONSENT_PATH}
+        element={
+          <RequireRole allows={() => true}>
+            <OAuthAuthorizePage />
+          </RequireRole>
+        }
+      />
       <Route
         path="/ops/*"
         element={

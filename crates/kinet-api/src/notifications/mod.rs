@@ -147,15 +147,25 @@ impl NotificationType {
     }
 }
 
+/// Return the web app path at which a user with `role` opens a ticket.
+pub(crate) fn ticket_path(role: Role, ticket_id: Uuid) -> String {
+    let workspace = if role.is_workbench_role() {
+        "ops"
+    } else {
+        "portal"
+    };
+    format!("/{workspace}/tickets/{ticket_id}")
+}
+
 /// Return the web app path a notification leads to for a recipient with `role`.
 pub(crate) fn notification_path(kind: NotificationType, role: Role, ticket_id: Uuid) -> String {
-    if role.is_workbench_role() {
-        format!("/ops/tickets/{ticket_id}")
-    } else if kind.requester_requirement() == Some(RequesterRequirement::Approver) {
+    if !role.is_workbench_role()
+        && kind.requester_requirement() == Some(RequesterRequirement::Approver)
+    {
         // Approvers may not be able to open the ticket itself.
         "/portal/approvals".to_string()
     } else {
-        format!("/portal/tickets/{ticket_id}")
+        ticket_path(role, ticket_id)
     }
 }
 

@@ -10,7 +10,7 @@ import {
 import { SELECT_EMPTY_VALUE } from '@/lib/utils';
 import type { Page, PlatformTenant } from './types';
 import { useAsyncAction } from './useAsyncAction';
-import { usePlatformResource } from './usePlatformResource';
+import { useApiResource } from './useApiResource';
 
 /**
  * App-bar control with which a super admin opens one tenant's Operator Workbench read-only,
@@ -25,7 +25,7 @@ function TenantSelect() {
   const { tenant, selectTenant } = useAuth();
   const navigate = useNavigate();
   // ponytail: first 1000 tenants; add a search box beyond that.
-  const { data, error: listError, reload } = usePlatformResource<Page<PlatformTenant>>(
+  const { data, error: listError, reload } = useApiResource<Page<PlatformTenant>>(
     '/api/v1/platform/tenants?limit=1000&offset=0',
   );
   const { run, pending, error: selectError } = useAsyncAction();
