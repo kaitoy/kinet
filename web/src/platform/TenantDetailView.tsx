@@ -27,7 +27,7 @@ import {
 } from '@/shared/types';
 import { useAdminRequest } from '@/shared/useAdminRequest';
 import { useAsyncAction } from '@/shared/useAsyncAction';
-import { usePlatformResource } from '@/shared/usePlatformResource';
+import { useApiResource } from '@/shared/useApiResource';
 import { ACTIVE_FILTER, type PlatformColumn, PlatformTable } from './PlatformTable';
 import { usePlatformList } from '@/shared/usePlatformList';
 
@@ -41,7 +41,7 @@ export function TenantDetailView() {
 
   const [search, setSearch] = useState('');
 
-  const tenantResource = usePlatformResource<PlatformTenant>(tenantPath);
+  const tenantResource = useApiResource<PlatformTenant>(tenantPath);
   const users = usePlatformList<PlatformTenantUser>(`${tenantPath}/users`, search);
   const { run, pending, error } = useAdminRequest();
   const [confirmDisable, setConfirmDisable] = useState(false);

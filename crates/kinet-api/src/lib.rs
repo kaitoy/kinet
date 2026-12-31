@@ -15,8 +15,12 @@ pub mod domain;
 pub mod error;
 /// Admin management of operator user groups used as ticket assignment groups.
 pub mod groups;
+/// Model Context Protocol server through which AI agents work with tickets as a kinet user.
+pub mod mcp;
 /// In-app system notifications for ticket assignments and status changes.
 pub mod notifications;
+/// OAuth 2.1 authorization server for MCP clients, and the apps users have connected.
+pub mod oauth;
 pub mod openapi;
 pub mod portal;
 /// Reusable `a2flow`-style collection query parsing (`limit`, `offset`, `s`, `q`, `field`).
@@ -57,6 +61,7 @@ use crate::config::Config;
 use crate::crypto::SecretCipher;
 use crate::decision::DecisionClient;
 use crate::notifications::smtp::EmailSender;
+use crate::oauth::ClientMetadataFetcher;
 use crate::tickets::suggestions::SuggestionsRateLimiter;
 use crate::users::avatar::AvatarUploadLimiter;
 
@@ -90,13 +95,52 @@ pub struct AppState {
     pub email_sender: Arc<dyn EmailSender>,
     /// Server-side CAPTCHA verification adapter used during self-service sign-up.
     pub captcha_verifier: Arc<dyn CaptchaVerifier>,
+    /// Loader of the metadata documents by which MCP clients identify themselves.
+    pub oauth_clients: Arc<dyn ClientMetadataFetcher>,
+}
+
+impl AppState {
+    /// Build a state for tests, with ephemeral keys, the real email, CAPTCHA and OAuth client
+    /// adapters, and neither attachment storage nor a Decision API. Tests replace what they need.
+    pub fn for_test(pool: PgPool, config: Config) -> Self {
+        Self {
+            pool,
+            jwt: Arc::new(
+                JwtService::generate_ephemeral(
+                    config.jwt_issuer.clone(),
+                    config.jwt_access_ttl_secs,
+                )
+                .expect("ephemeral RS256 keypair generation should succeed"),
+            ),
+            decision: None,
+            suggestions_rate_limiter: Arc::new(SuggestionsRateLimiter::new(
+                config.suggestions_max_per_tenant_per_minute,
+            )),
+            storage: None,
+            upload_limiter: Arc::new(UploadConcurrencyLimiter::from_config(&config)),
+            password_limiter: Arc::new(PasswordHashLimiter::new(
+                config.password_hash_max_concurrent,
+                std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
+            )),
+            avatar_uploads: Arc::new(AvatarUploadLimiter::default()),
+            cipher: Arc::new(SecretCipher::for_test_ephemeral()),
+            email_sender: Arc::new(notifications::smtp::LettreEmailSender),
+            captcha_verifier: Arc::new(
+                captcha::verify::ReqwestCaptchaVerifier::new().expect("test captcha verifier"),
+            ),
+            oauth_clients: Arc::new(
+                oauth::ReqwestClientMetadataFetcher::new().expect("test client metadata fetcher"),
+            ),
+            config: Arc::new(config),
+        }
+    }
 }
 
 /// Build the primary HTTP router for the kinet API.
 pub fn build_router(state: AppState) -> Router {
     let cors = build_cors_layer(&state.config.cors_allowed_origins);
 
-    let mut router = Router::new()
+    let api = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .merge(api_doc::router())
@@ -109,6 +153,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(captcha::router())
         .merge(groups::router())
         .merge(notifications::router())
+        .merge(oauth::router())
         .merge(portal::router())
         .merge(queues::router())
         .merge(schema::router())
@@ -117,10 +162,14 @@ pub fn build_router(state: AppState) -> Router {
         .merge(tenants::router())
         .merge(tickets::router())
         .merge(users::router())
-        .with_state(state)
+        .with_state(state.clone())
         .layer(axum::middleware::from_fn(
             response::request_context_middleware,
-        ))
+        ));
+    // MCP tools call the REST API in-process, so they obey exactly the same rules.
+    let mut router = api
+        .clone()
+        .merge(mcp::router(state, api))
         .layer(TraceLayer::new_for_http());
 
     if let Some(cors_layer) = cors {

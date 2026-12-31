@@ -11,7 +11,7 @@ kinet relies on **PostgreSQL 17** for both its authoritative application databas
 
 | Database | Purpose | Backup priority |
 |---|---|---|
-| **Primary (`kinet`)** | Authoritative data: users, identities, refresh tokens, unconfirmed sign-ups, tickets, comments, links, audit logs, custom field definitions and options. | **Critical** — must be backed up continuously. |
+| **Primary (`kinet`)** | Authoritative data: users, identities, refresh tokens, connected AI apps, unconfirmed sign-ups, tickets, comments, links, audit logs, custom field definitions and options. | **Critical** — must be backed up continuously. |
 | **PowerSync storage (`powersync_storage`)** | Derived sync bucket state maintained by PowerSync Service. | **Rebuildable** — can be recreated from the primary database if lost. |
 
 Separating `powersync_storage` onto its own database (or dedicated PostgreSQL instance in production) ensures PowerSync's bucket compaction and checkpoint writes never compete for I/O or locks with live ticket transactions.

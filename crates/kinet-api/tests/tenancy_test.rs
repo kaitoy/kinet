@@ -3,10 +3,11 @@
 
 mod common;
 
-use axum::http::{Method, StatusCode};
+use axum::http::{header, Method, StatusCode};
 use axum::Router;
 use common::{call, upload, Session};
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
+use kinet_api::config::Config;
 use kinet_api::notifications::worker::is_outbox_recipient_eligible;
 use kinet_api::AppState;
 use serde_json::{json, Value};
@@ -1062,4 +1063,99 @@ async fn platform_captcha_settings_are_restricted_to_super_admins(pool: PgPool) 
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(updated["provider"], "hcaptcha");
     assert_eq!(updated["secret_key_set"], true);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn mcp_agents_stay_inside_their_users_tenant(pool: PgPool) {
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+    let ticket_a = Uuid::now_v7();
+    assert_eq!(create_incident(&app, &a, ticket_a, "A one").await, "INC-1");
+
+    // An app connected to the account of B's operator.
+    let connection = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO oauth_connections
+             (id, tenant_id, user_id, client_id, client_name, code_hash, redirect_uri,
+              code_challenge, last_used_at)
+         VALUES ($1, $2, $3, 'https://claude.ai/x', 'Claude', 'x', 'x', 'x', NOW())",
+    )
+    .bind(connection)
+    .bind(b.id)
+    .bind(b.operator)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO oauth_tokens (token_hash, connection_id, kind, expires_at)
+         SELECT encode(sha256(convert_to(kind || '-secret', 'UTF8')), 'hex'), $1, kind,
+                NOW() + INTERVAL '1 hour'
+         FROM unnest(ARRAY['access', 'refresh']) AS kind",
+    )
+    .bind(connection)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // What the agent sees, be it a result or an error.
+    let tool = |name: &'static str, arguments: Value| {
+        let call = common::mcp_tool(&app, "access-secret", name, arguments);
+        async { call.await.unwrap_or_else(|error| error) }
+    };
+
+    for ticket in [json!(ticket_a), json!("INC-1")] {
+        for (name, extra) in [
+            ("get_ticket", json!({})),
+            (
+                "update_ticket",
+                json!({ "expected_version": 1, "changes": { "title": "Taken" }, "previous": {} }),
+            ),
+            (
+                "add_comment",
+                json!({ "body": "Hello", "visibility": "public" }),
+            ),
+        ] {
+            let mut arguments = extra;
+            arguments["ticket"] = ticket.clone();
+            let result = tool(name, arguments).await;
+            assert_eq!(result["code"], "not_found", "{name} {ticket}: {result}");
+        }
+    }
+    let page = tool("search_tickets", json!({})).await;
+    assert_eq!(page["total"], 0, "{page}");
+
+    let found = tool("find_assignees", json!({})).await;
+    let ids: Vec<Uuid> = found["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|user| uuid_of(&user["id"]))
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&b.admin) && ids.contains(&b.operator));
+    let new = json!({ "ticket_type": "incident", "title": "B", "assignee_id": a.operator });
+    let refused = tool("create_ticket", new).await;
+    assert_eq!(refused["code"], "validation_error", "{refused}");
+
+    // Other tenants neither see nor end the connection; disabling the tenant does.
+    let one = format!("/api/v1/oauth/connections/{connection}");
+    let (status, _) = call(&app, Method::DELETE, &one, None, &a.operator_auth).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let list = "/api/v1/oauth/connections";
+    let (_, page) = call(&app, Method::GET, list, None, &a.operator_auth).await;
+    assert_eq!(page["total"], 0);
+    let (_, page) = call(&app, Method::GET, list, None, &b.operator_auth).await;
+    assert_eq!(page["total"], 1);
+    sqlx::query("UPDATE tenants SET is_active = FALSE WHERE id = $1")
+        .bind(b.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let auth = [(header::AUTHORIZATION, "Bearer access-secret")];
+    let resp =
+        common::send_request_with_headers(&app, Method::POST, "/mcp", Some(json!({})), auth).await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }

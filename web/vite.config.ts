@@ -40,6 +40,12 @@ export default defineConfig({
         target: 'http://localhost:8080',
         changeOrigin: true,
       },
+      '/mcp': {
+        target: 'http://localhost:8080',
+      },
+      '/oauth/token': {
+        target: 'http://localhost:8080',
+      },
       '/powersync': {
         target: 'http://localhost:8081',
         changeOrigin: true,

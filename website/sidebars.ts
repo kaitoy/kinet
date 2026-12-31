@@ -38,6 +38,7 @@ const sidebars: SidebarsConfig = {
         'guides/archive-search',
         'guides/requester-portal',
         'guides/notifications',
+        'guides/ai-agents',
         'guides/keyboard-shortcuts',
         'guides/administration',
         'guides/platform-administration',

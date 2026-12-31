@@ -201,6 +201,61 @@ export type ApiResponseAuthTokenResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseAuthorizationDecisionResponse = {
+    /**
+     * Where the browser goes after the user decided.
+     */
+    data?: {
+        redirect_to: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseAuthorizationPreview = {
+    /**
+     * What the consent page shows about an authorization request.
+     */
+    data?: {
+        /**
+         * Host that vouches for the client by serving its metadata.
+         */
+        client_host: string;
+        /**
+         * Name the client gives itself.
+         */
+        client_name: string;
+        /**
+         * Host the browser returns to.
+         */
+        redirect_host: string;
+        /**
+         * Whether that is the user's own computer, where any program could be listening.
+         */
+        redirect_is_local: boolean;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseCaptchaSettingsResponse = {
     /**
      * Platform CAPTCHA configuration returned to super administrators (secret key is never exposed).
@@ -914,6 +969,43 @@ export type ApiResponsePageManagedUserResponse = {
              * Timestamp when the user account was last updated.
              */
             updated_at: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageOauthConnection = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * Name the app gave itself when the user connected it.
+             */
+            client_name: string;
+            created_at: string;
+            id: string;
+            /**
+             * When the app last obtained tokens, which it does every few minutes while in use.
+             */
+            last_used_at: string;
         }>;
         limit: number;
         offset: number;
@@ -2755,6 +2847,93 @@ export type AuthUserSummary = {
 };
 
 /**
+ * Request payload for `POST /api/v1/oauth/authorization`.
+ */
+export type AuthorizationDecisionRequest = {
+    /**
+     * Whether the user lets the client act on their behalf.
+     */
+    approve: boolean;
+    request: AuthorizationRequest;
+};
+
+/**
+ * Where the browser goes after the user decided.
+ */
+export type AuthorizationDecisionResponse = {
+    redirect_to: string;
+};
+
+/**
+ * What the consent page shows about an authorization request.
+ */
+export type AuthorizationPreview = {
+    /**
+     * Host that vouches for the client by serving its metadata.
+     */
+    client_host: string;
+    /**
+     * Name the client gives itself.
+     */
+    client_name: string;
+    /**
+     * Host the browser returns to.
+     */
+    redirect_host: string;
+    /**
+     * Whether that is the user's own computer, where any program could be listening.
+     */
+    redirect_is_local: boolean;
+};
+
+/**
+ * OAuth authorization request, as the client put it in the URL of the consent page.
+ */
+export type AuthorizationRequest = {
+    /**
+     * URL of the client's metadata document.
+     */
+    client_id?: string;
+    /**
+     * PKCE challenge.
+     */
+    code_challenge?: string;
+    /**
+     * Must be `S256`.
+     */
+    code_challenge_method?: string;
+    redirect_uri?: string;
+    /**
+     * URL of the MCP endpoint the client wants to use.
+     */
+    resource?: string | null;
+    /**
+     * Must be `code`.
+     */
+    response_type?: string;
+    /**
+     * Opaque value handed back to the client.
+     */
+    state?: string | null;
+};
+
+/**
+ * RFC 8414 metadata of this authorization server.
+ */
+export type AuthorizationServerMetadata = {
+    authorization_endpoint: string;
+    authorization_response_iss_parameter_supported: boolean;
+    client_id_metadata_document_supported: boolean;
+    code_challenge_methods_supported: Array<string>;
+    grant_types_supported: Array<string>;
+    issuer: string;
+    response_types_supported: Array<string>;
+    scopes_supported: Array<string>;
+    token_endpoint: string;
+    token_endpoint_auth_methods_supported: Array<string>;
+};
+
+/**
  * Visual seed-avatar variant persisted per user account (`"emblem"` default or `"critter"`).
  */
 export const AvatarStyle = { EMBLEM: 'emblem', CRITTER: 'critter' } as const;
@@ -3689,6 +3868,22 @@ export const NotificationType = {
 export type NotificationType = typeof NotificationType[keyof typeof NotificationType];
 
 /**
+ * An app that may act as the user at the MCP endpoint.
+ */
+export type OauthConnection = {
+    /**
+     * Name the app gave itself when the user connected it.
+     */
+    client_name: string;
+    created_at: string;
+    id: string;
+    /**
+     * When the app last obtained tokens, which it does every few minutes while in use.
+     */
+    last_used_at: string;
+};
+
+/**
  * Request payload for overriding the approvals of an emergency change.
  */
 export type OverrideApprovalsRequest = {
@@ -3898,6 +4093,20 @@ export const Priority = {
  * Ticket priority levels enforced by schema and API validation.
  */
 export type Priority = typeof Priority[keyof typeof Priority];
+
+/**
+ * RFC 9728 metadata of the MCP endpoint.
+ */
+export type ProtectedResourceMetadata = {
+    authorization_servers: Array<string>;
+    bearer_methods_supported: Array<string>;
+    /**
+     * URL of the MCP endpoint, exactly as clients must enter it.
+     */
+    resource: string;
+    resource_name: string;
+    scopes_supported: Array<string>;
+};
 
 /**
  * Non-secret public CAPTCHA configuration embedded in `GET /api/v1/auth/login-options`.
@@ -4540,6 +4749,51 @@ export type TicketWatcherItem = {
 };
 
 /**
+ * Form fields of `POST /oauth/token`.
+ */
+export type TokenRequest = {
+    client_id?: string;
+    /**
+     * Authorization code (`authorization_code` only).
+     */
+    code?: string | null;
+    /**
+     * PKCE verifier (`authorization_code` only).
+     */
+    code_verifier?: string | null;
+    /**
+     * `authorization_code` or `refresh_token`.
+     */
+    grant_type?: string;
+    /**
+     * The redirect URI of the authorization request (`authorization_code` only).
+     */
+    redirect_uri?: string | null;
+    /**
+     * Refresh token (`refresh_token` only).
+     */
+    refresh_token?: string | null;
+    resource?: string | null;
+};
+
+/**
+ * Successful response of `POST /oauth/token`.
+ */
+export type TokenResponse = {
+    access_token: string;
+    /**
+     * Lifetime of the access token in seconds.
+     */
+    expires_in: number;
+    /**
+     * Replaces the refresh token that was sent, if any.
+     */
+    refresh_token: string;
+    scope: string;
+    token_type: string;
+};
+
+/**
  * Partial `PATCH` request body for updating the singleton CAPTCHA settings.
  */
 export type UpdateCaptchaSettingsRequest = {
@@ -4892,6 +5146,56 @@ export type AuthJwksResponses = {
 };
 
 export type AuthJwksResponse = AuthJwksResponses[keyof AuthJwksResponses];
+
+export type OauthAuthorizationServerData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/.well-known/oauth-authorization-server';
+};
+
+export type OauthAuthorizationServerErrors = {
+    /**
+     * MCP is off because APP_BASE_URL is not set
+     */
+    404: ErrorResponse;
+};
+
+export type OauthAuthorizationServerError = OauthAuthorizationServerErrors[keyof OauthAuthorizationServerErrors];
+
+export type OauthAuthorizationServerResponses = {
+    /**
+     * RFC 8414 authorization server metadata
+     */
+    200: AuthorizationServerMetadata;
+};
+
+export type OauthAuthorizationServerResponse = OauthAuthorizationServerResponses[keyof OauthAuthorizationServerResponses];
+
+export type OauthProtectedResourceData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/.well-known/oauth-protected-resource/mcp';
+};
+
+export type OauthProtectedResourceErrors = {
+    /**
+     * MCP is off because APP_BASE_URL is not set
+     */
+    404: ErrorResponse;
+};
+
+export type OauthProtectedResourceError = OauthProtectedResourceErrors[keyof OauthProtectedResourceErrors];
+
+export type OauthProtectedResourceResponses = {
+    /**
+     * RFC 9728 protected resource metadata
+     */
+    200: ProtectedResourceMetadata;
+};
+
+export type OauthProtectedResourceResponse = OauthProtectedResourceResponses[keyof OauthProtectedResourceResponses];
 
 export type AdminListNotificationOutboxData = {
     body?: never;
@@ -6547,6 +6851,195 @@ export type NotificationsUpdateResponses = {
 };
 
 export type NotificationsUpdateResponse = NotificationsUpdateResponses[keyof NotificationsUpdateResponses];
+
+export type OauthPreviewAuthorizationData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Must be `code`.
+         */
+        response_type?: string;
+        /**
+         * URL of the client's metadata document.
+         */
+        client_id?: string;
+        redirect_uri?: string;
+        /**
+         * PKCE challenge.
+         */
+        code_challenge?: string;
+        /**
+         * Must be `S256`.
+         */
+        code_challenge_method?: string;
+        /**
+         * Opaque value handed back to the client.
+         */
+        state?: string;
+        /**
+         * URL of the MCP endpoint the client wants to use.
+         */
+        resource?: string;
+    };
+    url: '/api/v1/oauth/authorization';
+};
+
+export type OauthPreviewAuthorizationErrors = {
+    /**
+     * Invalid request or untrusted app
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admins and impersonated sessions cannot connect apps
+     */
+    403: ErrorResponse;
+    /**
+     * MCP is off because APP_BASE_URL is not set
+     */
+    404: ErrorResponse;
+    /**
+     * The app's client metadata could not be loaded
+     */
+    502: ErrorResponse;
+};
+
+export type OauthPreviewAuthorizationError = OauthPreviewAuthorizationErrors[keyof OauthPreviewAuthorizationErrors];
+
+export type OauthPreviewAuthorizationResponses = {
+    /**
+     * The app asking for access
+     */
+    200: ApiResponseAuthorizationPreview;
+};
+
+export type OauthPreviewAuthorizationResponse = OauthPreviewAuthorizationResponses[keyof OauthPreviewAuthorizationResponses];
+
+export type OauthDecideAuthorizationData = {
+    body: AuthorizationDecisionRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/oauth/authorization';
+};
+
+export type OauthDecideAuthorizationErrors = {
+    /**
+     * Invalid request or untrusted app
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Super admins and impersonated sessions cannot connect apps
+     */
+    403: ErrorResponse;
+    /**
+     * MCP is off because APP_BASE_URL is not set
+     */
+    404: ErrorResponse;
+    /**
+     * The app's client metadata could not be loaded
+     */
+    502: ErrorResponse;
+};
+
+export type OauthDecideAuthorizationError = OauthDecideAuthorizationErrors[keyof OauthDecideAuthorizationErrors];
+
+export type OauthDecideAuthorizationResponses = {
+    /**
+     * Where to send the browser
+     */
+    200: ApiResponseAuthorizationDecisionResponse;
+};
+
+export type OauthDecideAuthorizationResponse = OauthDecideAuthorizationResponses[keyof OauthDecideAuthorizationResponses];
+
+export type OauthListConnectionsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/oauth/connections';
+};
+
+export type OauthListConnectionsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+};
+
+export type OauthListConnectionsError = OauthListConnectionsErrors[keyof OauthListConnectionsErrors];
+
+export type OauthListConnectionsResponses = {
+    /**
+     * Connected apps of the caller
+     */
+    200: ApiResponsePageOauthConnection;
+};
+
+export type OauthListConnectionsResponse = OauthListConnectionsResponses[keyof OauthListConnectionsResponses];
+
+export type OauthDeleteConnectionData = {
+    body?: never;
+    path: {
+        /**
+         * Connection UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/oauth/connections/{id}';
+};
+
+export type OauthDeleteConnectionErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * The caller has no such connection
+     */
+    404: ErrorResponse;
+};
+
+export type OauthDeleteConnectionError = OauthDeleteConnectionErrors[keyof OauthDeleteConnectionErrors];
+
+export type OauthDeleteConnectionResponses = {
+    /**
+     * App disconnected
+     */
+    204: void;
+};
+
+export type OauthDeleteConnectionResponse = OauthDeleteConnectionResponses[keyof OauthDeleteConnectionResponses];
 
 export type PlatformGetCaptchaSettingsData = {
     body?: never;
@@ -9756,6 +10249,35 @@ export type HealthzResponses = {
 };
 
 export type HealthzResponse = HealthzResponses[keyof HealthzResponses];
+
+export type OauthTokenData = {
+    body: TokenRequest;
+    path?: never;
+    query?: never;
+    url: '/oauth/token';
+};
+
+export type OauthTokenErrors = {
+    /**
+     * RFC 6749 error object with `error` and `error_description`
+     */
+    400: unknown;
+    /**
+     * MCP is off because APP_BASE_URL is not set
+     */
+    404: ErrorResponse;
+};
+
+export type OauthTokenError = OauthTokenErrors[keyof OauthTokenErrors];
+
+export type OauthTokenResponses = {
+    /**
+     * New access and refresh token
+     */
+    200: TokenResponse;
+};
+
+export type OauthTokenResponse = OauthTokenResponses[keyof OauthTokenResponses];
 
 export type ReadyzData = {
     body?: never;

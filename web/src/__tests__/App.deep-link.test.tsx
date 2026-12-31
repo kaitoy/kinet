@@ -15,6 +15,19 @@ function LocationProbe() {
 }
 
 describe('resolveSafePostLoginRoute', () => {
+  it('returns every role to the consent page with its query, but to nothing below it', () => {
+    const from = { pathname: '/oauth/authorize', search: '?client_id=x&state=a%2Fb', hash: '' };
+    for (const role of ['operator', 'requester', 'super_admin'] as const) {
+      expect(resolveSafePostLoginRoute(from, role)).toBe(
+        '/oauth/authorize?client_id=x&state=a%2Fb',
+      );
+    }
+    expect(resolveSafePostLoginRoute({ ...from, pathname: '/oauth/token' }, 'operator')).toBe('/ops');
+    expect(resolveSafePostLoginRoute({ ...from, pathname: '/oauth/authorize/x' }, 'operator')).toBe(
+      '/ops',
+    );
+  });
+
   it('allows same-workspace deep links with search and hash', () => {
     expect(
       resolveSafePostLoginRoute(

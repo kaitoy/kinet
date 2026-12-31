@@ -27,6 +27,68 @@
         }
       }
     },
+    "/.well-known/oauth-authorization-server": {
+      "get": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Describe the authorization server to OAuth clients.",
+        "operationId": "oauth_authorization_server",
+        "responses": {
+          "200": {
+            "description": "RFC 8414 authorization server metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationServerMetadata"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MCP is off because APP_BASE_URL is not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/.well-known/oauth-protected-resource/mcp": {
+      "get": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Describe the MCP endpoint to OAuth clients.",
+        "operationId": "oauth_protected_resource",
+        "responses": {
+          "200": {
+            "description": "RFC 9728 protected resource metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtectedResourceMetadata"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MCP is off because APP_BASE_URL is not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/notifications/outbox": {
       "get": {
         "tags": [
@@ -3040,6 +3102,371 @@
           },
           "404": {
             "description": "Notification not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/oauth/authorization": {
+      "get": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Check an app's authorization request and describe it for the consent page.",
+        "operationId": "oauth_preview_authorization",
+        "parameters": [
+          {
+            "name": "response_type",
+            "in": "query",
+            "description": "Must be `code`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "description": "URL of the client's metadata document.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "description": "PKCE challenge.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "description": "Must be `S256`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Opaque value handed back to the client.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource",
+            "in": "query",
+            "description": "URL of the MCP endpoint the client wants to use.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The app asking for access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AuthorizationPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or untrusted app",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admins and impersonated sessions cannot connect apps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MCP is off because APP_BASE_URL is not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The app's client metadata could not be loaded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Record the user's decision and return the address that hands it to the app.",
+        "operationId": "oauth_decide_authorization",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Where to send the browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AuthorizationDecisionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or untrusted app",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Super admins and impersonated sessions cannot connect apps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MCP is off because APP_BASE_URL is not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The app's client metadata could not be loaded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/oauth/connections": {
+      "get": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "List the apps connected to the caller's account, most recently used first by default.",
+        "description": "Fields: `id`, `client_name`, `created_at`, `last_used_at`.",
+        "operationId": "oauth_list_connections",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connected apps of the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_OauthConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/oauth/connections/{id}": {
+      "delete": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Disconnect an app from the caller's account; its tokens stop working at once.",
+        "operationId": "oauth_delete_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Connection UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "App disconnected"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no such connection",
             "content": {
               "application/json": {
                 "schema": {
@@ -9355,6 +9782,50 @@
         }
       }
     },
+    "/oauth/token": {
+      "post": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Exchange an authorization code or refresh token for new tokens.",
+        "operationId": "oauth_token",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "New access and refresh token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 6749 error object with `error` and `error_description`"
+          },
+          "404": {
+            "description": "MCP is off because APP_BASE_URL is not set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/readyz": {
       "get": {
         "tags": [
@@ -9682,6 +10153,94 @@
               "user": {
                 "$ref": "#/components/schemas/AuthUserSummary",
                 "description": "The effective user: the impersonated one while an impersonation is active."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_AuthorizationDecisionResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Where the browser goes after the user decided.",
+            "required": [
+              "redirect_to"
+            ],
+            "properties": {
+              "redirect_to": {
+                "type": "string"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_AuthorizationPreview": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "What the consent page shows about an authorization request.",
+            "required": [
+              "client_name",
+              "client_host",
+              "redirect_host",
+              "redirect_is_local"
+            ],
+            "properties": {
+              "client_host": {
+                "type": "string",
+                "description": "Host that vouches for the client by serving its metadata."
+              },
+              "client_name": {
+                "type": "string",
+                "description": "Name the client gives itself."
+              },
+              "redirect_host": {
+                "type": "string",
+                "description": "Host the browser returns to."
+              },
+              "redirect_is_local": {
+                "type": "boolean",
+                "description": "Whether that is the user's own computer, where any program could be listening."
               }
             }
           },
@@ -10988,6 +11547,87 @@
                       "type": "string",
                       "format": "date-time",
                       "description": "Timestamp when the user account was last updated."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_OauthConnection": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "An app that may act as the user at the MCP endpoint.",
+                  "required": [
+                    "id",
+                    "client_name",
+                    "created_at",
+                    "last_used_at"
+                  ],
+                  "properties": {
+                    "client_name": {
+                      "type": "string",
+                      "description": "Name the app gave itself when the user connected it."
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "last_used_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the app last obtained tokens, which it does every few minutes while in use."
                     }
                   }
                 }
@@ -14569,6 +15209,172 @@
           }
         }
       },
+      "AuthorizationDecisionRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/oauth/authorization`.",
+        "required": [
+          "request",
+          "approve"
+        ],
+        "properties": {
+          "approve": {
+            "type": "boolean",
+            "description": "Whether the user lets the client act on their behalf."
+          },
+          "request": {
+            "$ref": "#/components/schemas/AuthorizationRequest"
+          }
+        }
+      },
+      "AuthorizationDecisionResponse": {
+        "type": "object",
+        "description": "Where the browser goes after the user decided.",
+        "required": [
+          "redirect_to"
+        ],
+        "properties": {
+          "redirect_to": {
+            "type": "string"
+          }
+        }
+      },
+      "AuthorizationPreview": {
+        "type": "object",
+        "description": "What the consent page shows about an authorization request.",
+        "required": [
+          "client_name",
+          "client_host",
+          "redirect_host",
+          "redirect_is_local"
+        ],
+        "properties": {
+          "client_host": {
+            "type": "string",
+            "description": "Host that vouches for the client by serving its metadata."
+          },
+          "client_name": {
+            "type": "string",
+            "description": "Name the client gives itself."
+          },
+          "redirect_host": {
+            "type": "string",
+            "description": "Host the browser returns to."
+          },
+          "redirect_is_local": {
+            "type": "boolean",
+            "description": "Whether that is the user's own computer, where any program could be listening."
+          }
+        }
+      },
+      "AuthorizationRequest": {
+        "type": "object",
+        "description": "OAuth authorization request, as the client put it in the URL of the consent page.",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "URL of the client's metadata document.",
+            "default": ""
+          },
+          "code_challenge": {
+            "type": "string",
+            "description": "PKCE challenge.",
+            "default": ""
+          },
+          "code_challenge_method": {
+            "type": "string",
+            "description": "Must be `S256`.",
+            "default": ""
+          },
+          "redirect_uri": {
+            "type": "string",
+            "default": ""
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "URL of the MCP endpoint the client wants to use.",
+            "default": null
+          },
+          "response_type": {
+            "type": "string",
+            "description": "Must be `code`.",
+            "default": ""
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque value handed back to the client.",
+            "default": null
+          }
+        }
+      },
+      "AuthorizationServerMetadata": {
+        "type": "object",
+        "description": "RFC 8414 metadata of this authorization server.",
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "response_types_supported",
+          "grant_types_supported",
+          "code_challenge_methods_supported",
+          "token_endpoint_auth_methods_supported",
+          "scopes_supported",
+          "client_id_metadata_document_supported",
+          "authorization_response_iss_parameter_supported"
+        ],
+        "properties": {
+          "authorization_endpoint": {
+            "type": "string"
+          },
+          "authorization_response_iss_parameter_supported": {
+            "type": "boolean"
+          },
+          "client_id_metadata_document_supported": {
+            "type": "boolean"
+          },
+          "code_challenge_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "grant_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "response_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint": {
+            "type": "string"
+          },
+          "token_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "AvatarStyle": {
         "type": "string",
         "description": "Visual seed-avatar variant persisted per user account (`\"emblem\"` default or `\"critter\"`).",
@@ -16078,6 +16884,35 @@
           "approval_decided"
         ]
       },
+      "OauthConnection": {
+        "type": "object",
+        "description": "An app that may act as the user at the MCP endpoint.",
+        "required": [
+          "id",
+          "client_name",
+          "created_at",
+          "last_used_at"
+        ],
+        "properties": {
+          "client_name": {
+            "type": "string",
+            "description": "Name the app gave itself when the user connected it."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the app last obtained tokens, which it does every few minutes while in use."
+          }
+        }
+      },
       "OverrideApprovalsRequest": {
         "type": "object",
         "description": "Request payload for overriding the approvals of an emergency change.",
@@ -16388,6 +17223,44 @@
           "medium",
           "low"
         ]
+      },
+      "ProtectedResourceMetadata": {
+        "type": "object",
+        "description": "RFC 9728 metadata of the MCP endpoint.",
+        "required": [
+          "resource",
+          "resource_name",
+          "authorization_servers",
+          "scopes_supported",
+          "bearer_methods_supported"
+        ],
+        "properties": {
+          "authorization_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bearer_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "resource": {
+            "type": "string",
+            "description": "URL of the MCP endpoint, exactly as clients must enter it."
+          },
+          "resource_name": {
+            "type": "string"
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "PublicCaptchaConfig": {
         "type": "object",
@@ -17537,6 +18410,92 @@
           }
         }
       },
+      "TokenRequest": {
+        "type": "object",
+        "description": "Form fields of `POST /oauth/token`.",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "default": ""
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Authorization code (`authorization_code` only).",
+            "default": null
+          },
+          "code_verifier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PKCE verifier (`authorization_code` only).",
+            "default": null
+          },
+          "grant_type": {
+            "type": "string",
+            "description": "`authorization_code` or `refresh_token`.",
+            "default": ""
+          },
+          "redirect_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The redirect URI of the authorization request (`authorization_code` only).",
+            "default": null
+          },
+          "refresh_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Refresh token (`refresh_token` only).",
+            "default": null
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "description": "Successful response of `POST /oauth/token`.",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "refresh_token",
+          "scope"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lifetime of the access token in seconds.",
+            "minimum": 0
+          },
+          "refresh_token": {
+            "type": "string",
+            "description": "Replaces the refresh token that was sent, if any."
+          },
+          "scope": {
+            "type": "string"
+          },
+          "token_type": {
+            "type": "string"
+          }
+        }
+      },
       "UpdateCaptchaSettingsRequest": {
         "type": "object",
         "description": "Partial `PATCH` request body for updating the singleton CAPTCHA settings.",
@@ -18165,6 +19124,10 @@
     {
       "name": "auth",
       "description": "Authentication, session refresh, and JWKS"
+    },
+    {
+      "name": "oauth",
+      "description": "OAuth 2.1 authorization of MCP clients and the apps users have connected"
     },
     {
       "name": "sync",

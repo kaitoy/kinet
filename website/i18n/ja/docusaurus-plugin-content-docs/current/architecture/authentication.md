@@ -13,6 +13,7 @@ kinet は標準的な RFC 7517 JWKS エンドポイント（`/.well-known/jwks.j
 |---|---|---|---|
 | **アクセストークン (RS256 JWT)** | ブラウザメモリに保持、`Authorization: Bearer <token>` で送信 | 最大 15 分（`JWT_ACCESS_TTL_SECS`、デフォルト `900`） | API リクエスト（`aud: kinet-api`）と、`operator`・`admin`・`super_admin` セッションに限り PowerSync 同期ストリーム（`aud: kinet-powersync`）を認証。`requester` のトークンには `aud: kinet-api` のみが付与され、PowerSync では拒否される。`sub`、`iss`、`aud`、`exp`、`kinet_role`、`kinet_tenant` およびユーザー単位のトークンバージョン（`tv`）を含む。API リクエストごとにアカウントとテナントが有効であること、ロールとトークンバージョンが一致すること、および `kinet_impersonation` が進行中であることを検証する。 |
 | **リフレッシュトークン (不透明)** | `kinet_refresh` `HttpOnly; SameSite=Lax; Path=/api/v1/auth` Cookie（`COOKIE_SECURE=true` 時は `Secure` 付与） | 30 日（`REFRESH_TTL_DAYS`、デフォルト `30`） | リフレッシュごとにローテーション。サーバー側では SHA-256 ハッシュのみを保存。 |
+| **MCP トークン (不透明)** | 接続した AI アプリが保持し、`Authorization: Bearer <token>` で `/mcp` に送信 | アクセス: JWT と同じ。リフレッシュ: `REFRESH_TTL_DAYS`（使用のたびに更新） | [AI エージェント](../guides/ai-agents.md)がユーザーとして操作するためのトークン。`/mcp` 専用で、REST API と PowerSync では拒否される。SHA-256 ハッシュのみを保存。 |
 
 ローカルアカウントのパスワードは **Argon2id** でハッシュ化されます。
 
@@ -55,6 +56,16 @@ sequenceDiagram
   PS->>API: GET /.well-known/jwks.json (公開鍵をキャッシュ)
   PS-->>Browser: 認可済み同期ストリーム (operator/admin のみ)
 ```
+
+## MCP クライアント向けの OAuth 2.1 {#mcp-oauth}
+
+kinet は [MCP エンドポイント](../guides/ai-agents.md)のための OAuth 2.1 認可サーバーを兼ねています。`APP_BASE_URL` を設定すると有効になり、その値が発行者（issuer）になります。
+
+- **ディスカバリー**: 認証なしで `/mcp` にアクセスすると、`/.well-known/oauth-protected-resource/mcp`（RFC 9728）を示す `401` が返ります。そこに記載された認可サーバーの情報は `/.well-known/oauth-authorization-server`（RFC 8414）で公開しています。
+- **クライアント**は Client ID Metadata Document で自身を識別します。`kinet-api` はこの文書を HTTPS で、リダイレクトをたどらずに、`MCP_CLIENT_HOSTS` のホストからだけ取得します。そのため、これらのホストへの外向き通信が必要です。リダイレクト先は文書の記載と完全に一致しなければなりません。例外はユーザー自身のコンピューターで動くアプリのポート番号だけです。
+- **同意**: サインイン中のユーザーが、接続ごとに `/oauth/authorize` で確認します。このページはほかのサイトに埋め込めません。
+- **コードとトークン**: `S256` による PKCE が必須です。認可コードは 60 秒以内に 1 回だけ使えます。リフレッシュトークンは使用のたびに交換されます。使用済みのコードが再び使われた場合や、リフレッシュトークンが最初の使用から 30 秒を過ぎて再び使われた場合は、接続全体が終了します。
+- **失効**: ユーザーのセッションを失効させる操作は、接続もすべて終了させます。ユーザーは **Profile** ページで接続を個別に解除することもできます。ユーザーの現在のロールと状態はリクエストごとに確認されるため、[上位のロール](../guides/ai-agents.md#role-changes)への変更は、再同意なしで既存の接続にも適用されます。
 
 ## 無停止での RS256 鍵ローテーション {#zero-downtime-rs256-key-rotation}
 

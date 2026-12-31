@@ -7,7 +7,7 @@ import {
   getCurrentUser,
 } from '@/shared/api';
 import { clearAvatarCache } from '@/shared/avatarCache';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
 import { MAX_AVATAR_UPLOAD_BYTES, ProfileView } from '../ProfileView';
 
 const ATTACHMENTS = {
@@ -16,6 +16,17 @@ const ATTACHMENTS = {
   part_bytes: 0,
   single_upload_max_bytes: 0,
 };
+
+/** Answers the requests of the cards embedded in the profile page, and others with a 404. */
+function embeddedCardResponse(url: string): Response {
+  if (url.startsWith('/api/v1/oauth/connections?')) {
+    return jsonResponse(pageOf([]));
+  }
+  if (url === '/api/v1/notifications/preferences') {
+    return jsonResponse({ email_delivery_enabled: true, items: [] });
+  }
+  return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+}
 
 describe('ProfileView', () => {
   const originalFetch = globalThis.fetch;
@@ -91,10 +102,7 @@ describe('ProfileView', () => {
           avatar_style: body.avatar_style,
         });
       }
-      if (url === '/api/v1/notifications/preferences') {
-        return jsonResponse({ email_delivery_enabled: true, items: [] });
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+      return embeddedCardResponse(url);
     }) as typeof fetch;
 
     const onBack = vi.fn();
@@ -171,10 +179,7 @@ describe('ProfileView', () => {
           headers: { 'Content-Type': 'image/png' },
         });
       }
-      if (url === '/api/v1/notifications/preferences') {
-        return jsonResponse({ email_delivery_enabled: true, items: [] });
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+      return embeddedCardResponse(url);
     }) as typeof fetch;
 
     render(
@@ -245,10 +250,7 @@ describe('ProfileView', () => {
       if (url === '/api/v1/auth/me' && init?.method === 'PATCH') {
         return patchDeferred;
       }
-      if (url === '/api/v1/notifications/preferences') {
-        return jsonResponse({ email_delivery_enabled: true, items: [] });
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+      return embeddedCardResponse(url);
     }) as typeof fetch;
 
     render(
@@ -318,10 +320,7 @@ describe('ProfileView', () => {
         resendCalls += 1;
         return new Response(null, { status: 204 });
       }
-      if (url === '/api/v1/notifications/preferences') {
-        return jsonResponse({ email_delivery_enabled: true, items: [] });
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+      return embeddedCardResponse(url);
     }) as typeof fetch;
 
     render(
@@ -363,10 +362,7 @@ describe('ProfileView', () => {
       if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
         return jsonResponse(user);
       }
-      if (url === '/api/v1/notifications/preferences') {
-        return jsonResponse({ email_delivery_enabled: true, items: [] });
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+      return embeddedCardResponse(url);
     }) as typeof fetch;
 
     render(
@@ -459,10 +455,7 @@ describe('ProfileView', () => {
       if (url === '/api/v1/auth/me/resend-verification' && init?.method === 'POST') {
         return responses.shift() ?? jsonResponse({ code: 'internal_error', message: 'boom' }, 500);
       }
-      if (url === '/api/v1/notifications/preferences') {
-        return jsonResponse({ email_delivery_enabled: true, items: [] });
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+      return embeddedCardResponse(url);
     }) as typeof fetch;
 
     render(
@@ -522,10 +515,7 @@ describe('ProfileView', () => {
           409,
         );
       }
-      if (url === '/api/v1/notifications/preferences') {
-        return jsonResponse({ email_delivery_enabled: true, items: [] });
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+      return embeddedCardResponse(url);
     }) as typeof fetch;
 
     render(
@@ -568,10 +558,7 @@ describe('ProfileView', () => {
             : user,
         );
       }
-      if (url === '/api/v1/notifications/preferences') {
-        return jsonResponse({ email_delivery_enabled: true, items: [] });
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+      return embeddedCardResponse(url);
     }) as typeof fetch;
 
     render(

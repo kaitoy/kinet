@@ -11,6 +11,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use uuid::Uuid;
 
+use crate::auth::middleware::bearer_token;
 use crate::auth::routes::{extract_cookie, hash_token, REFRESH_COOKIE_NAME};
 use crate::auth::{AuthUser, Role};
 use crate::error::ApiError;
@@ -49,16 +50,9 @@ impl FromRequestParts<AppState> for OperatorDocAuth {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        if let Some(raw_auth) = parts.headers.get(header::AUTHORIZATION) {
-            let auth_str = raw_auth.to_str().map_err(|_| ApiError::Unauthorized)?;
-            let (scheme, token) = auth_str.split_once(' ').ok_or(ApiError::Unauthorized)?;
-            if !scheme.eq_ignore_ascii_case("bearer") {
-                return Err(ApiError::Unauthorized);
-            }
-            let token = token.trim();
-            if token.is_empty() {
-                return Err(ApiError::Unauthorized);
-            }
+        // A malformed header is refused rather than ignored in favor of the cookie.
+        if parts.headers.contains_key(header::AUTHORIZATION) {
+            let token = bearer_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
             let user = AuthUser::from_access_token(state, token).await?;
             if !user.role.is_workbench_role() {
                 return Err(ApiError::Forbidden);
@@ -223,15 +217,12 @@ fn render_scalar_html(nonce: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use axum::body::Body;
     use axum::http::{header, Request, StatusCode};
     use sqlx::postgres::PgPoolOptions;
     use tower::ServiceExt;
 
     use super::{generate_csp_nonce, render_scalar_html, SCALAR_STANDALONE_JS};
-    use crate::auth::jwt::JwtService;
     use crate::build_router;
     use crate::config::Config;
     use crate::AppState;
@@ -241,39 +232,7 @@ mod tests {
         let pool = PgPoolOptions::new()
             .connect_lazy(&config.database_url)
             .expect("lazy pool");
-        let jwt = Arc::new(
-            JwtService::generate_ephemeral(config.jwt_issuer.clone(), config.jwt_access_ttl_secs)
-                .expect("ephemeral jwt"),
-        );
-        let upload_limiter = Arc::new(crate::attachments::UploadConcurrencyLimiter::from_config(
-            &config,
-        ));
-        let password_limiter = Arc::new(crate::auth::password::PasswordHashLimiter::new(
-            config.password_hash_max_concurrent,
-            std::time::Duration::from_millis(config.password_hash_acquire_timeout_ms),
-        ));
-        let suggestions_rate_limiter =
-            Arc::new(crate::tickets::suggestions::SuggestionsRateLimiter::new(
-                config.suggestions_max_per_tenant_per_minute,
-            ));
-        let state = AppState {
-            pool,
-            config: Arc::new(config),
-            jwt,
-            decision: None,
-            suggestions_rate_limiter,
-            storage: None,
-            upload_limiter,
-            password_limiter,
-            avatar_uploads: Arc::new(crate::users::avatar::AvatarUploadLimiter::default()),
-            cipher: Arc::new(crate::crypto::SecretCipher::for_test_ephemeral()),
-            email_sender: Arc::new(crate::notifications::smtp::LettreEmailSender),
-            captcha_verifier: Arc::new(
-                crate::captcha::verify::ReqwestCaptchaVerifier::new()
-                    .expect("test captcha verifier"),
-            ),
-        };
-        build_router(state)
+        build_router(AppState::for_test(pool, config))
     }
 
     #[tokio::test]

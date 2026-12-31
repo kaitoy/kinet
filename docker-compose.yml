@@ -136,6 +136,8 @@ services:
       MAX_OPEN_UPLOAD_SESSIONS_PER_USER: "${MAX_OPEN_UPLOAD_SESSIONS_PER_USER:-}"
       # Outbound email notifications and secret encryption (leave SMTP_ENABLED empty/false to disable)
       APP_BASE_URL: "${APP_BASE_URL:-}"
+      # Hosts whose MCP clients may connect to /mcp (needs APP_BASE_URL); empty is claude.ai
+      MCP_CLIENT_HOSTS: "${MCP_CLIENT_HOSTS:-}"
       # Self-service sign-up (also needs APP_BASE_URL and SMTP); empty MAX_TENANTS is no limit
       SIGNUP_ENABLED: "${SIGNUP_ENABLED:-}"
       MAX_TENANTS: "${MAX_TENANTS:-}"
