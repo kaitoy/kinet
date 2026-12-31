@@ -21,10 +21,22 @@ Passwords for local accounts are hashed with **Argon2id**.
 
 To protect accounts against online password guessing and prevent unauthenticated sign-in bursts from exhausting memory:
 
-- **Failed sign-in lockout**: `kinet-api` tracks failed sign-in attempts per account (tenant and email) and per client IP address. Once the configured threshold is reached (default `5` failures per account or `20` per IP within 15 minutes), further attempts are blocked with HTTP `429 Too Many Requests` and a `Retry-After` header. Continued failures within the window double the lockout duration progressively up to the configured cap (default 1 hour). A successful sign-in clears that account's failure counter. Entering a wrong current password when changing your own password counts as a failed sign-in too. Lockouts apply identically for nonexistent accounts and tenants so responses do not disclose whether an account exists.
+- **Failed sign-in lockout**: `kinet-api` tracks failed sign-in attempts per account (tenant and email) and per client IP address. Once the configured threshold is reached (default `5` failures per account or `20` per IP within 15 minutes), further attempts are blocked with HTTP `429 Too Many Requests` and a `Retry-After` header. Continued failures within the window double the lockout duration progressively up to the configured cap (default 1 hour). A successful sign-in clears that account's failure counter (when two-factor authentication is required, the counter is cleared only after the 6-digit verification code succeeds). Entering a wrong current password when changing your own password or changing two-factor authentication counts as a failed sign-in too. Lockouts apply identically for nonexistent accounts and tenants so responses do not disclose whether an account exists.
 - **Bounded Argon2id concurrency**: Simultaneous Argon2id hashing and verification operations are capped (default `4`). If all slots remain busy past the configured wait timeout, requests fail fast with HTTP `503 Service Unavailable` and a `Retry-After` header.
 
 See [Sign-in rate limiting and password hashing](../operations/configuration.md#sign-in-rate-limiting) for all tunable environment variables, including `TRUSTED_PROXY_HOPS` when running behind a reverse proxy or CDN.
+
+## Two-factor authentication (TOTP MFA) {#two-factor-authentication}
+
+kinet supports time-based one-time password (TOTP) two-factor authentication for password sign-in. It works with standard authenticator apps that generate 6-digit, 30-second codes, including Google Authenticator, Microsoft Authenticator, and FreeOTP.
+
+- **Two-step password sign-in**: After you enter a valid password, accounts that have two-factor authentication enabled—or that belong to a tenant where administrators require it—proceed to a 5-minute verification step. Enter the current 6-digit code from your authenticator app and click **Verify & Sign In** to finish signing in. Inactive accounts and inactive tenants are rejected immediately after the password check without prompting for a verification code.
+- **First-time enrollment**: When an account requires two-factor authentication but does not yet have an authenticator app registered, the sign-in screen shows **Set up two-factor authentication** with a QR code and a copyable **Manual setup key**. Scan the QR code (or enter the key manually) in your authenticator app and submit a valid 6-digit code. The authenticator app is saved only after that code is verified.
+- **Expired or interrupted verification**: If the 5-minute verification window expires—or if your password is changed or your authenticator app is reset while you are signing in—kinet returns you to the password form to start again. Select **Back** at any time to cancel verification and return to the password form.
+- **Replay protection and lockout integration**: Each 6-digit verification code can be used only once. Invalid or replayed codes keep you on the verification step while your account is unlocked and count toward the same progressive failed-login lockout as wrong passwords. A valid password alone does not clear the account's failed-attempt counter until the verification code succeeds.
+- **Remember this device for 30 days**: Check **Remember this device for 30 days** during verification to store an encrypted, `HttpOnly` browser cookie on that browser. While valid, the same browser skips the 6-digit code prompt across sign-outs for 30 days. Remembered devices never bypass first-time enrollment and are automatically invalidated whenever the user's password is changed or reset, two-factor authentication is disabled, or a new authenticator app is registered or reset.
+
+Users manage voluntary enrollment from their **Profile** page (see [Operator Workbench](../guides/operator-workbench.md#two-factor-authentication) and [Requester Portal](../guides/requester-portal.md#two-factor-authentication)). Tenant administrators can manage per-user status, reset lost authenticators, and enforce MFA tenant-wide (see [Administration](../guides/administration.md#security)), while super administrators manage tenant enforcement and their own account from [Platform administration](../guides/platform-administration.md#super-admin-mfa).
 
 ## Self-service sign-up {#sign-up}
 
@@ -39,6 +51,7 @@ Active refresh tokens and API access tokens are also revoked immediately wheneve
 - Deactivates a user
 - Downgrades a user's role
 - Resets a user's password
+- Resets a user's two-factor authentication (**Reset 2FA**)
 - Disables a tenant (which also ends active impersonations of that tenant's users)
 - Runs a `seed-*` command for an existing account
 

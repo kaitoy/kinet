@@ -16,9 +16,20 @@ The **Operator Workbench** (`/ops`) is the primary workspace for `Admin` and `Op
 - **Commands (Ctrl+K)** and **New Ticket** *(centered)*: Primary workspace actions anchored in the center of the top header — open the Command Palette (`Ctrl+K` / `Cmd+K`) or the ticket creation modal (`c`).
 - **Notifications bell**: Displays your unread notification count, opens the unread notifications dropdown, and links to full notification history (see [Notifications](./notifications.md)).
 - **Account menu (avatar button)**: Click your circular avatar button at the top right to open the account menu:
-  - **Your name, email & role badge**: Displays your role (`Admin` or `Operator`) and opens the **Profile** page, where you can view your account details and email verification status (**Verified** or **Unverified**, with a **Resend verification email** button whenever verification is pending so you can enable outbound notification emails), upload or remove a custom avatar image (`PNG`, `JPEG`, `WebP`, or `GIF` up to 2 MiB; automatically resized to fit within 256×256 pixels and stripped of EXIF and other embedded metadata), choose the generated fallback **Avatar style** (**Kinet Emblem** or **Kinetic Critter**), and change your password. Under **Password**, enter your current password and the new one twice, then click **Change password**. You stay signed in in this browser and are signed out everywhere else. If you have forgotten your current password, ask an administrator to reset it. **Connected apps** lists the [AI agents](./ai-agents.md) that can act as you.
+  - **Your name, email & role badge**: Displays your role (`Admin` or `Operator`) and opens the **Profile** page, where you can view your account details and email verification status (**Verified** or **Unverified**, with a **Resend verification email** button whenever verification is pending so you can enable outbound notification emails), upload or remove a custom avatar image (`PNG`, `JPEG`, `WebP`, or `GIF` up to 2 MiB; automatically resized to fit within 256×256 pixels and stripped of EXIF and other embedded metadata), choose the generated fallback **Avatar style** (**Kinet Emblem** or **Kinetic Critter**), change your password, and manage [two-factor authentication](#two-factor-authentication). Under **Password**, enter your current password and the new one twice, then click **Change password**. You stay signed in in this browser and are signed out everywhere else. If you have forgotten your current password, ask an administrator to reset it. **Connected apps** lists the [AI agents](./ai-agents.md) that can act as you.
   - **Display mode toggle (`LIGHT` / `DARK`)**: Click the centered sun/moon pill toggle to switch between light and dark appearance directly inside the menu.
   - **Sign Out**: Clears local sync state and signs you out. If some of your changes have not reached the server yet, a warning appears first, because signing out discards them.
+
+### Two-factor authentication {#two-factor-authentication}
+
+On your **Profile** page, the **Two-factor authentication** card shows your current status (**Disabled**, **Pending setup**, or **Enabled**) and lets you protect your account with a 6-digit code from a standard authenticator app:
+
+- **Enable**: Enter your **Current password** and click **Enable two-factor authentication**. Your current session stays signed in, and you will scan a QR code or enter a manual setup key at your next password sign-in.
+- **Disable**: Enter your **Current password** and click **Disable two-factor authentication**. Disabling clears your registered authenticator app and invalidates any remembered devices.
+- **Organization enforcement**: When your organization enforces MFA, the card displays **Enforced by organization** (along with **Pending setup** or **Enrolled**) and disables self-removal.
+- **Lost device recovery**: If you lose access to your authenticator app, contact a tenant administrator to use **Reset 2FA** from **Administration → Users**.
+
+For details on the two-step sign-in flow, replay protection, and **Remember this device for 30 days**, see [Two-factor authentication (TOTP MFA)](../architecture/authentication.md#two-factor-authentication).
 
 ### Sync status badge
 
@@ -47,7 +58,8 @@ Each badge pairs a monochrome status icon with an explicit text label so connect
   - `ARC` **Archive Search** — Full-history PostgreSQL search across active and archived tickets.
   - `NTF` **Notifications** — Full history of your read and unread notifications (see [Notification history](./notifications.md#notification-history)).
 - **Administration** *(visible to Admins only)*:
-  - `USR` **Users** — User provisioning, roles, deactivation, and password resets.
+  - `USR` **Users** — User provisioning, roles, 2FA management, deactivation, and password resets.
+  - `SEC` **Security** — Tenant-wide security policy, including requiring multi-factor authentication.
   - `GRP` **User Groups** — Operator groups used for ticket assignment.
   - `QUE` **Queues** — Custom queues shown under **Views**.
   - `POL` **Approval Policies** — Which Change Requests and Requests need approval, and by whom.

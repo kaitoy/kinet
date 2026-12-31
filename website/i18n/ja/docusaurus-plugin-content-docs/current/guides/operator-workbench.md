@@ -16,9 +16,20 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
 - **Commands (Ctrl+K)** と **New Ticket** *（中央配置）*: ヘッダー中央に配置された主要アクション。コマンドパレット（`Ctrl+K` / `Cmd+K`）またはチケット作成モーダル（`c`）を開きます。
 - **通知ベル**: 未読通知の件数を表示し、未読ドロップダウンと通知履歴へのリンクを開きます（[通知](./notifications.md) を参照）。
 - **アカウントメニュー（アバターボタン）**: ヘッダー右端のアバターボタンをクリックするとアカウントメニューが開きます。
-  - **ユーザー名・メールアドレス・ロールバッジ**: 自身のロール（`Admin` または `Operator`）を表示し、クリックすると **Profile** ページが開きます。Profile ページではアカウント情報とメールアドレスの確認状態（**Verified** または **Unverified**。未確認の場合は **Resend verification email** から確認リンクを再送して通知メールを有効化できます）の確認、カスタムアバター画像（`PNG`・`JPEG`・`WebP`・`GIF`、最大 2 MiB。256×256 ピクセル以内に自動リサイズされ、EXIF などの埋め込みメタデータは削除されます）のアップロード/削除、および画像未設定時の生成 **Avatar style**（**Kinet Emblem** または **Kinetic Critter**）の切り替え、パスワードの変更を行えます。パスワードを変更するには、**Password** で現在のパスワードと新しいパスワード（確認のため 2 回）を入力し、**Change password** をクリックします。このブラウザのサインインは維持され、ほかの端末やブラウザからはサインアウトされます。現在のパスワードを忘れた場合は、管理者にリセットを依頼してください。**Connected apps** には、あなたとして操作できる [AI エージェント](./ai-agents.md)が表示されます。
+  - **ユーザー名・メールアドレス・ロールバッジ**: 自身のロール（`Admin` または `Operator`）を表示し、クリックすると **Profile** ページが開きます。Profile ページではアカウント情報とメールアドレスの確認状態（**Verified** または **Unverified**。未確認の場合は **Resend verification email** から確認リンクを再送して通知メールを有効化できます）の確認、カスタムアバター画像（`PNG`・`JPEG`・`WebP`・`GIF`、最大 2 MiB。256×256 ピクセル以内に自動リサイズされ、EXIF などの埋め込みメタデータは削除されます）のアップロード/削除、画像未設定時の生成 **Avatar style**（**Kinet Emblem** または **Kinetic Critter**）の切り替え、パスワードの変更、および[二要素認証](#two-factor-authentication)の管理を行えます。パスワードを変更するには、**Password** で現在のパスワードと新しいパスワード（確認のため 2 回）を入力し、**Change password** をクリックします。このブラウザのサインインは維持され、ほかの端末やブラウザからはサインアウトされます。現在のパスワードを忘れた場合は、管理者にリセットを依頼してください。**Connected apps** には、あなたとして操作できる [AI エージェント](./ai-agents.md)が表示されます。
   - **表示モードトグル（`LIGHT` / `DARK`）**: 中央の太陽 / 月ピルトグルをクリックしてライト / ダーク表示を切り替えられます。
   - **Sign Out**: ローカル同期データをクリアしてサインアウトします。サーバーにまだ届いていない変更があるときは、サインアウトするとその変更が失われるため、先に警告が表示されます。
+
+### 二要素認証 {#two-factor-authentication}
+
+**Profile** ページの **Two-factor authentication** カードには現在の状態（**Disabled**、**Pending setup**、または **Enabled**）が表示され、標準的な認証アプリの 6 桁コードでアカウントを保護できます。
+
+- **有効化**: **Current password** を入力し、**Enable two-factor authentication** をクリックします。現在のセッションは維持され、次回のパスワードサインイン時に QR コードのスキャンまたは手動セットアップキーの入力を求められます。
+- **無効化**: **Current password** を入力し、**Disable two-factor authentication** をクリックします。無効化すると登録済みの認証アプリが削除され、記憶済みブラウザがすべて無効化されます。
+- **組織による必須化**: 組織で MFA が必須化されている場合は、カードに **Enforced by organization**（および **Pending setup** または **Enrolled**）が表示され、自身での無効化はできなくなります。
+- **デバイス紛失時の復旧**: 認証アプリへアクセスできなくなった場合は、テナント管理者に連絡し、**Administration → Users** から **Reset 2FA** を実行してもらってください。
+
+2 段階サインイン、リプレイ防止、および **Remember this device for 30 days** の詳細は[二要素認証（TOTP MFA）](../architecture/authentication.md#two-factor-authentication)を参照してください。
 
 ### 同期ステータスバッジ {#sync-status-badge}
 
@@ -47,7 +58,8 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
   - `ARC` **Archive Search** — アクティブおよびアーカイブ済みチケットを横断する PostgreSQL 全履歴検索。
   - `NTF` **Notifications** — 既読・未読を含む自分の通知履歴一覧（[通知履歴](./notifications.md#notification-history) を参照）。
 - **Administration** *(Admin ロールのみ表示)*:
-  - `USR` **Users** — ユーザー作成、ロール変更、無効化、パスワードリセット。
+  - `USR` **Users** — ユーザー作成、ロール変更、2FA 管理、無効化、パスワードリセット。
+  - `SEC` **Security** — 多要素認証の必須化など、テナント全体のセキュリティポリシー管理。
   - `GRP` **User Groups** — チケットの割り当てに使うオペレーターグループの管理。
   - `QUE` **Queues** — **Views** に表示するカスタムキューの管理。
   - `POL` **Approval Policies** — 承認が必要な Change Request・Request の条件と承認者の管理。
