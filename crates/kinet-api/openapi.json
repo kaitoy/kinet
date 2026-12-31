@@ -643,7 +643,7 @@
             }
           },
           "400": {
-            "description": "Validation error, or unknown status, field, user, or group",
+            "description": "Validation error, or unknown status, field, option, user, or group",
             "content": {
               "application/json": {
                 "schema": {
@@ -721,7 +721,7 @@
             }
           },
           "400": {
-            "description": "Validation error, or unknown status, field, user, or group",
+            "description": "Validation error, or unknown status, field, option, user, or group",
             "content": {
               "application/json": {
                 "schema": {
@@ -5980,7 +5980,7 @@
             }
           },
           "409": {
-            "description": "Field is referenced by existing or archived tickets",
+            "description": "Field is referenced by existing or archived tickets, or by an active approval policy",
             "content": {
               "application/json": {
                 "schema": {

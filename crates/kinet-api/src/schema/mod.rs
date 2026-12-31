@@ -816,9 +816,7 @@ impl TicketSchemaSnapshot {
         field_key: &str,
         option_key: &str,
     ) -> bool {
-        self.detail_fields_for_type(ticket_type)
-            .into_iter()
-            .find(|f| f.definition.is_active && f.definition.field_key == field_key)
+        self.active_detail_field(ticket_type, field_key)
             .is_some_and(|f| {
                 f.options
                     .iter()
@@ -855,6 +853,17 @@ impl TicketSchemaSnapshot {
             .filter(|f| f.definition.is_active)
             .map(|f| f.definition.field_key.as_str())
             .collect()
+    }
+
+    /// Return the active `detail` field `key` scoped to `global` or `ticket_type`.
+    pub fn active_detail_field(
+        &self,
+        ticket_type: TicketType,
+        key: &str,
+    ) -> Option<&FieldWithOptions> {
+        self.detail_fields_for_type(ticket_type)
+            .into_iter()
+            .find(|f| f.definition.is_active && f.definition.field_key == key)
     }
 
     /// Validate a ticket priority, grandfathering an unchanged inactive priority when `existing` matches.

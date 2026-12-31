@@ -5216,7 +5216,7 @@ export type ApprovalPoliciesCreateData = {
 
 export type ApprovalPoliciesCreateErrors = {
     /**
-     * Validation error, or unknown status, field, user, or group
+     * Validation error, or unknown status, field, option, user, or group
      */
     400: ErrorResponse;
     /**
@@ -5292,7 +5292,7 @@ export type ApprovalPoliciesUpdateData = {
 
 export type ApprovalPoliciesUpdateErrors = {
     /**
-     * Validation error, or unknown status, field, user, or group
+     * Validation error, or unknown status, field, option, user, or group
      */
     400: ErrorResponse;
     /**
@@ -8044,7 +8044,7 @@ export type SchemaDeleteFieldErrors = {
      */
     404: ErrorResponse;
     /**
-     * Field is referenced by existing or archived tickets
+     * Field is referenced by existing or archived tickets, or by an active approval policy
      */
     409: ErrorResponse;
 };

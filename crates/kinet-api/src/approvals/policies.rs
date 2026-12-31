@@ -12,14 +12,14 @@ use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::supports_approvals;
+use super::{comparable_text, supports_approvals};
 use crate::auth::AdminUser;
 use crate::domain::TicketType;
 use crate::error::{ApiError, ErrorResponse};
 use crate::groups::validate_name;
 use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
 use crate::response::{ApiOk, ApiResponse};
-use crate::schema::TicketSchemaSnapshot;
+use crate::schema::{FieldKind, TicketSchemaSnapshot};
 use crate::AppState;
 
 pub(super) const MAX_APPROVERS: usize = 100;
@@ -201,7 +201,7 @@ pub async fn list_policies(
     request_body = ApprovalPolicyRequest,
     responses(
         (status = 201, description = "Created approval policy", body = ApiResponse<ApprovalPolicyResponse>),
-        (status = 400, description = "Validation error, or unknown status, field, user, or group", body = ErrorResponse),
+        (status = 400, description = "Validation error, or unknown status, field, option, user, or group", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
     )
@@ -226,7 +226,7 @@ pub async fn create_policy(
     request_body = ApprovalPolicyRequest,
     responses(
         (status = 200, description = "Replaced approval policy", body = ApiResponse<ApprovalPolicyResponse>),
-        (status = 400, description = "Validation error, or unknown status, field, user, or group", body = ErrorResponse),
+        (status = 400, description = "Validation error, or unknown status, field, option, user, or group", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "Policy not found", body = ErrorResponse),
@@ -279,7 +279,7 @@ async fn save_policy(
     state: &AppState,
     tenant_id: Uuid,
     existing: Option<Uuid>,
-    req: ApprovalPolicyRequest,
+    mut req: ApprovalPolicyRequest,
 ) -> Result<ApprovalPolicyResponse, ApiError> {
     let invalid = |message: String| Err(ApiError::Validation(message));
     let name = validate_name(&req.name)?;
@@ -290,10 +290,12 @@ async fn save_policy(
     }
 
     let mut tx = state.pool.begin().await?;
-    // Status changes check the policies under this row's lock, see `check_status_change`.
+    // Schema changes check the policies under the locks of these rows, see `check_status_change`
+    // and `check_criterion_deletion`.
     sqlx::query(
         "SELECT 1 FROM ticket_field_definitions
-         WHERE tenant_id = $1 AND scope = $2 AND storage_kind = 'status'
+         WHERE tenant_id = $1 AND scope IN ('global', $2)
+         ORDER BY scope, display_order, id
          FOR SHARE",
     )
     .bind(tenant_id)
@@ -335,7 +337,7 @@ async fn save_policy(
     {
         return invalid("on_rejected_status must not be one of gated_statuses".to_string());
     }
-    validate_criteria(&schema, ticket_type, &req.criteria, is_active)?;
+    validate_criteria(&schema, ticket_type, &mut req.criteria, is_active)?;
     let step_order = validate_step_order(req.step_order.unwrap_or(1))?;
     let required_count = validate_quorum(
         req.quorum_mode,
@@ -458,11 +460,52 @@ pub(crate) async fn check_status_change(
     .fetch_optional(&mut **tx)
     .await?;
     match policy {
-        Some(name) => Err(ApiError::BusinessConflict(format!(
-            "Status '{status}' is used by the approval policy '{name}'; change or deactivate the policy first."
-        ))),
+        Some(name) => Err(used_by_policy(&format!("Status '{status}'"), &name)),
         None => Ok(()),
     }
+}
+
+fn used_by_policy(subject: &str, policy: &str) -> ApiError {
+    ApiError::BusinessConflict(format!(
+        "{subject} is used by the approval policy '{policy}'; change or deactivate the policy first."
+    ))
+}
+
+/// Refuse to delete a detail field, or one `option` of it, that the criteria of an active policy
+/// name. The policy would silently stop applying to new tickets.
+///
+/// The caller holds the lock of the field's definition.
+///
+/// # Errors
+/// [`ApiError::BusinessConflict`] naming the policy.
+pub(crate) async fn check_criterion_deletion(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    scope: &str,
+    field_key: &str,
+    option: Option<&str>,
+) -> Result<(), ApiError> {
+    // `validate_criteria` saves the exact option key.
+    let policy: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM approval_policies
+         WHERE tenant_id = $1 AND ($2 = 'global' OR ticket_type = $2) AND is_active
+           AND criteria ? $3 AND ($4::text IS NULL OR criteria ->> $3 = $4)
+         ORDER BY name LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(scope)
+    .bind(field_key)
+    .bind(option)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(name) = policy else {
+        return Ok(());
+    };
+    let subject = match option {
+        Some(option) => format!("Option '{option}' of field '{field_key}'"),
+        None => format!("Field '{field_key}'"),
+    };
+    Err(used_by_policy(&subject, &name))
 }
 
 /// Check that every status is active and that new tickets can still be created; removes
@@ -564,10 +607,11 @@ pub(super) async fn validate_approver_ids(
     }
 }
 
+/// Check the criteria and turn the values of select fields into exact option keys.
 fn validate_criteria(
     schema: &TicketSchemaSnapshot,
     ticket_type: TicketType,
-    criteria: &Map<String, Value>,
+    criteria: &mut Map<String, Value>,
     require_active: bool,
 ) -> Result<(), ApiError> {
     if criteria.len() > MAX_CRITERIA {
@@ -575,9 +619,9 @@ fn validate_criteria(
             "criteria must have at most {MAX_CRITERIA} entries"
         )));
     }
-    let fields = schema.active_detail_field_keys(ticket_type);
     for (key, value) in criteria {
-        if require_active && !fields.contains(key.as_str()) {
+        let field = schema.active_detail_field(ticket_type, key);
+        if require_active && field.is_none() {
             return Err(ApiError::Validation(format!(
                 "criteria.{key} is not an active detail field of this ticket type"
             )));
@@ -589,6 +633,17 @@ fn validate_criteria(
             return Err(ApiError::Validation(format!(
                 "criteria.{key} must be a 1..={MAX_CRITERION_CHARS} character string"
             )));
+        }
+        let Some(field) = field else { continue };
+        if FieldKind::parse(&field.definition.field_kind)?.has_options() {
+            let option_key = comparable_text(value);
+            // Tickets may still have a deactivated option, so it only has to exist.
+            if require_active && !field.options.iter().any(|o| o.option_key == option_key) {
+                return Err(ApiError::Validation(format!(
+                    "criteria.{key} must be one of the field's options"
+                )));
+            }
+            *value = Value::String(option_key);
         }
     }
     Ok(())
