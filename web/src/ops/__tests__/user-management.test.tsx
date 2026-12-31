@@ -20,6 +20,8 @@ function makeManagedUser(
     role: 'operator',
     is_active: true,
     avatar_style: 'emblem',
+    totp_enabled: false,
+    totp_enrolled: false,
     created_at: '2026-12-01T09:00:00Z',
     updated_at: '2026-12-05T12:30:00Z',
     ...overrides,

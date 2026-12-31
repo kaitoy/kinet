@@ -382,6 +382,24 @@ export type ApiResponseLoginOptionsResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseLoginResponse = {
+    /**
+     * Untagged response payload returned by `POST /api/v1/auth/login`.
+     */
+    data?: AuthTokenResponse | TotpChallengeResponse;
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseManagedUserResponse = {
     /**
      * User record returned by admin user management endpoints.
@@ -427,6 +445,14 @@ export type ApiResponseManagedUserResponse = {
          * Assigned authorization role (`"admin"`, `"operator"`, or `"requester"`).
          */
         role: string;
+        /**
+         * Whether TOTP multi-factor authentication is enabled for this user.
+         */
+        totp_enabled: boolean;
+        /**
+         * Whether the user has completed TOTP authenticator enrollment.
+         */
+        totp_enrolled: boolean;
         /**
          * Timestamp when the user account was last updated.
          */
@@ -966,6 +992,14 @@ export type ApiResponsePageManagedUserResponse = {
              */
             role: string;
             /**
+             * Whether TOTP multi-factor authentication is enabled for this user.
+             */
+            totp_enabled: boolean;
+            /**
+             * Whether the user has completed TOTP authenticator enrollment.
+             */
+            totp_enrolled: boolean;
+            /**
              * Timestamp when the user account was last updated.
              */
             updated_at: string;
@@ -1279,6 +1313,10 @@ export type ApiResponsePageTenantResponse = {
              * Users of an inactive tenant cannot sign in or refresh their session.
              */
             is_active: boolean;
+            /**
+             * Whether all members of this tenant must authenticate with TOTP MFA.
+             */
+            require_mfa: boolean;
             /**
              * Name typed at sign-in; fixed after creation.
              */
@@ -2045,11 +2083,42 @@ export type ApiResponseTenantResponse = {
          */
         is_active: boolean;
         /**
+         * Whether all members of this tenant must authenticate with TOTP MFA.
+         */
+        require_mfa: boolean;
+        /**
          * Name typed at sign-in; fixed after creation.
          */
         slug: string;
         updated_at: string;
         user_count: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseTenantSettingsResponse = {
+    /**
+     * Tenant-wide security settings returned by `GET` and `PATCH /api/v1/tenant/settings`.
+     */
+    data?: {
+        /**
+         * Whether all members of the tenant must authenticate with TOTP MFA.
+         */
+        require_mfa: boolean;
+        /**
+         * Timestamp when the tenant settings were last updated.
+         */
+        updated_at: string;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -2483,6 +2552,18 @@ export type ApiResponseUserProfileResponse = {
         id: string;
         is_active: boolean;
         role: string;
+        /**
+         * Whether TOTP multi-factor authentication is enabled for this user.
+         */
+        totp_enabled: boolean;
+        /**
+         * Whether the user has completed TOTP authenticator enrollment.
+         */
+        totp_enrolled: boolean;
+        /**
+         * Whether the user's tenant requires TOTP multi-factor authentication (always `false` for super admins).
+         */
+        totp_required_by_tenant: boolean;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -2844,6 +2925,18 @@ export type AuthUserSummary = {
     email_verified_at?: string | null;
     id: string;
     role: string;
+    /**
+     * Whether TOTP multi-factor authentication is enabled for this user.
+     */
+    totp_enabled: boolean;
+    /**
+     * Whether the user has completed TOTP authenticator enrollment.
+     */
+    totp_enrolled: boolean;
+    /**
+     * Whether the user's tenant requires TOTP multi-factor authentication (always `false` for super admins).
+     */
+    totp_required_by_tenant: boolean;
 };
 
 /**
@@ -3553,6 +3646,11 @@ export type LoginRequest = {
 };
 
 /**
+ * Untagged response payload returned by `POST /api/v1/auth/login`.
+ */
+export type LoginResponse = AuthTokenResponse | TotpChallengeResponse;
+
+/**
  * User record returned by admin user management endpoints.
  */
 export type ManagedUserResponse = {
@@ -3596,6 +3694,14 @@ export type ManagedUserResponse = {
      * Assigned authorization role (`"admin"`, `"operator"`, or `"requester"`).
      */
     role: string;
+    /**
+     * Whether TOTP multi-factor authentication is enabled for this user.
+     */
+    totp_enabled: boolean;
+    /**
+     * Whether the user has completed TOTP authenticator enrollment.
+     */
+    totp_enrolled: boolean;
     /**
      * Timestamp when the user account was last updated.
      */
@@ -4412,11 +4518,29 @@ export type TenantResponse = {
      */
     is_active: boolean;
     /**
+     * Whether all members of this tenant must authenticate with TOTP MFA.
+     */
+    require_mfa: boolean;
+    /**
      * Name typed at sign-in; fixed after creation.
      */
     slug: string;
     updated_at: string;
     user_count: number;
+};
+
+/**
+ * Tenant-wide security settings returned by `GET` and `PATCH /api/v1/tenant/settings`.
+ */
+export type TenantSettingsResponse = {
+    /**
+     * Whether all members of the tenant must authenticate with TOTP MFA.
+     */
+    require_mfa: boolean;
+    /**
+     * Timestamp when the tenant settings were last updated.
+     */
+    updated_at: string;
 };
 
 /**
@@ -4794,6 +4918,42 @@ export type TokenResponse = {
 };
 
 /**
+ * Mode of a pending two-step TOTP login challenge.
+ */
+export const TotpChallengeMode = { ENROLL: 'enroll', VERIFY: 'verify' } as const;
+
+/**
+ * Mode of a pending two-step TOTP login challenge.
+ */
+export type TotpChallengeMode = typeof TotpChallengeMode[keyof typeof TotpChallengeMode];
+
+/**
+ * Challenge payload returned by `POST /api/v1/auth/login` when a second TOTP step is required.
+ */
+export type TotpChallengeResponse = {
+    /**
+     * Seconds until the pending challenge cookie expires.
+     */
+    expires_in: number;
+    /**
+     * Whether the caller must enroll a new authenticator (`"enroll"`) or verify an existing one (`"verify"`).
+     */
+    mode: TotpChallengeMode;
+    /**
+     * Provisioning URI for authenticator apps during [`TotpChallengeMode::Enroll`].
+     */
+    otpauth_uri?: string | null;
+    /**
+     * Base32 TOTP secret for manual entry during [`TotpChallengeMode::Enroll`].
+     */
+    secret?: string | null;
+    /**
+     * Always `true` when the caller must complete `POST /api/v1/auth/login/totp`.
+     */
+    totp_required: boolean;
+};
+
+/**
  * Partial `PATCH` request body for updating the singleton CAPTCHA settings.
  */
 export type UpdateCaptchaSettingsRequest = {
@@ -4838,6 +4998,20 @@ export type UpdateMyProfileRequest = {
      * Selected seed-avatar variant (`"emblem"` or `"critter"`).
      */
     avatar_style: string;
+};
+
+/**
+ * Request payload for `PATCH /api/v1/auth/me/totp`.
+ */
+export type UpdateMyTotpRequest = {
+    /**
+     * Current account password required to confirm the change.
+     */
+    current_password: string;
+    /**
+     * Whether TOTP multi-factor authentication should be enabled for the account.
+     */
+    enabled: boolean;
 };
 
 /**
@@ -4914,6 +5088,20 @@ export type UpdateSmtpSettingsRequest = {
 export type UpdateTenantRequest = {
     display_name?: string | null;
     is_active?: boolean | null;
+    /**
+     * Whether all members of this tenant must authenticate with TOTP MFA.
+     */
+    require_mfa?: boolean | null;
+};
+
+/**
+ * Request payload for `PATCH /api/v1/tenant/settings`.
+ */
+export type UpdateTenantSettingsRequest = {
+    /**
+     * Whether all members of the tenant must authenticate with TOTP MFA.
+     */
+    require_mfa?: boolean | null;
 };
 
 /**
@@ -4994,6 +5182,10 @@ export type UpdateUserRequest = {
      * Updated authorization role (`"admin"`, `"operator"`, or `"requester"`).
      */
     role?: string | null;
+    /**
+     * Updated TOTP multi-factor authentication flag (`true` preserves enrollment; `false` clears it).
+     */
+    totp_enabled?: boolean | null;
 };
 
 /**
@@ -5105,6 +5297,18 @@ export type UserProfileResponse = {
     id: string;
     is_active: boolean;
     role: string;
+    /**
+     * Whether TOTP multi-factor authentication is enabled for this user.
+     */
+    totp_enabled: boolean;
+    /**
+     * Whether the user has completed TOTP authenticator enrollment.
+     */
+    totp_enrolled: boolean;
+    /**
+     * Whether the user's tenant requires TOTP multi-factor authentication (always `false` for super admins).
+     */
+    totp_required_by_tenant: boolean;
 };
 
 /**
@@ -5129,6 +5333,20 @@ export type VerifyEmailResponse = {
      * UTC timestamp recorded in `users.email_verified_at`.
      */
     email_verified_at: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/auth/login/totp`.
+ */
+export type VerifyLoginTotpRequest = {
+    /**
+     * Six-digit RFC 6238 verification code (ASCII whitespace is ignored).
+     */
+    code: string;
+    /**
+     * When `true`, issues a 30-day remembered-device cookie scoped to this user.
+     */
+    remember_device?: boolean;
 };
 
 export type AuthJwksData = {
@@ -6278,9 +6496,9 @@ export type AuthLoginError = AuthLoginErrors[keyof AuthLoginErrors];
 
 export type AuthLoginResponses = {
     /**
-     * Authenticated session with Bearer access token
+     * Authenticated session or pending TOTP challenge
      */
-    200: ApiResponseAuthTokenResponse;
+    200: ApiResponseLoginResponse;
 };
 
 export type AuthLoginResponse = AuthLoginResponses[keyof AuthLoginResponses];
@@ -6300,6 +6518,43 @@ export type AuthLoginOptionsResponses = {
 };
 
 export type AuthLoginOptionsResponse = AuthLoginOptionsResponses[keyof AuthLoginOptionsResponses];
+
+export type AuthLoginTotpData = {
+    body: VerifyLoginTotpRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/login/totp';
+};
+
+export type AuthLoginTotpErrors = {
+    /**
+     * Malformed verification code
+     */
+    400: ErrorResponse;
+    /**
+     * Invalid code or expired/invalid challenge
+     */
+    401: ErrorResponse;
+    /**
+     * Account or tenant is inactive
+     */
+    403: ErrorResponse;
+    /**
+     * Too many failed sign-in attempts; see Retry-After header
+     */
+    429: ErrorResponse;
+};
+
+export type AuthLoginTotpError = AuthLoginTotpErrors[keyof AuthLoginTotpErrors];
+
+export type AuthLoginTotpResponses = {
+    /**
+     * Authenticated session with Bearer access token
+     */
+    200: ApiResponseAuthTokenResponse;
+};
+
+export type AuthLoginTotpResponse = AuthLoginTotpResponses[keyof AuthLoginTotpResponses];
 
 export type AuthLogoutData = {
     body?: never;
@@ -6538,6 +6793,51 @@ export type AuthResendVerificationResponses = {
 };
 
 export type AuthResendVerificationResponse = AuthResendVerificationResponses[keyof AuthResendVerificationResponses];
+
+export type AuthUpdateMyTotpData = {
+    body: UpdateMyTotpRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/me/totp';
+};
+
+export type AuthUpdateMyTotpErrors = {
+    /**
+     * Current password is incorrect
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Account or tenant is inactive, or not allowed while impersonating
+     */
+    403: ErrorResponse;
+    /**
+     * Two-factor authentication is required by the tenant
+     */
+    409: ErrorResponse;
+    /**
+     * Too many failed attempts; see Retry-After header
+     */
+    429: ErrorResponse;
+    /**
+     * Password hashing capacity temporarily exhausted; see Retry-After header
+     */
+    503: ErrorResponse;
+};
+
+export type AuthUpdateMyTotpError = AuthUpdateMyTotpErrors[keyof AuthUpdateMyTotpErrors];
+
+export type AuthUpdateMyTotpResponses = {
+    /**
+     * Updated authenticated user profile
+     */
+    200: ApiResponseUserProfileResponse;
+};
+
+export type AuthUpdateMyTotpResponse = AuthUpdateMyTotpResponses[keyof AuthUpdateMyTotpResponses];
 
 export type AuthRefreshData = {
     body?: never;
@@ -8885,6 +9185,68 @@ export type SyncUploadResponses = {
 
 export type SyncUploadResponse2 = SyncUploadResponses[keyof SyncUploadResponses];
 
+export type TenantGetSettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/tenant/settings';
+};
+
+export type TenantGetSettingsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type TenantGetSettingsError = TenantGetSettingsErrors[keyof TenantGetSettingsErrors];
+
+export type TenantGetSettingsResponses = {
+    /**
+     * Tenant security settings
+     */
+    200: ApiResponseTenantSettingsResponse;
+};
+
+export type TenantGetSettingsResponse = TenantGetSettingsResponses[keyof TenantGetSettingsResponses];
+
+export type TenantUpdateSettingsData = {
+    body: UpdateTenantSettingsRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/tenant/settings';
+};
+
+export type TenantUpdateSettingsErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type TenantUpdateSettingsError = TenantUpdateSettingsErrors[keyof TenantUpdateSettingsErrors];
+
+export type TenantUpdateSettingsResponses = {
+    /**
+     * Updated tenant security settings
+     */
+    200: ApiResponseTenantSettingsResponse;
+};
+
+export type TenantUpdateSettingsResponse = TenantUpdateSettingsResponses[keyof TenantUpdateSettingsResponses];
+
 export type TicketQueuesListData = {
     body?: never;
     path?: never;
@@ -10191,7 +10553,7 @@ export type UsersUpdateErrors = {
      */
     404: ErrorResponse;
     /**
-     * Duplicate email or last-active-admin conflict
+     * Duplicate email, last-active-admin, or tenant MFA enforcement conflict
      */
     409: ErrorResponse;
     /**
@@ -10290,6 +10652,44 @@ export type UsersResetPasswordResponses = {
 };
 
 export type UsersResetPasswordResponse = UsersResetPasswordResponses[keyof UsersResetPasswordResponses];
+
+export type UsersResetTotpData = {
+    body?: never;
+    path: {
+        /**
+         * User UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}/reset-totp';
+};
+
+export type UsersResetTotpErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * User not found
+     */
+    404: ErrorResponse;
+};
+
+export type UsersResetTotpError = UsersResetTotpErrors[keyof UsersResetTotpErrors];
+
+export type UsersResetTotpResponses = {
+    /**
+     * Authenticator reset and active sessions revoked
+     */
+    200: ApiResponseManagedUserResponse;
+};
+
+export type UsersResetTotpResponse = UsersResetTotpResponses[keyof UsersResetTotpResponses];
 
 export type HealthzData = {
     body?: never;
