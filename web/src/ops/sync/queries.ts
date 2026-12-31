@@ -223,7 +223,8 @@ function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
 
-function parseDetailsJson<T extends TicketType>(raw: string | null): TicketDetailsByType[T] {
+/** Parses the `details` column of a local ticket row, or returns `{}` if it is malformed. */
+export function parseDetailsJson<T extends TicketType>(raw: string | null): TicketDetailsByType[T] {
   if (!raw) {
     return {} as TicketDetailsByType[T];
   }

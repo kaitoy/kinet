@@ -993,13 +993,19 @@ describe('TicketDetail inline suggestions UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Accept suggested Severity Sev1' }));
 
     await waitFor(() => {
-      expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(db, ticket.id, {
-        details: {
-          severity: 'sev1',
-          affected_service: 'checkout-api',
-          impact: 'Checkout errors',
+      expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(
+        db,
+        ticket.id,
+        {
+          details: {
+            severity: 'sev1',
+            affected_service: 'checkout-api',
+            impact: 'Checkout errors',
+          },
         },
-      });
+        expect.anything(),
+        { allowVoidingApproval: true },
+      );
       expect(screen.getByRole('combobox', { name: /^severity$/i }).textContent).toContain('Sev1');
     });
     expect((screen.getByLabelText(/^impact$/i) as HTMLInputElement).value).toBe('Checkout 503s');
@@ -1184,9 +1190,15 @@ describe('TicketDetail inline suggestions UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /save title/i }));
 
     await waitFor(() => {
-      expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(db, ticket.id, {
-        title: 'Updated checkout outage title',
-      });
+      expect(mutations.updateTicketOptimistic).toHaveBeenCalledWith(
+        db,
+        ticket.id,
+        {
+          title: 'Updated checkout outage title',
+        },
+        expect.anything(),
+        { allowVoidingApproval: true },
+      );
     });
     view.unmount();
 
@@ -1411,21 +1423,11 @@ describe('TicketDetail inline suggestions UI', () => {
       fireEvent.click(acceptChangeTypeBtn);
       fireEvent.click(acceptRiskLevelBtn);
 
-      expect(mutations.updateTicketOptimistic).toHaveBeenCalledTimes(2);
-      expect(mutations.updateTicketOptimistic).toHaveBeenNthCalledWith(1, db, changeTicket.id, {
-        details: {
-          change_type: 'emergency',
-          risk_level: null,
-          rollback_plan: 'Initial plan',
-        },
-      });
-      expect(mutations.updateTicketOptimistic).toHaveBeenNthCalledWith(2, db, changeTicket.id, {
-        details: {
-          change_type: 'emergency',
-          risk_level: 'high',
-          rollback_plan: 'Initial plan',
-        },
-      });
+      const details = { change_type: 'emergency', rollback_plan: 'Initial plan' };
+      expect(updateSpy.mock.calls.map(([, id, patch]) => [id, patch])).toEqual([
+        [changeTicket.id, { details: { ...details, risk_level: null } }],
+        [changeTicket.id, { details: { ...details, risk_level: 'high' } }],
+      ]);
 
       await act(async () => {
         for (const write of deferredWrites) {

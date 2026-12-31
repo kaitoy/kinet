@@ -75,6 +75,37 @@ function makeStep(overrides: Partial<TicketApprovalRecord> = {}): TicketApproval
   };
 }
 
+/** `step` as its local SQLite row. */
+function toApprovalRow(step: TicketApprovalRecord) {
+  return {
+    ...step,
+    from_policy: 1,
+    gated_statuses: JSON.stringify(step.gated_statuses),
+    decisions: JSON.stringify(step.decisions),
+  };
+}
+
+/** Local database holding a change of type `changeType` and its approval `step`. */
+function makeApprovalDb(step: TicketApprovalRecord, changeType = 'normal', closed = false) {
+  const execute = vi.fn(async (_sql: string, _params: unknown[]) => ({}));
+  const getAll = vi.fn(async (sql: string) => {
+    if (sql.includes('FROM ticket_approvals')) {
+      return [toApprovalRow(step)];
+    }
+    return sql.includes('details FROM tickets') && !(closed && sql.includes('closed_at IS NULL'))
+      ? [{ ticket_type: TICKET.ticket_type, details: JSON.stringify({ change_type: changeType }) }]
+      : [];
+  });
+  return { db: { execute, getAll } as unknown as CommonPowerSyncDatabase, execute };
+}
+
+const APPROVED_STEP = makeStep({
+  status: 'approved',
+  decisions: [
+    { id: 'd-1', approver_id: ALICE.id, decision: 'approved', comment: null, decided_at: null },
+  ],
+});
+
 describe('Approval rules', () => {
   it('orders steps, finds blocking ones, and detects edits that void an approval', () => {
     const first = makeStep();
@@ -90,16 +121,12 @@ describe('Approval rules', () => {
       expect(findBlockingStep([makeStep({ status })], 'submitted', 'scheduled')).toBeUndefined();
     }
 
-    const approved = makeStep({
-      status: 'approved',
-      decisions: [{ ...first.decisions[0], decision: 'approved' }],
-    });
     expect(editVoidsApproval([first], false)).toBe(false);
-    expect(editVoidsApproval([approved], false)).toBe(true);
-    expect(editVoidsApproval([approved], true)).toBe(true);
-    expect(editVoidsApproval([{ ...approved, status: 'cancelled' }], false)).toBe(false);
+    expect(editVoidsApproval([APPROVED_STEP], false)).toBe(true);
+    expect(editVoidsApproval([APPROVED_STEP], true)).toBe(true);
+    expect(editVoidsApproval([{ ...APPROVED_STEP, status: 'cancelled' }], false)).toBe(false);
     // An override lasts as long as the change is an emergency.
-    const overridden = [approved, makeStep({ status: 'overridden' })];
+    const overridden = [APPROVED_STEP, makeStep({ status: 'overridden' })];
     expect(editVoidsApproval(overridden, true)).toBe(false);
     expect(editVoidsApproval(overridden, false)).toBe(true);
   });
@@ -111,14 +138,7 @@ describe('Approval rules', () => {
     expect(params).toEqual([ALICE.id]);
 
     const step = makeStep();
-    expect(
-      mapApprovalRow({
-        ...step,
-        from_policy: 1,
-        gated_statuses: JSON.stringify(step.gated_statuses),
-        decisions: JSON.stringify(step.decisions),
-      }),
-    ).toEqual(step);
+    expect(mapApprovalRow(toApprovalRow(step))).toEqual(step);
   });
 
   it('rejects a blocked status before writing it locally', async () => {
@@ -138,6 +158,51 @@ describe('Approval rules', () => {
     expect(execute).not.toHaveBeenCalled();
     await updateTicketOptimistic(db, TICKET.id, { status: 'draft' });
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { title: 'New title' },
+    { description: 'New description' },
+    { details: { change_type: 'standard' } },
+  ])('refuses an edit that would void an approval unless allowed: %o', async (patch) => {
+    const { db, execute } = makeApprovalDb(APPROVED_STEP);
+    await expect(updateTicketOptimistic(db, TICKET.id, patch)).rejects.toThrow(
+      'would void an approval',
+    );
+    expect(execute).not.toHaveBeenCalled();
+
+    await updateTicketOptimistic(db, TICKET.id, patch, DEFAULT_TICKET_SCHEMA, {
+      allowVoidingApproval: true,
+    });
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts edits that leave approvals alone', async () => {
+    const approved = makeApprovalDb(APPROVED_STEP);
+    await updateTicketOptimistic(approved.db, TICKET.id, { priority: 'high' });
+    expect(approved.execute).toHaveBeenCalledTimes(1);
+
+    const undecided = makeApprovalDb(makeStep());
+    await updateTicketOptimistic(undecided.db, TICKET.id, { title: 'New title' });
+    expect(undecided.execute).toHaveBeenCalledTimes(1);
+
+    // A closed ticket keeps its approvals until it is reopened.
+    const closed = makeApprovalDb(APPROVED_STEP, 'normal', true);
+    await updateTicketOptimistic(closed.db, TICKET.id, { title: 'New title' });
+    expect(closed.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an override as long as the edited ticket is an emergency change', async () => {
+    const { db, execute } = makeApprovalDb(makeStep({ status: 'overridden' }), 'emergency');
+    await updateTicketOptimistic(db, TICKET.id, { title: 'New title' });
+    await updateTicketOptimistic(db, TICKET.id, {
+      details: { change_type: 'emergency', risk_level: 'high' },
+    });
+    expect(execute).toHaveBeenCalledTimes(2);
+    await expect(
+      updateTicketOptimistic(db, TICKET.id, { details: { change_type: 'normal' } }),
+    ).rejects.toThrow('would void an approval');
+    expect(execute).toHaveBeenCalledTimes(2);
   });
 
   it('shows approver names in the audit history', () => {
@@ -323,17 +388,41 @@ describe('Approval screens', () => {
     expect(option('Draft').getAttribute('aria-disabled')).toBeNull();
     cleanup();
 
-    renderDetail(
-      makeStep({
-        status: 'approved',
-        decisions: [{ ...makeStep().decisions[0], decision: 'approved' }],
-      }),
-    );
+    renderDetail(APPROVED_STEP);
     expect(screen.getByRole('note').textContent).toContain('voids the approval');
     cleanup();
 
     renderDetail(makeStep({ status: 'overridden' }), 'emergency');
     expect(screen.getByRole('note').textContent).toContain('voids the override');
+  });
+
+  it('saves edits of an approved ticket in the ticket view', async () => {
+    const { db, execute } = makeApprovalDb(APPROVED_STEP);
+    render(
+      <TicketDetail
+        ticket={TICKET}
+        comments={[]}
+        links={[]}
+        approvals={[APPROVED_STEP]}
+        currentUserId={ALICE.id}
+        operators={[ALICE]}
+        usersById={USERS_BY_ID}
+        db={db}
+      />,
+    );
+    const writes = () => execute.mock.calls.map(([sql]) => sql);
+
+    fireEvent.change(screen.getByLabelText('Ticket title'), { target: { value: 'New title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Title' }));
+    await waitFor(() => expect(writes().at(-1)).toContain('SET title = ?'));
+
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'New text' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Description' }));
+    await waitFor(() => expect(writes().at(-1)).toContain('SET description = ?'));
+
+    fireEvent.change(screen.getByLabelText(/rollback plan/i), { target: { value: 'Restore' } });
+    fireEvent.click(screen.getByRole('button', { name: /save details/i }));
+    await waitFor(() => expect(writes().at(-1)).toContain('SET details = ?'));
   });
 
   it('clears targets that equal the new request status', async () => {

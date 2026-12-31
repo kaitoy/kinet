@@ -18,13 +18,14 @@ import {
   type LinkType,
   type Priority,
   type TicketDetailsByType,
+  type TicketRecord,
   type TicketSchemaBundle,
   type TicketStatus,
   type TicketType,
 } from '../../shared/types';
 import { generateUuidV7 } from '../../shared/uuid';
-import { findBlockingStep } from '../approvals';
-import { parseJsonArray } from './queries';
+import { editVoidsApproval, findBlockingStep, isEmergencyChange } from '../approvals';
+import { parseDetailsJson, parseJsonArray, queryTicketApprovals } from './queries';
 
 export interface CreateTicketInput<T extends TicketType = TicketType> {
   ticket_type: T;
@@ -52,6 +53,12 @@ export interface UpdateTicketPatch {
   assignee_group_id?: string | null;
   details?: Record<string, unknown>;
   ticket_type?: TicketType;
+}
+
+/** Options of {@link updateTicketOptimistic}. */
+export interface UpdateTicketOptions {
+  /** Accepts an edit that voids an approval. Set it only where the user is warned beforehand. */
+  allowVoidingApproval?: boolean;
 }
 
 export interface AddCommentInput {
@@ -234,14 +241,47 @@ async function assertApproved(
 }
 
 /**
+ * Rejects an edit of the title, description, or details that would void an approval. Closed
+ * tickets keep their approvals until they are reopened.
+ */
+async function assertKeepsApproval(
+  db: CommonPowerSyncDatabase,
+  id: string,
+  patch: UpdateTicketPatch,
+): Promise<void> {
+  const steps = await queryTicketApprovals(db, id);
+  // Being an emergency change only ever saves an approval, so read the ticket only if needed.
+  if (!editVoidsApproval(steps, false)) {
+    return;
+  }
+  const [ticket] = await db.getAll<{ ticket_type: TicketType; details: string | null }>(
+    'SELECT ticket_type, details FROM tickets WHERE id = ? AND closed_at IS NULL',
+    [id],
+  );
+  if (!ticket) {
+    return;
+  }
+  const emergency = isEmergencyChange({
+    ticket_type: ticket.ticket_type,
+    details: (patch.details ?? parseDetailsJson(ticket.details)) as TicketRecord['details'],
+  });
+  if (editVoidsApproval(steps, emergency)) {
+    throw new Error('This change would void an approval. Open the ticket to edit it.');
+  }
+}
+
+/**
  * Optimistically updates only the specified columns on a local ticket row after validating
  * backend text and `details` JSON size limits so oversized edits never enter the sync queue.
+ * Rejects statuses that still need approval and, unless `options` allow it, edits that would
+ * void an approval.
  */
 export async function updateTicketOptimistic(
   db: CommonPowerSyncDatabase,
   id: string,
   patch: UpdateTicketPatch,
   schema: TicketSchemaBundle = DEFAULT_TICKET_SCHEMA,
+  options: UpdateTicketOptions = {},
 ): Promise<void> {
   const assignments: string[] = [];
   const params: unknown[] = [];
@@ -314,6 +354,11 @@ export async function updateTicketOptimistic(
   }
   if (patch.status !== undefined) {
     await assertApproved(db, id, patch.status);
+  }
+  const contentEdited =
+    patch.title !== undefined || patch.description !== undefined || patch.details !== undefined;
+  if (contentEdited && !options.allowVoidingApproval) {
+    await assertKeepsApproval(db, id, patch);
   }
 
   const nowIso = new Date().toISOString();

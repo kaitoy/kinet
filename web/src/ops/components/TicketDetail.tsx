@@ -105,6 +105,7 @@ import {
   deleteWatcherOptimistic,
   editCommentOptimistic,
   updateTicketOptimistic,
+  type UpdateTicketPatch,
   watchTicketOptimistic,
 } from '../sync/mutations';
 import { querySyncedTicketCandidates } from '../sync/queries';
@@ -687,6 +688,15 @@ export function TicketDetail({
     }
   }
 
+  /** Saves a title, description, or details edit, which the note about approvals warns about. */
+  function saveContent(patch: Pick<UpdateTicketPatch, 'title' | 'description' | 'details'>) {
+    return requireDbAndRun((database) =>
+      updateTicketOptimistic(database, currentTicket.id, patch, schema, {
+        allowVoidingApproval: true,
+      }),
+    );
+  }
+
   async function handleTitleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!effectiveTitleDraft.trim()) {
@@ -698,9 +708,7 @@ export function TicketDetail({
       setActionError(titleError);
       return;
     }
-    await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, currentTicket.id, { title: effectiveTitleDraft }),
-    );
+    await saveContent({ title: effectiveTitleDraft });
   }
 
   async function handleDescriptionSubmit(event: FormEvent<HTMLFormElement>) {
@@ -710,11 +718,7 @@ export function TicketDetail({
       setActionError(descriptionError);
       return;
     }
-    await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, currentTicket.id, {
-        description: effectiveDescriptionDraft,
-      }),
-    );
+    await saveContent({ description: effectiveDescriptionDraft });
   }
 
   async function handleDetailsSubmit(event: FormEvent<HTMLFormElement>) {
@@ -733,11 +737,7 @@ export function TicketDetail({
     }
     setDetailsError(null);
     const targetTicketId = currentTicket.id;
-    const succeeded = await requireDbAndRun((database) =>
-      schema === DEFAULT_TICKET_SCHEMA
-        ? updateTicketOptimistic(database, targetTicketId, { details })
-        : updateTicketOptimistic(database, targetTicketId, { details }, schema),
-    );
+    const succeeded = await saveContent({ details });
     if (
       succeeded &&
       pendingAcceptedDetailsRef.current?.ticketId === targetTicketId
@@ -787,11 +787,7 @@ export function TicketDetail({
       ...pendingState.overrides,
     };
 
-    const succeeded = await requireDbAndRun((database) =>
-      updateTicketOptimistic(database, targetTicketId, {
-        details: mergedDetails,
-      }),
-    );
+    const succeeded = await saveContent({ details: mergedDetails });
 
     if (!isMountedRef.current) {
       return;
