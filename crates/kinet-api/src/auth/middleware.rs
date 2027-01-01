@@ -38,7 +38,24 @@ impl AuthUser {
     /// super admin.
     pub(crate) async fn from_access_token(state: &AppState, token: &str) -> Result<Self, ApiError> {
         let user = state.jwt.verify_access_token(token)?;
+        user.ensure_live(state).await?;
+        Ok(user)
+    }
 
+    /// Like [`Self::from_access_token`] for an upload token; also returns the upload session UUID
+    /// and the request ID it carries.
+    pub(crate) async fn from_upload_token(
+        state: &AppState,
+        token: &str,
+    ) -> Result<(Self, Uuid, String), ApiError> {
+        let (user, upload_id, request_id) = state.jwt.verify_upload_token(token)?;
+        user.ensure_live(state).await?;
+        Ok((user, upload_id, request_id))
+    }
+
+    /// Check the user of a verified token against the live database state, as described at
+    /// [`Self::from_access_token`].
+    async fn ensure_live(&self, state: &AppState) -> Result<(), ApiError> {
         let row: Option<LiveUserAuthRow> = sqlx::query_as(
             "SELECT u.role,
                     u.tenant_id,
@@ -48,7 +65,7 @@ impl AuthUser {
              LEFT JOIN tenants t ON t.id = u.tenant_id
              WHERE u.id = $1",
         )
-        .bind(user.user_id)
+        .bind(self.user_id)
         .fetch_optional(&state.pool)
         .await?;
 
@@ -59,17 +76,17 @@ impl AuthUser {
             return Err(ApiError::Unauthorized);
         }
         let live_role = Role::parse(&row.role).map_err(|_| ApiError::Unauthorized)?;
-        if live_role != user.role {
+        if live_role != self.role {
             return Err(ApiError::Unauthorized);
         }
-        if row.token_version != user.token_version {
+        if row.token_version != self.token_version {
             return Err(ApiError::Unauthorized);
         }
-        if live_role != Role::SuperAdmin && row.tenant_id != user.tenant_id {
+        if live_role != Role::SuperAdmin && row.tenant_id != self.tenant_id {
             return Err(ApiError::Unauthorized);
         }
 
-        if let Some(event_id) = user.impersonation_event_id {
+        if let Some(event_id) = self.impersonation_event_id {
             let in_progress: bool = sqlx::query_scalar(
                 "SELECT EXISTS (
                      SELECT 1
@@ -83,14 +100,14 @@ impl AuthUser {
                  )",
             )
             .bind(event_id)
-            .bind(user.user_id)
+            .bind(self.user_id)
             .fetch_one(&state.pool)
             .await?;
             if !in_progress {
                 return Err(ApiError::Unauthorized);
             }
         }
-        Ok(user)
+        Ok(())
     }
 }
 

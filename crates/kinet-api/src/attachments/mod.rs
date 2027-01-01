@@ -248,6 +248,13 @@ pub struct DownloadTokenQuery {
     token: String,
 }
 
+/// Query string of the token upload endpoint.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct UploadTokenQuery {
+    /// Token from the upload URL that the MCP tool `upload_attachment` returned.
+    token: String,
+}
+
 #[derive(Debug, sqlx::FromRow)]
 struct StoredAttachment {
     #[sqlx(flatten)]
@@ -308,6 +315,10 @@ pub fn router(max_bytes: u64, part_bytes: u64) -> Router<AppState> {
         .route(
             "/api/v1/attachments/download",
             get(download_attachment_with_token),
+        )
+        .route(
+            "/api/v1/attachments/upload",
+            put(multipart::upload_with_token),
         )
         .route(
             "/api/v1/portal/tickets/{id}/attachments/{attachment_id}/download",

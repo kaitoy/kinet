@@ -23,6 +23,10 @@ pub const KINET_POWERSYNC_AUDIENCE: &str = "kinet-powersync";
 pub const MAX_ACCESS_TTL_SECS: u64 = 900;
 /// Audience of single-attachment download tokens; never accepted as an access token.
 const KINET_DOWNLOAD_AUDIENCE: &str = "kinet-attachment-download";
+/// Audience of single-file upload tokens; never accepted as an access token.
+const KINET_UPLOAD_AUDIENCE: &str = "kinet-attachment-upload";
+/// Time within which an upload with an upload token must start; it may take longer to finish.
+pub(crate) const UPLOAD_TOKEN_TTL_SECS: u64 = 600;
 /// Lifetime of a download token: long enough to start the browser download, nothing more.
 const DOWNLOAD_TOKEN_TTL_SECS: u64 = 60;
 
@@ -49,6 +53,35 @@ pub struct AccessTokenClaims {
     pub jti: String,
 }
 
+impl AccessTokenClaims {
+    /// The caller these verified claims name.
+    fn into_user(self) -> Result<AuthUser, ApiError> {
+        let user_id = Uuid::parse_str(&self.sub).map_err(|_| ApiError::Unauthorized)?;
+        let role = Role::parse(&self.kinet_role).map_err(|_| ApiError::Unauthorized)?;
+
+        // Tokens issued before multi-tenancy carry no tenant; a 401 makes the client refresh.
+        let tenant_id = self
+            .kinet_tenant
+            .map(|raw| Uuid::parse_str(&raw).map_err(|_| ApiError::Unauthorized))
+            .transpose()?;
+        if tenant_id.is_none() && role != Role::SuperAdmin {
+            return Err(ApiError::Unauthorized);
+        }
+        let impersonation_event_id = self
+            .kinet_impersonation
+            .map(|raw| Uuid::parse_str(&raw).map_err(|_| ApiError::Unauthorized))
+            .transpose()?;
+
+        Ok(AuthUser {
+            user_id,
+            role,
+            tenant_id,
+            impersonation_event_id,
+            token_version: self.tv,
+        })
+    }
+}
+
 /// JWT claims of a short-lived token that authorizes downloading one attachment via a plain URL.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DownloadTokenClaims {
@@ -58,6 +91,16 @@ struct DownloadTokenClaims {
     aud: String,
     iat: u64,
     exp: u64,
+}
+
+/// JWT claims of a short-lived token that authorizes one attachment upload via a plain URL.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct UploadTokenClaims {
+    /// Upload session UUID the token is bound to.
+    upload_id: Uuid,
+    /// The uploader. `jti` is the request ID the upload carries in the audit log.
+    #[serde(flatten)]
+    user: AccessTokenClaims,
 }
 
 #[derive(Clone)]
@@ -215,24 +258,42 @@ impl JwtService {
         impersonation_event_id: Option<Uuid>,
         token_version: i64,
     ) -> Result<String, ApiError> {
-        let iat = now_secs()?;
         let mut aud = vec![KINET_API_AUDIENCE.to_string()];
         if matches!(role, Role::Operator | Role::Admin | Role::SuperAdmin) {
             aud.push(KINET_POWERSYNC_AUDIENCE.to_string());
         }
-        let claims = AccessTokenClaims {
-            sub: user_id.to_string(),
+        let user = AuthUser {
+            user_id,
+            role,
+            tenant_id,
+            impersonation_event_id,
+            token_version,
+        };
+        let jti = Uuid::now_v7().to_string();
+        self.sign(&self.user_claims(&user, aud, self.access_ttl_secs, jti)?)
+    }
+
+    /// Claims that name `user`; [`AccessTokenClaims::into_user`] reads them back.
+    fn user_claims(
+        &self,
+        user: &AuthUser,
+        aud: Vec<String>,
+        ttl_secs: u64,
+        jti: String,
+    ) -> Result<AccessTokenClaims, ApiError> {
+        let iat = now_secs()?;
+        Ok(AccessTokenClaims {
+            sub: user.user_id.to_string(),
             iss: self.issuer.clone(),
             aud,
-            kinet_role: role.as_str().to_string(),
-            kinet_tenant: tenant_id.map(|id| id.to_string()),
-            kinet_impersonation: impersonation_event_id.map(|id| id.to_string()),
-            tv: token_version,
+            kinet_role: user.role.as_str().to_string(),
+            kinet_tenant: user.tenant_id.map(|id| id.to_string()),
+            kinet_impersonation: user.impersonation_event_id.map(|id| id.to_string()),
+            tv: user.token_version,
             iat,
-            exp: iat + self.access_ttl_secs,
-            jti: Uuid::now_v7().to_string(),
-        };
-        self.sign(&claims)
+            exp: iat + ttl_secs,
+            jti,
+        })
     }
 
     /// Sign a [`DOWNLOAD_TOKEN_TTL_SECS`] token that authorizes downloading `attachment_id` only.
@@ -300,30 +361,35 @@ impl JwtService {
     /// caller's live database state (`is_active`, role, tenant, `token_version`, and impersonation).
     pub fn verify_access_token(&self, token: &str) -> Result<AuthUser, ApiError> {
         let claims: AccessTokenClaims = self.verify(token, KINET_API_AUDIENCE)?;
+        claims.into_user()
+    }
 
-        let user_id = Uuid::parse_str(&claims.sub).map_err(|_| ApiError::Unauthorized)?;
-        let role = Role::parse(&claims.kinet_role).map_err(|_| ApiError::Unauthorized)?;
-
-        // Tokens issued before multi-tenancy carry no tenant; a 401 makes the client refresh.
-        let tenant_id = claims
-            .kinet_tenant
-            .map(|raw| Uuid::parse_str(&raw).map_err(|_| ApiError::Unauthorized))
-            .transpose()?;
-        if tenant_id.is_none() && role != Role::SuperAdmin {
-            return Err(ApiError::Unauthorized);
-        }
-        let impersonation_event_id = claims
-            .kinet_impersonation
-            .map(|raw| Uuid::parse_str(&raw).map_err(|_| ApiError::Unauthorized))
-            .transpose()?;
-
-        Ok(AuthUser {
-            user_id,
-            role,
-            tenant_id,
-            impersonation_event_id,
-            token_version: claims.tv,
+    /// Sign a token that lets `user` send the bytes of the upload session `upload_id` and nothing
+    /// else. `request_id` identifies the upload in the audit log.
+    pub(crate) fn issue_upload_token(
+        &self,
+        user: &AuthUser,
+        upload_id: Uuid,
+        request_id: &str,
+    ) -> Result<String, ApiError> {
+        let aud = vec![KINET_UPLOAD_AUDIENCE.to_string()];
+        let jti = request_id.to_string();
+        self.sign(&UploadTokenClaims {
+            upload_id,
+            user: self.user_claims(user, aud, UPLOAD_TOKEN_TTL_SECS, jti)?,
         })
+    }
+
+    /// Verify an upload token and return its user, upload session UUID and request ID.
+    ///
+    /// Signature and claims only: request handlers use [`AuthUser::from_upload_token`].
+    pub(crate) fn verify_upload_token(
+        &self,
+        token: &str,
+    ) -> Result<(AuthUser, Uuid, String), ApiError> {
+        let claims: UploadTokenClaims = self.verify(token, KINET_UPLOAD_AUDIENCE)?;
+        let request_id = claims.user.jti.clone();
+        Ok((claims.user.into_user()?, claims.upload_id, request_id))
     }
 
     /// Build the RFC 7517 JSON Web Key Set containing active and optional secondary verification keys.

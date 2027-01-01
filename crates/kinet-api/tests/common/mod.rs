@@ -23,6 +23,7 @@ use kinet_api::notifications::smtp::{
 };
 use kinet_api::oauth::ClientMetadataFetcher;
 use kinet_api::{build_router, AppState};
+use object_store::{chunked::ChunkedStore, memory::InMemory, ObjectStoreExt};
 use reqwest::Url;
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -296,7 +297,7 @@ pub fn test_app_with_services(
     });
     let state = AppState {
         decision,
-        storage: Some(Arc::new(object_store::memory::InMemory::new())),
+        storage: Some(Arc::new(InMemory::new())),
         cipher,
         email_sender,
         captcha_verifier,
@@ -422,6 +423,17 @@ pub async fn send_request(
     ];
     let headers = headers.into_iter().filter_map(|(k, v)| Some((k, v?)));
     send_request_with_headers(app, method, uri, body, headers).await
+}
+
+/// A streamed request body that arrives in chunks of `chunk_size` bytes.
+pub async fn chunked_body(data: &[u8], chunk_size: usize) -> Body {
+    let store = ChunkedStore::new(Arc::new(InMemory::new()), chunk_size);
+    let key = object_store::path::Path::from("body");
+    let bytes = bytes::Bytes::copy_from_slice(data);
+    store.put(&key, bytes.into()).await.unwrap();
+    let body = Body::from_stream(store.get(&key).await.unwrap().into_stream());
+    // Like the body of a real connection, it may be polled again after its end.
+    Body::new(body.fuse())
 }
 
 /// Sends a request with arbitrary extra headers.

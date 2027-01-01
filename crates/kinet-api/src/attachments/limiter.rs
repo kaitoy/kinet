@@ -67,8 +67,15 @@ fn remove_if_unused(map: &mut HashMap<Uuid, Arc<Semaphore>>, key: Uuid) {
 /// Dropping this value releases every acquired slot immediately (including on early return,
 /// request cancellation, or panic unwind).
 pub struct UploadPermit {
-    _global: OwnedSemaphorePermit,
+    global: Option<OwnedSemaphorePermit>,
     _scoped: ScopedSlotGuard,
+}
+
+impl UploadPermit {
+    /// Give up the global slot, for when no more file data is held in memory, and keep the others.
+    pub fn release_global(&mut self) {
+        self.global = None;
+    }
 }
 
 /// Bounded concurrency limiter for attachment uploads across global, tenant, user, and session scopes.
@@ -167,17 +174,30 @@ impl UploadConcurrencyLimiter {
             })
             .await?,
         );
+        let mut permit = UploadPermit {
+            global: None,
+            _scoped: scoped,
+        };
+        self.renew_global(&mut permit, deadline).await?;
+        Ok(permit)
+    }
+
+    /// Pass the global slot of `permit` on to the upload that has waited longest, if any, and wait
+    /// until `deadline` for another one. The session, user and tenant slots are kept throughout.
+    pub async fn renew_global(
+        &self,
+        permit: &mut UploadPermit,
+        deadline: Instant,
+    ) -> Result<(), ApiError> {
+        permit.release_global();
         let global = acquire_slot(Arc::clone(&self.global), deadline, || {
             ApiError::ServiceUnavailable(
                 "upload capacity temporarily exhausted; please retry".to_string(),
             )
         })
         .await?;
-
-        Ok(UploadPermit {
-            _global: global,
-            _scoped: scoped,
-        })
+        permit.global = Some(global);
+        Ok(())
     }
 }
 

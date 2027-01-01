@@ -5804,6 +5804,63 @@ export type AttachmentsDownloadWithTokenResponses = {
 
 export type AttachmentsDownloadWithTokenResponse = AttachmentsDownloadWithTokenResponses[keyof AttachmentsDownloadWithTokenResponses];
 
+export type AttachmentsUploadWithTokenData = {
+    /**
+     * Raw binary payload schema for multipart part uploads (OpenAPI only).
+     */
+    body: Blob | File;
+    path?: never;
+    query: {
+        /**
+         * Token from the upload URL that the MCP tool `upload_attachment` returned.
+         */
+        token: string;
+    };
+    url: '/api/v1/attachments/upload';
+};
+
+export type AttachmentsUploadWithTokenErrors = {
+    /**
+     * Unexpected file length, or the ticket was closed
+     */
+    400: ErrorResponse;
+    /**
+     * Missing, invalid, or expired token
+     */
+    401: ErrorResponse;
+    /**
+     * Upload session not found or expired
+     */
+    404: ErrorResponse;
+    /**
+     * The file arrived too slowly
+     */
+    408: ErrorResponse;
+    /**
+     * An earlier upload with this URL broke off
+     */
+    409: ErrorResponse;
+    /**
+     * This URL is already receiving the file, or too many concurrent uploads; retry later
+     */
+    429: ErrorResponse;
+    /**
+     * Attachment storage is not configured or upload capacity is temporarily exhausted
+     */
+    503: ErrorResponse;
+};
+
+export type AttachmentsUploadWithTokenError = AttachmentsUploadWithTokenErrors[keyof AttachmentsUploadWithTokenErrors];
+
+export type AttachmentsUploadWithTokenResponses = {
+    /**
+     * Stored attachment metadata
+     */
+    200: ApiResponseTicketAttachmentRecord;
+};
+
+export type AttachmentsUploadWithTokenResponse = AttachmentsUploadWithTokenResponses[keyof AttachmentsUploadWithTokenResponses];
+
 export type AttachmentsAbortUploadData = {
     body?: never;
     path: {

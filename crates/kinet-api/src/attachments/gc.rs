@@ -108,11 +108,11 @@ pub async fn run_upload_gc_sweep(
     })
 }
 
-/// Return `true` when `abort_multipart` reports that the upload no longer exists.
+/// Return `true` when `abort_multipart` or `complete_multipart` reports that the upload no longer exists.
 ///
 /// S3-compatible backends return `Error::NotFound` for HTTP 404 (`NoSuchUpload`), whereas
 /// `object_store::memory::InMemory` wraps its private `UploadNotFound` error in `Error::Generic`.
-fn is_missing_upload_error(err: &object_store::Error) -> bool {
+pub(super) fn is_missing_upload_error(err: &object_store::Error) -> bool {
     match err {
         object_store::Error::NotFound { .. } => true,
         object_store::Error::Generic { store, source } if *store == "InMemory" => {

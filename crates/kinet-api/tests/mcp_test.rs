@@ -11,7 +11,7 @@ use common::{
     call, mcp_rpc as rpc, mcp_tool as tool, read_raw_json, Session, CLAUDE_CLIENT_ID,
     CLAUDE_CODE_CLIENT_ID,
 };
-use kinet_api::auth::Role;
+use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
 use kinet_api::captcha::verify::encode_form_urlencoded;
 use kinet_api::config::Config;
 use kinet_api::AppState;
@@ -30,6 +30,8 @@ const PASSWORD: &str = "SamePassword123!";
 fn mcp_app(pool: PgPool) -> (Router, AppState) {
     let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
     config.app_base_url = Some(BASE.to_string());
+    // Small parts, so that uploads take several; resumable hashing needs whole 64-byte blocks.
+    config.attachment_part_bytes = 64;
     common::test_app_with_config(pool, config)
 }
 
@@ -418,11 +420,15 @@ async fn initialize_and_tool_list_follow_the_role(pool: PgPool) {
             "get_current_user",
             "get_ticket_schema",
             "search_tickets",
+            "read_attachment",
             "get_ticket",
             "find_assignees",
             "create_ticket",
             "update_ticket",
             "add_comment",
+            "upload_attachment",
+            "add_link",
+            "remove_link",
         ]
     );
     let (_, _, body) = rpc(&app, Some(&requester), "tools/list", json!({})).await;
@@ -432,12 +438,14 @@ async fn initialize_and_tool_list_follow_the_role(pool: PgPool) {
             "get_current_user",
             "get_ticket_schema",
             "search_tickets",
+            "read_attachment",
             "get_ticket",
             "create_ticket",
             "add_comment",
+            "upload_attachment",
         ]
     );
-    for hidden in ["update_ticket", "find_assignees", "nonsense"] {
+    for hidden in ["update_ticket", "find_assignees", "add_link", "nonsense"] {
         assert!(tool(&app, &requester, hidden, json!({})).await.is_err());
     }
 }
@@ -658,4 +666,381 @@ async fn requesters_see_only_their_own_public_side(pool: PgPool) {
         let error = tool(&app, &mcp, "get_ticket", json!({ "ticket": ticket })).await;
         assert_eq!(error.unwrap_err()["code"], "not_found");
     }
+}
+
+/// Sends `file` to an upload URL the way curl does, but in chunks of 7 bytes.
+async fn send_file(app: &Router, url: &Value, file: &[u8]) -> (StatusCode, Value) {
+    let path = url.as_str().unwrap().strip_prefix(BASE).expect("our URL");
+    let body = common::chunked_body(file, 7).await;
+    let request = Request::put(path).body(body).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let (status, _, body) = common::read_response_json(response).await;
+    (status, body)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn operators_link_tickets(pool: PgPool) {
+    let (app, state) = mcp_app(pool.clone());
+    let operator = user(&pool, "operator", Role::Operator).await;
+    let mcp = connected(&app, &state, operator, Role::Operator).await;
+    for kind in ["incident", "problem"] {
+        let new = json!({ "ticket_type": kind, "title": kind });
+        tool(&app, &mcp, "create_ticket", new).await.unwrap();
+    }
+
+    let args = json!({ "ticket": "INC-1", "link_type": "caused_by", "target_ticket": "PRB-1" });
+    let link = tool(&app, &mcp, "add_link", args.clone()).await.unwrap();
+    assert_eq!(link["direction"], "outgoing");
+    assert_eq!(link["peer_ticket_key"], "PRB-1");
+    let again = tool(&app, &mcp, "add_link", args).await.unwrap();
+    assert_eq!(again["id"], link["id"], "an existing link is kept");
+    // The same link type the other way round is another link.
+    let args = json!({ "ticket": "PRB-1", "link_type": "caused_by", "target_ticket": "INC-1" });
+    let back = tool(&app, &mcp, "add_link", args).await.unwrap();
+    assert_eq!(back["direction"], "outgoing");
+    assert_ne!(back["id"], link["id"]);
+
+    for (target, code) in [("INC-1", "validation_error"), ("PRB-9", "not_found")] {
+        let args = json!({ "ticket": "INC-1", "link_type": "related_to", "target_ticket": target });
+        let error = tool(&app, &mcp, "add_link", args).await.unwrap_err();
+        assert_eq!(error["code"], code, "{error}");
+    }
+
+    // A link can be removed from either end, once.
+    let args = json!({ "ticket": "PRB-1", "link_id": link["id"] });
+    let removed = tool(&app, &mcp, "remove_link", args.clone()).await;
+    assert_eq!(removed.unwrap()["removed"]["id"], link["id"]);
+    let error = tool(&app, &mcp, "remove_link", args).await.unwrap_err();
+    assert_eq!(error["code"], "not_found");
+
+    let args = json!({ "ticket": "INC-1", "include_history": true });
+    let detail = tool(&app, &mcp, "get_ticket", args).await.unwrap();
+    assert_eq!(detail["links"]["total"], 1);
+    assert_eq!(detail["links"]["items"][0]["direction"], "incoming");
+    let history = detail["history"]["items"].as_array().unwrap();
+    let actions: Vec<_> = history.iter().map(|entry| &entry["action"]).collect();
+    assert_eq!(actions, ["link_removed", "link_added", "created"]);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn agents_upload_and_read_attachments(pool: PgPool) {
+    let (app, state) = mcp_app(pool.clone());
+    let operator = user(&pool, "operator", Role::Operator).await;
+    let requester = user(&pool, "requester", Role::Requester).await;
+    let staff = connected(&app, &state, operator, Role::Operator).await;
+    let mcp = connected(&app, &state, requester, Role::Requester).await;
+    let new = json!({ "ticket_type": "inquiry", "title": "Printer" });
+    let ticket = tool(&app, &mcp, "create_ticket", new).await.unwrap();
+
+    // Text goes in the arguments, also when it takes several parts.
+    let log = "paper jam \u{7d19}\n".repeat(12);
+    let args = json!({
+        "ticket": "INQ-1", "filename": "print.log", "visibility": "internal", "text": log,
+    });
+    let stored = tool(&app, &staff, "upload_attachment", args).await.unwrap();
+    let internal = &stored["attachment"];
+    assert_eq!(internal["content_type"], "text/plain");
+    assert_eq!(internal["sha256"], hex::encode(Sha256::digest(&log)));
+    let args = json!({ "ticket": "INQ-1", "attachment_id": internal["id"] });
+    let read = tool(&app, &staff, "read_attachment", args.clone()).await;
+    assert_eq!(read.unwrap()["text"], log);
+
+    // Requesters neither see nor read internal files, nor choose the visibility.
+    let detail = tool(&app, &mcp, "get_ticket", json!({ "ticket": "INQ-1" })).await;
+    let detail = detail.unwrap();
+    assert_eq!(detail["attachments"]["total"], 0);
+    assert_eq!(detail.get("links"), None);
+    let error = tool(&app, &mcp, "read_attachment", args).await.unwrap_err();
+    assert_eq!(error["code"], "not_found");
+    let args = json!({
+        "ticket": "INQ-1", "filename": "a.txt", "visibility": "internal", "text": "a",
+    });
+    let error = tool(&app, &mcp, "upload_attachment", args).await;
+    assert_eq!(error.unwrap_err()["code"], "validation_error");
+
+    // Other files go to a URL.
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend((0..192u8).chain(0..50));
+    let ask = json!({
+        "ticket": "INQ-1", "filename": "photo.png", "content_type": "image/png",
+        "size_bytes": png.len(),
+    });
+    let upload = tool(&app, &mcp, "upload_attachment", ask.clone()).await;
+    let upload = upload.unwrap();
+    let url = &upload["upload_url"];
+    let (status, body) = send_file(&app, url, &png[..20]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "too short: {body}");
+    let (status, body) = send_file(&app, url, &png).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], upload["attachment_id"]);
+    assert_eq!(body["visibility"], "public");
+    assert_eq!(body["sha256"], hex::encode(Sha256::digest(&png)));
+    let (status, again) = send_file(&app, url, &png).await;
+    assert_eq!((status, &again["id"]), (StatusCode::OK, &body["id"]));
+
+    // The agent sees the picture.
+    let args = json!({
+        "name": "read_attachment",
+        "arguments": { "ticket": "INQ-1", "attachment_id": body["id"] },
+    });
+    let (_, _, read) = rpc(&app, Some(&mcp), "tools/call", args).await;
+    let image = &read["result"]["content"][1];
+    assert_eq!(image["type"], "image");
+    assert_eq!(image["mimeType"], "image/png");
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
+    assert_eq!(image["data"], encoded);
+
+    // A file of another size than announced is refused, and its session ends.
+    for wrong in [&png[..100], &[&png[..], b"more"].concat()[..]] {
+        let upload = tool(&app, &mcp, "upload_attachment", ask.clone()).await;
+        let url = &upload.unwrap()["upload_url"];
+        let (status, body) = send_file(&app, url, wrong).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (status, _) = send_file(&app, url, &png).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM attachment_upload_sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(open, 0);
+
+    // Files an agent cannot read come with a link that needs no sign-in.
+    let args = json!({
+        "ticket": "INQ-1", "filename": "a.bin", "text": "a\u{0}b",
+        "content_type": "application/octet-stream",
+    });
+    let stored = tool(&app, &mcp, "upload_attachment", args).await.unwrap();
+    let args = json!({ "ticket": "INQ-1", "attachment_id": stored["attachment"]["id"] });
+    let error = tool(&app, &mcp, "read_attachment", args).await.unwrap_err();
+    assert_eq!(error["code"], "unreadable_attachment");
+    let url = error["details"]["download_url"].as_str().unwrap();
+    let path = url.strip_prefix(BASE).unwrap();
+    let response = common::send_request(&app, Method::GET, path, None, None, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Bad arguments and the REST API's own rules.
+    let id = &ticket["id"];
+    for (extra, code) in [
+        (json!({ "filename": "a.txt" }), "validation_error"),
+        (
+            json!({ "filename": "a.txt", "text": "a", "size_bytes": 1 }),
+            "validation_error",
+        ),
+        (
+            json!({ "filename": "a.html", "text": "a" }),
+            "validation_error",
+        ),
+        (
+            json!({ "filename": "a.txt", "text": "a", "comment_id": id }),
+            "not_found",
+        ),
+    ] {
+        let mut args = extra;
+        args["ticket"] = id.clone();
+        args["visibility"] = json!("public");
+        let error = tool(&app, &staff, "upload_attachment", args).await;
+        assert_eq!(error.unwrap_err()["code"], code);
+    }
+
+    // History names the uploader and marks the upload as an agent's, whichever way it came.
+    let marked: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT actor_id, request_id LIKE 'mcp-%' FROM ticket_audit_logs
+         WHERE action = 'attachment_added' ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        marked,
+        [(operator, true), (requester, true), (requester, true)]
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn upload_urls_do_one_thing_and_end_with_the_users_access(pool: PgPool) {
+    let (app, state) = mcp_app(pool.clone());
+    let operator = user(&pool, "operator", Role::Operator).await;
+    let mcp = connected(&app, &state, operator, Role::Operator).await;
+    let new = json!({ "ticket_type": "incident", "title": "Mail is down" });
+    tool(&app, &mcp, "create_ticket", new).await.unwrap();
+    let ask = json!({
+        "ticket": "INC-1", "filename": "a.bin", "visibility": "public", "size_bytes": 3,
+    });
+    let upload = tool(&app, &mcp, "upload_attachment", ask).await.unwrap();
+    let url = &upload["upload_url"];
+    let (_, token) = url.as_str().unwrap().split_once("token=").unwrap();
+
+    let auth = format!("Bearer {token}");
+    let (status, _) = call(&app, Method::GET, "/api/v1/auth/me", None, &auth).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "not an access token");
+    let download = format!("/api/v1/attachments/download?token={token}");
+    let response = common::send_request(&app, Method::GET, &download, None, None, None).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let access = common::bearer_for(&state, operator, Role::Operator);
+    let access = access.trim_start_matches("Bearer ");
+    let other = json!(format!("{BASE}/api/v1/attachments/upload?token={access}"));
+    let (status, _) = send_file(&app, &other, b"abc").await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "access tokens do not upload"
+    );
+
+    sqlx::query("UPDATE users SET is_active = FALSE WHERE id = $1")
+        .bind(operator)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, _) = send_file(&app, url, b"abc").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "the user was deactivated");
+}
+
+/// How many upload sessions exist, and whether all of them end soon after an unused URL does.
+async fn open_sessions(pool: &PgPool) -> (i64, bool) {
+    sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(BOOL_AND(expires_at BETWEEN NOW() + INTERVAL '10 minutes'
+                                                       AND NOW() + INTERVAL '15 minutes'), TRUE)
+         FROM attachment_upload_sessions",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn failed_uploads_can_be_finished_or_leave_nothing_behind(pool: PgPool) {
+    let (app, state) = mcp_app(pool.clone());
+    let operator = user(&pool, "operator", Role::Operator).await;
+    let mcp = connected(&app, &state, operator, Role::Operator).await;
+    let new = json!({ "ticket_type": "incident", "title": "Mail is down" });
+    tool(&app, &mcp, "create_ticket", new).await.unwrap();
+    let file = [7u8; 150];
+    let ask = json!({
+        "ticket": "INC-1", "filename": "a.bin", "visibility": "public", "size_bytes": file.len(),
+    });
+    let execute = |sql: &'static str| {
+        let pool = pool.clone();
+        async move { sqlx::raw_sql(sql).execute(&pool).await.unwrap() }
+    };
+
+    // The file is stored, but the last step fails: sending it again finishes the upload.
+    let upload = tool(&app, &mcp, "upload_attachment", ask.clone()).await;
+    let url = &upload.unwrap()["upload_url"];
+    assert_eq!(open_sessions(&pool).await, (1, true), "unused URL");
+    execute("ALTER TABLE tickets RENAME TO tickets_gone").await;
+    let (status, body) = send_file(&app, url, &file).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(open_sessions(&pool).await, (1, true), "stored file");
+    execute("ALTER TABLE tickets_gone RENAME TO tickets").await;
+    let (status, body) = send_file(&app, url, &file).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sha256"], hex::encode(Sha256::digest(file)));
+    assert_eq!(open_sessions(&pool).await.0, 0);
+
+    // Once the stored parts are used up, trying again cannot help and ends the session.
+    execute(
+        "CREATE FUNCTION fail() RETURNS trigger LANGUAGE plpgsql
+             AS $$ BEGIN RAISE EXCEPTION 'no'; END $$;
+         CREATE TRIGGER fail BEFORE INSERT ON ticket_attachments
+             FOR EACH ROW EXECUTE FUNCTION fail()",
+    )
+    .await;
+    let upload = tool(&app, &mcp, "upload_attachment", ask).await;
+    let url = &upload.unwrap()["upload_url"];
+    for (expected, open) in [
+        (StatusCode::INTERNAL_SERVER_ERROR, 1),
+        (StatusCode::INTERNAL_SERVER_ERROR, 0),
+        (StatusCode::NOT_FOUND, 0),
+    ] {
+        let (status, body) = send_file(&app, url, &file).await;
+        assert_eq!(status, expected, "{body}");
+        assert_eq!(open_sessions(&pool).await.0, open);
+    }
+
+    // An agent that passed text has no URL to try again with.
+    let args = json!({
+        "ticket": "INC-1", "filename": "a.txt", "visibility": "public", "text": "a",
+    });
+    let error = tool(&app, &mcp, "upload_attachment", args).await;
+    assert_eq!(error.unwrap_err()["code"], "internal_error");
+    assert_eq!(open_sessions(&pool).await.0, 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_file_keeps_its_tenants_slot_but_shares_the_servers(pool: PgPool) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (app, state) = mcp_app(pool.clone());
+    let operator = user(&pool, "operator", Role::Operator).await;
+    let mcp = connected(&app, &state, operator, Role::Operator).await;
+    let new = json!({ "ticket_type": "incident", "title": "Mail is down" });
+    tool(&app, &mcp, "create_ticket", new).await.unwrap();
+    let ask = json!({
+        "ticket": "INC-1", "filename": "a.bin", "visibility": "public", "size_bytes": 200,
+    });
+    let upload = tool(&app, &mcp, "upload_attachment", ask).await.unwrap();
+    let path = upload["upload_url"].as_str().unwrap();
+    let path = path.strip_prefix(BASE).unwrap();
+
+    let acquire = |tenant: Uuid| {
+        let limiter = state.upload_limiter.clone();
+        let wait = std::time::Duration::from_secs(20);
+        tokio::spawn(async move { limiter.acquire(tenant, Uuid::now_v7(), None, wait).await })
+    };
+    let is_waiting = async |task: &mut tokio::task::JoinHandle<_>| {
+        let wait = std::time::Duration::from_millis(200);
+        tokio::time::timeout(wait, task).await.is_err()
+    };
+    // Leaves one of the tenant's two slots and one of the server's four.
+    let _others = [
+        acquire(DEFAULT_TENANT_ID).await.unwrap().unwrap(),
+        acquire(Uuid::now_v7()).await.unwrap().unwrap(),
+        acquire(Uuid::now_v7()).await.unwrap().unwrap(),
+    ];
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let head = format!(
+        "PUT {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 200\r\nConnection: close\r\n\r\n"
+    );
+    client.write_all(head.as_bytes()).await.unwrap();
+    client.write_all(&[1; 10]).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    let mut next = acquire(DEFAULT_TENANT_ID);
+    let mut stranger = acquire(Uuid::now_v7());
+    assert!(is_waiting(&mut next).await, "the file has the slot");
+    assert!(is_waiting(&mut stranger).await, "the server is full");
+    client.write_all(&[1; 130]).await.unwrap();
+    let wait = std::time::Duration::from_secs(5);
+    let stranger = tokio::time::timeout(wait, stranger).await;
+    let stranger = stranger.expect("another tenant gets its turn after a part");
+    assert!(is_waiting(&mut next).await, "the same tenant does not");
+    drop(stranger);
+    client.write_all(&[1; 60]).await.unwrap();
+    let mut response = String::new();
+    client.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(next.await.unwrap().is_ok(), "the slot is passed on");
+    server.abort();
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn attachment_tools_say_when_there_is_no_storage(pool: PgPool) {
+    let (_, mut state) = mcp_app(pool.clone());
+    state.storage = None;
+    let app = kinet_api::build_router(state.clone());
+    let operator = user(&pool, "operator", Role::Operator).await;
+    let mcp = connected(&app, &state, operator, Role::Operator).await;
+    let new = json!({ "ticket_type": "incident", "title": "Mail is down" });
+    tool(&app, &mcp, "create_ticket", new).await.unwrap();
+    let args = json!({
+        "ticket": "INC-1", "filename": "a.txt", "visibility": "public", "text": "a",
+    });
+    let error = tool(&app, &mcp, "upload_attachment", args).await;
+    assert_eq!(error.unwrap_err()["code"], "service_unavailable");
 }

@@ -1226,6 +1226,122 @@
         }
       }
     },
+    "/api/v1/attachments/upload": {
+      "put": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Receive a whole file for an upload session, authorized by a token instead of a bearer token.",
+        "description": "Lets an AI agent send a file with one plain `curl -T`, however many parts it takes. If the\nupload breaks off after the first part, the session ends and a new URL is needed. If only the\nfinal step fails, sending the file again finishes the upload.",
+        "operationId": "attachments_upload_with_token",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "description": "Token from the upload URL that the MCP tool `upload_attachment` returned.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Raw bytes of the file, exactly as many as announced",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "Raw binary payload schema for multipart part uploads (OpenAPI only)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Stored attachment metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketAttachmentRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unexpected file length, or the ticket was closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Upload session not found or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The file arrived too slowly",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An earlier upload with this URL broke off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "This URL is already receiving the file, or too many concurrent uploads; retry later",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Attachment storage is not configured or upload capacity is temporarily exhausted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/attachments/uploads/{upload_id}": {
       "get": {
         "tags": [
