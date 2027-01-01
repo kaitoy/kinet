@@ -1821,7 +1821,13 @@ fn validate_exact_reorder_ids(
     Ok(())
 }
 
-fn record_diff_if_changed(diffs: &mut Map<String, Value>, key: &str, before: Value, after: Value) {
+/// Add `{ before, after }` of a field to the diffs of an audit log entry if it changed.
+pub(crate) fn record_diff_if_changed(
+    diffs: &mut Map<String, Value>,
+    key: &str,
+    before: Value,
+    after: Value,
+) {
     if before != after {
         diffs.insert(key.to_string(), json!({ "before": before, "after": after }));
     }

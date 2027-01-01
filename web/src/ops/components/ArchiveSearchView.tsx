@@ -27,6 +27,7 @@ import {
 } from '@/components/ui/data-table';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import type { TicketExternalRef } from '@/generated/api/types.gen';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
 import { useDelayedPending } from '@/shared/DesignPrimitives';
 import { apiFetch } from '@/shared/api';
@@ -234,6 +235,7 @@ export function ArchiveSearchView({
   const [searchError, setSearchError] = useState<string | null>(null);
 
   const [selectedTicket, setSelectedTicket] = useState<TicketRecord | null>(null);
+  const [selectedAlert, setSelectedAlert] = useState<TicketExternalRef | null>(null);
   // Set on click, before the ticket itself arrives, so that everything loads at once.
   const [listTicketId, setListTicketId] = useState<string | null>(null);
   // Changes on every click, so that clicking the ticket on screen reloads its lists too.
@@ -363,6 +365,21 @@ export function ArchiveSearchView({
         return;
       }
       setSelectedTicket(ticket);
+      setSelectedAlert(null);
+      if (ticket.ticket_type === 'incident') {
+        // Most Incidents have no alert, so the ticket does not wait for it, nor fail without it.
+        apiFetch<TicketExternalRef | null>(
+          `/api/v1/tickets/${encodeURIComponent(ticketId)}/external-ref`,
+          { signal: controller.signal },
+        ).then(
+          (alert) => {
+            if (!controller.signal.aborted) {
+              setSelectedAlert(alert);
+            }
+          },
+          () => {},
+        );
+      }
     } catch (error) {
       if (
         controller.signal.aborted ||
@@ -708,6 +725,7 @@ export function ArchiveSearchView({
           ]}
           watchers={lists.watchers.items}
           approvals={lists.approvals.items}
+          alert={selectedAlert}
           paging={lists}
           currentUserId={currentUserId}
           operators={operators}

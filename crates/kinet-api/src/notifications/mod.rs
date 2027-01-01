@@ -3,7 +3,6 @@
 pub mod admin_routes;
 pub(crate) mod emit;
 pub mod preferences;
-pub mod retention;
 pub mod routes;
 pub mod smtp;
 pub mod worker;

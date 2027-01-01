@@ -33,6 +33,9 @@ LOCK TABLE
   user_group_members,
   ticket_counters,
   schema_audit_logs,
+  alert_ingest_logs,
+  ticket_external_refs,
+  alert_integrations,
   api_key_audit_logs,
   api_keys,
   ticket_field_options,
@@ -76,6 +79,8 @@ DELETE FROM ticket_counters;
 -- 3. Revoke all active refresh sessions, connected apps and API keys
 DELETE FROM refresh_tokens;
 DELETE FROM oauth_connections;
+DELETE FROM alert_ingest_logs;
+DELETE FROM alert_integrations;
 DELETE FROM api_key_audit_logs;
 DELETE FROM api_keys;
 DELETE FROM impersonation_events;

@@ -52,7 +52,7 @@ const AUDIT_LOG_LIST: &[ListColumn] = &[
     ListColumn::new(
         "action",
         "a.action",
-        ColumnKind::Enum(&["created", "rotated", "revoked"]),
+        ColumnKind::Enum(&["created", "updated", "rotated", "revoked"]),
     ),
     ListColumn::new("created_at", "a.created_at", ColumnKind::Timestamp),
 ];
@@ -63,9 +63,13 @@ pub enum ApiKeyScope {
     /// Search and read tickets with their comments, links, watchers and history.
     #[serde(rename = "tickets:read")]
     TicketsRead,
-    /// Create, update, reopen and comment on tickets.
+    /// Create, update, reopen and comment on tickets. Without `tickets:read`, responses contain only
+    /// the `id`, `ticket_key` and `version` of the ticket.
     #[serde(rename = "tickets:write")]
     TicketsWrite,
+    /// Send alerts. Only for the key of an alert integration, which is created along with it.
+    #[serde(rename = "alerts:ingest")]
+    AlertsIngest,
 }
 
 impl ApiKeyScope {
@@ -73,13 +77,18 @@ impl ApiKeyScope {
         match self {
             Self::TicketsRead => "tickets:read",
             Self::TicketsWrite => "tickets:write",
+            Self::AlertsIngest => "alerts:ingest",
         }
     }
 }
 
+/// Request extension of calls made with an API key that lacks [`ApiKeyScope::TicketsRead`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct WriteOnlyKey;
+
 /// The endpoints API keys can call, with the scope each needs.
 const ENDPOINTS: &[(&str, &str, ApiKeyScope)] = {
-    use ApiKeyScope::{TicketsRead, TicketsWrite};
+    use ApiKeyScope::{AlertsIngest, TicketsRead, TicketsWrite};
     &[
         ("GET", "/api/v1/schema", TicketsRead),
         ("GET", "/api/v1/tickets/search", TicketsRead),
@@ -88,10 +97,12 @@ const ENDPOINTS: &[(&str, &str, ApiKeyScope)] = {
         ("GET", "/api/v1/tickets/{id}/links", TicketsRead),
         ("GET", "/api/v1/tickets/{id}/watchers", TicketsRead),
         ("GET", "/api/v1/tickets/{id}/audit-logs", TicketsRead),
+        ("GET", "/api/v1/tickets/{id}/external-ref", TicketsRead),
         ("POST", "/api/v1/tickets", TicketsWrite),
         ("PATCH", "/api/v1/tickets/{id}", TicketsWrite),
         ("POST", "/api/v1/tickets/{id}/comments", TicketsWrite),
         ("POST", "/api/v1/tickets/{id}/reopen", TicketsWrite),
+        ("POST", "/api/v1/integrations/alerts", AlertsIngest),
     ]
 };
 
@@ -107,10 +118,11 @@ pub fn router() -> Router<AppState> {
 /// Authenticate a request made with an API key as the key's service account.
 ///
 /// Rejects with `401` if the key is unknown, revoked or expired or its tenant is inactive, and with
-/// `403` if none of its scopes covers the endpoint.
+/// `403` if none of its scopes covers the endpoint. Marks the request with [`WriteOnlyKey`] if the
+/// key may not read tickets.
 pub(crate) async fn authenticate(
     state: &AppState,
-    parts: &Parts,
+    parts: &mut Parts,
     key: &str,
 ) -> Result<AuthUser, ApiError> {
     let row: Option<(Uuid, Uuid, Uuid, Vec<String>, i64, bool)> = sqlx::query_as(
@@ -141,6 +153,12 @@ pub(crate) async fn authenticate(
     });
     if !allowed {
         return Err(ApiError::Forbidden);
+    }
+    if !scopes
+        .iter()
+        .any(|granted| granted == ApiKeyScope::TicketsRead.as_str())
+    {
+        parts.extensions.insert(WriteOnlyKey);
     }
 
     // To the minute is enough, and spares busy keys a write per request.
@@ -237,7 +255,7 @@ pub struct ApiKeyAuditLogItem {
     pub actor_id: Uuid,
     /// Display name of that admin.
     pub actor_display_name: String,
-    /// `created`, `rotated` or `revoked`.
+    /// `created`, `updated` (the settings of its alert integration), `rotated` or `revoked`.
     pub action: String,
     /// Changed fields, each `{ before, after }`. Never contains a secret.
     #[schema(value_type = Object)]
@@ -249,7 +267,7 @@ pub struct ApiKeyAuditLogItem {
 }
 
 /// The admin who may issue a key.
-fn issuing_admin(auth: AuthUser) -> Result<TenantUser, ApiError> {
+pub(crate) fn issuing_admin(auth: AuthUser) -> Result<TenantUser, ApiError> {
     let user = auth.acting_for_self()?;
     if user.role != Role::Admin {
         return Err(ApiError::Forbidden);
@@ -290,7 +308,8 @@ async fn fetch_key(
     .ok_or(ApiError::NotFound)
 }
 
-async fn log(
+/// Add an entry to the history of a key.
+pub(crate) async fn log(
     tx: &mut Transaction<'_, Postgres>,
     actor: TenantUser,
     key_id: Uuid,
@@ -315,7 +334,8 @@ async fn log(
     Ok(())
 }
 
-/// Create a key with its service account, log it, and return it with the secret.
+/// Create a key with its service account, log it, and return it with the secret. Checks the name and
+/// the expiry; the caller gets `admin` from [`issuing_admin`].
 pub(crate) async fn insert_key(
     tx: &mut Transaction<'_, Postgres>,
     admin: TenantUser,
@@ -324,6 +344,8 @@ pub(crate) async fn insert_key(
     expires_at: Option<DateTime<Utc>>,
     headers: &HeaderMap,
 ) -> Result<ApiKeySecretResponse, ApiError> {
+    let name = validate_name(name)?;
+    validate_expiry(expires_at)?;
     let id = Uuid::now_v7();
     let service_user_id = Uuid::now_v7();
     let (secret, key_prefix) = generate_key();
@@ -335,7 +357,7 @@ pub(crate) async fn insert_key(
          VALUES ($1, $2, $3, 'service', TRUE, $4)",
     )
     .bind(service_user_id)
-    .bind(name)
+    .bind(&name)
     .bind(format!("{service_user_id}@service.invalid"))
     .bind(admin.tenant_id)
     .execute(&mut **tx)
@@ -347,7 +369,7 @@ pub(crate) async fn insert_key(
     )
     .bind(id)
     .bind(admin.tenant_id)
-    .bind(name)
+    .bind(&name)
     .bind(key_prefix)
     .bind(hash_token(&secret))
     .bind(service_user_id)
@@ -428,8 +450,12 @@ pub async fn create_api_key(
     Json(req): Json<CreateApiKeyRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let admin = issuing_admin(auth)?;
-    let name = validate_name(&req.name)?;
-    validate_expiry(req.expires_at)?;
+    if req.scopes.contains(&ApiKeyScope::AlertsIngest) {
+        return Err(ApiError::Validation(
+            "a key with the scope alerts:ingest comes with an alert integration; create one instead"
+                .to_string(),
+        ));
+    }
     let mut scopes = req.scopes;
     scopes.sort_unstable();
     scopes.dedup();
@@ -440,7 +466,7 @@ pub async fn create_api_key(
     }
 
     let mut tx = state.pool.begin().await?;
-    let created = insert_key(&mut tx, admin, &name, &scopes, req.expires_at, &headers).await?;
+    let created = insert_key(&mut tx, admin, &req.name, &scopes, req.expires_at, &headers).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, ApiOk(created)))
 }

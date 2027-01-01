@@ -10,12 +10,12 @@ use kinet_api::captcha::{apply_captcha_env_overrides, rotate_captcha_secret_key,
 use kinet_api::config::{build_pg_connect_options, Config};
 use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
-use kinet_api::notifications::retention::spawn_notification_retention_scheduler;
 use kinet_api::notifications::smtp::{
     apply_smtp_env_overrides, rotate_smtp_password_key, EmailSender, LettreEmailSender,
 };
 use kinet_api::notifications::worker::{spawn_email_worker, EmailQueueWorker};
 use kinet_api::oauth::{ClientMetadataFetcher, ReqwestClientMetadataFetcher};
+use kinet_api::retention::spawn_retention_scheduler;
 use kinet_api::tickets::suggestions::SuggestionsRateLimiter;
 use kinet_api::{build_router, AppState};
 use sqlx::postgres::PgPoolOptions;
@@ -152,10 +152,8 @@ async fn main() -> anyhow::Result<()> {
                 pool.clone(),
                 config.archive_after_days,
             );
-            let notification_retention_handle = spawn_notification_retention_scheduler(
-                pool.clone(),
-                config.notification_retention_days,
-            );
+            let retention_handle =
+                spawn_retention_scheduler(pool.clone(), config.notification_retention_days);
             let upload_gc_handle = storage.as_ref().map(|store| {
                 kinet_api::attachments::gc::spawn_upload_gc_scheduler(
                     pool.clone(),
@@ -220,8 +218,8 @@ async fn main() -> anyhow::Result<()> {
             }
             archive_handle.abort();
             let _ = archive_handle.await;
-            notification_retention_handle.abort();
-            let _ = notification_retention_handle.await;
+            retention_handle.abort();
+            let _ = retention_handle.await;
             if let Some(handle) = upload_gc_handle {
                 handle.abort();
                 let _ = handle.await;

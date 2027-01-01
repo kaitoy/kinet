@@ -28,7 +28,7 @@ use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::change::{ChangeContext, LockedTicket};
 use crate::tickets::search::{fetch_ticket_comments, TicketCommentItem, COMMENT_COLUMNS};
-use crate::tickets::status::transition_status;
+use crate::tickets::status::{transition_status, try_transition, Transition};
 use crate::AppState;
 
 /// SQL column projection for requester-facing portal ticket responses.
@@ -619,17 +619,13 @@ pub async fn add_comment(
     let ticket = LockedTicket::lock(&mut tx, requester.tenant_id, ticket_id).await?;
     // A ticket that still needs approval keeps its status; the comment is stored all the same.
     let next_status = "in_progress";
-    let plan = if ticket.status == "waiting_on_requester"
-        && schema.has_active_open_status(ticket_type, next_status)
-    {
-        approvals::plan_move(&mut tx, &ctx, &ticket, next_status).await?
-    } else {
-        None
-    };
     let comment_added = Some((CommentVisibility::Public, body.as_str()));
-    let ticket_status = if let Some(plan) = plan {
-        transition_status(&mut tx, &ctx, &ticket, &plan, comment_added).await?;
-        plan.status().to_string()
+    let moved = ticket.status == "waiting_on_requester"
+        && schema.has_active_open_status(ticket_type, next_status)
+        && try_transition(&mut tx, &ctx, &ticket, next_status, comment_added).await?
+            == Transition::Moved;
+    let ticket_status = if moved {
+        next_status.to_string()
     } else {
         emit_ticket_notifications(
             &mut tx,

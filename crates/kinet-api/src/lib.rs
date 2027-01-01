@@ -1,3 +1,5 @@
+/// Alert integrations through which monitoring tools open Incident tickets.
+pub mod alerts;
 pub mod api_doc;
 /// API keys with which scripts and monitoring tools call the REST API as a service account.
 pub mod api_keys;
@@ -31,6 +33,8 @@ pub mod query;
 pub mod queues;
 /// Per-request correlation middleware and `{ meta, data, error }` response envelopes.
 pub mod response;
+/// Daily deletion of rows that are past their retention period.
+pub mod retention;
 /// Runtime-customizable ticket field and selectable option metadata, validation, and admin routes.
 pub mod schema;
 /// Self-service sign-up, which creates a tenant and its first admin.
@@ -145,6 +149,7 @@ pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .merge(alerts::router())
         .merge(api_doc::router())
         .merge(api_keys::router())
         .merge(approvals::router())

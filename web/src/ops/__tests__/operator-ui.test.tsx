@@ -561,6 +561,15 @@ describe('Operator Workspace UI components', () => {
       if (url.startsWith(`/api/v1/tickets/${archivedTicket.id}/audit-logs`)) {
         return jsonResponse(pageOf([]));
       }
+      if (url === `/api/v1/tickets/${archivedTicket.id}/external-ref`) {
+        return jsonResponse({
+          integration_name: 'prod alerts',
+          source: 'grafana',
+          fingerprint: 'c0ffee',
+          occurrence_count: 3,
+          last_fired_at: '2027-01-01T00:00:00Z',
+        });
+      }
       if (url === `/api/v1/tickets/${archivedTicket.id}/reopen`) {
         expect(init?.method).toBe('POST');
         return jsonResponse(reopenedTicket);
@@ -582,6 +591,7 @@ describe('Operator Workspace UI components', () => {
     fireEvent.click(row);
 
     const reopenBtn = await screen.findByRole('button', { name: /reopen ticket/i });
+    expect((await screen.findByRole('region', { name: 'Alert' })).textContent).toContain('c0ffee');
     fireEvent.click(reopenBtn);
 
     await waitFor(() => {

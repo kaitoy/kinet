@@ -16,6 +16,176 @@ export type AddPortalParticipantRequest = {
 };
 
 /**
+ * Alert integration with the state of its API key.
+ */
+export type AlertIntegrationResponse = {
+    /**
+     * API key that the tool sends. Rotate or revoke it at `/api/v1/api-keys/{id}`.
+     */
+    api_key_id: string;
+    /**
+     * Creation timestamp.
+     */
+    created_at: string;
+    /**
+     * When the key stops working; `null` if never.
+     */
+    expires_at?: string | null;
+    /**
+     * Integration UUID.
+     */
+    id: string;
+    /**
+     * First characters of the key.
+     */
+    key_prefix: string;
+    /**
+     * Name of the integration, its API key and its service account.
+     */
+    name: string;
+    /**
+     * What happens to the ticket when the alert is resolved.
+     */
+    on_resolve: ResolveAction;
+    /**
+     * Incident status that `transition` moves the ticket to.
+     */
+    resolve_status?: string | null;
+    /**
+     * When the key was revoked, which ends the integration.
+     */
+    revoked_at?: string | null;
+    /**
+     * Ticket fields by severity of the alert, in lower case.
+     */
+    severity_map: {
+        [key: string]: SeverityMapping;
+    };
+    /**
+     * Tool that sends the alerts.
+     */
+    source: AlertSource;
+    /**
+     * Last update timestamp.
+     */
+    updated_at: string;
+};
+
+/**
+ * A new integration. This is the only response that contains the secret of its key.
+ */
+export type AlertIntegrationSecretResponse = {
+    /**
+     * The integration.
+     */
+    integration: AlertIntegrationResponse;
+    /**
+     * API key to send as `Authorization: Bearer <secret>`. It cannot be shown again.
+     */
+    secret: string;
+};
+
+/**
+ * What became of one alert.
+ */
+export type AlertLogItem = {
+    /**
+     * When it was received.
+     */
+    created_at: string;
+    /**
+     * Why it failed, or what else went wrong.
+     */
+    error?: string | null;
+    /**
+     * Fingerprint of the alert, if it could be read.
+     */
+    fingerprint?: string | null;
+    /**
+     * Entry UUID.
+     */
+    id: string;
+    /**
+     * Integration that received the alert.
+     */
+    integration_id: string;
+    /**
+     * Name of that integration.
+     */
+    integration_name: string;
+    /**
+     * What became of it.
+     */
+    outcome: AlertOutcome;
+    /**
+     * Ticket of the alert.
+     */
+    ticket_id?: string | null;
+    /**
+     * Key of that ticket.
+     */
+    ticket_key?: string | null;
+};
+
+/**
+ * What became of an alert.
+ */
+export const AlertOutcome = {
+    CREATED: 'created',
+    UPDATED: 'updated',
+    REPEATED: 'repeated',
+    RESOLVED: 'resolved',
+    IGNORED: 'ignored',
+    FAILED: 'failed'
+} as const;
+
+/**
+ * What became of an alert.
+ */
+export type AlertOutcome = typeof AlertOutcome[keyof typeof AlertOutcome];
+
+/**
+ * Result for one alert of a request.
+ */
+export type AlertResult = {
+    /**
+     * Why it failed, or what else went wrong.
+     */
+    error?: string | null;
+    /**
+     * Fingerprint of the alert, if it could be read.
+     */
+    fingerprint?: string | null;
+    /**
+     * What became of it.
+     */
+    outcome: AlertOutcome;
+    /**
+     * Ticket of the alert.
+     */
+    ticket_id?: string | null;
+    /**
+     * Key of that ticket.
+     */
+    ticket_key?: string | null;
+};
+
+/**
+ * Tool that sends the alerts, which decides how payloads are read.
+ */
+export const AlertSource = {
+    ALERTMANAGER: 'alertmanager',
+    GRAFANA: 'grafana',
+    DATADOG: 'datadog',
+    GENERIC: 'generic'
+} as const;
+
+/**
+ * Tool that sends the alerts, which decides how payloads are read.
+ */
+export type AlertSource = typeof AlertSource[keyof typeof AlertSource];
+
+/**
  * Structured error payload returned in the `error` field of an [`ApiResponse`].
  */
 export type ApiEnvelopeError = {
@@ -38,7 +208,7 @@ export type ApiEnvelopeError = {
  */
 export type ApiKeyAuditLogItem = {
     /**
-     * `created`, `rotated` or `revoked`.
+     * `created`, `updated` (the settings of its alert integration), `rotated` or `revoked`.
      */
     action: string;
     /**
@@ -130,7 +300,11 @@ export type ApiKeyResponse = {
 /**
  * Permission of an API key.
  */
-export const ApiKeyScope = { TICKETS_READ: 'tickets:read', TICKETS_WRITE: 'tickets:write' } as const;
+export const ApiKeyScope = {
+    TICKETS_READ: 'tickets:read',
+    TICKETS_WRITE: 'tickets:write',
+    ALERTS_INGEST: 'alerts:ingest'
+} as const;
 
 /**
  * Permission of an API key.
@@ -167,6 +341,102 @@ export type ApiMeta = {
      * UTC timestamp when the response envelope was constructed.
      */
     responded_at: string;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseAlertIntegrationResponse = {
+    /**
+     * Alert integration with the state of its API key.
+     */
+    data?: {
+        /**
+         * API key that the tool sends. Rotate or revoke it at `/api/v1/api-keys/{id}`.
+         */
+        api_key_id: string;
+        /**
+         * Creation timestamp.
+         */
+        created_at: string;
+        /**
+         * When the key stops working; `null` if never.
+         */
+        expires_at?: string | null;
+        /**
+         * Integration UUID.
+         */
+        id: string;
+        /**
+         * First characters of the key.
+         */
+        key_prefix: string;
+        /**
+         * Name of the integration, its API key and its service account.
+         */
+        name: string;
+        /**
+         * What happens to the ticket when the alert is resolved.
+         */
+        on_resolve: ResolveAction;
+        /**
+         * Incident status that `transition` moves the ticket to.
+         */
+        resolve_status?: string | null;
+        /**
+         * When the key was revoked, which ends the integration.
+         */
+        revoked_at?: string | null;
+        /**
+         * Ticket fields by severity of the alert, in lower case.
+         */
+        severity_map: {
+            [key: string]: SeverityMapping;
+        };
+        /**
+         * Tool that sends the alerts.
+         */
+        source: AlertSource;
+        /**
+         * Last update timestamp.
+         */
+        updated_at: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseAlertIntegrationSecretResponse = {
+    /**
+     * A new integration. This is the only response that contains the secret of its key.
+     */
+    data?: {
+        /**
+         * The integration.
+         */
+        integration: AlertIntegrationResponse;
+        /**
+         * API key to send as `Authorization: Bearer <secret>`. It cannot be shown again.
+         */
+        secret: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
 };
 
 /**
@@ -548,6 +818,29 @@ export type ApiResponseFieldWithOptions = {
      */
     data?: FieldDefinitionRecord & {
         options: Array<FieldOptionRecord>;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseIngestAlertsResponse = {
+    /**
+     * Response of `POST /api/v1/integrations/alerts`.
+     */
+    data?: {
+        /**
+         * One result per alert, in the order received.
+         */
+        results: Array<AlertResult>;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -973,6 +1266,146 @@ export type ApiResponseNotificationRecord = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponsePageAlertIntegrationResponse = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * API key that the tool sends. Rotate or revoke it at `/api/v1/api-keys/{id}`.
+             */
+            api_key_id: string;
+            /**
+             * Creation timestamp.
+             */
+            created_at: string;
+            /**
+             * When the key stops working; `null` if never.
+             */
+            expires_at?: string | null;
+            /**
+             * Integration UUID.
+             */
+            id: string;
+            /**
+             * First characters of the key.
+             */
+            key_prefix: string;
+            /**
+             * Name of the integration, its API key and its service account.
+             */
+            name: string;
+            /**
+             * What happens to the ticket when the alert is resolved.
+             */
+            on_resolve: ResolveAction;
+            /**
+             * Incident status that `transition` moves the ticket to.
+             */
+            resolve_status?: string | null;
+            /**
+             * When the key was revoked, which ends the integration.
+             */
+            revoked_at?: string | null;
+            /**
+             * Ticket fields by severity of the alert, in lower case.
+             */
+            severity_map: {
+                [key: string]: SeverityMapping;
+            };
+            /**
+             * Tool that sends the alerts.
+             */
+            source: AlertSource;
+            /**
+             * Last update timestamp.
+             */
+            updated_at: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageAlertLogItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * When it was received.
+             */
+            created_at: string;
+            /**
+             * Why it failed, or what else went wrong.
+             */
+            error?: string | null;
+            /**
+             * Fingerprint of the alert, if it could be read.
+             */
+            fingerprint?: string | null;
+            /**
+             * Entry UUID.
+             */
+            id: string;
+            /**
+             * Integration that received the alert.
+             */
+            integration_id: string;
+            /**
+             * Name of that integration.
+             */
+            integration_name: string;
+            /**
+             * What became of it.
+             */
+            outcome: AlertOutcome;
+            /**
+             * Ticket of the alert.
+             */
+            ticket_id?: string | null;
+            /**
+             * Key of that ticket.
+             */
+            ticket_key?: string | null;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponsePageApiKeyAuditLogItem = {
     /**
      * One page of a list, returned by every list endpoint.
@@ -980,7 +1413,7 @@ export type ApiResponsePageApiKeyAuditLogItem = {
     data?: {
         items: Array<{
             /**
-             * `created`, `rotated` or `revoked`.
+             * `created`, `updated` (the settings of its alert integration), `rotated` or `revoked`.
              */
             action: string;
             /**
@@ -2647,6 +3080,57 @@ export type ApiResponseTicketDetailResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseTicketExternalRef = {
+    /**
+     * The alert that opened a ticket.
+     */
+    data?: {
+        /**
+         * What the tool identifies the alert by.
+         */
+        fingerprint: string;
+        /**
+         * Name of the integration.
+         */
+        integration_name: string;
+        /**
+         * When it was last reported firing.
+         */
+        last_fired_at: string;
+        /**
+         * How often the alert was reported firing.
+         */
+        occurrence_count: number;
+        /**
+         * When it was reported resolved; `null` while it fires.
+         */
+        resolved_at?: string | null;
+        /**
+         * Severity as last reported by the tool.
+         */
+        severity?: string | null;
+        /**
+         * Tool that sent the alert.
+         */
+        source: AlertSource;
+        /**
+         * Page about the alert in the tool.
+         */
+        url?: string | null;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseTicketQueueResponse = {
     /**
      * Ticket queue record returned by admin queue endpoints.
@@ -2691,45 +3175,6 @@ export type ApiResponseTicketQueueResponse = {
          * Last update timestamp.
          */
         updated_at: string;
-    };
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
-export type ApiResponseTicketRecord = {
-    /**
-     * Full ticket record returned by operator search, detail, and reopen endpoints.
-     */
-    data?: {
-        assignee_group_id?: string | null;
-        assignee_id?: string | null;
-        closed_at?: string | null;
-        created_at: string;
-        description: string;
-        details: {
-            [key: string]: unknown;
-        };
-        id: string;
-        is_archived: boolean;
-        priority: string;
-        requester_email?: string | null;
-        requester_id?: string | null;
-        requester_name?: string | null;
-        status: string;
-        ticket_key: string;
-        ticket_type: string;
-        title: string;
-        updated_at: string;
-        version: number;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -3032,6 +3477,25 @@ export type ApiResponseVerifyEmailResponse = {
          */
         email_verified_at: string;
     };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseWrittenTicket = {
+    /**
+     * A created or changed ticket: a receipt for API keys without the `tickets:read` scope, the whole
+     * ticket for everyone else.
+     */
+    data?: TicketRecord | TicketReceipt;
     error?: null | ApiEnvelopeError;
     /**
      * Per-request timing and correlation metadata.
@@ -3511,6 +3975,24 @@ export type CompleteSignupRequest = {
      * Token from the confirmation link.
      */
     token: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/alert-integrations`.
+ */
+export type CreateAlertIntegrationRequest = {
+    /**
+     * When the key stops working; omit or `null` for never.
+     */
+    expires_at?: string | null;
+    /**
+     * Name (trimmed, 1..=200 characters).
+     */
+    name: string;
+    /**
+     * Tool that sends the alerts; cannot be changed later.
+     */
+    source: AlertSource;
 };
 
 /**
@@ -4010,6 +4492,16 @@ export type ImpersonationItem = {
 export type ImpersonatorSummary = {
     display_name: string;
     id: string;
+};
+
+/**
+ * Response of `POST /api/v1/integrations/alerts`.
+ */
+export type IngestAlertsResponse = {
+    /**
+     * One result per alert, in the order received.
+     */
+    results: Array<AlertResult>;
 };
 
 /**
@@ -4757,6 +5249,20 @@ export type ResetUserPasswordRequest = {
 };
 
 /**
+ * What happens to the ticket when its alert is resolved.
+ */
+export const ResolveAction = {
+    NONE: 'none',
+    COMMENT: 'comment',
+    TRANSITION: 'transition'
+} as const;
+
+/**
+ * What happens to the ticket when its alert is resolved.
+ */
+export type ResolveAction = typeof ResolveAction[keyof typeof ResolveAction];
+
+/**
  * Request body for batch ID-to-label resolution endpoints (`POST /api/v1*resolve-names`).
  */
 export type ResolveIdsRequest = {
@@ -4866,6 +5372,20 @@ export type SendTestEmailResponse = {
      * Email address of the signed-in administrator that received the test message.
      */
     sent_to: string;
+};
+
+/**
+ * Ticket fields that stand for a severity of an alert.
+ */
+export type SeverityMapping = {
+    /**
+     * Priority key; `null` for the tenant's default.
+     */
+    priority?: string | null;
+    /**
+     * Option key of the Incident field `severity`; `null` to leave it empty.
+     */
+    severity?: string | null;
 };
 
 /**
@@ -5159,6 +5679,44 @@ export type TicketDetailResponse = {
 };
 
 /**
+ * The alert that opened a ticket.
+ */
+export type TicketExternalRef = {
+    /**
+     * What the tool identifies the alert by.
+     */
+    fingerprint: string;
+    /**
+     * Name of the integration.
+     */
+    integration_name: string;
+    /**
+     * When it was last reported firing.
+     */
+    last_fired_at: string;
+    /**
+     * How often the alert was reported firing.
+     */
+    occurrence_count: number;
+    /**
+     * When it was reported resolved; `null` while it fires.
+     */
+    resolved_at?: string | null;
+    /**
+     * Severity as last reported by the tool.
+     */
+    severity?: string | null;
+    /**
+     * Tool that sent the alert.
+     */
+    source: AlertSource;
+    /**
+     * Page about the alert in the tool.
+     */
+    url?: string | null;
+};
+
+/**
  * Link record (outgoing or incoming) enriched with peer ticket summary for
  * `GET /api/v1/tickets/{id}/links`.
  */
@@ -5221,6 +5779,24 @@ export type TicketQueueResponse = {
      * Last update timestamp.
      */
     updated_at: string;
+};
+
+/**
+ * What a caller who may not read tickets learns about one they created or changed.
+ */
+export type TicketReceipt = {
+    /**
+     * Ticket UUID.
+     */
+    id: string;
+    /**
+     * Readable key, such as `INC-42`.
+     */
+    ticket_key: string;
+    /**
+     * Version after the change, for `expected_version`.
+     */
+    version: number;
 };
 
 /**
@@ -5425,6 +6001,23 @@ export type TotpChallengeResponse = {
      * Always `true` when the caller must complete `POST /api/v1/auth/login/totp`.
      */
     totp_required: boolean;
+};
+
+/**
+ * Request payload for `PATCH /api/v1/alert-integrations/{id}`. Fields left out keep their value.
+ */
+export type UpdateAlertIntegrationRequest = {
+    on_resolve?: null | ResolveAction;
+    /**
+     * Active Incident status; required with, and only allowed with, `transition`.
+     */
+    resolve_status?: string | null;
+    /**
+     * Replacement for the whole map.
+     */
+    severity_map?: {
+        [key: string]: SeverityMapping;
+    } | null;
 };
 
 /**
@@ -5860,6 +6453,12 @@ export type VerifyLoginTotpRequest = {
     remember_device?: boolean;
 };
 
+/**
+ * A created or changed ticket: a receipt for API keys without the `tickets:read` scope, the whole
+ * ticket for everyone else.
+ */
+export type WrittenTicket = TicketRecord | TicketReceipt;
+
 export type AuthJwksData = {
     body?: never;
     path?: never;
@@ -6196,6 +6795,183 @@ export type AdminSendSmtpTestEmailResponses = {
 };
 
 export type AdminSendSmtpTestEmailResponse = AdminSendSmtpTestEmailResponses[keyof AdminSendSmtpTestEmailResponses];
+
+export type AlertIntegrationsListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/alert-integrations';
+};
+
+export type AlertIntegrationsListErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type AlertIntegrationsListError = AlertIntegrationsListErrors[keyof AlertIntegrationsListErrors];
+
+export type AlertIntegrationsListResponses = {
+    /**
+     * One page of the list
+     */
+    200: ApiResponsePageAlertIntegrationResponse;
+};
+
+export type AlertIntegrationsListResponse = AlertIntegrationsListResponses[keyof AlertIntegrationsListResponses];
+
+export type AlertIntegrationsCreateData = {
+    body: CreateAlertIntegrationRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/alert-integrations';
+};
+
+export type AlertIntegrationsCreateErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required, and not through impersonation
+     */
+    403: ErrorResponse;
+};
+
+export type AlertIntegrationsCreateError = AlertIntegrationsCreateErrors[keyof AlertIntegrationsCreateErrors];
+
+export type AlertIntegrationsCreateResponses = {
+    /**
+     * Created integration with its key
+     */
+    201: ApiResponseAlertIntegrationSecretResponse;
+};
+
+export type AlertIntegrationsCreateResponse = AlertIntegrationsCreateResponses[keyof AlertIntegrationsCreateResponses];
+
+export type AlertIntegrationsListLogsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/alert-integrations/logs';
+};
+
+export type AlertIntegrationsListLogsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type AlertIntegrationsListLogsError = AlertIntegrationsListLogsErrors[keyof AlertIntegrationsListLogsErrors];
+
+export type AlertIntegrationsListLogsResponses = {
+    /**
+     * One page of the list
+     */
+    200: ApiResponsePageAlertLogItem;
+};
+
+export type AlertIntegrationsListLogsResponse = AlertIntegrationsListLogsResponses[keyof AlertIntegrationsListLogsResponses];
+
+export type AlertIntegrationsUpdateData = {
+    body: UpdateAlertIntegrationRequest;
+    path: {
+        /**
+         * Integration UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/alert-integrations/{id}';
+};
+
+export type AlertIntegrationsUpdateErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Integration not found
+     */
+    404: ErrorResponse;
+};
+
+export type AlertIntegrationsUpdateError = AlertIntegrationsUpdateErrors[keyof AlertIntegrationsUpdateErrors];
+
+export type AlertIntegrationsUpdateResponses = {
+    /**
+     * Updated integration
+     */
+    200: ApiResponseAlertIntegrationResponse;
+};
+
+export type AlertIntegrationsUpdateResponse = AlertIntegrationsUpdateResponses[keyof AlertIntegrationsUpdateResponses];
 
 export type ApiKeysListData = {
     body?: never;
@@ -7741,6 +8517,41 @@ export type AuthVerifyEmailResponses = {
 };
 
 export type AuthVerifyEmailResponse = AuthVerifyEmailResponses[keyof AuthVerifyEmailResponses];
+
+export type AlertsIngestData = {
+    body: {
+        [key: string]: unknown;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/integrations/alerts';
+};
+
+export type AlertsIngestErrors = {
+    /**
+     * The body is not what the integration's tool sends
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * The API key of an alert integration required
+     */
+    403: ErrorResponse;
+};
+
+export type AlertsIngestError = AlertsIngestErrors[keyof AlertsIngestErrors];
+
+export type AlertsIngestResponses = {
+    /**
+     * What became of each alert
+     */
+    200: ApiResponseIngestAlertsResponse;
+};
+
+export type AlertsIngestResponse = AlertsIngestResponses[keyof AlertsIngestResponses];
 
 export type NotificationsListData = {
     body?: never;
@@ -10177,7 +10988,7 @@ export type TicketsCreateResponses = {
     /**
      * Created ticket
      */
-    201: ApiResponseTicketRecord;
+    201: ApiResponseWrittenTicket;
 };
 
 export type TicketsCreateResponse = TicketsCreateResponses[keyof TicketsCreateResponses];
@@ -10345,7 +11156,7 @@ export type TicketsUpdateResponses = {
     /**
      * Updated ticket
      */
-    200: ApiResponseTicketRecord;
+    200: ApiResponseWrittenTicket;
 };
 
 export type TicketsUpdateResponse = TicketsUpdateResponses[keyof TicketsUpdateResponses];
@@ -10823,6 +11634,44 @@ export type TicketsCreateCommentResponses = {
 
 export type TicketsCreateCommentResponse = TicketsCreateCommentResponses[keyof TicketsCreateCommentResponses];
 
+export type TicketsGetExternalRefData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/tickets/{id}/external-ref';
+};
+
+export type TicketsGetExternalRefErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+};
+
+export type TicketsGetExternalRefError = TicketsGetExternalRefErrors[keyof TicketsGetExternalRefErrors];
+
+export type TicketsGetExternalRefResponses = {
+    /**
+     * Alert of the ticket, if any
+     */
+    200: ApiResponseTicketExternalRef;
+};
+
+export type TicketsGetExternalRefResponse = TicketsGetExternalRefResponses[keyof TicketsGetExternalRefResponses];
+
 export type TicketsListLinksData = {
     body?: never;
     path: {
@@ -10920,7 +11769,7 @@ export type TicketsReopenResponses = {
     /**
      * Reopened ticket record
      */
-    200: ApiResponseTicketRecord;
+    200: ApiResponseWrittenTicket;
 };
 
 export type TicketsReopenResponse = TicketsReopenResponses[keyof TicketsReopenResponses];

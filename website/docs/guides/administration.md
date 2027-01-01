@@ -116,7 +116,7 @@ All schema changes replicate automatically to connected Operator Workbench brows
 
 ## API Keys & Alerts {#api-keys}
 
-Open **Administration → API Keys & Alerts** (`API`) to manage the keys with which scripts and monitoring tools call kinet. See [API keys and integrations](./integrations.md).
+Open **Administration → API Keys & Alerts** (`API`) to manage the keys with which scripts call kinet and the integrations through which monitoring tools open Incidents. See [API keys and integrations](./integrations.md).
 
 ## Delivery Queue {#delivery-queue}
 

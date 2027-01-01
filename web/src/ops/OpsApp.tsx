@@ -952,7 +952,10 @@ function OpsWorkspaceShellContent({
                 ) : activeView === 'fields' && isAdmin ? (
                   <FieldCustomizationView onBackToActive={() => navigateToView('tickets')} />
                 ) : activeView === 'integrations' && isAdmin ? (
-                  <IntegrationsView onBackToActive={() => navigateToView('tickets')} />
+                  <IntegrationsView
+                    schema={ticketSchema}
+                    onBackToActive={() => navigateToView('tickets')}
+                  />
                 ) : activeView === 'deliveryQueue' && isAdmin ? (
                   <DeliveryQueueView onBack={() => navigateToView('tickets')} />
                 ) : (
@@ -1000,6 +1003,7 @@ function OpsWorkspaceShellContent({
                         attachments={detail.attachments}
                         watchers={detail.watchers}
                         approvals={detail.approvals}
+                        alert={detail.alert}
                         currentUserId={user?.id ?? ''}
                         operators={operators}
                         usersById={usersById}

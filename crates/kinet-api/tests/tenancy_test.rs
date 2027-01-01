@@ -1365,3 +1365,40 @@ async fn api_keys_reach_only_their_own_tenant(pool: PgPool) {
         assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
     }
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn alert_integrations_stay_in_their_tenant(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+    let integrations = "/api/v1/alert-integrations";
+    let alert = json!({ "fingerprint": "same", "title": "Disk full" });
+    let mut created = Vec::new();
+    for t in [&a, &b] {
+        let body = json!({ "name": "alerts", "source": "generic" });
+        let (_, new) = call(&app, Method::POST, integrations, Some(body), &t.admin_auth).await;
+        let auth = format!("Bearer {}", new["secret"].as_str().unwrap());
+        let uri = "/api/v1/integrations/alerts";
+        let (status, sent) = call(&app, Method::POST, uri, Some(alert.clone()), &auth).await;
+        assert_eq!(status, StatusCode::OK, "{sent}");
+        // Equal fingerprints of two tenants are two alerts.
+        assert_eq!(sent["results"][0]["outcome"], "created");
+        let ticket = uuid_of(&sent["results"][0]["ticket_id"]);
+        created.push((uuid_of(&new["integration"]["id"]), ticket));
+    }
+
+    let (integration, ticket) = created[1];
+    let uri = format!("/api/v1/tickets/{ticket}/external-ref");
+    let (status, _) = call(&app, Method::GET, &uri, None, &a.operator_auth).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let uri = format!("{integrations}/{integration}");
+    let body = json!({ "on_resolve": "none" });
+    let (status, _) = call(&app, Method::PATCH, &uri, Some(body), &a.admin_auth).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for list in [integrations.to_string(), format!("{integrations}/logs")] {
+        let (_, page) = call(&app, Method::GET, &list, None, &a.admin_auth).await;
+        assert_eq!(page["total"], 1, "{list}");
+        let (status, _) = call(&app, Method::GET, &list, None, &a.operator_auth).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{list}");
+    }
+}

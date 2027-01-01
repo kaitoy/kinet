@@ -566,7 +566,7 @@ pub(super) fn validate_quorum(
 }
 
 /// Check that there are approvers, and that all of them are users or groups of the tenant, which
-/// must be active if `require_active` is set.
+/// must be active if `require_active` is set. Service accounts cannot sign in to approve anything.
 pub(super) async fn validate_approver_ids(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
@@ -583,9 +583,9 @@ pub(super) async fn validate_approver_ids(
     let all_known: bool = sqlx::query_scalar(
         "SELECT NOT EXISTS (
                     SELECT 1 FROM unnest($2::uuid[]) AS wanted (id)
-                    WHERE NOT EXISTS (SELECT 1 FROM users u
-                                      WHERE u.id = wanted.id AND u.tenant_id = $1
-                                        AND (u.is_active OR NOT $4)))
+                    WHERE NOT EXISTS (SELECT 1 FROM people p
+                                      WHERE p.id = wanted.id AND p.tenant_id = $1
+                                        AND (p.is_active OR NOT $4)))
             AND NOT EXISTS (
                     SELECT 1 FROM unnest($3::uuid[]) AS wanted (id)
                     WHERE NOT EXISTS (SELECT 1 FROM user_groups g
@@ -602,7 +602,7 @@ pub(super) async fn validate_approver_ids(
         Ok(())
     } else {
         Err(ApiError::Validation(
-            "approvers must be active users or user groups".to_string(),
+            "approvers must be active users or user groups, not service accounts".to_string(),
         ))
     }
 }

@@ -137,6 +137,18 @@ const ticket_approval_decisions = new Table(
   },
 );
 
+// Monitoring alerts by the ID of the ticket they opened; read-only on the client.
+const ticket_external_refs = new Table({
+  integration_name: column.text,
+  source: column.text,
+  fingerprint: column.text,
+  url: column.text,
+  severity: column.text,
+  occurrence_count: column.integer,
+  last_fired_at: column.text,
+  resolved_at: column.text,
+});
+
 const users = new Table(
   {
     display_name: column.text,
@@ -254,6 +266,7 @@ export const AppSchema = new Schema({
   ticket_watchers,
   ticket_approvals,
   ticket_approval_decisions,
+  ticket_external_refs,
   users,
   user_groups,
   user_group_members,
@@ -271,6 +284,7 @@ export type TicketAttachmentsRow = Database['ticket_attachments'];
 export type TicketWatchersRow = Database['ticket_watchers'];
 export type TicketApprovalsRow = Database['ticket_approvals'];
 export type TicketApprovalDecisionsRow = Database['ticket_approval_decisions'];
+export type TicketExternalRefsRow = Database['ticket_external_refs'];
 export type UsersRow = Database['users'];
 export type UserGroupsRow = Database['user_groups'];
 export type UserGroupMembersRow = Database['user_group_members'];

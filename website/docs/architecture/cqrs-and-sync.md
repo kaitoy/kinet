@@ -43,6 +43,7 @@ PowerSync enforces an operator bucket (`operator_active`) gated by the JWT `kine
 | `ticket_links` | Active rows only | `is_archived = false` |
 | `ticket_watchers` | Active rows only | `is_archived = false`; watchers (operators and admins) and participants (email addresses a ticket is shared with). Removing a watcher deletes the row; archiving a ticket archives its rows. |
 | `ticket_approvals`, `ticket_approval_decisions` | Active rows only | `is_archived = false`; read-only in the workbench. Votes and other changes go through REST, so an approval is shown only after the server accepted it. |
+| `ticket_external_refs` | Active rows only | `is_archived = false`; the monitoring alert that opened an Incident, read-only in the workbench. |
 | `approval_policies` | Never synced | Managed through REST by admins and enforced by `kinet-api`. |
 | `ticket_attachments` | Active rows only, metadata only | `is_archived = false`; file contents stay in object storage and are downloaded on demand through `kinet-api`. |
 | `users` | Directory subset | Non-sensitive columns only (`id`, `display_name`, `email`, `role`, `is_active`, `updated_at`); password hashes are never replicated. |

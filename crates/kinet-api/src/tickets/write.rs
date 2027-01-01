@@ -3,7 +3,8 @@
 //! They go through the same code as the workbench's synced edits ([`apply_ops`]), so validation,
 //! approval gates, audit logs and notifications are the same.
 
-use axum::extract::{Path, State};
+use axum::extract::{FromRequestParts, Path, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
@@ -12,7 +13,8 @@ use serde_json::{json, Map, Value};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::OperatorUser;
+use crate::api_keys::WriteOnlyKey;
+use crate::auth::{OperatorUser, TenantUser};
 use crate::domain::{CommentVisibility, TicketType};
 use crate::error::{ApiError, ErrorResponse};
 use crate::queues::present;
@@ -113,6 +115,67 @@ pub struct CreateTicketCommentRequest {
     pub visibility: CommentVisibility,
 }
 
+/// What a caller who may not read tickets learns about one they created or changed.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TicketReceipt {
+    /// Ticket UUID.
+    pub id: Uuid,
+    /// Readable key, such as `INC-42`.
+    pub ticket_key: String,
+    /// Version after the change, for `expected_version`.
+    pub version: i32,
+}
+
+/// A created or changed ticket: a receipt for API keys without the `tickets:read` scope, the whole
+/// ticket for everyone else.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum WrittenTicket {
+    /// The whole ticket.
+    Ticket(Box<TicketRecord>),
+    /// Only what identifies the ticket.
+    Receipt(TicketReceipt),
+}
+
+/// Extractor for an [`OperatorUser`] who changes a ticket and gets it back.
+#[derive(Debug, Clone, Copy)]
+pub struct TicketWriter {
+    /// The caller.
+    pub user: TenantUser,
+    may_read: bool,
+}
+
+impl TicketWriter {
+    /// The ticket as this caller may see it.
+    pub(crate) fn view(&self, ticket: TicketRecord) -> WrittenTicket {
+        if self.may_read {
+            WrittenTicket::Ticket(Box::new(ticket))
+        } else {
+            WrittenTicket::Receipt(TicketReceipt {
+                id: ticket.id,
+                ticket_key: ticket.ticket_key,
+                version: ticket.version,
+            })
+        }
+    }
+}
+
+impl FromRequestParts<AppState> for TicketWriter {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let OperatorUser(user) = OperatorUser::from_request_parts(parts, state).await?;
+        Ok(Self {
+            user,
+            may_read: parts.extensions.get::<WriteOnlyKey>().is_none(),
+        })
+    }
+}
+
 /// The fields of a request as the `data` of a sync operation.
 fn op_data(request: &impl Serialize) -> Result<Map<String, Value>, ApiError> {
     match serde_json::to_value(request) {
@@ -144,7 +207,7 @@ pub(crate) fn put_op(table: &str, id: Uuid, data: &impl Serialize) -> Result<Cru
     security(("bearer_auth" = [])),
     request_body = CreateTicketRequest,
     responses(
-        (status = 201, description = "Created ticket", body = ApiResponse<TicketRecord>),
+        (status = 201, description = "Created ticket", body = ApiResponse<WrittenTicket>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role or the tickets:write scope required", body = ErrorResponse),
@@ -154,10 +217,11 @@ pub(crate) fn put_op(table: &str, id: Uuid, data: &impl Serialize) -> Result<Cru
 )]
 pub async fn create_ticket(
     State(state): State<AppState>,
-    OperatorUser(caller): OperatorUser,
+    writer: TicketWriter,
     headers: HeaderMap,
     Json(mut req): Json<CreateTicketRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let caller = writer.user;
     if req.requester_id.is_none() && req.requester_email.is_none() {
         if req.requester_name.is_some() {
             return Err(ApiError::Validation(
@@ -173,7 +237,7 @@ pub async fn create_ticket(
     apply_ops(&mut tx, &state.config, caller, request_id(&headers), &[op]).await?;
     let ticket = fetch_ticket(&mut *tx, caller.tenant_id, id).await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, ApiOk(ticket)))
+    Ok((StatusCode::CREATED, ApiOk(writer.view(ticket))))
 }
 
 /// Update fields of a ticket.
@@ -186,7 +250,7 @@ pub async fn create_ticket(
     params(("id" = Uuid, Path, description = "Ticket UUID")),
     request_body = UpdateTicketRequest,
     responses(
-        (status = 200, description = "Updated ticket", body = ApiResponse<TicketRecord>),
+        (status = 200, description = "Updated ticket", body = ApiResponse<WrittenTicket>),
         (status = 400, description = "Validation error", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role or the tickets:write scope required", body = ErrorResponse),
@@ -196,11 +260,12 @@ pub async fn create_ticket(
 )]
 pub async fn update_ticket(
     State(state): State<AppState>,
-    OperatorUser(caller): OperatorUser,
+    writer: TicketWriter,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
     Json(req): Json<UpdateTicketRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let caller = writer.user;
     let data = op_data(&req)?;
     if data.is_empty() {
         return Err(ApiError::Validation(
@@ -209,30 +274,36 @@ pub async fn update_ticket(
     }
 
     let mut tx = state.pool.begin().await?;
-    let expected_version: i32 = match req.expected_version {
-        Some(version) => version,
-        // Locking the row makes "the current version" still current when the update is applied.
-        None => sqlx::query_scalar(
-            "SELECT version FROM tickets WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
-        )
-        .bind(id)
-        .bind(caller.tenant_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ApiError::NotFound)?,
-    };
+    // Locking the row makes "the current version" still current when the update is applied.
+    let version: i32 = sqlx::query_scalar(
+        "SELECT version FROM tickets WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(caller.tenant_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    // `apply_ops` would merge an older version where it can, as it does for the workbench.
+    if req
+        .expected_version
+        .is_some_and(|expected| expected != version)
+    {
+        return Err(ApiError::BusinessConflict(format!(
+            "the ticket changed since expected_version; it is now at version {version}"
+        )));
+    }
     let op = CrudOp {
         op: "PATCH".to_string(),
         table: "tickets".to_string(),
         id,
         data: Some(data),
         previous: None,
-        expected_version: Some(expected_version),
+        expected_version: Some(version),
     };
     apply_ops(&mut tx, &state.config, caller, request_id(&headers), &[op]).await?;
     let ticket = fetch_ticket(&mut *tx, caller.tenant_id, id).await?;
     tx.commit().await?;
-    Ok(ApiOk(ticket))
+    Ok(ApiOk(writer.view(ticket)))
 }
 
 /// Add a comment to a ticket.

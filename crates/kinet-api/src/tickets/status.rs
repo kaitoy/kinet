@@ -8,7 +8,7 @@ use sqlx::{Postgres, Transaction};
 
 use super::change::{ChangeContext, LockedTicket};
 use super::{insert_ticket_audit_log, unarchive_ticket_relations};
-use crate::approvals::{after_status_write, PatchPlan};
+use crate::approvals::{after_status_write, plan_move, PatchPlan};
 use crate::domain::CommentVisibility;
 use crate::error::ApiError;
 use crate::notifications::emit::{emit_ticket_notifications, TicketNotificationChange};
@@ -77,6 +77,46 @@ pub(crate) async fn transition_status(
     )
     .await?;
     after_status_write(tx, ctx, ticket.id, ticket_type, true, plan.effects()).await
+}
+
+/// What became of a move by [`try_transition`].
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Transition {
+    /// The ticket has the new status.
+    Moved,
+    /// It had that status already.
+    Unchanged,
+    /// The status does not exist or was deactivated, with the message that says so.
+    Unavailable(String),
+    /// Approvals forbid the move for now.
+    NeedsApproval,
+}
+
+/// Move a ticket to `target` if possible, for moves that follow from something else, which stands
+/// even when they are not. Nothing is stored or announced unless the ticket [`Transition::Moved`].
+///
+/// `ticket` and `comment_added` are those of [`transition_status`].
+pub(crate) async fn try_transition(
+    tx: &mut Transaction<'_, Postgres>,
+    ctx: &ChangeContext<'_>,
+    ticket: &LockedTicket,
+    target: &str,
+    comment_added: Option<(CommentVisibility, &str)>,
+) -> Result<Transition, ApiError> {
+    if ticket.status == target {
+        return Ok(Transition::Unchanged);
+    }
+    if let Err(err) = ctx
+        .schema
+        .validate_status(ticket.ticket_type()?, target, None)
+    {
+        return Ok(Transition::Unavailable(err.to_string()));
+    }
+    let Some(plan) = plan_move(tx, ctx, ticket, target).await? else {
+        return Ok(Transition::NeedsApproval);
+    };
+    transition_status(tx, ctx, ticket, &plan, comment_added).await?;
+    Ok(Transition::Moved)
 }
 
 #[cfg(test)]

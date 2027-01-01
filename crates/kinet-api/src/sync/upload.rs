@@ -124,6 +124,18 @@ pub(crate) async fn apply_ops(
     ops: &[CrudOp],
 ) -> Result<BTreeMap<String, String>, ApiError> {
     let schema = TicketSchemaSnapshot::load_tx(tx, operator.tenant_id).await?;
+    apply_ops_with_schema(tx, &schema, config, operator, request_id, ops).await
+}
+
+/// [`apply_ops`] for callers that have loaded the tenant's ticket schema already.
+pub(crate) async fn apply_ops_with_schema(
+    tx: &mut Transaction<'_, Postgres>,
+    schema: &TicketSchemaSnapshot,
+    config: &Config,
+    operator: TenantUser,
+    request_id: Option<&str>,
+    ops: &[CrudOp],
+) -> Result<BTreeMap<String, String>, ApiError> {
     let mut ticket_keys = BTreeMap::new();
 
     // Malformed ops are skipped here; `process_op` rejects them.
@@ -141,7 +153,7 @@ pub(crate) async fn apply_ops(
     for op in ops {
         process_op(
             tx,
-            &schema,
+            schema,
             config,
             operator,
             request_id,

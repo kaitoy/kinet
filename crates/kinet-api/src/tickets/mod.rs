@@ -122,7 +122,7 @@ pub(crate) async fn lock_ticket_counters(
     Ok(())
 }
 
-/// Un-archive a ticket's comments, attachments, watchers, approvals, and connected links inside an active transaction.
+/// Un-archive a ticket's comments, attachments, watchers, approvals, alert, and connected links inside an active transaction.
 pub(crate) async fn unarchive_ticket_relations(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ticket_id: Uuid,
@@ -153,6 +153,11 @@ pub(crate) async fn unarchive_ticket_relations(
              SET is_archived = FALSE
              WHERE approval_id IN (SELECT id FROM ticket_approvals WHERE ticket_id = $1)
                AND is_archived = TRUE
+         ),
+         external_refs AS (
+             UPDATE ticket_external_refs
+             SET is_archived = FALSE
+             WHERE ticket_id = $1 AND is_archived = TRUE
          )
          UPDATE ticket_links
          SET is_archived = FALSE

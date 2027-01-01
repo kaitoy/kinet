@@ -20,7 +20,7 @@ pub struct ArchiveStats {
 }
 
 /// Archive tickets closed longer than `retention_days`, along with their comments, attachments,
-/// watchers, approvals, and fully-archived links, inside one transaction guarded by a PostgreSQL advisory lock.
+/// watchers, approvals, alerts, and fully-archived links, inside one transaction guarded by a PostgreSQL advisory lock.
 ///
 /// Clears PostgreSQL's `statement_timeout` locally for the duration of the sweep transaction
 /// (`SET LOCAL statement_timeout = 0`) so large multi-tenant sweeps are not canceled by
@@ -127,6 +127,15 @@ pub async fn run_archive_sweep(
     .execute(&mut *tx)
     .await?
     .rows_affected();
+
+    sqlx::query(
+        "UPDATE ticket_external_refs
+         SET is_archived = TRUE
+         WHERE is_archived = FALSE
+           AND ticket_id IN (SELECT id FROM tickets WHERE is_archived = TRUE)",
+    )
+    .execute(&mut *tx)
+    .await?;
 
     sqlx::query(
         "UPDATE ticket_approval_decisions
