@@ -39,6 +39,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import { useThemePreference, type ThemePreference } from './theme';
 import {
@@ -66,13 +67,13 @@ const STATUS_SLOT_CLASSES: Record<StatusSemanticSlot, string> = {
   closed:
     'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-ink-muted)]',
   initial:
-    'border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)]',
+    TONE_CLASSES.info,
   waiting:
-    'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+    TONE_CLASSES.waiting,
   resolved:
-    'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+    TONE_CLASSES.resolved,
   active:
-    'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+    TONE_CLASSES.accent,
 };
 
 const STATUS_SLOT_ICONS: Record<Exclude<StatusSemanticSlot, 'waiting'>, LucideIcon> = {
@@ -85,12 +86,12 @@ const STATUS_SLOT_ICONS: Record<Exclude<StatusSemanticSlot, 'waiting'>, LucideIc
 const PRIORITY_TIER_META: Record<PrioritySemanticTier, { classes: string; Icon: LucideIcon }> = {
   critical: {
     classes:
-      'border-[1.5px] border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+      `border-[1.5px] ${TONE_CLASSES.critical}`,
     Icon: OctagonAlert,
   },
   high: {
     classes:
-      'border-[var(--color-high-border)] bg-[var(--color-high-bg)] text-[var(--color-high-fg)]',
+      TONE_CLASSES.high,
     Icon: ArrowUp,
   },
   medium: {
@@ -113,17 +114,17 @@ const PRIORITY_TIER_META: Record<PrioritySemanticTier, { classes: string; Icon: 
 const TICKET_TYPE_META: Record<TicketType, { classes: string; Icon: LucideIcon }> = {
   incident: {
     classes:
-      'border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+      TONE_CLASSES.critical,
     Icon: Flame,
   },
   change_request: {
     classes:
-      'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+      TONE_CLASSES.accent,
     Icon: GitBranch,
   },
   inquiry: {
     classes:
-      'border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)]',
+      TONE_CLASSES.info,
     Icon: CircleHelp,
   },
   problem: {
@@ -133,12 +134,12 @@ const TICKET_TYPE_META: Record<TicketType, { classes: string; Icon: LucideIcon }
   },
   release: {
     classes:
-      'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+      TONE_CLASSES.resolved,
     Icon: Rocket,
   },
   request: {
     classes:
-      'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+      TONE_CLASSES.waiting,
     Icon: Inbox,
   },
 };
@@ -156,7 +157,7 @@ const USER_ROLE_META: Record<UserRole, { classes: string; Icon: LucideIcon }> = 
   },
   operator: {
     classes:
-      'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+      TONE_CLASSES.accent,
     Icon: UserCog,
   },
   requester: {
@@ -181,6 +182,7 @@ interface DomainBadgeShellProps {
   'data-role'?: UserRole;
   'data-user-status'?: 'active' | 'inactive';
   'data-email-verification'?: 'verified' | 'unverified';
+  'data-mfa-state'?: MfaBadgeState;
 }
 
 function DomainBadgeShell({ icon, label, className, ...rest }: DomainBadgeShellProps) {
@@ -287,8 +289,8 @@ export function VisibilityBadge({ visibility, className, ...props }: VisibilityB
       className={cn(
         'font-mono text-[0.71875rem]',
         visibility === 'internal'
-          ? 'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]'
-          : 'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+          ? TONE_CLASSES.waiting
+          : TONE_CLASSES.resolved,
         className,
       )}
       {...props}
@@ -484,7 +486,7 @@ export interface UserStatusBadgeProps {
 export function UserStatusBadge({ isActive }: UserStatusBadgeProps) {
   const label = isActive ? 'Active' : 'Inactive';
   const classes = isActive
-    ? 'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]'
+    ? TONE_CLASSES.resolved
     : 'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-ink-muted)]';
 
   return (
@@ -508,8 +510,8 @@ export interface EmailVerificationBadgeProps {
 export function EmailVerificationBadge({ verified }: EmailVerificationBadgeProps) {
   const label = verified ? 'Verified' : 'Unverified';
   const classes = verified
-    ? 'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]'
-    : 'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]';
+    ? TONE_CLASSES.resolved
+    : TONE_CLASSES.waiting;
 
   return (
     <DomainBadgeShell
@@ -518,6 +520,33 @@ export function EmailVerificationBadge({ verified }: EmailVerificationBadgeProps
       className={classes}
       data-email-verification={verified ? 'verified' : 'unverified'}
       title={label}
+    />
+  );
+}
+
+/** MFA state shown by {@link MfaBadge}: of a user (`enrolled`, `pending`) or a tenant (`required`). */
+export type MfaBadgeState = 'enrolled' | 'pending' | 'required';
+
+const MFA_BADGE_LABELS: Record<MfaBadgeState, string> = {
+  enrolled: '2FA',
+  pending: 'Pending',
+  required: 'Required',
+};
+
+/** Props for {@link MfaBadge}. */
+export interface MfaBadgeProps {
+  state: MfaBadgeState;
+}
+
+/** Multi-factor authentication pill: emerald with a shield, or amber while enrollment is pending. */
+export function MfaBadge({ state }: MfaBadgeProps) {
+  const pending = state === 'pending';
+  return (
+    <DomainBadgeShell
+      icon={pending ? null : renderBadgeLucideIcon(ShieldCheck)}
+      label={MFA_BADGE_LABELS[state]}
+      className={STATUS_SLOT_CLASSES[pending ? 'waiting' : 'resolved']}
+      data-mfa-state={state}
     />
   );
 }

@@ -3,7 +3,7 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 
-use axum::http::{header, Method, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chrono::Utc;
@@ -15,6 +15,7 @@ use kinet_api::auth::totp::{
 use kinet_api::auth::{seed_user_with_role, Role, DEFAULT_TENANT_ID};
 use kinet_api::config::Config;
 use kinet_api::crypto::SecretCipher;
+use kinet_api::AppState;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -56,14 +57,14 @@ fn assert_no_secret_fields(value: &Value) {
     );
 }
 
-fn find_set_cookie(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+fn find_set_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     let prefix = format!("{name}=");
     common::extract_set_cookies(headers)
         .into_iter()
         .find(|cookie| cookie.starts_with(&prefix))
 }
 
-fn assert_cookie_cleared(headers: &axum::http::HeaderMap, name: &str) {
+fn assert_cookie_cleared(headers: &HeaderMap, name: &str) {
     let cookie = find_set_cookie(headers, name)
         .unwrap_or_else(|| panic!("expected clearing Set-Cookie for {name}"));
     assert!(
@@ -78,7 +79,7 @@ async fn login_raw(
     email: &str,
     password: &str,
     cookie: Option<&str>,
-) -> (StatusCode, axum::http::HeaderMap, Value) {
+) -> (StatusCode, HeaderMap, Value) {
     let resp = common::send_request(
         app,
         Method::POST,
@@ -96,7 +97,7 @@ async fn login_totp_raw(
     code: &str,
     remember_device: bool,
     challenge_cookie: Option<&str>,
-) -> (StatusCode, axum::http::HeaderMap, Value) {
+) -> (StatusCode, HeaderMap, Value) {
     let cookie = challenge_cookie.map(|val| format!("{TOTP_CHALLENGE_COOKIE_NAME}={val}"));
     let resp = common::send_request(
         app,
@@ -108,6 +109,117 @@ async fn login_totp_raw(
     )
     .await;
     common::read_response_json(resp).await
+}
+
+/// The code an authenticator app shows now for `secret`.
+fn current_code(secret: &str) -> String {
+    code_for_step(secret, current_step())
+}
+
+fn challenge_cookie_of(headers: &HeaderMap) -> String {
+    common::extract_cookie_value(headers, TOTP_CHALLENGE_COOKIE_NAME).expect("challenge cookie")
+}
+
+fn device_cookie_of(headers: &HeaderMap) -> String {
+    common::extract_cookie_value(headers, TOTP_DEVICE_COOKIE_NAME).expect("device cookie")
+}
+
+/// `Cookie` header of a browser that is remembered with `device_cookie`.
+fn device_header(device_cookie: &str) -> String {
+    format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie}")
+}
+
+fn tenant_bearer(state: &AppState, user_id: Uuid, role: Role, tenant_id: Uuid) -> String {
+    let token = state.jwt.issue_access_token(user_id, role, tenant_id);
+    format!("Bearer {}", token.unwrap())
+}
+
+/// Turn MFA on for a user, enrolled if `encrypted_secret` is given.
+async fn set_totp(pool: &sqlx::PgPool, user_id: Uuid, encrypted_secret: Option<&str>) {
+    sqlx::query("UPDATE users SET totp_enabled = TRUE, totp_secret = $1 WHERE id = $2")
+        .bind(encrypted_secret)
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Stored `(totp_enabled, totp_secret, totp_last_step, totp_device_epoch)` of a user.
+async fn totp_state(
+    pool: &sqlx::PgPool,
+    user_id: Uuid,
+) -> (bool, Option<String>, Option<i64>, i64) {
+    sqlx::query_as(
+        "SELECT totp_enabled, totp_secret, totp_last_step, totp_device_epoch
+         FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Recorded failed sign-ins of an account, or `None` if it has no record.
+async fn account_failures(pool: &sqlx::PgPool, tenant: &str, email: &str) -> Option<i32> {
+    sqlx::query_scalar(
+        "SELECT failed_count FROM login_attempts WHERE scope = 'account' AND scope_key = $1",
+    )
+    .bind(account_scope_key(tenant, email))
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+/// Turn MFA of a user on or off as a tenant admin.
+async fn set_user_mfa(app: &axum::Router, admin_auth: &str, user_id: Uuid, enabled: bool) {
+    let (status, body) = common::call(
+        app,
+        Method::PATCH,
+        &format!("/api/v1/users/{user_id}"),
+        Some(json!({ "totp_enabled": enabled })),
+        admin_auth,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "set user MFA: {body}");
+}
+
+/// Turn MFA enforcement of the admin's tenant on or off.
+async fn set_tenant_mfa(app: &axum::Router, admin_auth: &str, require_mfa: bool) {
+    let (status, body) = common::call(
+        app,
+        Method::PATCH,
+        "/api/v1/tenant/settings",
+        Some(json!({ "require_mfa": require_mfa })),
+        admin_auth,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "set tenant MFA: {body}");
+}
+
+/// Pass the second sign-in step with the current code and return the session response.
+async fn complete_challenge(
+    app: &axum::Router,
+    secret: &str,
+    remember_device: bool,
+    challenge_cookie: &str,
+) -> (HeaderMap, Value) {
+    let (status, headers, body) = login_totp_raw(
+        app,
+        &current_code(secret),
+        remember_device,
+        Some(challenge_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "complete challenge: {body}");
+    (headers, body)
+}
+
+/// The second sign-in step must report an expired challenge and clear its cookie.
+async fn assert_challenge_expired(app: &axum::Router, code: &str, challenge_cookie: Option<&str>) {
+    let (status, headers, body) = login_totp_raw(app, code, false, challenge_cookie).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "expired: {body}");
+    assert_eq!(body["code"], "totp_challenge_expired");
+    assert_cookie_cleared(&headers, TOTP_CHALLENGE_COOKIE_NAME);
 }
 
 async fn create_tenant(
@@ -181,22 +293,15 @@ async fn login_enroll_verify_and_replay_rejection(pool: sqlx::PgPool) {
         find_set_cookie(&headers, TOTP_CHALLENGE_COOKIE_NAME).expect("challenge Set-Cookie");
     assert!(raw_challenge_set.contains("HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=300"));
     assert!(!raw_challenge_set.contains(&secret));
-    let challenge_cookie = common::extract_cookie_value(&headers, TOTP_CHALLENGE_COOKIE_NAME)
-        .expect("challenge cookie value");
+    let challenge_cookie = challenge_cookie_of(&headers);
 
     // 2. Malformed code returns 400 without counting toward lockout or clearing challenge.
     let (bad_status, bad_headers, bad_body) =
         login_totp_raw(&app, "12ab56", false, Some(&challenge_cookie)).await;
     assert_eq!(bad_status, StatusCode::BAD_REQUEST, "body: {bad_body}");
     assert!(find_set_cookie(&bad_headers, TOTP_CHALLENGE_COOKIE_NAME).is_none());
-    let failed_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM login_attempts WHERE scope = 'account' AND scope_key = $1",
-    )
-    .bind(account_scope_key("acme", "alice@acme.example"))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(failed_rows, 0, "malformed code must not record failure");
+    let failed_rows = account_failures(&pool, "acme", "alice@acme.example").await;
+    assert_eq!(failed_rows, None, "malformed code must not record failure");
 
     // 3. Space-formatted valid code completes enrollment and returns session + clears challenge.
     let step = current_step();
@@ -286,8 +391,7 @@ async fn login_enroll_verify_and_replay_rejection(pool: sqlx::PgPool) {
     assert_eq!(v_body["mode"], "verify");
     assert!(v_body.get("secret").is_none());
     assert!(v_body.get("otpauth_uri").is_none());
-    let verify_challenge = common::extract_cookie_value(&v_headers, TOTP_CHALLENGE_COOKIE_NAME)
-        .expect("verify challenge cookie");
+    let verify_challenge = challenge_cookie_of(&v_headers);
 
     // 5. Replaying the exact same step's code is rejected with 401 totp_invalid and keeps cookie.
     let (replay_status, replay_headers, replay_body) =
@@ -342,12 +446,12 @@ async fn totp_failures_integrate_with_rate_limit_and_password_alone_does_not_res
         true,
     )
     .await;
-    sqlx::query("UPDATE users SET totp_enabled = TRUE, totp_secret = $1 WHERE id = $2")
-        .bind(state.cipher.encrypt(&secret).unwrap())
-        .bind(user_id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    set_totp(
+        &pool,
+        user_id,
+        Some(&state.cipher.encrypt(&secret).unwrap()),
+    )
+    .await;
 
     // Step 1 succeeds and issues verify challenge.
     let (status, headers, _) = login_raw(
@@ -359,7 +463,7 @@ async fn totp_failures_integrate_with_rate_limit_and_password_alone_does_not_res
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let challenge = common::extract_cookie_value(&headers, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let challenge = challenge_cookie_of(&headers);
     let step = current_step();
     let bad = wrong_code(&secret, step);
 
@@ -371,14 +475,8 @@ async fn totp_failures_integrate_with_rate_limit_and_password_alone_does_not_res
         assert!(find_set_cookie(&hdrs, TOTP_CHALLENGE_COOKIE_NAME).is_none());
     }
 
-    let count_before: i32 = sqlx::query_scalar(
-        "SELECT failed_count FROM login_attempts WHERE scope = 'account' AND scope_key = $1",
-    )
-    .bind(account_scope_key("default", "locked@example.com"))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(count_before, 2);
+    let count_before = account_failures(&pool, "default", "locked@example.com").await;
+    assert_eq!(count_before, Some(2));
 
     // Valid step 1 password alone must NOT reset failed_count.
     let (re_status, re_headers, re_body) = login_raw(
@@ -391,18 +489,12 @@ async fn totp_failures_integrate_with_rate_limit_and_password_alone_does_not_res
     .await;
     assert_eq!(re_status, StatusCode::OK);
     assert_eq!(re_body["totp_required"], true);
-    let challenge_2 =
-        common::extract_cookie_value(&re_headers, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let challenge_2 = challenge_cookie_of(&re_headers);
 
-    let count_after_pw: i32 = sqlx::query_scalar(
-        "SELECT failed_count FROM login_attempts WHERE scope = 'account' AND scope_key = $1",
-    )
-    .bind(account_scope_key("default", "locked@example.com"))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let count_after_pw = account_failures(&pool, "default", "locked@example.com").await;
     assert_eq!(
-        count_after_pw, 2,
+        count_after_pw,
+        Some(2),
         "password-only step 1 must not reset account failures"
     );
 
@@ -436,14 +528,8 @@ async fn totp_failures_integrate_with_rate_limit_and_password_alone_does_not_res
         .unwrap();
     let (ok_status, _, _) = login_totp_raw(&app, &valid_code, false, Some(&challenge_2)).await;
     assert_eq!(ok_status, StatusCode::OK);
-    let remaining: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM login_attempts WHERE scope = 'account' AND scope_key = $1",
-    )
-    .bind(account_scope_key("default", "locked@example.com"))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(remaining, 0);
+    let remaining = account_failures(&pool, "default", "locked@example.com").await;
+    assert_eq!(remaining, None);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -471,11 +557,7 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         true,
     )
     .await;
-    sqlx::query("UPDATE users SET totp_enabled = TRUE WHERE id = $1")
-        .bind(user_a_id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    set_totp(&pool, user_a_id, None).await;
 
     let user_b_id = common::create_local_user(
         &pool,
@@ -487,12 +569,12 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
     )
     .await;
     let secret_b = generate_secret_base32();
-    sqlx::query("UPDATE users SET totp_enabled = TRUE, totp_secret = $1 WHERE id = $2")
-        .bind(state.cipher.encrypt(&secret_b).unwrap())
-        .bind(user_b_id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    set_totp(
+        &pool,
+        user_b_id,
+        Some(&state.cipher.encrypt(&secret_b).unwrap()),
+    )
+    .await;
 
     // 1. Enroll User A with remember_device = true.
     let (st, hdrs, body) =
@@ -500,21 +582,14 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
     assert_eq!(st, StatusCode::OK);
     assert_eq!(body["mode"], "enroll");
     let secret_a = body["secret"].as_str().unwrap().to_string();
-    let challenge = common::extract_cookie_value(&hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let challenge = challenge_cookie_of(&hdrs);
 
-    let (ok_st, ok_hdrs, ok_body) = login_totp_raw(
-        &app,
-        &code_for_step(&secret_a, current_step()),
-        true,
-        Some(&challenge),
-    )
-    .await;
-    assert_eq!(ok_st, StatusCode::OK, "enroll A: {ok_body}");
+    let (ok_hdrs, ok_body) = complete_challenge(&app, &secret_a, true, &challenge).await;
     let device_set = find_set_cookie(&ok_hdrs, TOTP_DEVICE_COOKIE_NAME).expect("device Set-Cookie");
     assert!(device_set.contains(&format!(
         "HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age={TOTP_DEVICE_TTL_SECS}"
     )));
-    let device_cookie_1 = common::extract_cookie_value(&ok_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let device_cookie_1 = device_cookie_of(&ok_hdrs);
     let refresh_1 = common::extract_cookie_value(&ok_hdrs, "kinet_refresh").unwrap();
     let bearer_1 = format!("Bearer {}", ok_body["access_token"].as_str().unwrap());
 
@@ -541,7 +616,7 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         "default",
         "user-a@example.com",
         "UserAPass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie_1}")),
+        Some(&device_header(&device_cookie_1)),
     )
     .await;
     assert_eq!(skip_st, StatusCode::OK, "skip login: {skip_body}");
@@ -555,7 +630,7 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         "default",
         "user-b@example.com",
         "UserBPass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie_1}")),
+        Some(&device_header(&device_cookie_1)),
     )
     .await;
     assert_eq!(b_st, StatusCode::OK);
@@ -581,7 +656,7 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         "default",
         "user-a@example.com",
         "UserANewPass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie_1}")),
+        Some(&device_header(&device_cookie_1)),
     )
     .await;
     assert_eq!(after_pw_st, StatusCode::OK);
@@ -594,16 +669,9 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         .execute(&pool)
         .await
         .unwrap();
-    let ch2 = common::extract_cookie_value(&after_pw_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
-    let (ok2_st, ok2_hdrs, _) = login_totp_raw(
-        &app,
-        &code_for_step(&secret_a, current_step()),
-        true,
-        Some(&ch2),
-    )
-    .await;
-    assert_eq!(ok2_st, StatusCode::OK);
-    let device_cookie_2 = common::extract_cookie_value(&ok2_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let ch2 = challenge_cookie_of(&after_pw_hdrs);
+    let (ok2_hdrs, _) = complete_challenge(&app, &secret_a, true, &ch2).await;
+    let device_cookie_2 = device_cookie_of(&ok2_hdrs);
 
     // 6. Admin password reset bumps totp_device_epoch and invalidates device_cookie_2.
     let (reset_st, _) = common::call(
@@ -621,7 +689,7 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         "default",
         "user-a@example.com",
         "UserAResetPass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie_2}")),
+        Some(&device_header(&device_cookie_2)),
     )
     .await;
     assert_eq!(after_reset_st, StatusCode::OK);
@@ -634,16 +702,9 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         .execute(&pool)
         .await
         .unwrap();
-    let ch3 = common::extract_cookie_value(&after_reset_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
-    let (ok3_st, ok3_hdrs, _) = login_totp_raw(
-        &app,
-        &code_for_step(&secret_a, current_step()),
-        true,
-        Some(&ch3),
-    )
-    .await;
-    assert_eq!(ok3_st, StatusCode::OK);
-    let device_cookie_3 = common::extract_cookie_value(&ok3_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let ch3 = challenge_cookie_of(&after_reset_hdrs);
+    let (ok3_hdrs, _) = complete_challenge(&app, &secret_a, true, &ch3).await;
+    let device_cookie_3 = device_cookie_of(&ok3_hdrs);
 
     // 7. Re-enrollment itself bumps totp_device_epoch and invalidates device_cookie_3 even if
     //    totp_secret was cleared without bumping epoch beforehand.
@@ -657,23 +718,16 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         "default",
         "user-a@example.com",
         "UserAResetPass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie_3}")),
+        Some(&device_header(&device_cookie_3)),
     )
     .await;
     assert_eq!(reenroll_st, StatusCode::OK);
     assert_eq!(reenroll_body["totp_required"], true);
     assert_eq!(reenroll_body["mode"], "enroll");
     let secret_a2 = reenroll_body["secret"].as_str().unwrap().to_string();
-    let ch4 = common::extract_cookie_value(&reenroll_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
-    let (ok4_st, ok4_hdrs, _) = login_totp_raw(
-        &app,
-        &code_for_step(&secret_a2, current_step()),
-        true,
-        Some(&ch4),
-    )
-    .await;
-    assert_eq!(ok4_st, StatusCode::OK);
-    let device_cookie_4 = common::extract_cookie_value(&ok4_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let ch4 = challenge_cookie_of(&reenroll_hdrs);
+    let (ok4_hdrs, _) = complete_challenge(&app, &secret_a2, true, &ch4).await;
+    let device_cookie_4 = device_cookie_of(&ok4_hdrs);
 
     // Old device_cookie_3 must fail after re-enrollment; new device_cookie_4 skips TOTP.
     let (old3_st, _, old3_body) = login_raw(
@@ -681,7 +735,7 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         "default",
         "user-a@example.com",
         "UserAResetPass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie_3}")),
+        Some(&device_header(&device_cookie_3)),
     )
     .await;
     assert_eq!(old3_st, StatusCode::OK);
@@ -692,7 +746,7 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         "default",
         "user-a@example.com",
         "UserAResetPass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie_4}")),
+        Some(&device_header(&device_cookie_4)),
     )
     .await;
     assert_eq!(new4_st, StatusCode::OK);
@@ -710,12 +764,7 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
     .await
     .unwrap();
     assert_eq!(recovered_id, user_a_id);
-    let (totp_enabled, totp_secret, totp_last_step): (bool, Option<String>, Option<i64>) =
-        sqlx::query_as("SELECT totp_enabled, totp_secret, totp_last_step FROM users WHERE id = $1")
-            .bind(user_a_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (totp_enabled, totp_secret, totp_last_step, _) = totp_state(&pool, user_a_id).await;
     assert!(totp_enabled);
     assert!(totp_secret.is_none());
     assert!(totp_last_step.is_none());
@@ -725,7 +774,7 @@ async fn remembered_device_skips_totp_and_invalidates_on_password_change_reset_r
         "default",
         "user-a@example.com",
         "UserACliPass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie_4}")),
+        Some(&device_header(&device_cookie_4)),
     )
     .await;
     assert_eq!(after_cli_st, StatusCode::OK);
@@ -771,12 +820,7 @@ async fn inactive_user_or_tenant_gets_403_before_totp_challenge(pool: sqlx::PgPo
     .await;
     let secret = generate_secret_base32();
     for uid in [inactive_user, paused_user, mid_user] {
-        sqlx::query("UPDATE users SET totp_enabled = TRUE, totp_secret = $1 WHERE id = $2")
-            .bind(state.cipher.encrypt(&secret).unwrap())
-            .bind(uid)
-            .execute(&pool)
-            .await
-            .unwrap();
+        set_totp(&pool, uid, Some(&state.cipher.encrypt(&secret).unwrap())).await;
     }
 
     // Step 1: inactive user -> 403, no challenge cookie.
@@ -813,19 +857,14 @@ async fn inactive_user_or_tenant_gets_403_before_totp_challenge(pool: sqlx::PgPo
     )
     .await;
     assert_eq!(st3, StatusCode::OK);
-    let ch_user = common::extract_cookie_value(&hdrs3, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let ch_user = challenge_cookie_of(&hdrs3);
     sqlx::query("UPDATE users SET is_active = FALSE WHERE id = $1")
         .bind(mid_user)
         .execute(&pool)
         .await
         .unwrap();
-    let (res_u, res_u_hdrs, _) = login_totp_raw(
-        &app,
-        &code_for_step(&secret, current_step()),
-        false,
-        Some(&ch_user),
-    )
-    .await;
+    let (res_u, res_u_hdrs, _) =
+        login_totp_raw(&app, &current_code(&secret), false, Some(&ch_user)).await;
     assert_eq!(res_u, StatusCode::FORBIDDEN);
     assert_cookie_cleared(&res_u_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
 
@@ -844,19 +883,14 @@ async fn inactive_user_or_tenant_gets_403_before_totp_challenge(pool: sqlx::PgPo
     )
     .await;
     assert_eq!(st4, StatusCode::OK);
-    let ch_tenant = common::extract_cookie_value(&hdrs4, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let ch_tenant = challenge_cookie_of(&hdrs4);
     sqlx::query("UPDATE tenants SET is_active = FALSE WHERE id = $1")
         .bind(active_tenant)
         .execute(&pool)
         .await
         .unwrap();
-    let (res_t, res_t_hdrs, _) = login_totp_raw(
-        &app,
-        &code_for_step(&secret, current_step()),
-        false,
-        Some(&ch_tenant),
-    )
-    .await;
+    let (res_t, res_t_hdrs, _) =
+        login_totp_raw(&app, &current_code(&secret), false, Some(&ch_tenant)).await;
     assert_eq!(res_t, StatusCode::FORBIDDEN);
     assert_cookie_cleared(&res_t_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
 }
@@ -875,71 +909,36 @@ async fn mid_challenge_mutations_return_totp_challenge_expired_and_clear_cookie(
         true,
     )
     .await;
-    sqlx::query("UPDATE users SET totp_enabled = TRUE WHERE id = $1")
-        .bind(user_id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    set_totp(&pool, user_id, None).await;
 
     // 1. Missing challenge cookie.
-    let (miss_st, miss_hdrs, miss_body) = login_totp_raw(&app, "123456", false, None).await;
-    assert_eq!(miss_st, StatusCode::UNAUTHORIZED);
-    assert_eq!(miss_body["code"], "totp_challenge_expired");
-    assert_cookie_cleared(&miss_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
+    assert_challenge_expired(&app, "123456", None).await;
 
     // 2. Corrupt challenge cookie.
-    let (bad_st, bad_hdrs, bad_body) =
-        login_totp_raw(&app, "123456", false, Some("v1:corrupted")).await;
-    assert_eq!(bad_st, StatusCode::UNAUTHORIZED);
-    assert_eq!(bad_body["code"], "totp_challenge_expired");
-    assert_cookie_cleared(&bad_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
+    assert_challenge_expired(&app, "123456", Some("v1:corrupted")).await;
 
     // 3. Concurrent enrollment: two enroll challenges start; first completes, second expires.
     let (_, h1, b1) = login_raw(&app, "default", "race@example.com", "RacePass123!", None).await;
     let (_, h2, b2) = login_raw(&app, "default", "race@example.com", "RacePass123!", None).await;
-    let ch1 = common::extract_cookie_value(&h1, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
-    let ch2 = common::extract_cookie_value(&h2, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let ch1 = challenge_cookie_of(&h1);
+    let ch2 = challenge_cookie_of(&h2);
     let secret1 = b1["secret"].as_str().unwrap();
     let secret2 = b2["secret"].as_str().unwrap();
 
-    let (win_st, _, _) = login_totp_raw(
-        &app,
-        &code_for_step(secret1, current_step()),
-        false,
-        Some(&ch1),
-    )
-    .await;
+    let (win_st, _, _) = login_totp_raw(&app, &current_code(secret1), false, Some(&ch1)).await;
     assert_eq!(win_st, StatusCode::OK);
 
-    let (lose_st, lose_hdrs, lose_body) = login_totp_raw(
-        &app,
-        &code_for_step(secret2, current_step()),
-        false,
-        Some(&ch2),
-    )
-    .await;
-    assert_eq!(lose_st, StatusCode::UNAUTHORIZED);
-    assert_eq!(lose_body["code"], "totp_challenge_expired");
-    assert_cookie_cleared(&lose_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
+    assert_challenge_expired(&app, &current_code(secret2), Some(&ch2)).await;
 
     // 4. Admin/CLI clears totp_secret mid-verify-challenge.
     let (_, hv, _) = login_raw(&app, "default", "race@example.com", "RacePass123!", None).await;
-    let chv = common::extract_cookie_value(&hv, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let chv = challenge_cookie_of(&hv);
     sqlx::query("UPDATE users SET totp_secret = NULL, totp_last_step = NULL WHERE id = $1")
         .bind(user_id)
         .execute(&pool)
         .await
         .unwrap();
-    let (cleared_st, cleared_hdrs, cleared_body) = login_totp_raw(
-        &app,
-        &code_for_step(secret1, current_step()),
-        false,
-        Some(&chv),
-    )
-    .await;
-    assert_eq!(cleared_st, StatusCode::UNAUTHORIZED);
-    assert_eq!(cleared_body["code"], "totp_challenge_expired");
-    assert_cookie_cleared(&cleared_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
+    assert_challenge_expired(&app, &current_code(secret1), Some(&chv)).await;
 
     // 5. Password changed mid-challenge.
     let new_secret = generate_secret_base32();
@@ -950,7 +949,7 @@ async fn mid_challenge_mutations_return_totp_challenge_expired_and_clear_cookie(
         .await
         .unwrap();
     let (_, hp, _) = login_raw(&app, "default", "race@example.com", "RacePass123!", None).await;
-    let chp = common::extract_cookie_value(&hp, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let chp = challenge_cookie_of(&hp);
     let new_hash = kinet_api::auth::password::hash_password("RaceNewPass123!").unwrap();
     sqlx::query("UPDATE user_credentials SET password_hash = $1 WHERE user_id = $2")
         .bind(new_hash)
@@ -958,16 +957,7 @@ async fn mid_challenge_mutations_return_totp_challenge_expired_and_clear_cookie(
         .execute(&pool)
         .await
         .unwrap();
-    let (pw_st, pw_hdrs, pw_body) = login_totp_raw(
-        &app,
-        &code_for_step(&new_secret, current_step()),
-        false,
-        Some(&chp),
-    )
-    .await;
-    assert_eq!(pw_st, StatusCode::UNAUTHORIZED);
-    assert_eq!(pw_body["code"], "totp_challenge_expired");
-    assert_cookie_cleared(&pw_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
+    assert_challenge_expired(&app, &current_code(&new_secret), Some(&chp)).await;
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -991,17 +981,30 @@ async fn startup_key_rotation_reencrypts_totp_secret(pool: sqlx::PgPool) {
     )
     .await;
     let encrypted_a = cipher_a.encrypt(&secret).unwrap();
-    sqlx::query("UPDATE users SET totp_enabled = TRUE, totp_secret = $1 WHERE id = $2")
-        .bind(&encrypted_a)
-        .bind(user_id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    set_totp(&pool, user_id, Some(&encrypted_a)).await;
+    // A secret that no key decrypts must not keep the others from being rotated.
+    let mut others = Vec::new();
+    for (email, stored) in [
+        ("broken@example.com", "v1:broken".to_string()),
+        ("rotate2@example.com", cipher_a.encrypt(&secret).unwrap()),
+    ] {
+        let id = common::create_local_user(
+            &pool,
+            email,
+            "Other User",
+            "RotatePass123!",
+            Role::Operator,
+            true,
+        )
+        .await;
+        set_totp(&pool, id, Some(&stored)).await;
+        others.push(id);
+    }
 
     let rotated = rotate_totp_secrets(&pool, &cipher_b_with_fallback)
         .await
         .expect("rotate totp secrets");
-    assert_eq!(rotated, 1);
+    assert_eq!(rotated, 2);
 
     let rotated_again = rotate_totp_secrets(&pool, &cipher_b_with_fallback)
         .await
@@ -1015,6 +1018,13 @@ async fn startup_key_rotation_reencrypts_totp_secret(pool: sqlx::PgPool) {
         .unwrap();
     assert_ne!(stored_after, encrypted_a);
     assert_eq!(cipher_b_only.decrypt(&stored_after).unwrap(), secret);
+    let (_, broken_after, _, _) = totp_state(&pool, others[0]).await;
+    assert_eq!(broken_after.as_deref(), Some("v1:broken"));
+    let (_, second_after, _, _) = totp_state(&pool, others[1]).await;
+    assert_eq!(
+        cipher_b_only.decrypt(&second_after.unwrap()).unwrap(),
+        secret
+    );
 
     let cfg = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
     let (app, _) = common::test_app_with_services(
@@ -1034,14 +1044,8 @@ async fn startup_key_rotation_reencrypts_totp_secret(pool: sqlx::PgPool) {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(body["mode"], "verify");
-    let ch = common::extract_cookie_value(&hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
-    let (ok_st, _, _) = login_totp_raw(
-        &app,
-        &code_for_step(&secret, current_step()),
-        false,
-        Some(&ch),
-    )
-    .await;
+    let ch = challenge_cookie_of(&hdrs);
+    let (ok_st, _, _) = login_totp_raw(&app, &current_code(&secret), false, Some(&ch)).await;
     assert_eq!(ok_st, StatusCode::OK);
 }
 
@@ -1121,16 +1125,9 @@ async fn login_rechecks_mfa_and_device_epoch_under_row_lock(pool: sqlx::PgPool) 
 
     // Complete enrollment with remember_device = true to obtain a valid device cookie.
     let secret = body1["secret"].as_str().unwrap().to_string();
-    let ch1 = common::extract_cookie_value(&hdrs1, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
-    let (en_st, en_hdrs, _) = login_totp_raw(
-        &app,
-        &code_for_step(&secret, current_step()),
-        true,
-        Some(&ch1),
-    )
-    .await;
-    assert_eq!(en_st, StatusCode::OK);
-    let device_cookie = common::extract_cookie_value(&en_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let ch1 = challenge_cookie_of(&hdrs1);
+    let (en_hdrs, _) = complete_challenge(&app, &secret, true, &ch1).await;
+    let device_cookie = device_cookie_of(&en_hdrs);
 
     // 2. Clearing totp_secret and bumping totp_device_epoch (reset-totp) while remembered-device
     //    login() waits for FOR UPDATE OF u must return an enroll challenge, not bypass MFA.
@@ -1142,7 +1139,7 @@ async fn login_rechecks_mfa_and_device_epoch_under_row_lock(pool: sqlx::PgPool) 
         .unwrap();
 
     let app_clone2 = app.clone();
-    let cookie_header = format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie}");
+    let cookie_header = device_header(&device_cookie);
     let login_task2 = tokio::spawn(async move {
         login_raw(
             &app_clone2,
@@ -1220,14 +1217,8 @@ async fn self_service_profile_totp_enable_disable_and_impersonation_guard(pool: 
         .await;
     assert_eq!(bad_st, StatusCode::BAD_REQUEST, "body: {bad_body}");
     assert_eq!(bad_body["message"], "current password is incorrect");
-    let failed_count: i32 = sqlx::query_scalar(
-        "SELECT failed_count FROM login_attempts WHERE scope = 'account' AND scope_key = $1",
-    )
-    .bind(account_scope_key("selfco", "self@selfco.example"))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(failed_count, 1);
+    let failed_count = account_failures(&pool, "selfco", "self@selfco.example").await;
+    assert_eq!(failed_count, Some(1));
 
     // 2. Valid password enables MFA without revoking the active session and clears failures.
     let (en_st, en_body) = session
@@ -1244,14 +1235,8 @@ async fn self_service_profile_totp_enable_disable_and_impersonation_guard(pool: 
     assert_eq!(en_body["totp_required_by_tenant"], false);
     assert_no_secret_fields(&en_body);
 
-    let remaining_failures: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM login_attempts WHERE scope = 'account' AND scope_key = $1",
-    )
-    .bind(account_scope_key("selfco", "self@selfco.example"))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(remaining_failures, 0);
+    let remaining_failures = account_failures(&pool, "selfco", "self@selfco.example").await;
+    assert_eq!(remaining_failures, None);
 
     let (me_st, me_body) = session
         .call(&app, Method::GET, "/api/v1/auth/me", None)
@@ -1266,16 +1251,9 @@ async fn self_service_profile_totp_enable_disable_and_impersonation_guard(pool: 
     assert_eq!(l_st, StatusCode::OK);
     assert_eq!(l_body["mode"], "enroll");
     let secret = l_body["secret"].as_str().unwrap().to_string();
-    let ch = common::extract_cookie_value(&l_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
-    let (v_st, v_hdrs, v_body) = login_totp_raw(
-        &app,
-        &code_for_step(&secret, current_step()),
-        true,
-        Some(&ch),
-    )
-    .await;
-    assert_eq!(v_st, StatusCode::OK, "enroll complete: {v_body}");
-    let device_cookie = common::extract_cookie_value(&v_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let ch = challenge_cookie_of(&l_hdrs);
+    let (v_hdrs, v_body) = complete_challenge(&app, &secret, true, &ch).await;
+    let device_cookie = device_cookie_of(&v_hdrs);
     let enrolled_bearer = format!("Bearer {}", v_body["access_token"].as_str().unwrap());
 
     let secret_before: String = sqlx::query_scalar("SELECT totp_secret FROM users WHERE id = $1")
@@ -1314,7 +1292,7 @@ async fn self_service_profile_totp_enable_disable_and_impersonation_guard(pool: 
         "/api/v1/auth/me/totp",
         Some(json!({ "enabled": false, "current_password": "SelfPass123!" })),
         Some(&enrolled_bearer),
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie}")),
+        Some(&device_header(&device_cookie)),
     )
     .await;
     let (dis_st, dis_hdrs, dis_body) = common::read_response_json(dis_resp).await;
@@ -1324,15 +1302,7 @@ async fn self_service_profile_totp_enable_disable_and_impersonation_guard(pool: 
     assert_no_secret_fields(&dis_body);
     assert_cookie_cleared(&dis_hdrs, TOTP_DEVICE_COOKIE_NAME);
 
-    let (db_enabled, db_secret, db_last_step, db_epoch): (bool, Option<String>, Option<i64>, i64) =
-        sqlx::query_as(
-            "SELECT totp_enabled, totp_secret, totp_last_step, totp_device_epoch
-             FROM users WHERE id = $1",
-        )
-        .bind(user_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let (db_enabled, db_secret, db_last_step, db_epoch) = totp_state(&pool, user_id).await;
     assert!(!db_enabled);
     assert!(db_secret.is_none());
     assert!(db_last_step.is_none());
@@ -1357,7 +1327,7 @@ async fn self_service_profile_totp_enable_disable_and_impersonation_guard(pool: 
         "selfco",
         "self@selfco.example",
         "SelfPass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={device_cookie}")),
+        Some(&device_header(&device_cookie)),
     )
     .await;
     assert_eq!(after_re_st, StatusCode::OK);
@@ -1613,20 +1583,10 @@ async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
         true,
     )
     .await;
-    let admin_auth = format!(
-        "Bearer {}",
-        state
-            .jwt
-            .issue_access_token(admin_id, Role::Admin, tenant_id)
-            .unwrap()
-    );
+    let admin_auth = tenant_bearer(&state, admin_id, Role::Admin, tenant_id);
 
     // Enroll op1 with a remembered device cookie and active session.
-    sqlx::query("UPDATE users SET totp_enabled = TRUE WHERE id = $1")
-        .bind(op1_id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    set_totp(&pool, op1_id, None).await;
     let (l1_st, l1_hdrs, l1_body) = login_raw(
         &app,
         "adminmfa",
@@ -1637,16 +1597,9 @@ async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
     .await;
     assert_eq!(l1_st, StatusCode::OK);
     let secret1 = l1_body["secret"].as_str().unwrap().to_string();
-    let ch1 = common::extract_cookie_value(&l1_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
-    let (en1_st, en1_hdrs, en1_body) = login_totp_raw(
-        &app,
-        &code_for_step(&secret1, current_step()),
-        true,
-        Some(&ch1),
-    )
-    .await;
-    assert_eq!(en1_st, StatusCode::OK);
-    let op1_device_1 = common::extract_cookie_value(&en1_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let ch1 = challenge_cookie_of(&l1_hdrs);
+    let (en1_hdrs, en1_body) = complete_challenge(&app, &secret1, true, &ch1).await;
+    let op1_device_1 = device_cookie_of(&en1_hdrs);
     let op1_refresh_1 = common::extract_cookie_value(&en1_hdrs, "kinet_refresh").unwrap();
     let op1_bearer_1 = format!("Bearer {}", en1_body["access_token"].as_str().unwrap());
 
@@ -1740,15 +1693,7 @@ async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
     assert_eq!(op1_epoch_after, op1_epoch_before);
 
     // 4. Turning totp_enabled: false while tenant requires MFA returns 409 Conflict.
-    let (req_on_st, _) = common::call(
-        &app,
-        Method::PATCH,
-        "/api/v1/tenant/settings",
-        Some(json!({ "require_mfa": true })),
-        &admin_auth,
-    )
-    .await;
-    assert_eq!(req_on_st, StatusCode::OK);
+    set_tenant_mfa(&app, &admin_auth, true).await;
 
     let (conf_st, conf_body) = common::call(
         &app,
@@ -1761,15 +1706,7 @@ async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
     assert_eq!(conf_st, StatusCode::CONFLICT, "conflict: {conf_body}");
 
     // 5. With require_mfa = false, turning totp_enabled: false clears secret, bumps epoch, keeps sessions.
-    let (req_off_st, _) = common::call(
-        &app,
-        Method::PATCH,
-        "/api/v1/tenant/settings",
-        Some(json!({ "require_mfa": false })),
-        &admin_auth,
-    )
-    .await;
-    assert_eq!(req_off_st, StatusCode::OK);
+    set_tenant_mfa(&app, &admin_auth, false).await;
 
     let (off_st, off_body) = common::call(
         &app,
@@ -1783,14 +1720,7 @@ async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
     assert_eq!(off_body["totp_enabled"], false);
     assert_eq!(off_body["totp_enrolled"], false);
 
-    let (db_en, db_sec, db_last, db_ep): (bool, Option<String>, Option<i64>, i64) = sqlx::query_as(
-        "SELECT totp_enabled, totp_secret, totp_last_step, totp_device_epoch
-         FROM users WHERE id = $1",
-    )
-    .bind(op1_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (db_en, db_sec, db_last, db_ep) = totp_state(&pool, op1_id).await;
     assert!(!db_en);
     assert!(db_sec.is_none());
     assert!(db_last.is_none());
@@ -1812,15 +1742,7 @@ async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
 
     // 6. Re-enable & enroll op1, then POST /api/v1/users/{id}/reset-totp:
     //    preserves totp_enabled, clears secret/last_step, invalidates device, revokes ALL sessions.
-    let (reen_st, _) = common::call(
-        &app,
-        Method::PATCH,
-        &format!("/api/v1/users/{op1_id}"),
-        Some(json!({ "totp_enabled": true })),
-        &admin_auth,
-    )
-    .await;
-    assert_eq!(reen_st, StatusCode::OK);
+    set_user_mfa(&app, &admin_auth, op1_id, true).await;
 
     // Old device cookie cannot bypass MFA after admin disabled it earlier.
     let (l2_st, l2_hdrs, l2_body) = login_raw(
@@ -1828,23 +1750,16 @@ async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
         "adminmfa",
         "op1@adminmfa.example",
         "OpOnePass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={op1_device_1}")),
+        Some(&device_header(&op1_device_1)),
     )
     .await;
     assert_eq!(l2_st, StatusCode::OK);
     assert_eq!(l2_body["totp_required"], true);
     assert_eq!(l2_body["mode"], "enroll");
     let secret2 = l2_body["secret"].as_str().unwrap().to_string();
-    let ch2 = common::extract_cookie_value(&l2_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
-    let (en2_st, en2_hdrs, en2_body) = login_totp_raw(
-        &app,
-        &code_for_step(&secret2, current_step()),
-        true,
-        Some(&ch2),
-    )
-    .await;
-    assert_eq!(en2_st, StatusCode::OK);
-    let op1_device_2 = common::extract_cookie_value(&en2_hdrs, TOTP_DEVICE_COOKIE_NAME).unwrap();
+    let ch2 = challenge_cookie_of(&l2_hdrs);
+    let (en2_hdrs, en2_body) = complete_challenge(&app, &secret2, true, &ch2).await;
+    let op1_device_2 = device_cookie_of(&en2_hdrs);
     let op1_refresh_2 = common::extract_cookie_value(&en2_hdrs, "kinet_refresh").unwrap();
     let op1_bearer_2 = format!("Bearer {}", en2_body["access_token"].as_str().unwrap());
 
@@ -1861,12 +1776,7 @@ async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
     assert_eq!(rst_body["totp_enrolled"], false);
     assert_no_secret_fields(&rst_body);
 
-    let (r_en, r_sec, r_last): (bool, Option<String>, Option<i64>) =
-        sqlx::query_as("SELECT totp_enabled, totp_secret, totp_last_step FROM users WHERE id = $1")
-            .bind(op1_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (r_en, r_sec, r_last, _) = totp_state(&pool, op1_id).await;
     assert!(r_en);
     assert!(r_sec.is_none());
     assert!(r_last.is_none());
@@ -1892,7 +1802,7 @@ async fn admin_user_mfa_toggle_and_reset_totp(pool: sqlx::PgPool) {
         "adminmfa",
         "op1@adminmfa.example",
         "OpOnePass123!",
-        Some(&format!("{TOTP_DEVICE_COOKIE_NAME}={op1_device_2}")),
+        Some(&device_header(&op1_device_2)),
     )
     .await;
     assert_eq!(l3_st, StatusCode::OK);
@@ -1915,19 +1825,13 @@ async fn update_my_totp_waits_for_concurrent_tenant_mfa_enforcement(pool: sqlx::
     )
     .await;
     let secret = generate_secret_base32();
-    sqlx::query("UPDATE users SET totp_enabled = TRUE, totp_secret = $1 WHERE id = $2")
-        .bind(state.cipher.encrypt(&secret).unwrap())
-        .bind(user_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let user_auth = format!(
-        "Bearer {}",
-        state
-            .jwt
-            .issue_access_token(user_id, Role::Operator, tenant_id)
-            .unwrap()
-    );
+    set_totp(
+        &pool,
+        user_id,
+        Some(&state.cipher.encrypt(&secret).unwrap()),
+    )
+    .await;
+    let user_auth = tenant_bearer(&state, user_id, Role::Operator, tenant_id);
 
     // Hold a row-level update lock on the tenant setting require_mfa = TRUE, then try to disable
     // self MFA concurrently. `update_my_totp` must block on `tenants FOR SHARE` and return 409
@@ -1956,14 +1860,25 @@ async fn update_my_totp_waits_for_concurrent_tenant_mfa_enforcement(pool: sqlx::
     let (status, body) = disable_task.await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "expected 409, got: {body}");
 
-    let (still_enabled, still_secret): (bool, Option<String>) =
-        sqlx::query_as("SELECT totp_enabled, totp_secret FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (still_enabled, still_secret, _, _) = totp_state(&pool, user_id).await;
     assert!(still_enabled);
     assert!(still_secret.is_some());
+}
+
+/// Start signing in the user of the next test and return the secret to enroll and the challenge.
+async fn start_enroll(app: &axum::Router) -> (String, String) {
+    let (status, headers, body) = login_raw(
+        app,
+        "enrollguard",
+        "user@enrollguard.example",
+        "UserPass123!",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "login: {body}");
+    assert_eq!(body["mode"], "enroll");
+    let secret = body["secret"].as_str().unwrap().to_string();
+    (secret, challenge_cookie_of(&headers))
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -1992,13 +1907,7 @@ async fn enroll_challenge_rejected_after_mfa_disable_reset_or_tenant_policy_rela
         true,
     )
     .await;
-    let admin_auth = format!(
-        "Bearer {}",
-        state
-            .jwt
-            .issue_access_token(admin_id, Role::Admin, tenant_id)
-            .unwrap()
-    );
+    let admin_auth = tenant_bearer(&state, admin_id, Role::Admin, tenant_id);
     let user_session = common::Session::login(
         &app,
         "enrollguard",
@@ -2009,81 +1918,21 @@ async fn enroll_challenge_rejected_after_mfa_disable_reset_or_tenant_policy_rela
     .expect("initial user session");
 
     // 1. Admin disables MFA mid-enroll-challenge via PATCH /api/v1/users/{id}.
-    let (en_st, _) = common::call(
-        &app,
-        Method::PATCH,
-        &format!("/api/v1/users/{user_id}"),
-        Some(json!({ "totp_enabled": true })),
-        &admin_auth,
-    )
-    .await;
-    assert_eq!(en_st, StatusCode::OK);
+    set_user_mfa(&app, &admin_auth, user_id, true).await;
 
-    let (l1_st, l1_hdrs, l1_body) = login_raw(
-        &app,
-        "enrollguard",
-        "user@enrollguard.example",
-        "UserPass123!",
-        None,
-    )
-    .await;
-    assert_eq!(l1_st, StatusCode::OK, "login 1: {l1_body}");
-    assert_eq!(l1_body["mode"], "enroll");
-    let secret1 = l1_body["secret"].as_str().unwrap().to_string();
-    let ch1 = common::extract_cookie_value(&l1_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let (secret1, ch1) = start_enroll(&app).await;
 
-    let (dis1_st, _) = common::call(
-        &app,
-        Method::PATCH,
-        &format!("/api/v1/users/{user_id}"),
-        Some(json!({ "totp_enabled": false })),
-        &admin_auth,
-    )
-    .await;
-    assert_eq!(dis1_st, StatusCode::OK);
+    set_user_mfa(&app, &admin_auth, user_id, false).await;
 
-    let (v1_st, v1_hdrs, v1_body) = login_totp_raw(
-        &app,
-        &code_for_step(&secret1, current_step()),
-        false,
-        Some(&ch1),
-    )
-    .await;
-    assert_eq!(v1_st, StatusCode::UNAUTHORIZED, "verify 1: {v1_body}");
-    assert_eq!(v1_body["code"], "totp_challenge_expired");
-    assert_cookie_cleared(&v1_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
-    let (db_en1, db_sec1): (bool, Option<String>) =
-        sqlx::query_as("SELECT totp_enabled, totp_secret FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    assert_challenge_expired(&app, &current_code(&secret1), Some(&ch1)).await;
+    let (db_en1, db_sec1, _, _) = totp_state(&pool, user_id).await;
     assert!(!db_en1);
     assert!(db_sec1.is_none());
 
     // 2. User disables MFA in another session mid-enroll-challenge via PATCH /api/v1/auth/me/totp.
-    let (en2_st, _) = common::call(
-        &app,
-        Method::PATCH,
-        &format!("/api/v1/users/{user_id}"),
-        Some(json!({ "totp_enabled": true })),
-        &admin_auth,
-    )
-    .await;
-    assert_eq!(en2_st, StatusCode::OK);
+    set_user_mfa(&app, &admin_auth, user_id, true).await;
 
-    let (l2_st, l2_hdrs, l2_body) = login_raw(
-        &app,
-        "enrollguard",
-        "user@enrollguard.example",
-        "UserPass123!",
-        None,
-    )
-    .await;
-    assert_eq!(l2_st, StatusCode::OK, "login 2: {l2_body}");
-    assert_eq!(l2_body["mode"], "enroll");
-    let secret2 = l2_body["secret"].as_str().unwrap().to_string();
-    let ch2 = common::extract_cookie_value(&l2_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let (secret2, ch2) = start_enroll(&app).await;
 
     let (dis2_st, dis2_body) = user_session
         .call(
@@ -2095,48 +1944,15 @@ async fn enroll_challenge_rejected_after_mfa_disable_reset_or_tenant_policy_rela
         .await;
     assert_eq!(dis2_st, StatusCode::OK, "self disable: {dis2_body}");
 
-    let (v2_st, v2_hdrs, v2_body) = login_totp_raw(
-        &app,
-        &code_for_step(&secret2, current_step()),
-        false,
-        Some(&ch2),
-    )
-    .await;
-    assert_eq!(v2_st, StatusCode::UNAUTHORIZED, "verify 2: {v2_body}");
-    assert_eq!(v2_body["code"], "totp_challenge_expired");
-    assert_cookie_cleared(&v2_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
-    let (db_en2, db_sec2): (bool, Option<String>) =
-        sqlx::query_as("SELECT totp_enabled, totp_secret FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    assert_challenge_expired(&app, &current_code(&secret2), Some(&ch2)).await;
+    let (db_en2, db_sec2, _, _) = totp_state(&pool, user_id).await;
     assert!(!db_en2);
     assert!(db_sec2.is_none());
 
     // 3. Admin runs POST /api/v1/users/{id}/reset-totp mid-enroll-challenge (totp_enabled stays true).
-    let (en3_st, _) = common::call(
-        &app,
-        Method::PATCH,
-        &format!("/api/v1/users/{user_id}"),
-        Some(json!({ "totp_enabled": true })),
-        &admin_auth,
-    )
-    .await;
-    assert_eq!(en3_st, StatusCode::OK);
+    set_user_mfa(&app, &admin_auth, user_id, true).await;
 
-    let (l3_st, l3_hdrs, l3_body) = login_raw(
-        &app,
-        "enrollguard",
-        "user@enrollguard.example",
-        "UserPass123!",
-        None,
-    )
-    .await;
-    assert_eq!(l3_st, StatusCode::OK, "login 3: {l3_body}");
-    assert_eq!(l3_body["mode"], "enroll");
-    let secret3 = l3_body["secret"].as_str().unwrap().to_string();
-    let ch3 = common::extract_cookie_value(&l3_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let (secret3, ch3) = start_enroll(&app).await;
 
     let (rst_st, rst_body) = common::call(
         &app,
@@ -2148,85 +1964,22 @@ async fn enroll_challenge_rejected_after_mfa_disable_reset_or_tenant_policy_rela
     .await;
     assert_eq!(rst_st, StatusCode::OK, "reset-totp: {rst_body}");
 
-    let (v3_st, v3_hdrs, v3_body) = login_totp_raw(
-        &app,
-        &code_for_step(&secret3, current_step()),
-        false,
-        Some(&ch3),
-    )
-    .await;
-    assert_eq!(v3_st, StatusCode::UNAUTHORIZED, "verify 3: {v3_body}");
-    assert_eq!(v3_body["code"], "totp_challenge_expired");
-    assert_cookie_cleared(&v3_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
-    let (db_en3, db_sec3): (bool, Option<String>) =
-        sqlx::query_as("SELECT totp_enabled, totp_secret FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    assert_challenge_expired(&app, &current_code(&secret3), Some(&ch3)).await;
+    let (db_en3, db_sec3, _, _) = totp_state(&pool, user_id).await;
     assert!(db_en3);
     assert!(db_sec3.is_none());
 
     // 4. Tenant disables require_mfa mid-enroll-challenge while user.totp_enabled is false
     //    (epoch is unchanged, exercising the totp_enabled || tenant_require_mfa guard directly).
-    let (off_user_st, _) = common::call(
-        &app,
-        Method::PATCH,
-        &format!("/api/v1/users/{user_id}"),
-        Some(json!({ "totp_enabled": false })),
-        &admin_auth,
-    )
-    .await;
-    assert_eq!(off_user_st, StatusCode::OK);
-    let (req_on_st, _) = common::call(
-        &app,
-        Method::PATCH,
-        "/api/v1/tenant/settings",
-        Some(json!({ "require_mfa": true })),
-        &admin_auth,
-    )
-    .await;
-    assert_eq!(req_on_st, StatusCode::OK);
+    set_user_mfa(&app, &admin_auth, user_id, false).await;
+    set_tenant_mfa(&app, &admin_auth, true).await;
 
-    let (l4_st, l4_hdrs, l4_body) = login_raw(
-        &app,
-        "enrollguard",
-        "user@enrollguard.example",
-        "UserPass123!",
-        None,
-    )
-    .await;
-    assert_eq!(l4_st, StatusCode::OK, "login 4: {l4_body}");
-    assert_eq!(l4_body["mode"], "enroll");
-    let secret4 = l4_body["secret"].as_str().unwrap().to_string();
-    let ch4 = common::extract_cookie_value(&l4_hdrs, TOTP_CHALLENGE_COOKIE_NAME).unwrap();
+    let (secret4, ch4) = start_enroll(&app).await;
 
-    let (req_off_st, _) = common::call(
-        &app,
-        Method::PATCH,
-        "/api/v1/tenant/settings",
-        Some(json!({ "require_mfa": false })),
-        &admin_auth,
-    )
-    .await;
-    assert_eq!(req_off_st, StatusCode::OK);
+    set_tenant_mfa(&app, &admin_auth, false).await;
 
-    let (v4_st, v4_hdrs, v4_body) = login_totp_raw(
-        &app,
-        &code_for_step(&secret4, current_step()),
-        false,
-        Some(&ch4),
-    )
-    .await;
-    assert_eq!(v4_st, StatusCode::UNAUTHORIZED, "verify 4: {v4_body}");
-    assert_eq!(v4_body["code"], "totp_challenge_expired");
-    assert_cookie_cleared(&v4_hdrs, TOTP_CHALLENGE_COOKIE_NAME);
-    let (db_en4, db_sec4): (bool, Option<String>) =
-        sqlx::query_as("SELECT totp_enabled, totp_secret FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    assert_challenge_expired(&app, &current_code(&secret4), Some(&ch4)).await;
+    let (db_en4, db_sec4, _, _) = totp_state(&pool, user_id).await;
     assert!(!db_en4);
     assert!(db_sec4.is_none());
 }

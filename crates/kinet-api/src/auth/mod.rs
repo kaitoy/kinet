@@ -247,19 +247,18 @@ pub async fn seed_user_with_role(
     .await?;
 
     let user_id = if let Some(id) = existing_id {
-        sqlx::query(
+        sqlx::query(&format!(
             "UPDATE users
              SET display_name = $2,
                  email = $3,
                  role = $4,
                  is_active = TRUE,
                  email_verified_at = COALESCE(email_verified_at, NOW()),
-                 totp_secret = NULL,
-                 totp_last_step = NULL,
-                 totp_device_epoch = totp_device_epoch + 1,
+                 {},
                  updated_at = NOW()
              WHERE id = $1",
-        )
+            totp::CLEAR_AUTHENTICATOR_SQL
+        ))
         .bind(id)
         .bind(trimmed_name)
         .bind(&normalized_email)

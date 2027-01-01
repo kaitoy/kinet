@@ -1,13 +1,12 @@
-import { AlertCircle, Plus, ShieldCheck } from 'lucide-react';
+import { AlertCircle, Plus } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
+import { MfaBadge, UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import { MIN_PASSWORD_CHARS } from '@/shared/PasswordFields';
 import type { PlatformTenant } from '@/shared/types';
@@ -97,13 +96,7 @@ const COLUMNS: readonly PlatformColumn<PlatformTenant>[] = [
     noTruncate: true,
     cell: (tenant) =>
       tenant.require_mfa ? (
-        <Badge
-          variant="outline"
-          className="gap-1 border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] font-mono text-[0.71875rem] leading-[1.3913] text-[var(--color-resolved-fg)] forced-colors:border-[CanvasText]"
-        >
-          <ShieldCheck className="size-3 shrink-0" aria-hidden="true" focusable="false" />
-          <span>Required</span>
-        </Badge>
+        <MfaBadge state="required" />
       ) : (
         <span className="text-xs text-muted-foreground">Optional</span>
       ),

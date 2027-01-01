@@ -1,5 +1,6 @@
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import {
   TICKET_KEY_PREFIXES,
@@ -60,17 +61,17 @@ export interface TicketSidebarProps {
 
 const TICKET_TYPE_PREFIX_CLASSES: Record<TicketType, string> = {
   incident:
-    'border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+    TONE_CLASSES.critical,
   change_request:
-    'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+    TONE_CLASSES.accent,
   inquiry:
-    'border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)]',
+    TONE_CLASSES.info,
   problem:
     'border-[var(--color-problem-border)] bg-[var(--color-problem-bg)] text-[var(--color-problem-fg)]',
   release:
-    'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+    TONE_CLASSES.resolved,
   request:
-    'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+    TONE_CLASSES.waiting,
 };
 
 const NEUTRAL_PREFIX_CLASS = 'border-border bg-muted text-muted-foreground';

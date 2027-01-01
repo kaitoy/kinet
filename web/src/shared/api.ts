@@ -534,7 +534,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 
 /** Returns whether a `POST /api/v1/auth/login` response requires a second TOTP step. */
 export function isTotpChallengeResponse(value: LoginApiResponse): value is TotpChallengeResponse {
-  return 'totp_required' in value && value.totp_required === true;
+  return 'totp_required' in value;
 }
 
 /**

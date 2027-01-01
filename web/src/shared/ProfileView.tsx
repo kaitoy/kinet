@@ -19,6 +19,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import {
   EmailVerificationBadge,
@@ -391,7 +392,7 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
             <Alert
               role="region"
               aria-labelledby={verificationHeadingId}
-              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+              variant="warning"
             >
               <MailWarning aria-hidden="true" focusable="false" />
               <AlertTitle id={verificationHeadingId}>Email address not verified</AlertTitle>
@@ -429,7 +430,10 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
           {verificationStatus && !verificationError && (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] px-3 py-2 text-sm text-[var(--color-resolved-fg)]"
+              className={cn(
+                TONE_CLASSES.resolved,
+                'flex items-center gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-sm',
+              )}
             >
               <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" focusable="false" />
               <span>{verificationStatus}</span>
@@ -461,7 +465,10 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
           {statusMessage && !error && (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] px-3 py-2 text-sm text-[var(--color-resolved-fg)]"
+              className={cn(
+                TONE_CLASSES.resolved,
+                'flex items-center gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-sm',
+              )}
             >
               <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" focusable="false" />
               <span>{statusMessage}</span>

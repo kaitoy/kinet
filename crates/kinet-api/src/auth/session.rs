@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::auth::routes::{
     extract_cookie, generate_token, hash_token, issue_session_response, revoke_all_active_tokens,
-    AuthTokenResponse, AuthUserSummary, UserRow, REFRESH_COOKIE_NAME,
+    AuthTokenResponse, AuthUserSummary, UserRow, REFRESH_COOKIE_NAME, USER_ROW_COLUMNS,
 };
 use crate::auth::{AvatarStyle, Role};
 use crate::error::{ApiError, ErrorResponse};
@@ -374,16 +374,12 @@ async fn load_active_user(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
 ) -> Result<Option<UserRow>, sqlx::Error> {
-    let user: Option<UserRow> = sqlx::query_as(
-        "SELECT u.id, u.tenant_id, u.display_name, u.email, u.role,
-                u.is_active AND COALESCE(t.is_active, TRUE) AS is_active,
-                u.email_verified_at, u.avatar_style, u.avatar_updated_at, u.token_version,
-                u.totp_enabled, (u.totp_secret IS NOT NULL) AS totp_enrolled,
-                COALESCE(t.require_mfa, FALSE) AS totp_required_by_tenant
+    let user: Option<UserRow> = sqlx::query_as(&format!(
+        "SELECT {USER_ROW_COLUMNS}, u.is_active AND COALESCE(t.is_active, TRUE) AS is_active
          FROM users u
          LEFT JOIN tenants t ON t.id = u.tenant_id
-         WHERE u.id = $1",
-    )
+         WHERE u.id = $1"
+    ))
     .bind(user_id)
     .fetch_optional(&mut **tx)
     .await?;

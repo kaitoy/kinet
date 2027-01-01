@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Info, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Info, ShieldCheck } from 'lucide-react';
 import { type FormEvent, type JSX, useId, useRef, useState } from 'react';
 import { useAuth } from '@/auth/AuthContext';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -11,6 +11,8 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { RetryAlert } from '@/components/ui/retry-alert';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import { PasswordInputWithToggle } from './PasswordFields';
 import {
@@ -21,18 +23,6 @@ import {
 } from './api';
 import { useAsyncAction } from './useAsyncAction';
 
-const ENFORCED_BADGE_CLASS =
-  'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]';
-const ENABLED_BADGE_CLASS =
-  'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]';
-const PENDING_BADGE_CLASS =
-  'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]';
-const DISABLED_BADGE_CLASS = 'border-border bg-muted text-muted-foreground';
-
-const INFO_ALERT_CLASS =
-  'border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)] [&>svg]:text-[var(--color-info-fg)] *:data-[slot=alert-description]:text-[var(--color-info-fg)]';
-const STATUS_ALERT_CLASS =
-  'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]';
 const DISABLE_BUTTON_CLASS =
   'self-start border-[var(--color-critical-border)] text-[var(--color-critical-fg)] hover:border-destructive hover:bg-[var(--color-critical-bg)] hover:text-[var(--color-critical-fg)]';
 
@@ -63,7 +53,11 @@ export function TwoFactorCard(): JSX.Element | null {
   const requiredByTenant = Boolean(user.totp_required_by_tenant);
   const enabled = Boolean(user.totp_enabled);
   const enrolled = Boolean(user.totp_enrolled);
-  const effectiveEnabled = enabled || requiredByTenant;
+  const status = enrolled && (enabled || requiredByTenant)
+    ? { label: requiredByTenant ? 'Enrolled' : 'Enabled', className: TONE_CLASSES.resolved }
+    : enabled || requiredByTenant
+      ? { label: 'Pending setup', className: TONE_CLASSES.waiting }
+      : { label: 'Disabled', className: 'border-border bg-muted text-muted-foreground' };
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -86,9 +80,6 @@ export function TwoFactorCard(): JSX.Element | null {
       async () => {
         try {
           const updated = await updateMyTotp(nextEnabled, currentPassword);
-          if (epoch !== getSessionEpoch()) {
-            return;
-          }
           updateCurrentUser(
             {
               totp_enabled: updated.totp_enabled,
@@ -133,11 +124,7 @@ export function TwoFactorCard(): JSX.Element | null {
   }
 
   return (
-    <Card
-      className="gap-4 py-5"
-      aria-labelledby={headingId}
-      data-totp-enabled={effectiveEnabled ? 'true' : 'false'}
-    >
+    <Card className="gap-4 py-5" aria-labelledby={headingId}>
       <CardHeader className="gap-1 px-5 py-0">
         <CardTitle className="flex flex-wrap items-center gap-2">
           <ShieldCheck
@@ -148,31 +135,14 @@ export function TwoFactorCard(): JSX.Element | null {
           <h3 id={headingId} className="text-base font-semibold text-foreground">
             Two-factor authentication
           </h3>
-          {requiredByTenant ? (
-            <>
-              <Badge variant="outline" className={ENFORCED_BADGE_CLASS}>
-                Enforced by organization
-              </Badge>
-              <Badge
-                variant="outline"
-                className={enrolled ? ENABLED_BADGE_CLASS : PENDING_BADGE_CLASS}
-              >
-                {enrolled ? 'Enrolled' : 'Pending setup'}
-              </Badge>
-            </>
-          ) : enabled && enrolled ? (
-            <Badge variant="outline" className={ENABLED_BADGE_CLASS}>
-              Enabled
-            </Badge>
-          ) : enabled ? (
-            <Badge variant="outline" className={PENDING_BADGE_CLASS}>
-              Pending setup
-            </Badge>
-          ) : (
-            <Badge variant="outline" className={DISABLED_BADGE_CLASS}>
-              Disabled
+          {requiredByTenant && (
+            <Badge variant="outline" className={TONE_CLASSES.accent}>
+              Enforced by organization
             </Badge>
           )}
+          <Badge variant="outline" className={status.className}>
+            {status.label}
+          </Badge>
         </CardTitle>
         <CardDescription>
           Protect your account with a 6-digit code from an authenticator app such as Google
@@ -181,22 +151,17 @@ export function TwoFactorCard(): JSX.Element | null {
       </CardHeader>
 
       <CardContent className="flex flex-col gap-4 px-5 py-0">
-        {submitError && (
-          <Alert variant="destructive">
-            <AlertCircle aria-hidden="true" focusable="false" />
-            <AlertDescription>{submitError}</AlertDescription>
-          </Alert>
-        )}
+        {submitError && <RetryAlert message={submitError} />}
 
         {statusMessage && !submitError && (
-          <Alert role="status" className={STATUS_ALERT_CLASS}>
+          <Alert role="status" variant="success">
             <CheckCircle2 aria-hidden="true" focusable="false" />
             <AlertDescription>{statusMessage}</AlertDescription>
           </Alert>
         )}
 
         {requiredByTenant ? (
-          <Alert role="region" aria-labelledby={enforcementHeadingId} className={INFO_ALERT_CLASS}>
+          <Alert role="region" aria-labelledby={enforcementHeadingId} variant="info">
             <Info aria-hidden="true" focusable="false" />
             <AlertTitle id={enforcementHeadingId}>Required by your organization</AlertTitle>
             <AlertDescription>

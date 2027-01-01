@@ -1,7 +1,6 @@
-import { Check, Copy, Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RetryAlert } from '@/components/ui/retry-alert';
@@ -11,16 +10,8 @@ import type { TotpChallengeResponse } from '@/shared/types';
 import { AuthCard, AuthLink } from './AuthCard';
 import { PENDING_LOGOUT_MESSAGE, useAuth } from './AuthContext';
 import { readLastTenant } from './lastTenant';
-import { QrCodeSvg } from './QrCodeSvg';
+import { TotpStep } from './TotpStep';
 import { useLoginOptions } from './useLoginOptions';
-
-/** Formats a Base32 TOTP secret into readable 4-character blocks for manual entry. */
-function formatSetupKey(secret: string): string {
-  return secret
-    .replace(/\s+/g, '')
-    .replace(/(.{4})/g, '$1 ')
-    .trim();
-}
 
 /**
  * Unauthenticated sign-in view adopting the calm `portal` workspace sub-theme.
@@ -31,7 +22,7 @@ function formatSetupKey(secret: string): string {
 export default function LoginPage() {
   useWorkspaceTheme('portal');
 
-  const { login, verifyLoginTotp, pendingLogout, logoutError, retryLogout } = useAuth();
+  const { login, pendingLogout, logoutError, retryLogout } = useAuth();
   const loginOptions = useLoginOptions();
   const [tenant, setTenant] = useState(readLastTenant);
   /** Tenant fixed by the subdomain this page was opened at. */
@@ -45,53 +36,24 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRetryingLogout, setIsRetryingLogout] = useState(false);
 
-  const [totpChallenge, setTotpChallenge] = useState<TotpChallengeResponse | null>(null);
-  const [pendingTenant, setPendingTenant] = useState('');
-  const [totpCode, setTotpCode] = useState('');
-  const [totpError, setTotpError] = useState<string | null>(null);
-  const [rememberDevice, setRememberDevice] = useState(false);
-  const [copiedSecret, setCopiedSecret] = useState(false);
+  /** Pending second sign-in step, with the tenant the password step signed in to. */
+  const [totpStep, setTotpStep] = useState<{
+    challenge: TotpChallengeResponse;
+    tenant: string;
+  } | null>(null);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
-  const totpInputRef = useRef<HTMLInputElement>(null);
-  const copiedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    document.title = totpChallenge ? 'Two-Factor Authentication | kinet' : 'Sign In | kinet';
-  }, [totpChallenge]);
-
-  useEffect(() => {
-    if (totpChallenge) {
-      totpInputRef.current?.focus();
+    if (!totpStep) {
+      document.title = 'Sign In | kinet';
     }
-  }, [totpChallenge]);
-
-  useEffect(() => {
-    return () => {
-      if (copiedTimerRef.current !== null) {
-        window.clearTimeout(copiedTimerRef.current);
-      }
-    };
-  }, []);
-
-  function clearCopiedFeedback() {
-    if (copiedTimerRef.current !== null) {
-      window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = null;
-    }
-    setCopiedSecret(false);
-  }
+  }, [totpStep]);
 
   function returnToPasswordStep(nextError: string | null) {
-    clearCopiedFeedback();
-    setTotpChallenge(null);
-    setPendingTenant('');
-    setTotpCode('');
-    setTotpError(null);
-    setRememberDevice(false);
+    setTotpStep(null);
     setPassword('');
-    setPasswordError(null);
     setSubmitError(nextError);
   }
 
@@ -137,15 +99,9 @@ export default function LoginPage() {
     const normalizedTenant = hostTenant ?? tenant.trim().toLowerCase();
     setIsSubmitting(true);
     try {
-      const result = await login(normalizedTenant, email.trim(), password);
-      if (result.status === 'totp_required') {
-        clearCopiedFeedback();
-        setPendingTenant(normalizedTenant);
-        setTotpChallenge(result.challenge);
-        setTotpCode('');
-        setTotpError(null);
-        setSubmitError(null);
-        setRememberDevice(false);
+      const challenge = await login(normalizedTenant, email.trim(), password);
+      if (challenge) {
+        setTotpStep({ challenge, tenant: normalizedTenant });
       }
     } catch (error) {
       if (error instanceof ApiClientError) {
@@ -164,61 +120,6 @@ export default function LoginPage() {
     }
   }
 
-  async function handleTotpSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (isSubmitting || !totpChallenge) {
-      return;
-    }
-
-    const normalizedCode = totpCode.replace(/\s+/g, '');
-    if (!/^\d{6}$/.test(normalizedCode)) {
-      setTotpError('Enter a 6-digit verification code.');
-      totpInputRef.current?.focus();
-      return;
-    }
-
-    setTotpError(null);
-    setSubmitError(null);
-    setIsSubmitting(true);
-    try {
-      await verifyLoginTotp(normalizedCode, rememberDevice, pendingTenant);
-    } catch (error) {
-      if (error instanceof ApiClientError) {
-        if (error.status === 401 && error.code === 'totp_challenge_expired') {
-          returnToPasswordStep('Your verification session expired. Please sign in again.');
-        } else if (error.status === 401) {
-          setSubmitError('Invalid verification code. Please try again.');
-        } else if (error.status === 403) {
-          returnToPasswordStep('Your account or tenant is inactive. Contact an administrator.');
-        } else {
-          setSubmitError(error.message);
-        }
-      } else {
-        setSubmitError('Unable to verify your code right now. Please try again.');
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
-
-  async function handleCopySecret() {
-    const secret = totpChallenge?.secret;
-    if (!secret || !navigator.clipboard?.writeText) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(secret);
-      clearCopiedFeedback();
-      setCopiedSecret(true);
-      copiedTimerRef.current = window.setTimeout(() => {
-        setCopiedSecret(false);
-        copiedTimerRef.current = null;
-      }, 2000);
-    } catch {
-      // Clipboard access can be denied in restricted browser contexts.
-    }
-  }
-
   async function handleRetryLogout() {
     if (isRetryingLogout) {
       return;
@@ -233,140 +134,8 @@ export default function LoginPage() {
     }
   }
 
-  if (totpChallenge) {
-    const isEnroll = totpChallenge.mode === 'enroll';
-    const hasEnrollmentDetails = Boolean(
-      isEnroll && totpChallenge.otpauth_uri && totpChallenge.secret,
-    );
-
-    return (
-      <AuthCard
-        title={isEnroll ? 'Set up two-factor authentication' : 'Two-factor authentication'}
-        description={
-          isEnroll
-            ? 'Scan this QR code with your authenticator app (such as Google Authenticator, Microsoft Authenticator, or FreeOTP) or enter the setup key manually, then enter the 6-digit code.'
-            : 'Enter the 6-digit verification code from your authenticator app to finish signing in.'
-        }
-        error={submitError}
-      >
-        {hasEnrollmentDetails && totpChallenge.otpauth_uri && totpChallenge.secret && (
-          <div className="space-y-4">
-            <div className="flex justify-center">
-              <QrCodeSvg value={totpChallenge.otpauth_uri} label="Authenticator QR code" />
-            </div>
-            <div className="space-y-2 rounded-[var(--radius-md)] border border-border bg-muted/40 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">Manual setup key</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handleCopySecret()}
-                >
-                  {copiedSecret ? (
-                    <>
-                      <Check className="size-3.5" aria-hidden="true" focusable="false" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="size-3.5" aria-hidden="true" focusable="false" />
-                      Copy key
-                    </>
-                  )}
-                </Button>
-              </div>
-              <code className="block break-all font-mono text-sm font-medium tracking-wider text-foreground select-all">
-                {formatSetupKey(totpChallenge.secret)}
-              </code>
-              <span role="status" className="sr-only">
-                {copiedSecret ? 'Setup key copied to clipboard.' : ''}
-              </span>
-            </div>
-          </div>
-        )}
-
-        <form
-          method="post"
-          aria-labelledby="auth-heading"
-          onSubmit={handleTotpSubmit}
-          noValidate
-          className="space-y-4"
-        >
-          <div className="space-y-1.5">
-            <Label htmlFor="login-totp-code">Verification code</Label>
-            <p id="login-totp-hint" className="text-xs text-muted-foreground">
-              Enter the 6-digit code shown in your authenticator app.
-            </p>
-            <Input
-              ref={totpInputRef}
-              id="login-totp-code"
-              name="code"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              spellCheck={false}
-              autoCorrect="off"
-              autoCapitalize="none"
-              enterKeyHint="done"
-              maxLength={12}
-              required
-              aria-invalid={totpError ? 'true' : 'false'}
-              aria-describedby={
-                totpError ? 'login-totp-hint login-totp-error' : 'login-totp-hint'
-              }
-              className="font-mono text-base tracking-[0.25em] tabular-nums"
-              value={totpCode}
-              onChange={(event) => {
-                const nextValue = event.target.value;
-                setTotpCode(nextValue);
-                setSubmitError(null);
-                if (totpError && /^\d{6}$/.test(nextValue.replace(/\s+/g, ''))) {
-                  setTotpError(null);
-                }
-              }}
-            />
-            {totpError && (
-              <p
-                id="login-totp-error"
-                className="text-xs font-medium text-[var(--color-critical-fg)]"
-              >
-                {totpError}
-              </p>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <Checkbox
-              id="login-remember-device"
-              checked={rememberDevice}
-              onCheckedChange={(checked) => setRememberDevice(checked === true)}
-            />
-            <Label
-              htmlFor="login-remember-device"
-              className="cursor-pointer font-normal text-foreground"
-            >
-              Remember this device for 30 days
-            </Label>
-          </div>
-
-          <div className="space-y-2.5">
-            <Button type="submit" className="w-full" disabled={isSubmitting}>
-              {isSubmitting ? 'Verifying...' : 'Verify & Sign In'}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              disabled={isSubmitting}
-              onClick={() => returnToPasswordStep(null)}
-            >
-              Back
-            </Button>
-          </div>
-        </form>
-      </AuthCard>
-    );
+  if (totpStep) {
+    return <TotpStep {...totpStep} onExit={returnToPasswordStep} />;
   }
 
   return (

@@ -220,7 +220,8 @@ export function CaptchaSettingsView() {
         <Alert
           role="status"
           aria-live="polite"
-          className="items-center border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+          variant="success"
+          className="items-center"
         >
           <CheckCircle2 aria-hidden="true" focusable="false" />
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">

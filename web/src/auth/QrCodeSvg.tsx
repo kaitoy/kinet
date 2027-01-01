@@ -1,14 +1,15 @@
 import { useMemo } from 'react';
 import { encode } from 'uqr';
 
+/** Rendered width and height in CSS pixels. */
+const SIZE_PX = 192;
+
 /** Props for {@link QrCodeSvg}. */
 export interface QrCodeSvgProps {
   /** Text payload encoded into the QR code (for example, an `otpauth://` URI). */
   value: string;
   /** Accessible name exposed via `aria-label` on the rendered SVG image. */
   label: string;
-  /** Rendered width and height in CSS pixels (defaults to `192`). */
-  size?: number;
 }
 
 /**
@@ -17,7 +18,7 @@ export interface QrCodeSvgProps {
  * Always renders dark modules over a crisp white quiet-zone container so authenticator apps
  * can scan the code reliably in both light and dark themes.
  */
-export function QrCodeSvg({ value, label, size = 192 }: QrCodeSvgProps) {
+export function QrCodeSvg({ value, label }: QrCodeSvgProps) {
   const { matrixSize, path } = useMemo(() => {
     const encoded = encode(value, { border: 2 });
     let d = '';
@@ -37,8 +38,8 @@ export function QrCodeSvg({ value, label, size = 192 }: QrCodeSvgProps) {
       <svg
         role="img"
         aria-label={label}
-        width={size}
-        height={size}
+        width={SIZE_PX}
+        height={SIZE_PX}
         viewBox={`0 0 ${matrixSize} ${matrixSize}`}
         shapeRendering="crispEdges"
         className="block"

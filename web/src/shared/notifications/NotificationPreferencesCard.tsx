@@ -214,7 +214,7 @@ export function NotificationPreferencesCard(): JSX.Element {
             {!preferences.email_delivery_enabled && (
               <Alert
                 role="status"
-                className="border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)] [&>svg]:text-[var(--color-info-fg)] *:data-[slot=alert-description]:text-[var(--color-info-fg)]"
+                variant="info"
               >
                 <Info aria-hidden="true" focusable="false" />
                 <AlertDescription>

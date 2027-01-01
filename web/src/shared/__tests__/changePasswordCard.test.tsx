@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/auth/AuthContext';
 import {
@@ -9,6 +10,7 @@ import {
 } from '@/shared/api';
 import type { AuthSessionResponse } from '@/shared/types';
 import { jsonResponse } from '@/test-utils/apiResponse';
+import { ChangePasswordCard } from '../ChangePasswordCard';
 import { ProfileView } from '../ProfileView';
 
 const SESSION: AuthSessionResponse = {
@@ -33,15 +35,15 @@ describe('ChangePasswordCard', () => {
   let changeResponse: () => Response;
   let refreshResponse: (() => Response) | null;
 
-  function renderProfile(session: AuthSessionResponse = SESSION) {
+  function renderCard(
+    session: AuthSessionResponse = SESSION,
+    view: ReactNode = <ChangePasswordCard />,
+  ) {
     applyAuthSession(session);
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/v1/auth/refresh') {
         return refreshResponse ? refreshResponse() : jsonResponse(session);
-      }
-      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
-        return jsonResponse(session.user);
       }
       if (url === '/api/v1/auth/me/password') {
         changes.push({
@@ -52,28 +54,14 @@ describe('ChangePasswordCard', () => {
       }
       return jsonResponse({ email_delivery_enabled: true, items: [] });
     }) as typeof fetch;
-    render(
-      <AuthProvider>
-        <ProfileView workspaceKey="portal" backLabel="Back" onBack={() => undefined} />
-      </AuthProvider>,
-    );
-  }
-
-  function getPasswordCard(): HTMLElement {
-    const heading = screen.getByRole('heading', { name: /^Password$/i });
-    const card = heading.closest('[data-slot="card"]');
-    if (!card) {
-      throw new Error('Password card not found');
-    }
-    return card as HTMLElement;
+    render(<AuthProvider>{view}</AuthProvider>);
   }
 
   function submit(current: string, next: string, confirm: string) {
-    const card = within(getPasswordCard());
-    fireEvent.change(card.getByLabelText(/^Current password/), { target: { value: current } });
-    fireEvent.change(card.getByLabelText(/^New password/), { target: { value: next } });
-    fireEvent.change(card.getByLabelText(/^Confirm new password/), { target: { value: confirm } });
-    fireEvent.click(card.getByRole('button', { name: 'Change password' }));
+    fireEvent.change(screen.getByLabelText(/^Current password/), { target: { value: current } });
+    fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: next } });
+    fireEvent.change(screen.getByLabelText(/^Confirm new password/), { target: { value: confirm } });
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
   }
 
   beforeEach(() => {
@@ -90,24 +78,22 @@ describe('ChangePasswordCard', () => {
   });
 
   it('validates the fields before sending anything', () => {
-    renderProfile();
+    renderCard();
     submit('', 'short', 'other');
-    const card = within(getPasswordCard());
-    expect(card.getByText('Enter your current password.')).toBeTruthy();
-    expect(card.getByText('Password must be at least 12 characters.')).toBeTruthy();
-    expect(card.getByText('Passwords do not match.')).toBeTruthy();
-    expect(document.activeElement).toBe(card.getByLabelText(/^Current password/));
+    expect(screen.getByText('Enter your current password.')).toBeTruthy();
+    expect(screen.getByText('Password must be at least 12 characters.')).toBeTruthy();
+    expect(screen.getByText('Passwords do not match.')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText(/^Current password/));
     expect(changes).toEqual([]);
   });
 
   it('switches to the returned session without a session change and clears the fields', async () => {
-    renderProfile();
+    renderCard();
     const epoch = getSessionEpoch();
     submit('old-password', 'new-password', 'new-password');
 
-    const card = within(getPasswordCard());
     expect(
-      await card.findByText('Password changed. Other sessions were signed out.'),
+      await screen.findByText('Password changed. Other sessions were signed out.'),
     ).toBeTruthy();
     expect(changes).toEqual([
       {
@@ -117,13 +103,13 @@ describe('ChangePasswordCard', () => {
     ]);
     expect(getAuthSession()?.access_token).toBe('token-b');
     expect(getSessionEpoch()).toBe(epoch);
-    expect((card.getByLabelText(/^Current password/) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(/^Current password/) as HTMLInputElement).value).toBe('');
   });
 
   it('shows a rejected current password and stays signed in', async () => {
     changeResponse = () =>
       jsonResponse({ code: 'validation_error', message: 'current password is incorrect' }, 400);
-    renderProfile();
+    renderCard();
     submit('wrong-password', 'new-password', 'new-password');
 
     expect(await screen.findByText('current password is incorrect')).toBeTruthy();
@@ -132,7 +118,7 @@ describe('ChangePasswordCard', () => {
   });
 
   it('refreshes a rejected access token and retries, even if the role changed', async () => {
-    renderProfile();
+    renderCard();
     const promoted = {
       ...SESSION,
       access_token: 'token-b',
@@ -153,7 +139,7 @@ describe('ChangePasswordCard', () => {
   });
 
   it('does not retry as a different user', async () => {
-    renderProfile();
+    renderCard();
     changeResponse = () => jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
     refreshResponse = () =>
       jsonResponse({ ...SESSION, access_token: 'token-x', user: { ...SESSION.user, id: 'other' } });
@@ -164,7 +150,7 @@ describe('ChangePasswordCard', () => {
   });
 
   it('signs out when the refresh is rejected too', async () => {
-    renderProfile();
+    renderCard();
     changeResponse = () => jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
     refreshResponse = changeResponse;
     submit('old-password', 'new-password', 'new-password');
@@ -174,7 +160,10 @@ describe('ChangePasswordCard', () => {
   });
 
   it('is hidden while impersonating', async () => {
-    renderProfile({ ...SESSION, impersonated_by: { id: 'root', display_name: 'Root' } });
+    renderCard(
+      { ...SESSION, impersonated_by: { id: 'root', display_name: 'Root' } },
+      <ProfileView workspaceKey="portal" backLabel="Back" onBack={() => undefined} />,
+    );
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Profile' })).toBeTruthy());
     expect(screen.queryByRole('heading', { name: 'Password' })).toBeNull();
   });

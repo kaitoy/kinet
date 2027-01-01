@@ -873,7 +873,7 @@ export function EditUserDialog({
               </Label>
               <Switch
                 id={`${idPrefix}-totp-enabled`}
-                checked={tenantRequireMfa ? true : totpEnabled}
+                checked={tenantRequireMfa || totpEnabled}
                 disabled={isSubmitting || tenantRequireMfa}
                 aria-describedby={`${idPrefix}-totp-enabled-desc`}
                 onCheckedChange={(checked) => {
@@ -897,7 +897,7 @@ export function EditUserDialog({
           {isRoleDowngrade && (
             <Alert
               role={undefined}
-              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+              variant="warning"
             >
               <AlertTriangle aria-hidden="true" focusable="false" />
               <AlertDescription>
@@ -919,6 +919,148 @@ export function EditUserDialog({
         </form>
       )}
     </UserDialogFrame>
+  );
+}
+
+interface ConfirmUserDialogProps {
+  /** Identifies what is being confirmed while the dialog is open; `null` closes it. */
+  activeKey: string | null;
+  title: ReactNode;
+  description: ReactNode;
+  /** Consequence to highlight, if any. */
+  warning?: ReactNode;
+  confirmLabel: string;
+  submittingLabel: string;
+  destructive: boolean;
+  /** Message for a failure that has none of its own. */
+  errorFallback: string;
+  /** Sends the request and returns what to do with its result, skipped if the dialog moved on. */
+  onConfirm: () => Promise<() => void>;
+  onClose: () => void;
+}
+
+/**
+ * Confirmation `AlertDialog` for an action on a user, retaining errors inline and preventing
+ * dismissal while a request is in flight.
+ */
+function ConfirmUserDialog({
+  activeKey,
+  title,
+  description,
+  warning,
+  confirmLabel,
+  submittingLabel,
+  destructive,
+  errorFallback,
+  onConfirm,
+  onClose,
+}: ConfirmUserDialogProps) {
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevActiveKeyRef = useRef<string | null>(null);
+
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const submissionGuard = useDialogSubmissionGuard(activeKey);
+  useEffect(() => {
+    if (!activeKey) {
+      setIsSubmitting(false);
+    } else if (prevActiveKeyRef.current !== activeKey) {
+      setSubmitError(null);
+      setIsSubmitting(false);
+    }
+    prevActiveKeyRef.current = activeKey;
+  }, [activeKey]);
+
+  async function handleConfirm() {
+    if (!activeKey || isSubmitting) {
+      return;
+    }
+    const isCurrentSubmission = submissionGuard.begin();
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      const applyResult = await onConfirm();
+      if (!isCurrentSubmission()) {
+        return;
+      }
+      applyResult();
+      onClose();
+    } catch (error) {
+      if (!isCurrentSubmission()) {
+        return;
+      }
+      setSubmitError(formatMutationError(error, errorFallback));
+    } finally {
+      if (isCurrentSubmission()) {
+        setIsSubmitting(false);
+      }
+    }
+  }
+
+  return (
+    <AlertDialog
+      open={activeKey !== null}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !isSubmitting) {
+          onClose();
+        }
+      }}
+    >
+      <AlertDialogContent
+        className="sm:max-w-[32rem]"
+        onOpenAutoFocus={(event) => {
+          if (cancelBtnRef.current) {
+            event.preventDefault();
+            cancelBtnRef.current.focus();
+          }
+        }}
+        onEscapeKeyDown={(event) => {
+          if (isSubmitting) {
+            event.preventDefault();
+          }
+        }}
+      >
+        <AlertDialogHeader className="text-start">
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription className="text-foreground">{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+
+        {submitError && (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" focusable="false" />
+            <AlertDescription>{submitError}</AlertDescription>
+          </Alert>
+        )}
+
+        {warning && (
+          <Alert
+            role={undefined}
+            variant="warning"
+          >
+            <AlertTriangle aria-hidden="true" focusable="false" />
+            <AlertDescription>{warning}</AlertDescription>
+          </Alert>
+        )}
+
+        <AlertDialogFooter className="pt-1">
+          <AlertDialogCancel ref={cancelBtnRef} type="button" disabled={isSubmitting}>
+            Cancel
+          </AlertDialogCancel>
+          <AlertDialogAction
+            type="button"
+            disabled={isSubmitting}
+            className={cn('min-w-32', destructive && buttonVariants({ variant: 'destructive' }))}
+            onClick={(event) => {
+              event.preventDefault();
+              void handleConfirm();
+            }}
+          >
+            {isSubmitting ? submittingLabel : confirmLabel}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -951,159 +1093,53 @@ export function ToggleUserActiveDialog({
   onClose,
   onUpdated,
 }: ToggleUserActiveDialogProps) {
-  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
-  const prevOpenUserKeyRef = useRef<string | null>(null);
-
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const activeUserKey = open && user ? `${user.id}:${String(user.is_active)}` : null;
-  const submissionGuard = useDialogSubmissionGuard(activeUserKey);
-  useEffect(() => {
-    if (!activeUserKey) {
-      setIsSubmitting(false);
-    } else if (prevOpenUserKeyRef.current !== activeUserKey) {
-      setSubmitError(null);
-      setIsSubmitting(false);
-    }
-    prevOpenUserKeyRef.current = activeUserKey;
-  }, [activeUserKey]);
-
-  const targetActive = user ? !user.is_active : false;
-  const isSelf = Boolean(user && user.id === currentUserId);
-  const title = targetActive ? 'Activate User' : 'Deactivate User';
-
-  async function handleConfirm() {
-    if (!user || isSubmitting) {
-      return;
-    }
-    const isCurrentSubmission = submissionGuard.begin();
-    setIsSubmitting(true);
-    setSubmitError(null);
-    try {
-      const updated = await apiFetch<ManagedUserRecord>(
-        `/api/v1/users/${encodeURIComponent(user.id)}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ is_active: targetActive }),
-        },
-      );
-      if (!isCurrentSubmission()) {
-        return;
-      }
-      const sessionRevokedForSelf = isSelf && !updated.is_active;
-      onUpdated(updated, sessionRevokedForSelf);
-      onClose();
-    } catch (error) {
-      if (!isCurrentSubmission()) {
-        return;
-      }
-      setSubmitError(
-        formatMutationError(
-          error,
-          targetActive ? 'Unable to activate user.' : 'Unable to deactivate user.',
-        ),
-      );
-    } finally {
-      if (isCurrentSubmission()) {
-        setIsSubmitting(false);
-      }
-    }
+  if (!user) {
+    return null;
   }
+  const targetActive = !user.is_active;
+  const isSelf = user.id === currentUserId;
 
   return (
-    <AlertDialog
-      open={open && user !== null}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen && !isSubmitting) {
-          onClose();
-        }
-      }}
-    >
-      <AlertDialogContent
-        className="sm:max-w-[32rem]"
-        onOpenAutoFocus={(event) => {
-          if (cancelBtnRef.current) {
-            event.preventDefault();
-            cancelBtnRef.current.focus();
-          }
-        }}
-        onEscapeKeyDown={(event) => {
-          if (isSubmitting) {
-            event.preventDefault();
-          }
-        }}
-      >
-        {user && (
+    <ConfirmUserDialog
+      activeKey={open ? `${user.id}:${String(user.is_active)}` : null}
+      title={targetActive ? 'Activate User' : 'Deactivate User'}
+      description={
+        targetActive ? (
           <>
-            <AlertDialogHeader className="text-start">
-              <AlertDialogTitle>{title}</AlertDialogTitle>
-              <AlertDialogDescription className="text-foreground">
-                {targetActive ? (
-                  <>
-                    Are you sure you want to activate <strong>{user.display_name}</strong> (
-                    {user.email})? Activating this account restores sign-in access with the{' '}
-                    {USER_ROLE_LABELS[user.role]} role.
-                  </>
-                ) : (
-                  <>
-                    Are you sure you want to deactivate <strong>{user.display_name}</strong> (
-                    {user.email})?
-                  </>
-                )}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-
-            {submitError && (
-              <Alert variant="destructive">
-                <AlertCircle aria-hidden="true" focusable="false" />
-                <AlertDescription>{submitError}</AlertDescription>
-              </Alert>
-            )}
-
-            {!targetActive && (
-              <Alert
-                role={undefined}
-                className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
-              >
-                <AlertTriangle aria-hidden="true" focusable="false" />
-                <AlertDescription>
-                  Deactivating this account blocks sign-in and immediately revokes all active
-                  sessions.
-                  {isSelf ? ' You will be signed out immediately.' : ''}
-                </AlertDescription>
-              </Alert>
-            )}
-
-            <AlertDialogFooter className="pt-1">
-              <AlertDialogCancel ref={cancelBtnRef} type="button" disabled={isSubmitting}>
-                Cancel
-              </AlertDialogCancel>
-              <AlertDialogAction
-                type="button"
-                disabled={isSubmitting}
-                className={cn(
-                  'min-w-32',
-                  !targetActive && buttonVariants({ variant: 'destructive' }),
-                )}
-                onClick={(event) => {
-                  event.preventDefault();
-                  void handleConfirm();
-                }}
-              >
-                {targetActive
-                  ? isSubmitting
-                    ? 'Activating...'
-                    : 'Activate User'
-                  : isSubmitting
-                    ? 'Deactivating...'
-                    : 'Deactivate User'}
-              </AlertDialogAction>
-            </AlertDialogFooter>
+            Are you sure you want to activate <strong>{user.display_name}</strong> ({user.email})?
+            Activating this account restores sign-in access with the {USER_ROLE_LABELS[user.role]}{' '}
+            role.
           </>
-        )}
-      </AlertDialogContent>
-    </AlertDialog>
+        ) : (
+          <>
+            Are you sure you want to deactivate <strong>{user.display_name}</strong> ({user.email})?
+          </>
+        )
+      }
+      warning={
+        targetActive ? undefined : (
+          <>
+            Deactivating this account blocks sign-in and immediately revokes all active sessions.
+            {isSelf ? ' You will be signed out immediately.' : ''}
+          </>
+        )
+      }
+      confirmLabel={targetActive ? 'Activate User' : 'Deactivate User'}
+      submittingLabel={targetActive ? 'Activating...' : 'Deactivating...'}
+      destructive={!targetActive}
+      errorFallback={targetActive ? 'Unable to activate user.' : 'Unable to deactivate user.'}
+      onConfirm={async () => {
+        const updated = await apiFetch<ManagedUserRecord>(
+          `/api/v1/users/${encodeURIComponent(user.id)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ is_active: targetActive }),
+          },
+        );
+        return () => onUpdated(updated, isSelf && !updated.is_active);
+      }}
+      onClose={onClose}
+    />
   );
 }
 
@@ -1241,7 +1277,7 @@ export function ResetPasswordDialog({
           {isSelf && (
             <Alert
               role={undefined}
-              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+              variant="warning"
             >
               <AlertTriangle aria-hidden="true" focusable="false" />
               <AlertDescription>
@@ -1340,124 +1376,32 @@ export function ResetTotpDialog({
   onClose,
   onResetComplete,
 }: ResetTotpDialogProps) {
-  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
-  const prevOpenUserKeyRef = useRef<string | null>(null);
-
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const activeUserKey = open && user ? user.id : null;
-  const submissionGuard = useDialogSubmissionGuard(activeUserKey);
-  useEffect(() => {
-    if (!activeUserKey) {
-      setIsSubmitting(false);
-    } else if (prevOpenUserKeyRef.current !== activeUserKey) {
-      setSubmitError(null);
-      setIsSubmitting(false);
-    }
-    prevOpenUserKeyRef.current = activeUserKey;
-  }, [activeUserKey]);
-
-  const isSelf = Boolean(user && user.id === currentUserId);
-
-  async function handleConfirm() {
-    if (!user || isSubmitting) {
-      return;
-    }
-    const isCurrentSubmission = submissionGuard.begin();
-    setIsSubmitting(true);
-    setSubmitError(null);
-    try {
-      const updated = await resetUserTotp(user.id);
-      if (!isCurrentSubmission()) {
-        return;
-      }
-      onResetComplete(updated, isSelf);
-      onClose();
-    } catch (error) {
-      if (!isCurrentSubmission()) {
-        return;
-      }
-      setSubmitError(formatMutationError(error, 'Unable to reset 2FA.'));
-    } finally {
-      if (isCurrentSubmission()) {
-        setIsSubmitting(false);
-      }
-    }
+  if (!user) {
+    return null;
   }
+  const isSelf = user.id === currentUserId;
 
   return (
-    <AlertDialog
-      open={open && user !== null}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen && !isSubmitting) {
-          onClose();
-        }
+    <ConfirmUserDialog
+      activeKey={open ? user.id : null}
+      title={<>Reset 2FA for {user.display_name}?</>}
+      description={
+        <>
+          Their registered authenticator app and remembered devices will be cleared,{' '}
+          <strong>all active sessions will be signed out immediately</strong>, and they will need to
+          scan a new QR code at their next sign-in.
+        </>
+      }
+      warning={isSelf ? 'This is your own account — you will be signed out immediately.' : undefined}
+      confirmLabel="Reset 2FA"
+      submittingLabel="Resetting..."
+      destructive
+      errorFallback="Unable to reset 2FA."
+      onConfirm={async () => {
+        const updated = await resetUserTotp(user.id);
+        return () => onResetComplete(updated, isSelf);
       }}
-    >
-      <AlertDialogContent
-        className="sm:max-w-[32rem]"
-        onOpenAutoFocus={(event) => {
-          if (cancelBtnRef.current) {
-            event.preventDefault();
-            cancelBtnRef.current.focus();
-          }
-        }}
-        onEscapeKeyDown={(event) => {
-          if (isSubmitting) {
-            event.preventDefault();
-          }
-        }}
-      >
-        {user && (
-          <>
-            <AlertDialogHeader className="text-start">
-              <AlertDialogTitle>Reset 2FA for {user.display_name}?</AlertDialogTitle>
-              <AlertDialogDescription className="text-foreground">
-                Their registered authenticator app and remembered devices will be cleared,{' '}
-                <strong>all active sessions will be signed out immediately</strong>, and they will
-                need to scan a new QR code at their next sign-in.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-
-            {submitError && (
-              <Alert variant="destructive">
-                <AlertCircle aria-hidden="true" focusable="false" />
-                <AlertDescription>{submitError}</AlertDescription>
-              </Alert>
-            )}
-
-            {isSelf && (
-              <Alert
-                role={undefined}
-                className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
-              >
-                <AlertTriangle aria-hidden="true" focusable="false" />
-                <AlertDescription>
-                  This is your own account — you will be signed out immediately.
-                </AlertDescription>
-              </Alert>
-            )}
-
-            <AlertDialogFooter className="pt-1">
-              <AlertDialogCancel ref={cancelBtnRef} type="button" disabled={isSubmitting}>
-                Cancel
-              </AlertDialogCancel>
-              <AlertDialogAction
-                type="button"
-                disabled={isSubmitting}
-                className={cn('min-w-28', buttonVariants({ variant: 'destructive' }))}
-                onClick={(event) => {
-                  event.preventDefault();
-                  void handleConfirm();
-                }}
-              >
-                {isSubmitting ? 'Resetting...' : 'Reset 2FA'}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </>
-        )}
-      </AlertDialogContent>
-    </AlertDialog>
+      onClose={onClose}
+    />
   );
 }

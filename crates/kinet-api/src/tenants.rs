@@ -619,6 +619,19 @@ pub async fn list_impersonations(
     .map(ApiOk)
 }
 
+/// Lock a tenant's MFA policy until `tx` ends and return whether it requires MFA.
+///
+/// Call before locking a user row, in the same order as [`update_tenant`], to avoid a deadlock.
+pub(crate) async fn lock_require_mfa(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT require_mfa FROM tenants WHERE id = $1 FOR SHARE")
+        .bind(tenant_id)
+        .fetch_one(&mut **tx)
+        .await
+}
+
 async fn fetch_tenant(state: &AppState, id: Uuid) -> Result<TenantResponse, ApiError> {
     sqlx::query_as(&format!(
         "SELECT {TENANT_COLUMNS} FROM tenants t WHERE t.id = $1"

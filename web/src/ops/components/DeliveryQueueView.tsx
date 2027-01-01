@@ -40,6 +40,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import { WorkspaceViewHeader, useDelayedPending } from '@/shared/DesignPrimitives';
 import { getErrorMessage } from '@/shared/api';
@@ -77,25 +78,25 @@ const OUTBOX_STATUS_META: Record<
     label: 'Failed',
     Icon: OctagonAlert,
     className:
-      'border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+      TONE_CLASSES.critical,
   },
   pending: {
     label: 'Pending',
     Icon: Clock,
     className:
-      'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+      TONE_CLASSES.waiting,
   },
   sending: {
     label: 'Sending',
     Icon: RefreshCw,
     className:
-      'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+      TONE_CLASSES.accent,
   },
   sent: {
     label: 'Sent',
     Icon: CheckCircle2,
     className:
-      'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+      TONE_CLASSES.resolved,
   },
 };
 
@@ -538,7 +539,7 @@ export function DeliveryQueueView({ onBack }: DeliveryQueueViewProps) {
                   onClick={() => handleStatusFilterChange(item.key)}
                   className={cn(
                     active &&
-                      'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+                      TONE_CLASSES.accent,
                   )}
                 >
                   <span>{item.label}</span>
@@ -582,7 +583,8 @@ export function DeliveryQueueView({ onBack }: DeliveryQueueViewProps) {
         <Alert
           role="status"
           aria-live="polite"
-          className="items-center border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+          variant="success"
+          className="items-center"
         >
           <CheckCircle2 aria-hidden="true" focusable="false" />
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">

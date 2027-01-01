@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, RotateCcw, Save, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Save, ShieldCheck } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
+import { RetryAlert } from '@/components/ui/retry-alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { WorkspaceViewHeader, useDelayedPending } from '@/shared/DesignPrimitives';
@@ -53,9 +54,8 @@ export function SecuritySettingsView({ onBackToActive }: SecuritySettingsViewPro
       if (!mountedRef.current || seq !== requestSeqRef.current) {
         return;
       }
-      const nextValue = Boolean(settings.require_mfa);
-      setRequireMfa(nextValue);
-      setSavedRequireMfa(nextValue);
+      setRequireMfa(settings.require_mfa);
+      setSavedRequireMfa(settings.require_mfa);
       setLoaded(true);
     } catch (error) {
       if (!mountedRef.current || seq !== requestSeqRef.current) {
@@ -92,11 +92,10 @@ export function SecuritySettingsView({ onBackToActive }: SecuritySettingsViewPro
       if (!mountedRef.current) {
         return;
       }
-      const nextValue = Boolean(updated.require_mfa);
-      setRequireMfa(nextValue);
-      setSavedRequireMfa(nextValue);
+      setRequireMfa(updated.require_mfa);
+      setSavedRequireMfa(updated.require_mfa);
       setStatusMessage(
-        nextValue
+        updated.require_mfa
           ? 'Tenant MFA enforcement enabled. Members without an authenticator app will be prompted to enroll at their next sign-in.'
           : 'Tenant MFA enforcement disabled.',
       );
@@ -125,7 +124,8 @@ export function SecuritySettingsView({ onBackToActive }: SecuritySettingsViewPro
         <Alert
           role="status"
           aria-live="polite"
-          className="items-center border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+          variant="success"
+          className="items-center"
         >
           <CheckCircle2 aria-hidden="true" focusable="false" />
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -142,29 +142,10 @@ export function SecuritySettingsView({ onBackToActive }: SecuritySettingsViewPro
         </Alert>
       )}
 
-      {saveError && (
-        <Alert variant="destructive" className="items-center">
-          <AlertCircle aria-hidden="true" focusable="false" />
-          <AlertDescription>{saveError}</AlertDescription>
-        </Alert>
-      )}
+      {saveError && <RetryAlert message={saveError} />}
 
       {loadError && !loaded ? (
-        <Alert variant="destructive" className="items-center">
-          <AlertCircle aria-hidden="true" focusable="false" />
-          <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
-            <span>{loadError}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="compact"
-              onClick={() => void fetchSettings()}
-            >
-              <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
-              <span>Retry</span>
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <RetryAlert size="compact" message={loadError} onRetry={() => void fetchSettings()} />
       ) : showLoading ? (
         <Card
           role="status"

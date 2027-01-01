@@ -247,7 +247,8 @@ export function SmtpSettingsView() {
         <Alert
           role="status"
           aria-live="polite"
-          className="items-center border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+          variant="success"
+          className="items-center"
         >
           <CheckCircle2 aria-hidden="true" focusable="false" />
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -312,7 +313,7 @@ export function SmtpSettingsView() {
             {!settings.app_base_url_configured && (
               <Alert
                 role="note"
-                className="border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)] [&>svg]:text-[var(--color-info-fg)] *:data-[slot=alert-description]:text-[var(--color-info-fg)]"
+                variant="info"
               >
                 <Info aria-hidden="true" focusable="false" />
                 <AlertDescription>

@@ -8,7 +8,6 @@ import {
   Power,
   RotateCcw,
   Search,
-  ShieldCheck,
   ShieldOff,
   UserPlus,
 } from 'lucide-react';
@@ -27,23 +26,27 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import {
+  MfaBadge,
   RoleBadge,
   UserStatusBadge,
   WorkspaceViewHeader,
   useDelayedPending,
 } from '@/shared/DesignPrimitives';
 import { UserAvatar } from '@/shared/UserAvatar';
-import { apiFetch, getTenantSettings } from '@/shared/api';
+import { apiFetch } from '@/shared/api';
 import { buildListQuery } from '@/shared/listQuery';
 import {
   USER_ROLES,
   USER_ROLE_LABELS,
   type ManagedUserRecord,
   type Page,
+  type TenantSettings,
   type UserRole,
 } from '@/shared/types';
+import { useApiResource } from '@/shared/useApiResource';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import {
   CreateUserDialog,
@@ -130,7 +133,8 @@ export function UserManagementView({
   const [togglingUser, setTogglingUser] = useState<ManagedUserRecord | null>(null);
   const [resettingUser, setResettingUser] = useState<ManagedUserRecord | null>(null);
   const [resettingTotpUser, setResettingTotpUser] = useState<ManagedUserRecord | null>(null);
-  const [tenantRequireMfa, setTenantRequireMfa] = useState(false);
+  const tenantRequireMfa =
+    useApiResource<TenantSettings>('/api/v1/tenant/settings').data?.require_mfa ?? false;
 
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
@@ -201,20 +205,6 @@ export function UserManagementView({
       abortRef.current?.abort();
     };
   }, [fetchUsers]);
-
-  useEffect(() => {
-    let active = true;
-    void getTenantSettings()
-      .then((settings) => {
-        if (active) {
-          setTenantRequireMfa(Boolean(settings.require_mfa));
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, []);
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -295,7 +285,7 @@ export function UserManagementView({
               {isSelf && (
                 <Badge
                   variant="outline"
-                  className="shrink-0 border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.71875rem] text-[var(--color-on-accent-soft)]"
+                  className={cn(TONE_CLASSES.accent, 'shrink-0 font-mono text-[0.71875rem]')}
                 >
                   (You)
                 </Badge>
@@ -362,20 +352,9 @@ export function UserManagementView({
         },
         cell: (entry) =>
           entry.totp_enrolled ? (
-            <Badge
-              variant="outline"
-              className="gap-1 border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] font-mono text-[0.71875rem] leading-[1.3913] text-[var(--color-resolved-fg)] forced-colors:border-[CanvasText]"
-            >
-              <ShieldCheck className="size-3 shrink-0" aria-hidden="true" focusable="false" />
-              <span>2FA</span>
-            </Badge>
+            <MfaBadge state="enrolled" />
           ) : entry.totp_enabled || tenantRequireMfa ? (
-            <Badge
-              variant="outline"
-              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] font-mono text-[0.71875rem] leading-[1.3913] text-[var(--color-waiting-fg)] forced-colors:border-[CanvasText]"
-            >
-              Pending
-            </Badge>
+            <MfaBadge state="pending" />
           ) : (
             <span className="text-xs text-muted-foreground">Off</span>
           ),
@@ -570,7 +549,8 @@ export function UserManagementView({
         <Alert
           role="status"
           aria-live="polite"
-          className="items-center border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+          variant="success"
+          className="items-center"
         >
           <CheckCircle2 aria-hidden="true" focusable="false" />
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">

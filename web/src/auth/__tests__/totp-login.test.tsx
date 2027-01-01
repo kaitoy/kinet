@@ -38,6 +38,40 @@ function makeSession(accessToken: string) {
   };
 }
 
+const VERIFY_CHALLENGE = { totp_required: true, mode: 'verify', expires_in: 300 };
+
+/** Renders the sign-in page with a login that returns `challenge`, and returns the requested URLs. */
+function renderLogin(
+  challenge: object,
+  onTotp: (init?: RequestInit) => Response = () => {
+    throw new Error('unexpected TOTP submission');
+  },
+): string[] {
+  const requestedUrls: string[] = [];
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    requestedUrls.push(url);
+    switch (url) {
+      case '/api/v1/auth/refresh':
+        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
+      case '/api/v1/auth/login-options':
+        return jsonResponse({ tenant: null, signup: false });
+      case '/api/v1/auth/login':
+        return jsonResponse(challenge);
+      case '/api/v1/auth/login/totp':
+        return onTotp(init);
+      default:
+        return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }
+  }) as typeof fetch;
+  render(
+    <MemoryRouter initialEntries={['/login']}>
+      <App />
+    </MemoryRouter>,
+  );
+  return requestedUrls;
+}
+
 async function submitCredentials(tenant: string, email: string, password: string) {
   const emailInput = await screen.findByLabelText(/email/i);
   const passwordInput = screen.getByLabelText(/^password$/i);
@@ -79,40 +113,21 @@ describe('LoginPage two-step TOTP authentication', () => {
       value: { writeText },
     });
 
-    const requestedUrls: string[] = [];
     let totpPayload: unknown = null;
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      requestedUrls.push(url);
-      if (url === '/api/v1/auth/refresh') {
-        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
-      }
-      if (url === '/api/v1/auth/login-options') {
-        return jsonResponse({ tenant: null, signup: false });
-      }
-      if (url === '/api/v1/auth/login') {
-        return jsonResponse({
-          totp_required: true,
-          mode: 'enroll',
-          otpauth_uri: ENROLL_URI,
-          secret: ENROLL_SECRET,
-          expires_in: 300,
-        });
-      }
-      if (url === '/api/v1/auth/login/totp') {
+    const requestedUrls = renderLogin(
+      {
+        totp_required: true,
+        mode: 'enroll',
+        otpauth_uri: ENROLL_URI,
+        secret: ENROLL_SECRET,
+        expires_in: 300,
+      },
+      (init) => {
         expect(init?.method).toBe('POST');
         expect(init?.credentials).toBe('include');
         totpPayload = JSON.parse(String(init?.body));
         return jsonResponse(makeSession('totp-enrolled-token'));
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
-    }) as typeof fetch;
-
-    render(
-      <MemoryRouter initialEntries={['/login']}>
-        <App />
-      </MemoryRouter>,
+      },
     );
 
     await submitCredentials(' Acme ', 'bob@kinet.local', 'correct-horse-battery');
@@ -167,34 +182,10 @@ describe('LoginPage two-step TOTP authentication', () => {
 
   it('renders verify step without QR/secret and submits remember_device flag', async () => {
     let totpPayload: unknown = null;
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/auth/refresh') {
-        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
-      }
-      if (url === '/api/v1/auth/login-options') {
-        return jsonResponse({ tenant: null, signup: false });
-      }
-      if (url === '/api/v1/auth/login') {
-        return jsonResponse({
-          totp_required: true,
-          mode: 'verify',
-          expires_in: 300,
-        });
-      }
-      if (url === '/api/v1/auth/login/totp') {
-        totpPayload = JSON.parse(String(init?.body));
-        return jsonResponse(makeSession('totp-verified-token'));
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
-    }) as typeof fetch;
-
-    render(
-      <MemoryRouter initialEntries={['/login']}>
-        <App />
-      </MemoryRouter>,
-    );
+    renderLogin(VERIFY_CHALLENGE, (init) => {
+      totpPayload = JSON.parse(String(init?.body));
+      return jsonResponse(makeSession('totp-verified-token'));
+    });
 
     await submitCredentials('acme', 'bob@kinet.local', 'correct-horse-battery');
 
@@ -214,42 +205,15 @@ describe('LoginPage two-step TOTP authentication', () => {
   });
 
   it('keeps user on TOTP step on 401 totp_invalid without calling /api/v1/auth/refresh', async () => {
-    let refreshCount = 0;
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/auth/refresh') {
-        refreshCount += 1;
-        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
-      }
-      if (url === '/api/v1/auth/login-options') {
-        return jsonResponse({ tenant: null, signup: false });
-      }
-      if (url === '/api/v1/auth/login') {
-        return jsonResponse({
-          totp_required: true,
-          mode: 'verify',
-          expires_in: 300,
-        });
-      }
-      if (url === '/api/v1/auth/login/totp') {
-        return jsonResponse(
-          { code: 'totp_invalid', message: 'Invalid verification code' },
-          401,
-        );
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
-    }) as typeof fetch;
-
-    render(
-      <MemoryRouter initialEntries={['/login']}>
-        <App />
-      </MemoryRouter>,
+    const requestedUrls = renderLogin(VERIFY_CHALLENGE, () =>
+      jsonResponse({ code: 'totp_invalid', message: 'Invalid verification code' }, 401),
     );
+    const countRefreshes = () =>
+      requestedUrls.filter((url) => url === '/api/v1/auth/refresh').length;
 
     await submitCredentials('acme', 'bob@kinet.local', 'correct-horse-battery');
     await screen.findByRole('heading', { name: /^two-factor authentication$/i });
-    const refreshesBeforeTotp = refreshCount;
+    const refreshesBeforeTotp = countRefreshes();
 
     fireEvent.change(screen.getByLabelText(/verification code/i), { target: { value: '000000' } });
     fireEvent.click(screen.getByRole('button', { name: /verify & sign in/i }));
@@ -257,38 +221,12 @@ describe('LoginPage two-step TOTP authentication', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(/invalid verification code\. please try again\./i);
     expect(screen.getByRole('heading', { name: /^two-factor authentication$/i })).toBeTruthy();
-    expect(refreshCount).toBe(refreshesBeforeTotp);
+    expect(countRefreshes()).toBe(refreshesBeforeTotp);
   });
 
   it('returns user to password step with expiry message on 401 totp_challenge_expired', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/auth/refresh') {
-        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
-      }
-      if (url === '/api/v1/auth/login-options') {
-        return jsonResponse({ tenant: null, signup: false });
-      }
-      if (url === '/api/v1/auth/login') {
-        return jsonResponse({
-          totp_required: true,
-          mode: 'verify',
-          expires_in: 300,
-        });
-      }
-      if (url === '/api/v1/auth/login/totp') {
-        return jsonResponse(
-          { code: 'totp_challenge_expired', message: 'Challenge expired' },
-          401,
-        );
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
-    }) as typeof fetch;
-
-    render(
-      <MemoryRouter initialEntries={['/login']}>
-        <App />
-      </MemoryRouter>,
+    renderLogin(VERIFY_CHALLENGE, () =>
+      jsonResponse({ code: 'totp_challenge_expired', message: 'Challenge expired' }, 401),
     );
 
     await submitCredentials('acme', 'bob@kinet.local', 'correct-horse-battery');
@@ -306,29 +244,7 @@ describe('LoginPage two-step TOTP authentication', () => {
   });
 
   it('Back button returns to password step preserving tenant and email', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/auth/refresh') {
-        return jsonResponse({ code: 'unauthorized', message: 'Unauthorized' }, 401);
-      }
-      if (url === '/api/v1/auth/login-options') {
-        return jsonResponse({ tenant: null, signup: false });
-      }
-      if (url === '/api/v1/auth/login') {
-        return jsonResponse({
-          totp_required: true,
-          mode: 'verify',
-          expires_in: 300,
-        });
-      }
-      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
-    }) as typeof fetch;
-
-    render(
-      <MemoryRouter initialEntries={['/login']}>
-        <App />
-      </MemoryRouter>,
-    );
+    renderLogin(VERIFY_CHALLENGE);
 
     await submitCredentials('acme', 'bob@kinet.local', 'correct-horse-battery');
     await screen.findByRole('heading', { name: /^two-factor authentication$/i });

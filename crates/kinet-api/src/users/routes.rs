@@ -13,7 +13,7 @@ use crate::auth::routes::{
     duplicate_email_conflict, is_unique_violation, revoke_all_active_tokens,
 };
 use crate::auth::{
-    email_verification, link_shadow_tickets_tx, normalize_email, password,
+    email_verification, link_shadow_tickets_tx, normalize_email, password, totp,
     validate_and_normalize_email, AdminUser, AvatarStyle, OperatorReader, Role, TENANT_ROLES,
 };
 use crate::error::{ApiError, ErrorResponse};
@@ -351,16 +351,9 @@ pub async fn update_user(
             .await?;
     }
 
-    let tenant_require_mfa = if req.totp_enabled == Some(false) {
-        // Lock the tenant row before the user row (matching `tenants::update_tenant`) so
-        // concurrent enforcement updates serialize without risking a deadlock.
-        sqlx::query_scalar::<_, bool>("SELECT require_mfa FROM tenants WHERE id = $1 FOR SHARE")
-            .bind(admin.tenant_id)
-            .fetch_one(&mut *tx)
-            .await?
-    } else {
-        false
-    };
+    let disables_totp = req.totp_enabled == Some(false);
+    let locked_by_tenant =
+        disables_totp && crate::tenants::lock_require_mfa(&mut tx, admin.tenant_id).await?;
 
     let select_sql =
         format!("SELECT {USER_COLUMNS} FROM users WHERE id = $1 AND tenant_id = $2 FOR UPDATE");
@@ -371,7 +364,7 @@ pub async fn update_user(
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    if req.totp_enabled == Some(false) && tenant_require_mfa {
+    if locked_by_tenant {
         return Err(ApiError::BusinessConflict(
             "Cannot disable MFA for individual users while tenant MFA enforcement is enabled; reset their authenticator instead".to_string(),
         ));
@@ -422,6 +415,11 @@ pub async fn update_user(
 
     let email_changed = normalize_email(&current.email) != normalize_email(&final_email);
 
+    let clear_authenticator = if disables_totp {
+        format!("{},", totp::CLEAR_AUTHENTICATOR_SQL)
+    } else {
+        String::new()
+    };
     let update_sql = format!(
         "UPDATE users
          SET display_name = $2,
@@ -431,9 +429,7 @@ pub async fn update_user(
              avatar_style = $6,
              email_verified_at = CASE WHEN $7 THEN NULL ELSE email_verified_at END,
              totp_enabled = COALESCE($8, totp_enabled),
-             totp_secret = CASE WHEN $8 = FALSE THEN NULL ELSE totp_secret END,
-             totp_last_step = CASE WHEN $8 = FALSE THEN NULL ELSE totp_last_step END,
-             totp_device_epoch = CASE WHEN $8 = FALSE THEN totp_device_epoch + 1 ELSE totp_device_epoch END,
+             {clear_authenticator}
              updated_at = NOW()
          WHERE id = $1
          RETURNING {USER_COLUMNS}"
@@ -570,16 +566,7 @@ pub async fn reset_user_password(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query(
-        "UPDATE users
-         SET totp_device_epoch = totp_device_epoch + 1,
-             updated_at = NOW()
-         WHERE id = $1",
-    )
-    .bind(user_id)
-    .execute(&mut *tx)
-    .await?;
-
+    totp::forget_devices_tx(&mut tx, user_id).await?;
     revoke_all_active_tokens(&mut tx, &[user_id]).await?;
     tx.commit().await?;
 
@@ -612,29 +599,19 @@ pub async fn reset_user_totp(
     Path(user_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let exists: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM users WHERE id = $1 AND tenant_id = $2 FOR UPDATE")
-            .bind(user_id)
-            .bind(admin.tenant_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if exists.is_none() {
-        return Err(ApiError::NotFound);
-    }
-
-    let update_sql = format!(
+    let updated: UserRow = sqlx::query_as(&format!(
         "UPDATE users
-         SET totp_secret = NULL,
-             totp_last_step = NULL,
-             totp_device_epoch = totp_device_epoch + 1,
+         SET {},
              updated_at = NOW()
-         WHERE id = $1
-         RETURNING {USER_COLUMNS}"
-    );
-    let updated: UserRow = sqlx::query_as(&update_sql)
-        .bind(user_id)
-        .fetch_one(&mut *tx)
-        .await?;
+         WHERE id = $1 AND tenant_id = $2
+         RETURNING {USER_COLUMNS}",
+        totp::CLEAR_AUTHENTICATOR_SQL
+    ))
+    .bind(user_id)
+    .bind(admin.tenant_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
 
     revoke_all_active_tokens(&mut tx, &[user_id]).await?;
     tx.commit().await?;

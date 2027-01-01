@@ -1,5 +1,7 @@
 //! RFC 6238 TOTP cryptography, encrypted MFA challenge/device cookies, and secret key rotation.
 
+use std::fmt::Write;
+
 use axum::http::{HeaderMap, HeaderValue};
 use hmac::{Hmac, Mac};
 use rand::rngs::OsRng;
@@ -7,12 +9,12 @@ use rand::RngCore;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use subtle::ConstantTimeEq;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::routes::{extract_cookie, REFRESH_COOKIE_PATH};
+use crate::auth::routes::{build_auth_cookie_header, extract_cookie};
 use crate::crypto::SecretCipher;
 use crate::error::ApiError;
 
@@ -78,6 +80,28 @@ pub struct TotpDevicePayload {
     pub device_epoch: i64,
     /// Unix timestamp (seconds) when this remembered-device token expires.
     pub exp: i64,
+}
+
+/// `SET` assignments on `users` that remove the enrolled authenticator and forget remembered
+/// devices. `totp_enabled` stays as it is, so an account with MFA enrolls again at the next sign-in.
+pub(crate) const CLEAR_AUTHENTICATOR_SQL: &str = "totp_secret = NULL,
+     totp_last_step = NULL,
+     totp_device_epoch = totp_device_epoch + 1";
+
+/// Invalidate the remembered-device cookies of a user, whose password changed.
+pub(crate) async fn forget_devices_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE users
+         SET totp_device_epoch = totp_device_epoch + 1, updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Generate a fresh 160-bit TOTP secret encoded as uppercase unpadded RFC 4648 Base32 (32 chars).
@@ -148,17 +172,14 @@ pub fn verify_totp_code(
 
 /// Build an `otpauth://totp/...` URI compatible with standard authenticator apps.
 pub fn build_otpauth_uri(tenant_slug: &str, email: &str, secret_base32: &str) -> String {
-    let slug = tenant_slug.trim();
-    let email = email.trim();
-    let label = if slug.is_empty() {
+    let label = if tenant_slug.is_empty() {
         format!("kinet:{email}")
     } else {
-        format!("kinet:{slug}/{email}")
+        format!("kinet:{tenant_slug}/{email}")
     };
     let encoded_label = percent_encode_rfc3986(&label);
-    let secret = secret_base32.trim().to_ascii_uppercase();
     format!(
-        "otpauth://totp/{encoded_label}?secret={secret}&issuer=kinet&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_PERIOD_SECS}"
+        "otpauth://totp/{encoded_label}?secret={secret_base32}&issuer=kinet&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_PERIOD_SECS}"
     )
 }
 
@@ -189,7 +210,7 @@ pub fn decode_challenge_cookie(
 
 /// Build a `Set-Cookie` header clearing [`TOTP_CHALLENGE_COOKIE_NAME`].
 pub fn clear_challenge_cookie(secure: bool) -> Result<HeaderValue, ApiError> {
-    build_totp_cookie_header(TOTP_CHALLENGE_COOKIE_NAME, "", 0, secure)
+    build_auth_cookie_header(TOTP_CHALLENGE_COOKIE_NAME, "", 0, secure)
 }
 
 /// Encrypt `payload` into a `Set-Cookie` header for [`TOTP_DEVICE_COOKIE_NAME`].
@@ -219,11 +240,12 @@ pub fn decode_device_cookie(
 
 /// Build a `Set-Cookie` header clearing [`TOTP_DEVICE_COOKIE_NAME`].
 pub fn clear_device_cookie(secure: bool) -> Result<HeaderValue, ApiError> {
-    build_totp_cookie_header(TOTP_DEVICE_COOKIE_NAME, "", 0, secure)
+    build_auth_cookie_header(TOTP_DEVICE_COOKIE_NAME, "", 0, secure)
 }
 
 /// Re-encrypt stored `users.totp_secret` ciphertexts decrypted via fallback keys under the primary key.
 ///
+/// Updates all of them in one statement. Secrets that no key decrypts are logged and left alone.
 /// Returns `Ok(0)` without querying when `cipher.has_fallbacks()` is `false`.
 pub async fn rotate_totp_secrets(pool: &PgPool, cipher: &SecretCipher) -> Result<u64, ApiError> {
     if !cipher.has_fallbacks() {
@@ -235,35 +257,42 @@ pub async fn rotate_totp_secrets(pool: &PgPool, cipher: &SecretCipher) -> Result
             .fetch_all(pool)
             .await?;
 
-    let mut rotated_count: u64 = 0;
+    let (mut user_ids, mut old_secrets, mut new_secrets) = (Vec::new(), Vec::new(), Vec::new());
     for (user_id, ciphertext) in rows {
-        let Some(new_ciphertext) = cipher
-            .rotate(&ciphertext)
-            .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?
-        else {
-            continue;
-        };
-
-        let result = sqlx::query(
-            "UPDATE users
-             SET totp_secret = $2, updated_at = NOW()
-             WHERE id = $1 AND totp_secret = $3",
-        )
-        .bind(user_id)
-        .bind(new_ciphertext)
-        .bind(ciphertext)
-        .execute(pool)
-        .await?;
-        rotated_count += result.rows_affected();
+        match cipher.rotate(&ciphertext) {
+            Ok(Some(rotated)) => {
+                user_ids.push(user_id);
+                old_secrets.push(ciphertext);
+                new_secrets.push(rotated);
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::error!(%user_id, error = %err, "failed to rotate a stored TOTP secret");
+            }
+        }
+    }
+    if user_ids.is_empty() {
+        return Ok(0);
     }
 
-    if rotated_count > 0 {
-        tracing::warn!(
-            rotated = rotated_count,
-            "rotated stored TOTP secret ciphertexts to the primary encryption key"
-        );
-    }
+    // Comparing the old secret keeps one that was replaced since the SELECT.
+    let rotated_count = sqlx::query(
+        "UPDATE users u
+         SET totp_secret = r.new_secret
+         FROM UNNEST($1::uuid[], $2::text[], $3::text[]) AS r(id, old_secret, new_secret)
+         WHERE u.id = r.id AND u.totp_secret = r.old_secret",
+    )
+    .bind(&user_ids)
+    .bind(&old_secrets)
+    .bind(&new_secrets)
+    .execute(pool)
+    .await?
+    .rows_affected();
 
+    tracing::warn!(
+        rotated = rotated_count,
+        "rotated stored TOTP secret ciphertexts to the primary encryption key"
+    );
     Ok(rotated_count)
 }
 
@@ -366,20 +395,10 @@ fn percent_encode_rfc3986(input: &str) -> String {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
             out.push(byte as char);
         } else {
-            out.push('%');
-            out.push(hex_upper(byte >> 4));
-            out.push(hex_upper(byte & 0x0f));
+            let _ = write!(out, "%{byte:02X}");
         }
     }
     out
-}
-
-fn hex_upper(nibble: u8) -> char {
-    match nibble {
-        0..=9 => (b'0' + nibble) as char,
-        10..=15 => (b'A' + (nibble - 10)) as char,
-        _ => unreachable!("nibble must be 0..=15"),
-    }
 }
 
 fn encode_encrypted_cookie<T: Serialize>(
@@ -394,7 +413,7 @@ fn encode_encrypted_cookie<T: Serialize>(
     let encrypted = cipher
         .encrypt(&json)
         .map_err(|err| ApiError::Internal(anyhow::Error::new(err)))?;
-    build_totp_cookie_header(name, &encrypted, max_age_secs, secure)
+    build_auth_cookie_header(name, &encrypted, max_age_secs, secure)
 }
 
 fn decode_encrypted_cookie<T: DeserializeOwned>(
@@ -405,20 +424,6 @@ fn decode_encrypted_cookie<T: DeserializeOwned>(
     let raw = extract_cookie(headers, name)?;
     let plaintext = cipher.decrypt(&raw).ok()?;
     serde_json::from_str(&plaintext).ok()
-}
-
-fn build_totp_cookie_header(
-    name: &str,
-    value: &str,
-    max_age_secs: i64,
-    secure: bool,
-) -> Result<HeaderValue, ApiError> {
-    let secure_attr = if secure { "; Secure" } else { "" };
-    let formatted = format!(
-        "{name}={value}; HttpOnly; SameSite=Lax; Path={REFRESH_COOKIE_PATH}; Max-Age={max_age_secs}{secure_attr}"
-    );
-    HeaderValue::from_str(&formatted)
-        .map_err(|err| ApiError::Internal(anyhow::anyhow!("invalid Set-Cookie header: {err}")))
 }
 
 #[cfg(test)]

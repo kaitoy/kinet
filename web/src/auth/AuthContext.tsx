@@ -46,11 +46,6 @@ import type {
 } from '../shared/types';
 import { rememberTenant } from './lastTenant';
 
-/** Outcome returned by {@link AuthContextValue.login}. */
-export type LoginResult =
-  | { status: 'authenticated'; user: CurrentUser }
-  | { status: 'totp_required'; challenge: TotpChallengeResponse };
-
 /** User-facing warning displayed when server-side sign-out could not complete. */
 export const PENDING_LOGOUT_MESSAGE =
   'Sign-out could not reach the server to revoke your session. Your local session was cleared and sign-out will be retried automatically. Retry now before leaving a shared browser.';
@@ -69,14 +64,18 @@ export interface AuthContextValue {
   pendingLogout: boolean;
   /** Visible warning/error when the last sign-out attempt failed to reach the server. */
   logoutError: string | null;
-  /** Sign in to the tenant with the given name, or report a pending TOTP challenge. */
-  login: (tenant: string, email: string, password: string) => Promise<LoginResult>;
+  /** Sign in to the tenant with the given name. Resolves to a challenge if a TOTP step is pending. */
+  login: (
+    tenant: string,
+    email: string,
+    password: string,
+  ) => Promise<TotpChallengeResponse | null>;
   /** Complete step 2 of password sign-in with a 6-digit TOTP verification code. */
   verifyLoginTotp: (
     code: string,
     rememberDevice: boolean,
     tenant: string,
-  ) => Promise<CurrentUser>;
+  ) => Promise<void>;
   /** Create the tenant a sign-up link stands for and sign in as its admin, with `password`. */
   completeSignup: (token: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -116,14 +115,10 @@ async function finalizeSessionSwitch(nextSession: AuthSessionResponse | null): P
 async function activateLoginSession(
   nextSession: AuthSessionResponse,
   tenant: string,
-): Promise<CurrentUser> {
-  const identityKey = getAuthSessionIdentityKey(nextSession);
-  const preserveFilename = getPreservedOpsFilenameForSession(nextSession);
-  broadcastSessionChanged(identityKey, preserveFilename);
-  await clearOpsOpfsDatabases({ preserveFilename }).catch(() => undefined);
+): Promise<void> {
+  await finalizeSessionSwitch(nextSession);
   applyAuthSession(nextSession);
   rememberTenant(tenant);
-  return nextSession.user;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -198,7 +193,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(
-    async (tenant: string, email: string, password: string): Promise<LoginResult> => {
+    async (
+      tenant: string,
+      email: string,
+      password: string,
+    ): Promise<TotpChallengeResponse | null> => {
       if (hasPendingLogout()) {
         await retryPendingLogout();
         setPendingLogoutState(false);
@@ -209,21 +208,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ tenant, email, password }),
       });
       if (isTotpChallengeResponse(response)) {
-        return { status: 'totp_required', challenge: response };
+        return response;
       }
-      const nextUser = await activateLoginSession(response, tenant);
-      return { status: 'authenticated', user: nextUser };
+      await activateLoginSession(response, tenant);
+      return null;
     },
     [],
   );
 
   const verifyLoginTotp = useCallback(
-    async (code: string, rememberDevice: boolean, tenant: string): Promise<CurrentUser> => {
+    async (code: string, rememberDevice: boolean, tenant: string): Promise<void> => {
       const nextSession = await apiFetch<AuthSessionResponse>('/api/v1/auth/login/totp', {
         method: 'POST',
         body: JSON.stringify({ code, remember_device: rememberDevice }),
       });
-      return activateLoginSession(nextSession, tenant);
+      await activateLoginSession(nextSession, tenant);
     },
     [],
   );

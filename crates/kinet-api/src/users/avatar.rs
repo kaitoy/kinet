@@ -28,8 +28,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::routes::UserProfileResponse;
-use crate::auth::{AuthUser, AvatarStyle, Role};
+use crate::auth::routes::{UserProfileResponse, UserRow, USER_ROW_COLUMNS};
+use crate::auth::{AuthUser, Role};
 use crate::error::{ApiError, ErrorResponse};
 use crate::portal::routes::portal_access_predicate;
 use crate::response::{ApiOk, ApiResponse};
@@ -221,42 +221,6 @@ pub struct SanitizedAvatar {
     pub content_type: &'static str,
     /// Clean re-encoded image bytes with all EXIF, GPS, XMP, ICC, and text metadata stripped.
     pub data: Vec<u8>,
-}
-
-#[derive(Debug, sqlx::FromRow)]
-struct UserProfileRow {
-    id: Uuid,
-    display_name: String,
-    email: String,
-    role: String,
-    is_active: bool,
-    email_verified_at: Option<DateTime<Utc>>,
-    avatar_style: String,
-    avatar_updated_at: Option<DateTime<Utc>>,
-    totp_enabled: bool,
-    totp_enrolled: bool,
-    totp_required_by_tenant: bool,
-}
-
-impl UserProfileRow {
-    fn into_response(self) -> Result<UserProfileResponse, ApiError> {
-        let role = Role::parse(&self.role)?;
-        let avatar_style = AvatarStyle::parse(&self.avatar_style)?;
-        Ok(UserProfileResponse {
-            id: self.id,
-            display_name: self.display_name,
-            email: self.email,
-            role: role.as_str(),
-            is_active: self.is_active,
-            email_verified: self.email_verified_at.is_some(),
-            email_verified_at: self.email_verified_at,
-            avatar_style: avatar_style.as_str(),
-            avatar_updated_at: self.avatar_updated_at,
-            totp_enabled: self.totp_enabled,
-            totp_enrolled: self.totp_enrolled,
-            totp_required_by_tenant: self.totp_required_by_tenant,
-        })
-    }
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -624,21 +588,19 @@ pub async fn upload_my_avatar(
     .execute(&mut *tx)
     .await?;
 
-    let updated: UserProfileRow = sqlx::query_as(
-        "UPDATE users
+    let updated: UserRow = sqlx::query_as(&format!(
+        "UPDATE users u
          SET avatar_updated_at = NOW(),
              updated_at = NOW()
-         WHERE id = $1
-         RETURNING id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at,
-                   totp_enabled, (totp_secret IS NOT NULL) AS totp_enrolled,
-                   COALESCE((SELECT t.require_mfa FROM tenants t WHERE t.id = users.tenant_id), FALSE) AS totp_required_by_tenant",
-    )
+         WHERE u.id = $1
+         RETURNING {USER_ROW_COLUMNS}, u.is_active"
+    ))
     .bind(auth.user_id)
     .fetch_one(&mut *tx)
     .await?;
 
     tx.commit().await?;
-    Ok(ApiOk(updated.into_response()?).into_response())
+    Ok(ApiOk(updated.into_profile()?).into_response())
 }
 
 /// Remove the authenticated user's custom avatar image, reverting to their generated avatar.
@@ -675,21 +637,19 @@ pub async fn delete_my_avatar(
         .execute(&mut *tx)
         .await?;
 
-    let updated: UserProfileRow = sqlx::query_as(
-        "UPDATE users
+    let updated: UserRow = sqlx::query_as(&format!(
+        "UPDATE users u
          SET avatar_updated_at = NULL,
              updated_at = NOW()
-         WHERE id = $1
-         RETURNING id, display_name, email, role, is_active, email_verified_at, avatar_style, avatar_updated_at,
-                   totp_enabled, (totp_secret IS NOT NULL) AS totp_enrolled,
-                   COALESCE((SELECT t.require_mfa FROM tenants t WHERE t.id = users.tenant_id), FALSE) AS totp_required_by_tenant",
-    )
+         WHERE u.id = $1
+         RETURNING {USER_ROW_COLUMNS}, u.is_active"
+    ))
     .bind(auth.user_id)
     .fetch_one(&mut *tx)
     .await?;
 
     tx.commit().await?;
-    Ok(ApiOk(updated.into_response()?))
+    Ok(ApiOk(updated.into_profile()?))
 }
 
 /// Fetch a user's custom avatar image bytes, or `404` when none is stored or inaccessible.
