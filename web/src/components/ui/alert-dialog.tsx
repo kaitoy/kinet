@@ -1,6 +1,7 @@
 import * as AlertDialogPrimitive from '@radix-ui/react-alert-dialog';
 import type { ComponentProps } from 'react';
 import { buttonVariants } from '@/components/ui/button';
+import { useReturnFocus } from '@/lib/useReturnFocus';
 import { cn } from '@/lib/utils';
 
 /** Props for {@link AlertDialog}. */
@@ -55,21 +56,30 @@ export function AlertDialogOverlay({ className, ...props }: AlertDialogOverlayPr
 /** Props for {@link AlertDialogContent}. */
 export type AlertDialogContentProps = ComponentProps<typeof AlertDialogPrimitive.Content>;
 
+/** Alert dialog panel inside the portal, so that it mounts each time the dialog opens. */
+function AlertDialogSurface({ className, onCloseAutoFocus, ...props }: AlertDialogContentProps) {
+  return (
+    <AlertDialogPrimitive.Content
+      onCloseAutoFocus={useReturnFocus(onCloseAutoFocus)}
+      data-slot="alert-dialog-content"
+      className={cn(
+        'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-[var(--radius-panel)] border border-border bg-card p-6 text-card-foreground shadow-[var(--surfaces-shadow-dialog)] duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:max-w-lg',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 /**
- * Portaled `z-50` alert dialog panel rendered with opaque card surface tokens.
+ * Portaled `z-50` alert dialog panel rendered with opaque card surface tokens. Closing it returns
+ * the focus to the element that had it before.
  */
-export function AlertDialogContent({ className, ...props }: AlertDialogContentProps) {
+export function AlertDialogContent(props: AlertDialogContentProps) {
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
-      <AlertDialogPrimitive.Content
-        data-slot="alert-dialog-content"
-        className={cn(
-          'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-[var(--radius-panel)] border border-border bg-card p-6 text-card-foreground shadow-[var(--surfaces-shadow-dialog)] duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:max-w-lg',
-          className,
-        )}
-        {...props}
-      />
+      <AlertDialogSurface {...props} />
     </AlertDialogPortal>
   );
 }

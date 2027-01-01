@@ -1,6 +1,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import type { ComponentProps } from 'react';
+import { useReturnFocus } from '@/lib/useReturnFocus';
 import { cn } from '@/lib/utils';
 
 /** Props for {@link Dialog}. */
@@ -68,38 +69,48 @@ export interface DialogContentProps extends ComponentProps<typeof DialogPrimitiv
   showCloseButton?: boolean;
 }
 
-/**
- * Portaled, centered `z-50` modal dialog surface with opaque card background,
- * `--surfaces-shadow-dialog` elevation, and optional built-in close button.
- */
-export function DialogContent({
+/** Dialog surface inside the portal, so that it mounts each time the dialog opens. */
+function DialogSurface({
   className,
   children,
   showCloseButton = true,
+  onCloseAutoFocus,
   ...props
 }: DialogContentProps) {
   return (
+    <DialogPrimitive.Content
+      onCloseAutoFocus={useReturnFocus(onCloseAutoFocus)}
+      data-slot="dialog-content"
+      className={cn(
+        'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-[var(--radius-panel)] border border-border bg-card p-6 text-card-foreground shadow-[var(--surfaces-shadow-dialog)] duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:max-w-lg',
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      {showCloseButton && (
+        <DialogPrimitive.Close
+          data-slot="dialog-close"
+          aria-label="Close"
+          className="absolute top-4 end-4 inline-flex size-7 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+        >
+          <X className="size-4" aria-hidden="true" />
+        </DialogPrimitive.Close>
+      )}
+    </DialogPrimitive.Content>
+  );
+}
+
+/**
+ * Portaled, centered `z-50` modal dialog surface with opaque card background,
+ * `--surfaces-shadow-dialog` elevation, and optional built-in close button. Closing it returns the
+ * focus to the element that had it before.
+ */
+export function DialogContent(props: DialogContentProps) {
+  return (
     <DialogPortal>
       <DialogOverlay />
-      <DialogPrimitive.Content
-        data-slot="dialog-content"
-        className={cn(
-          'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-[var(--radius-panel)] border border-border bg-card p-6 text-card-foreground shadow-[var(--surfaces-shadow-dialog)] duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:max-w-lg',
-          className,
-        )}
-        {...props}
-      >
-        {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            aria-label="Close"
-            className="absolute top-4 end-4 inline-flex size-7 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
-          >
-            <X className="size-4" aria-hidden="true" />
-          </DialogPrimitive.Close>
-        )}
-      </DialogPrimitive.Content>
+      <DialogSurface {...props} />
     </DialogPortal>
   );
 }

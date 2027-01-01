@@ -669,7 +669,7 @@ All Requester Portal routes and `/login` mount inside `data-workspace="portal"` 
 
 ### Keyboard-First Navigation & Shortcut Contract
 
-Every workflow in `kinet` is operable without a pointer. Single-key shortcuts in `/ops/*` fire **only** when focus is outside editable targets (`input`, `textarea`, `select`, `[contenteditable]`) and no modal or menu/listbox overlay (`hasOpenModalOverlay()`, `hasOpenMenuOverlay()` covering `[role="dialog"]`, `[role="alertdialog"]`, `[role="listbox"]`, `[role="menu"]`) is open:
+Every workflow in `kinet` is operable without a pointer. Closing a `Dialog` or `AlertDialog` returns the focus to the element that had it before (`useReturnFocus`), unless the screen has moved it. Single-key shortcuts in `/ops/*` fire **only** when focus is outside editable targets (`input`, `textarea`, `select`, `[contenteditable]`) and no modal or menu/listbox overlay (`hasOpenModalOverlay()`, `hasOpenMenuOverlay()` covering `[role="dialog"]`, `[role="alertdialog"]`, `[role="listbox"]`, `[role="menu"]`) is open:
 
 | Scope | Key / Shortcut | Action |
 |---|---|---|
