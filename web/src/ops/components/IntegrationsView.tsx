@@ -1,4 +1,4 @@
-import { AlertCircle, Ban, Check, Copy, Plus, RefreshCw } from 'lucide-react';
+import { AlertCircle, Ban, Plus, RefreshCw } from 'lucide-react';
 import { type FormEvent, useId, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
@@ -27,6 +27,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ListPager } from '@/components/ui/list-pager';
 import { RetryAlert } from '@/components/ui/retry-alert';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type {
   ApiKeyAuditLogItem,
   ApiKeyResponse,
@@ -39,7 +40,10 @@ import { WorkspaceViewHeader } from '@/shared/DesignPrimitives';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import { useAsyncAction } from '@/shared/useAsyncAction';
 import { usePlatformList } from '@/shared/usePlatformList';
+import type { TicketSchemaBundle } from '@/shared/types';
 import { EditOnly } from '../readOnly';
+import { AlertIntegrations } from './AlertIntegrations';
+import { ExpiryField, SecretDialog, endOfDay, toDateInput } from './ApiKeyParts';
 
 const KEYS_PATH = '/api/v1/api-keys';
 
@@ -51,34 +55,41 @@ const KEY_SCOPES: readonly { scope: ApiKeyScope; description: string }[] = [
 
 /** Props for {@link IntegrationsView}. */
 export interface IntegrationsViewProps {
+  /** Ticket fields, for what alerts can set. */
+  schema: TicketSchemaBundle;
   /** Returns to the ticket list. */
   onBackToActive?: () => void;
-}
-
-/** The end of a day picked in a date input, or `null` (never) for an empty one. */
-function endOfDay(date: string): string | null {
-  return date ? new Date(`${date}T23:59:59`).toISOString() : null;
-}
-
-/** A timestamp as the local date that a date input takes. */
-function toDateInput(timestamp: string | null | undefined): string {
-  if (!timestamp) {
-    return '';
-  }
-  const date = new Date(timestamp);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 function isExpired(key: ApiKeyResponse): boolean {
   return Boolean(key.expires_at && Date.parse(key.expires_at) <= Date.now());
 }
 
-/**
- * Admin screen for the API keys with which scripts and monitoring tools call kinet: create, rotate,
- * and revoke them, and see who did.
- */
-export function IntegrationsView({ onBackToActive }: IntegrationsViewProps) {
+/** Admin screen for the API keys and alert integrations of scripts and monitoring tools. */
+export function IntegrationsView({ schema, onBackToActive }: IntegrationsViewProps) {
+  return (
+    <section className="flex min-w-0 flex-col gap-3.5" aria-label="API Keys & Alert Integrations">
+      <Card className="gap-3 p-4">
+        <WorkspaceViewHeader title="API Keys & Alert Integrations" onBack={onBackToActive} />
+      </Card>
+      <Tabs defaultValue="keys">
+        <TabsList aria-label="API keys and alert integrations">
+          <TabsTrigger value="keys">API Keys</TabsTrigger>
+          <TabsTrigger value="alerts">Alert Integrations</TabsTrigger>
+        </TabsList>
+        <TabsContent value="keys">
+          <ApiKeys />
+        </TabsContent>
+        <TabsContent value="alerts">
+          <AlertIntegrations schema={schema} />
+        </TabsContent>
+      </Tabs>
+    </section>
+  );
+}
+
+/** The keys: create, rotate, and revoke them, and see who did. */
+function ApiKeys() {
   const keys = usePlatformList<ApiKeyResponse>(KEYS_PATH);
   const history = usePlatformList<ApiKeyAuditLogItem>(`${KEYS_PATH}/audit-logs`);
   const { run, pending, error } = useAsyncAction();
@@ -106,13 +117,8 @@ export function IntegrationsView({ onBackToActive }: IntegrationsViewProps) {
   }
 
   return (
-    <section className="flex min-w-0 flex-col gap-3.5" aria-label="API Keys & Alert Integrations">
+    <div className="flex min-w-0 flex-col gap-3.5">
       <Card className="gap-3 p-4">
-        <WorkspaceViewHeader
-          title="API Keys & Alert Integrations"
-          count={`${total} ${total === 1 ? 'key' : 'keys'}`}
-          onBack={onBackToActive}
-        />
         <p className="text-[0.8125rem] text-muted-foreground">
           Scripts and monitoring tools use an API key instead of signing in. What a key does is
           recorded under its name.
@@ -256,8 +262,14 @@ export function IntegrationsView({ onBackToActive }: IntegrationsViewProps) {
           </AlertDialogContent>
         </AlertDialog>
       )}
-      {issued && <SecretDialog issued={issued} onClose={() => setIssued(null)} />}
-    </section>
+      {issued && (
+        <SecretDialog
+          name={issued.api_key.name}
+          secret={issued.secret}
+          onClose={() => setIssued(null)}
+        />
+      )}
+    </div>
   );
 }
 
@@ -331,27 +343,6 @@ function NewKeyForm({ pending, onCreate }: NewKeyFormProps) {
   );
 }
 
-interface ExpiryFieldProps {
-  id: string;
-  value: string;
-  onChange: (value: string) => void;
-}
-
-function ExpiryField({ id, value, onChange }: ExpiryFieldProps) {
-  return (
-    <div className="flex flex-col gap-1">
-      <Label htmlFor={id}>Expires after (empty for never)</Label>
-      <Input
-        id={id}
-        type="date"
-        min={toDateInput(new Date().toISOString())}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </div>
-  );
-}
-
 interface RotateKeyDialogProps {
   apiKey: ApiKeyResponse;
   pending: boolean;
@@ -391,57 +382,6 @@ function RotateKeyDialog({ apiKey, pending, onCancel, onRotate }: RotateKeyDialo
             </Button>
           </DialogFooter>
         </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-interface SecretDialogProps {
-  issued: ApiKeySecretResponse;
-  onClose: () => void;
-}
-
-/** Shows a new key, the only time it can be seen. A stray click outside does not close it. */
-function SecretDialog({ issued, onClose }: SecretDialogProps) {
-  const [copied, setCopied] = useState(false);
-
-  async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(issued.secret);
-      setCopied(true);
-    } catch {
-      // Without clipboard access the key can still be selected and copied by hand.
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent onInteractOutside={(event) => event.preventDefault()}>
-        <DialogHeader>
-          <DialogTitle>Key of {issued.api_key.name}</DialogTitle>
-          <DialogDescription>
-            Copy it now and store it safely. It cannot be shown again.
-          </DialogDescription>
-        </DialogHeader>
-        <code className="block break-all rounded-[var(--radius-control)] border border-border bg-muted/40 p-3 font-mono text-sm select-all">
-          {issued.secret}
-        </code>
-        <span role="status" className="sr-only">
-          {copied ? 'Key copied to clipboard.' : ''}
-        </span>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => void handleCopy()}>
-            {copied ? (
-              <Check className="size-4" aria-hidden="true" focusable="false" />
-            ) : (
-              <Copy className="size-4" aria-hidden="true" focusable="false" />
-            )}
-            <span>{copied ? 'Copied' : 'Copy Key'}</span>
-          </Button>
-          <Button type="button" onClick={onClose}>
-            Done
-          </Button>
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

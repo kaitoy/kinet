@@ -579,6 +579,359 @@
         ]
       }
     },
+    "/api/v1/alert-integrations": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "List the tenant's alert integrations, newest first by default.",
+        "description": "Fields: `id`, `name`, `source`, `is_revoked`, `created_at`.",
+        "operationId": "alert_integrations_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_AlertIntegrationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Create an alert integration with an API key of its own. The response is the only one that contains\nthe key.",
+        "description": "It starts with a map of common severities and adds a comment when an alert is resolved.",
+        "operationId": "alert_integrations_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAlertIntegrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created integration with its key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AlertIntegrationSecretResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required, and not through impersonation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alert-integrations/logs": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "List what became of received alerts, newest first by default. Entries are kept for 30 days.",
+        "description": "Fields: `id`, `integration_id`, `fingerprint`, `outcome`, `created_at`.",
+        "operationId": "alert_integrations_list_logs",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_AlertLogItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alert-integrations/{id}": {
+      "patch": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Change how an integration handles alerts.",
+        "operationId": "alert_integrations_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Integration UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAlertIntegrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated integration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AlertIntegrationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Integration not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/api-keys": {
       "get": {
         "tags": [
@@ -3488,6 +3841,73 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/integrations/alerts": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Receive alerts from a monitoring tool.",
+        "description": "The body is what the integration's tool sends: the webhook of Alertmanager or Grafana, the payload\nfor Datadog given in the manual, or `{ fingerprint, status, title, description, severity, service,\ndetected_at, url }`, alone or in an `alerts` array. Alerts that cannot be processed are reported\nin the response and the ingestion log, and do not affect the others. Sending an alert again is\nharmless.",
+        "operationId": "alerts_ingest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What became of each alert",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_IngestAlertsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not what the integration's tool sends",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The API key of an alert integration required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
       }
     },
     "/api/v1/notifications": {
@@ -9486,6 +9906,74 @@
         ]
       }
     },
+    "/api/v1/tickets/{id}/external-ref": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Get the alert that opened a ticket, or `null` for other tickets.",
+        "operationId": "tickets_get_external_ref",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Alert of the ticket, if any",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketExternalRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/tickets/{id}/links": {
       "get": {
         "tags": [
@@ -11044,6 +11532,239 @@
           }
         }
       },
+      "AlertIntegrationResponse": {
+        "type": "object",
+        "description": "Alert integration with the state of its API key.",
+        "required": [
+          "id",
+          "name",
+          "api_key_id",
+          "key_prefix",
+          "source",
+          "severity_map",
+          "on_resolve",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "api_key_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "API key that the tool sends. Rotate or revoke it at `/api/v1/api-keys/{id}`."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Creation timestamp."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the key stops working; `null` if never."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Integration UUID."
+          },
+          "key_prefix": {
+            "type": "string",
+            "description": "First characters of the key."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name of the integration, its API key and its service account."
+          },
+          "on_resolve": {
+            "$ref": "#/components/schemas/ResolveAction",
+            "description": "What happens to the ticket when the alert is resolved."
+          },
+          "resolve_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Incident status that `transition` moves the ticket to."
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the key was revoked, which ends the integration."
+          },
+          "severity_map": {
+            "type": "object",
+            "description": "Ticket fields by severity of the alert, in lower case.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SeverityMapping"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "$ref": "#/components/schemas/AlertSource",
+            "description": "Tool that sends the alerts."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last update timestamp."
+          }
+        }
+      },
+      "AlertIntegrationSecretResponse": {
+        "type": "object",
+        "description": "A new integration. This is the only response that contains the secret of its key.",
+        "required": [
+          "integration",
+          "secret"
+        ],
+        "properties": {
+          "integration": {
+            "$ref": "#/components/schemas/AlertIntegrationResponse",
+            "description": "The integration."
+          },
+          "secret": {
+            "type": "string",
+            "description": "API key to send as `Authorization: Bearer <secret>`. It cannot be shown again."
+          }
+        }
+      },
+      "AlertLogItem": {
+        "type": "object",
+        "description": "What became of one alert.",
+        "required": [
+          "id",
+          "integration_id",
+          "integration_name",
+          "outcome",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was received."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed, or what else went wrong."
+          },
+          "fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fingerprint of the alert, if it could be read."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Entry UUID."
+          },
+          "integration_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Integration that received the alert."
+          },
+          "integration_name": {
+            "type": "string",
+            "description": "Name of that integration."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AlertOutcome",
+            "description": "What became of it."
+          },
+          "ticket_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Ticket of the alert."
+          },
+          "ticket_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Key of that ticket."
+          }
+        }
+      },
+      "AlertOutcome": {
+        "type": "string",
+        "description": "What became of an alert.",
+        "enum": [
+          "created",
+          "updated",
+          "repeated",
+          "resolved",
+          "ignored",
+          "failed"
+        ]
+      },
+      "AlertResult": {
+        "type": "object",
+        "description": "Result for one alert of a request.",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed, or what else went wrong."
+          },
+          "fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fingerprint of the alert, if it could be read."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AlertOutcome",
+            "description": "What became of it."
+          },
+          "ticket_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Ticket of the alert."
+          },
+          "ticket_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Key of that ticket."
+          }
+        }
+      },
+      "AlertSource": {
+        "type": "string",
+        "description": "Tool that sends the alerts, which decides how payloads are read.",
+        "enum": [
+          "alertmanager",
+          "grafana",
+          "datadog",
+          "generic"
+        ]
+      },
       "ApiEnvelopeError": {
         "type": "object",
         "description": "Structured error payload returned in the `error` field of an [`ApiResponse`].",
@@ -11081,7 +11802,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`created`, `rotated` or `revoked`."
+            "description": "`created`, `updated` (the settings of its alert integration), `rotated` or `revoked`."
           },
           "actor_display_name": {
             "type": "string",
@@ -11208,7 +11929,8 @@
         "description": "Permission of an API key.",
         "enum": [
           "tickets:read",
-          "tickets:write"
+          "tickets:write",
+          "alerts:ingest"
         ]
       },
       "ApiKeySecretResponse": {
@@ -11251,6 +11973,158 @@
             "type": "string",
             "format": "date-time",
             "description": "UTC timestamp when the response envelope was constructed."
+          }
+        }
+      },
+      "ApiResponse_AlertIntegrationResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Alert integration with the state of its API key.",
+            "required": [
+              "id",
+              "name",
+              "api_key_id",
+              "key_prefix",
+              "source",
+              "severity_map",
+              "on_resolve",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "api_key_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "API key that the tool sends. Rotate or revoke it at `/api/v1/api-keys/{id}`."
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Creation timestamp."
+              },
+              "expires_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When the key stops working; `null` if never."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Integration UUID."
+              },
+              "key_prefix": {
+                "type": "string",
+                "description": "First characters of the key."
+              },
+              "name": {
+                "type": "string",
+                "description": "Name of the integration, its API key and its service account."
+              },
+              "on_resolve": {
+                "$ref": "#/components/schemas/ResolveAction",
+                "description": "What happens to the ticket when the alert is resolved."
+              },
+              "resolve_status": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Incident status that `transition` moves the ticket to."
+              },
+              "revoked_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When the key was revoked, which ends the integration."
+              },
+              "severity_map": {
+                "type": "object",
+                "description": "Ticket fields by severity of the alert, in lower case.",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/SeverityMapping"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "source": {
+                "$ref": "#/components/schemas/AlertSource",
+                "description": "Tool that sends the alerts."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Last update timestamp."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_AlertIntegrationSecretResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "A new integration. This is the only response that contains the secret of its key.",
+            "required": [
+              "integration",
+              "secret"
+            ],
+            "properties": {
+              "integration": {
+                "$ref": "#/components/schemas/AlertIntegrationResponse",
+                "description": "The integration."
+              },
+              "secret": {
+                "type": "string",
+                "description": "API key to send as `Authorization: Bearer <secret>`. It cannot be shown again."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
           }
         }
       },
@@ -11947,6 +12821,46 @@
           }
         }
       },
+      "ApiResponse_IngestAlertsResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Response of `POST /api/v1/integrations/alerts`.",
+            "required": [
+              "results"
+            ],
+            "properties": {
+              "results": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AlertResult"
+                },
+                "description": "One result per alert, in the order received."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_LoginOptionsResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -12611,6 +13525,261 @@
           }
         }
       },
+      "ApiResponse_Page_AlertIntegrationResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Alert integration with the state of its API key.",
+                  "required": [
+                    "id",
+                    "name",
+                    "api_key_id",
+                    "key_prefix",
+                    "source",
+                    "severity_map",
+                    "on_resolve",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "api_key_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "API key that the tool sends. Rotate or revoke it at `/api/v1/api-keys/{id}`."
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Creation timestamp."
+                    },
+                    "expires_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "When the key stops working; `null` if never."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Integration UUID."
+                    },
+                    "key_prefix": {
+                      "type": "string",
+                      "description": "First characters of the key."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Name of the integration, its API key and its service account."
+                    },
+                    "on_resolve": {
+                      "$ref": "#/components/schemas/ResolveAction",
+                      "description": "What happens to the ticket when the alert is resolved."
+                    },
+                    "resolve_status": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Incident status that `transition` moves the ticket to."
+                    },
+                    "revoked_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "When the key was revoked, which ends the integration."
+                    },
+                    "severity_map": {
+                      "type": "object",
+                      "description": "Ticket fields by severity of the alert, in lower case.",
+                      "additionalProperties": {
+                        "$ref": "#/components/schemas/SeverityMapping"
+                      },
+                      "propertyNames": {
+                        "type": "string"
+                      }
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/AlertSource",
+                      "description": "Tool that sends the alerts."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Last update timestamp."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_AlertLogItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "What became of one alert.",
+                  "required": [
+                    "id",
+                    "integration_id",
+                    "integration_name",
+                    "outcome",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When it was received."
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Why it failed, or what else went wrong."
+                    },
+                    "fingerprint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Fingerprint of the alert, if it could be read."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Entry UUID."
+                    },
+                    "integration_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Integration that received the alert."
+                    },
+                    "integration_name": {
+                      "type": "string",
+                      "description": "Name of that integration."
+                    },
+                    "outcome": {
+                      "$ref": "#/components/schemas/AlertOutcome",
+                      "description": "What became of it."
+                    },
+                    "ticket_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid",
+                      "description": "Ticket of the alert."
+                    },
+                    "ticket_key": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Key of that ticket."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_Page_ApiKeyAuditLogItem": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -12646,7 +13815,7 @@
                   "properties": {
                     "action": {
                       "type": "string",
-                      "description": "`created`, `rotated` or `revoked`."
+                      "description": "`created`, `updated` (the settings of its alert integration), `rotated` or `revoked`."
                     },
                     "actor_display_name": {
                       "type": "string",
@@ -15927,6 +17096,87 @@
           }
         }
       },
+      "ApiResponse_TicketExternalRef": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "The alert that opened a ticket.",
+            "required": [
+              "integration_name",
+              "source",
+              "fingerprint",
+              "occurrence_count",
+              "last_fired_at"
+            ],
+            "properties": {
+              "fingerprint": {
+                "type": "string",
+                "description": "What the tool identifies the alert by."
+              },
+              "integration_name": {
+                "type": "string",
+                "description": "Name of the integration."
+              },
+              "last_fired_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When it was last reported firing."
+              },
+              "occurrence_count": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How often the alert was reported firing."
+              },
+              "resolved_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When it was reported resolved; `null` while it fires."
+              },
+              "severity": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Severity as last reported by the tool."
+              },
+              "source": {
+                "$ref": "#/components/schemas/AlertSource",
+                "description": "Tool that sent the alert."
+              },
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Page about the alert in the tool."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_TicketQueueResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -17448,6 +18698,33 @@
           }
         }
       },
+      "CreateAlertIntegrationRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/alert-integrations`.",
+        "required": [
+          "name",
+          "source"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the key stops working; omit or `null` for never."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name (trimmed, 1..=200 characters)."
+          },
+          "source": {
+            "$ref": "#/components/schemas/AlertSource",
+            "description": "Tool that sends the alerts; cannot be changed later."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateApiKeyRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/api-keys`.",
@@ -18369,6 +19646,22 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "IngestAlertsResponse": {
+        "type": "object",
+        "description": "Response of `POST /api/v1/integrations/alerts`.",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlertResult"
+            },
+            "description": "One result per alert, in the order received."
           }
         }
       },
@@ -19484,6 +20777,15 @@
           }
         }
       },
+      "ResolveAction": {
+        "type": "string",
+        "description": "What happens to the ticket when its alert is resolved.",
+        "enum": [
+          "none",
+          "comment",
+          "transition"
+        ]
+      },
       "ResolveIdsRequest": {
         "type": "object",
         "description": "Request body for batch ID-to-label resolution endpoints (`POST /api/v1/*/resolve-names`).",
@@ -19658,6 +20960,27 @@
             "description": "Email address of the signed-in administrator that received the test message."
           }
         }
+      },
+      "SeverityMapping": {
+        "type": "object",
+        "description": "Ticket fields that stand for a severity of an alert.",
+        "properties": {
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Priority key; `null` for the tenant's default."
+          },
+          "severity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Option key of the Incident field `severity`; `null` to leave it empty."
+          }
+        },
+        "additionalProperties": false
       },
       "SignupRequest": {
         "type": "object",
@@ -20174,6 +21497,63 @@
           }
         }
       },
+      "TicketExternalRef": {
+        "type": "object",
+        "description": "The alert that opened a ticket.",
+        "required": [
+          "integration_name",
+          "source",
+          "fingerprint",
+          "occurrence_count",
+          "last_fired_at"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string",
+            "description": "What the tool identifies the alert by."
+          },
+          "integration_name": {
+            "type": "string",
+            "description": "Name of the integration."
+          },
+          "last_fired_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was last reported firing."
+          },
+          "occurrence_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How often the alert was reported firing."
+          },
+          "resolved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was reported resolved; `null` while it fires."
+          },
+          "severity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Severity as last reported by the tool."
+          },
+          "source": {
+            "$ref": "#/components/schemas/AlertSource",
+            "description": "Tool that sent the alert."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Page about the alert in the tool."
+          }
+        }
+      },
       "TicketLinkItem": {
         "type": "object",
         "description": "Link record (outgoing or incoming) enriched with peer ticket summary for\n`GET /api/v1/tickets/{id}/links`.",
@@ -20686,6 +22066,44 @@
             "description": "Always `true` when the caller must complete `POST /api/v1/auth/login/totp`."
           }
         }
+      },
+      "UpdateAlertIntegrationRequest": {
+        "type": "object",
+        "description": "Request payload for `PATCH /api/v1/alert-integrations/{id}`. Fields left out keep their value.",
+        "properties": {
+          "on_resolve": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResolveAction",
+                "description": "What happens to the ticket when the alert is resolved."
+              }
+            ]
+          },
+          "resolve_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Active Incident status; required with, and only allowed with, `transition`."
+          },
+          "severity_map": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Replacement for the whole map.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SeverityMapping"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "UpdateCaptchaSettingsRequest": {
         "type": "object",
@@ -21490,6 +22908,10 @@
     {
       "name": "approvals",
       "description": "Approval policies, approval steps of tickets, and decisions"
+    },
+    {
+      "name": "alerts",
+      "description": "Alert ingestion from monitoring tools and its integrations"
     },
     {
       "name": "api-keys",

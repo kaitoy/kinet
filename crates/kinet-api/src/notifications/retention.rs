@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 
+use crate::alerts::purge_ingest_logs;
+
 /// PostgreSQL transaction-level advisory lock key (`0x6b696e65745f6e72` = `"kinet_nr"`).
 pub const NOTIFICATION_RETENTION_ADVISORY_LOCK_ID: i64 = 0x6b69_6e65_745f_6e72;
 
@@ -88,7 +90,8 @@ pub async fn run_notification_retention_sweep(
     })
 }
 
-/// Spawn a background Tokio task that runs [`run_notification_retention_sweep`] once every 24 hours.
+/// Spawn a background Tokio task that runs [`run_notification_retention_sweep`] and
+/// [`purge_ingest_logs`] once every 24 hours.
 pub fn spawn_notification_retention_scheduler(
     pool: PgPool,
     retention_days: i64,
@@ -99,6 +102,12 @@ pub fn spawn_notification_retention_scheduler(
 
         loop {
             ticker.tick().await;
+            match purge_ingest_logs(&pool).await {
+                Ok(deleted) => tracing::debug!(deleted, "purged old alert ingestion log entries"),
+                Err(err) => {
+                    tracing::warn!(error = ?err, "purging alert ingestion log entries failed");
+                }
+            }
             match run_notification_retention_sweep(&pool, retention_days).await {
                 Ok(stats) => {
                     if stats.acquired_lock {

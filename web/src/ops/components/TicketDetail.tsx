@@ -118,6 +118,7 @@ import {
 } from '../ticketFieldMeta';
 import { ApprovalsPanel } from './ApprovalsPanel';
 import { SuggestionChip, formatConfidencePercent } from './SuggestionChip';
+import { TicketAlert } from './TicketAlert';
 import { TicketAuditHistory } from './TicketAuditHistory';
 import { TicketDetailsFields } from './TicketDetailsFields';
 import { useReadOnly } from '../readOnly';
@@ -1363,6 +1364,13 @@ export function TicketDetail({
             </dd>
           </div>
         </dl>
+        {currentTicket.ticket_type === 'incident' && (
+          <TicketAlert
+            key={currentTicket.id}
+            ticketId={currentTicket.id}
+            revision={`${currentTicket.version}/${comments.length}`}
+          />
+        )}
       </header>
 
       {actionError && (

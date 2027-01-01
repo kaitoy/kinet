@@ -134,6 +134,10 @@ function createControlledFetch() {
   const calls: DeferredFetchCall[] = [];
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    if (url.endsWith('/external-ref')) {
+      // Every open Incident asks for its alert; that is no suggestion request.
+      return Promise.resolve(jsonResponse(null));
+    }
     const rawBody = typeof init?.body === 'string' ? init.body : '{}';
     const body = JSON.parse(rawBody) as TicketSuggestionsRequest;
     const signal = init?.signal ?? undefined;

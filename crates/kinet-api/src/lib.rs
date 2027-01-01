@@ -1,3 +1,5 @@
+/// Alert integrations through which monitoring tools open Incident tickets.
+pub mod alerts;
 pub mod api_doc;
 /// API keys with which scripts and monitoring tools call the REST API as a service account.
 pub mod api_keys;
@@ -145,6 +147,7 @@ pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .merge(alerts::router())
         .merge(api_doc::router())
         .merge(api_keys::router())
         .merge(approvals::router())

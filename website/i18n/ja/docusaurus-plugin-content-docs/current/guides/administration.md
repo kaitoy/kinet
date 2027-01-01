@@ -116,7 +116,7 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 
 ## API Keys & Alerts {#api-keys}
 
-**Administration → API Keys & Alerts**（`API`）では、スクリプトや監視ツールが kinet を呼び出すためのキーを管理します。[API キーと連携](./integrations.md)を参照してください。
+**Administration → API Keys & Alerts**（`API`）では、スクリプトが kinet を呼び出すためのキーと、監視ツールから Incident を起票するアラート連携を管理します。[API キーと連携](./integrations.md)を参照してください。
 
 ## 配信キュー {#delivery-queue}
 

@@ -52,7 +52,7 @@ const AUDIT_LOG_LIST: &[ListColumn] = &[
     ListColumn::new(
         "action",
         "a.action",
-        ColumnKind::Enum(&["created", "rotated", "revoked"]),
+        ColumnKind::Enum(&["created", "updated", "rotated", "revoked"]),
     ),
     ListColumn::new("created_at", "a.created_at", ColumnKind::Timestamp),
 ];
@@ -66,6 +66,9 @@ pub enum ApiKeyScope {
     /// Create, update, reopen and comment on tickets.
     #[serde(rename = "tickets:write")]
     TicketsWrite,
+    /// Send alerts. Only for the key of an alert integration, which is created along with it.
+    #[serde(rename = "alerts:ingest")]
+    AlertsIngest,
 }
 
 impl ApiKeyScope {
@@ -73,13 +76,14 @@ impl ApiKeyScope {
         match self {
             Self::TicketsRead => "tickets:read",
             Self::TicketsWrite => "tickets:write",
+            Self::AlertsIngest => "alerts:ingest",
         }
     }
 }
 
 /// The endpoints API keys can call, with the scope each needs.
 const ENDPOINTS: &[(&str, &str, ApiKeyScope)] = {
-    use ApiKeyScope::{TicketsRead, TicketsWrite};
+    use ApiKeyScope::{AlertsIngest, TicketsRead, TicketsWrite};
     &[
         ("GET", "/api/v1/schema", TicketsRead),
         ("GET", "/api/v1/tickets/search", TicketsRead),
@@ -88,10 +92,12 @@ const ENDPOINTS: &[(&str, &str, ApiKeyScope)] = {
         ("GET", "/api/v1/tickets/{id}/links", TicketsRead),
         ("GET", "/api/v1/tickets/{id}/watchers", TicketsRead),
         ("GET", "/api/v1/tickets/{id}/audit-logs", TicketsRead),
+        ("GET", "/api/v1/tickets/{id}/external-ref", TicketsRead),
         ("POST", "/api/v1/tickets", TicketsWrite),
         ("PATCH", "/api/v1/tickets/{id}", TicketsWrite),
         ("POST", "/api/v1/tickets/{id}/comments", TicketsWrite),
         ("POST", "/api/v1/tickets/{id}/reopen", TicketsWrite),
+        ("POST", "/api/v1/integrations/alerts", AlertsIngest),
     ]
 };
 
@@ -237,7 +243,7 @@ pub struct ApiKeyAuditLogItem {
     pub actor_id: Uuid,
     /// Display name of that admin.
     pub actor_display_name: String,
-    /// `created`, `rotated` or `revoked`.
+    /// `created`, `updated` (the settings of its alert integration), `rotated` or `revoked`.
     pub action: String,
     /// Changed fields, each `{ before, after }`. Never contains a secret.
     #[schema(value_type = Object)]
@@ -249,7 +255,7 @@ pub struct ApiKeyAuditLogItem {
 }
 
 /// The admin who may issue a key.
-fn issuing_admin(auth: AuthUser) -> Result<TenantUser, ApiError> {
+pub(crate) fn issuing_admin(auth: AuthUser) -> Result<TenantUser, ApiError> {
     let user = auth.acting_for_self()?;
     if user.role != Role::Admin {
         return Err(ApiError::Forbidden);
@@ -257,7 +263,7 @@ fn issuing_admin(auth: AuthUser) -> Result<TenantUser, ApiError> {
     Ok(user)
 }
 
-fn validate_expiry(expires_at: Option<DateTime<Utc>>) -> Result<(), ApiError> {
+pub(crate) fn validate_expiry(expires_at: Option<DateTime<Utc>>) -> Result<(), ApiError> {
     if expires_at.is_some_and(|at| at <= Utc::now()) {
         return Err(ApiError::Validation(
             "expires_at must be in the future".to_string(),
@@ -290,7 +296,8 @@ async fn fetch_key(
     .ok_or(ApiError::NotFound)
 }
 
-async fn log(
+/// Add an entry to the history of a key.
+pub(crate) async fn log(
     tx: &mut Transaction<'_, Postgres>,
     actor: TenantUser,
     key_id: Uuid,
@@ -430,6 +437,12 @@ pub async fn create_api_key(
     let admin = issuing_admin(auth)?;
     let name = validate_name(&req.name)?;
     validate_expiry(req.expires_at)?;
+    if req.scopes.contains(&ApiKeyScope::AlertsIngest) {
+        return Err(ApiError::Validation(
+            "a key with the scope alerts:ingest comes with an alert integration; create one instead"
+                .to_string(),
+        ));
+    }
     let mut scopes = req.scopes;
     scopes.sort_unstable();
     scopes.dedup();
