@@ -1,6 +1,6 @@
 ---
 title: AI エージェント (MCP)
-description: Claude Code や Claude などの MCP クライアントを kinet に接続し、自分の権限でチケットの検索・作成・更新・リンク・コメントや添付ファイルの操作を任せる方法。
+description: Claude Code や Claude などの MCP クライアントを kinet に接続し、自分の権限でチケットの検索・作成・更新・リンク・コメントや添付ファイルの操作、通知への対応を任せる方法。
 ---
 
 # AI エージェント (MCP)
@@ -47,6 +47,7 @@ Web 版の Claude は Anthropic のサーバーから kinet に接続するた�
 | `add_comment` | 公開コメントと内部メモ | オープンなチケットへの公開コメント |
 | `upload_attachment` | チケットやコメントへの公開ファイルと内部ファイル | オープンなチケットへの公開ファイル |
 | `add_link`, `remove_link` | チケット間のリンク | — |
+| `list_notifications`, `mark_notifications_read` | 自分宛ての[通知](./notifications.md) | 同じ |
 
 必須フィールド、チケット数の上限、[承認](./approvals.md)など、Web アプリの規則はそのまま適用されます。エージェントがチケットを読んだ後にほかの人が同じフィールドを変更していた場合、更新は拒否され、現在の値がエージェントに伝えられます。
 
@@ -64,8 +65,72 @@ Web 版の Claude は Anthropic のサーバーから kinet に接続するた�
 接続したアプリの権限は、**Allow** をクリックしたときに表示されていたロールではなく、常に **現在の** ロールに従います。管理者があなたのロールをリクエスターからオペレーターなどの上位のロールに変えると、接続済みのアプリもすぐにその権限を持ち、確認画面は再表示されません。その権限を持たせたくないアプリは、接続を解除してください。下位のロールに変わったときは、すべてのアプリの接続が解除されます。
 
 :::caution
-チケット、コメント、添付ファイルはほかの人が作成したもので、AI エージェントを誤った操作へ誘導する文章が含まれている可能性があります。変更の前に確認を求めるようアプリを設定し、これから行う操作の内容を確認してください。
+チケット、コメント、添付ファイル、通知はほかの人が作成したもので、AI エージェントを誤った操作へ誘導する文章が含まれている可能性があります。変更の前に確認を求めるようアプリを設定し、これから行う操作の内容を確認してください。席を外している間にエージェントを[イベントに反応](#events)させる場合は、特に注意が必要です。
 :::
+
+## 通知に反応させる {#events}
+
+エージェントは、あなた宛ての通知を購読し、届いたらすぐに作業を始められます。たとえば、割り当てられたチケットの一次調査や、新しいコメントへの返信の下書きを任せられます。kinet は [MCP Events](https://modelcontextprotocol.io/extensions/events/overview) 拡張のプッシュ配信とポーリング配信に対応しています。Webhook でしかイベントを受け取れないアプリは購読できません。
+
+エージェントに届くのは、ロールとテナントに応じて[あなたに届く通知](./notifications.md#when-you-receive-notifications)と同じものです。あなたやあなたのエージェント自身の操作は、イベントになりません。
+
+### Claude Code で購読する {#events-claude-code}
+
+Claude Code の MCP イベントはベータ版です。[利用条件](https://code.claude.com/docs/en/mcp#mcp-events)を確認してください。
+
+1. `claude mcp add` で [Claude Code を接続](#claude-code)します。claude.ai のコネクタは、まだイベントに対応していません。
+2. 環境変数 `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` を設定して Claude Code を起動します。
+3. 何を購読して何をするかを Claude に伝え、購読を承認します。例:
+
+   > kinet の通知のうち `ticket_assigned` と `public_comment_added` を購読して。届いたらチケットを読み、似たチケットを探して、わかったことを内部メモに書いて。チケットの変更やリクエスターへの返信はしないこと。終わったら通知を既読にして。
+
+購読は、停止するか Claude Code を終了するまで続きます。
+
+### イベントを絞り込む {#event-filters}
+
+イベントは `notification.created` の 1 種類です。引数を指定しなければ、自分宛ての通知がすべて対象になります。
+
+| 引数 | 効果 |
+|---|---|
+| `notification_types` | 指定した[イベントキー](./notifications.md#when-you-receive-notifications)のみ（例: `["ticket_assigned", "approval_requested"]`） |
+| `ticket` | キーまたは UUID で指定した 1 件のチケットのみ。自分が開けるチケットに限ります。 |
+| `unread_only` | 配信前に既読になった通知を除く |
+
+### イベントの内容 {#event-payload}
+
+```json
+{
+  "eventId": "019b7a52-6c1e-7d30-9a51-0f4f3c2b1a10",
+  "name": "notification.created",
+  "timestamp": "2027-01-01T09:30:00Z",
+  "cursor": "…",
+  "data": {
+    "notification_id": "019b7a52-6c1e-7d30-9a51-0f4f3c2b1a10",
+    "notification_type": "ticket_assigned",
+    "ticket_id": "019b7a52-5f00-7a11-8c22-3d4e5f607182",
+    "ticket_key": "INC-42",
+    "actor_id": "019b0000-1111-7222-8333-444455556666",
+    "title": "INC-42 assigned to you",
+    "body": "VPN is down",
+    "payload": { "ticket_key": "INC-42", "ticket_type": "incident", "ticket_title": "VPN is down" },
+    "read": false,
+    "url": "https://kinet.example.com/ops/tickets/019b7a52-5f00-7a11-8c22-3d4e5f607182",
+    "created_at": "2027-01-01T09:30:00Z"
+  }
+}
+```
+
+`payload` には、種類によって変更前後のステータスや優先度、割り当て先のグループも入ります。`body` に入るコメントは先頭の 200 文字までなので、エージェントは作業の前に `get_ticket` でチケットを読む必要があります。
+
+`approval_requested` はあなたの承認が必要なことを知らせますが、エージェントは承認も却下もできません。`url` を開いて自分で判断してください。
+
+### 通知を一度だけ処理する {#event-acknowledgement}
+
+- **接続が切れた後**、アプリは最後に受け取ったイベントの `cursor` から再開し、kinet はその間の通知を送ります。通知の保存期間は 90 日です（`NOTIFICATION_RETENTION_DAYS`）。抜けがあるかもしれないときは `truncated: true` がアプリに伝わります。未読のものは `list_notifications` で確認できます。
+- **同じイベントが 2 回届くこと** が、接続が切れた前後にあります。`eventId` は通知の ID で、変わることがないため、アプリは重複を見分けられます。
+- **通知の処理を終えたら**、エージェントは `mark_notifications_read` を呼び出す必要があります。既読の状態は Web アプリと共通です。エージェントが既読にした通知は通知ベルの未読数から除かれ、あなたが Web アプリで読んだ通知はエージェントにとっても既読になります。
+
+同時に開けるプッシュ購読は、`kinet-api` の 1 インスタンスにつき、ユーザーごとに 5 本、テナントごとに 50 本です。種類ごとに購読を分けず、1 つの購読に複数の種類を指定してください。
 
 ## アプリの接続を解除する {#disconnecting}
 

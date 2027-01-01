@@ -66,6 +66,7 @@ use crate::captcha::CaptchaVerifier;
 use crate::config::Config;
 use crate::crypto::SecretCipher;
 use crate::decision::DecisionClient;
+use crate::notifications::hub::NotificationHub;
 use crate::notifications::smtp::EmailSender;
 use crate::oauth::ClientMetadataFetcher;
 use crate::tickets::suggestions::SuggestionsRateLimiter;
@@ -103,6 +104,8 @@ pub struct AppState {
     pub captcha_verifier: Arc<dyn CaptchaVerifier>,
     /// Loader of the metadata documents by which MCP clients identify themselves.
     pub oauth_clients: Arc<dyn ClientMetadataFetcher>,
+    /// The open MCP event streams, woken when their user gets a notification.
+    pub notification_hub: Arc<NotificationHub>,
 }
 
 impl AppState {
@@ -137,6 +140,7 @@ impl AppState {
             oauth_clients: Arc::new(
                 oauth::ReqwestClientMetadataFetcher::new().expect("test client metadata fetcher"),
             ),
+            notification_hub: Arc::default(),
             config: Arc::new(config),
         }
     }

@@ -2,6 +2,7 @@
 
 pub mod admin_routes;
 pub(crate) mod emit;
+pub mod hub;
 pub mod preferences;
 pub mod routes;
 pub mod smtp;

@@ -1082,29 +1082,11 @@ async fn mcp_agents_stay_inside_their_users_tenant(pool: PgPool) {
     assert_eq!(create_incident(&app, &a, ticket_a, "A one").await, "INC-1");
 
     // An app connected to the account of B's operator.
-    let connection = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO oauth_connections
-             (id, tenant_id, user_id, client_id, client_name, code_hash, redirect_uri,
-              code_challenge, last_used_at)
-         VALUES ($1, $2, $3, 'https://claude.ai/x', 'Claude', 'x', 'x', 'x', NOW())",
-    )
-    .bind(connection)
-    .bind(b.id)
-    .bind(b.operator)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO oauth_tokens (token_hash, connection_id, kind, expires_at)
-         SELECT encode(sha256(convert_to(kind || '-secret', 'UTF8')), 'hex'), $1, kind,
-                NOW() + INTERVAL '1 hour'
-         FROM unnest(ARRAY['access', 'refresh']) AS kind",
-    )
-    .bind(connection)
-    .execute(&pool)
-    .await
-    .unwrap();
+    common::connect_mcp_app(&pool, b.operator, "access-secret").await;
+    let connection: Uuid = sqlx::query_scalar("SELECT id FROM oauth_connections")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
 
     // What the agent sees, be it a result or an error.
     let tool = |name: &'static str, arguments: Value| {
@@ -1195,6 +1177,69 @@ async fn mcp_agents_stay_inside_their_users_tenant(pool: PgPool) {
     let resp =
         common::send_request_with_headers(&app, Method::POST, "/mcp", Some(json!({})), auth).await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn mcp_events_stay_inside_their_users_tenant(pool: PgPool) {
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+    common::connect_mcp_app(&pool, a.admin, "a-secret").await;
+    common::connect_mcp_app(&pool, b.admin, "b-secret").await;
+    let poll = |token: &'static str, mut params: Value| {
+        params["name"] = json!("notification.created");
+        let app = app.clone();
+        async move { common::mcp_event_rpc(&app, token, "events/poll", params).await }
+    };
+    let from_a = poll("a-secret", json!({})).await.unwrap()["cursor"].take();
+    let from_b = poll("b-secret", json!({})).await.unwrap()["cursor"].take();
+
+    // Nobody is assigned, so each ticket notifies the admin of its own tenant.
+    let (ticket_a, ticket_b) = (Uuid::now_v7(), Uuid::now_v7());
+    create_incident(&app, &a, ticket_a, "A one").await;
+    create_incident(&app, &b, ticket_b, "B one").await;
+    for (token, cursor, ticket) in [
+        ("a-secret", &from_a, ticket_a),
+        ("b-secret", &from_b, ticket_b),
+        // Cursors give no access either.
+        ("b-secret", &from_a, ticket_b),
+    ] {
+        let mut events = Vec::new();
+        // Transactions of tests that run at the same time may delay events for a moment.
+        for _ in 0..100 {
+            let mut page = poll(token, json!({ "cursor": cursor })).await.unwrap();
+            events = std::mem::take(page["events"].as_array_mut().unwrap());
+            if !events.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let tickets: Vec<_> = events.iter().map(|e| &e["data"]["ticket_id"]).collect();
+        assert_eq!(tickets, [&json!(ticket)], "{token}");
+    }
+
+    for ticket in [json!(ticket_a), json!("INC-404")] {
+        let arguments = json!({ "arguments": { "ticket": ticket } });
+        let refused = poll("b-secret", arguments).await.unwrap_err();
+        assert_eq!(refused["code"], -32602, "{refused}");
+    }
+
+    let list = common::mcp_tool(&app, "b-secret", "list_notifications", json!({})).await;
+    let list = list.unwrap();
+    assert_eq!(list["total"], 1, "{list}");
+    let id_a: Uuid = sqlx::query_scalar("SELECT id FROM notifications WHERE user_id = $1")
+        .bind(a.admin)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let ids = json!({ "notification_ids": [id_a] });
+    let marked = common::mcp_tool(&app, "b-secret", "mark_notifications_read", ids).await;
+    assert_eq!(
+        marked.unwrap(),
+        json!({ "marked_read": [], "not_found": [id_a] })
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]

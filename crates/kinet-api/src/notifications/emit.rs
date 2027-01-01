@@ -13,8 +13,8 @@ use crate::domain::{CommentVisibility, TicketType};
 use crate::error::ApiError;
 use crate::notifications::smtp::SMTP_SETTINGS_SINGLETON_ID;
 use crate::notifications::{
-    format_email_content, format_notification_content, sanitize_header_value, EmailContentInput,
-    NotificationType, RequesterRequirement, ALL_NOTIFICATION_TYPES,
+    format_email_content, format_notification_content, hub, sanitize_header_value,
+    EmailContentInput, NotificationType, RequesterRequirement, ALL_NOTIFICATION_TYPES,
 };
 use crate::schema::TicketSchemaSnapshot;
 
@@ -461,6 +461,12 @@ async fn deliver_notifications(
     );
     notif_qb.build().execute(&mut **tx).await?;
 
+    let recipient_ids: Vec<Uuid> = notification_entries
+        .iter()
+        .map(|(_, uid, _)| *uid)
+        .collect();
+    hub::announce(tx, &recipient_ids).await?;
+
     let smtp_row: Option<SmtpEnqueueSettingsRow> = sqlx::query_as(
         "SELECT enabled, host, from_email
          FROM smtp_settings
@@ -483,10 +489,6 @@ async fn deliver_notifications(
         return Ok(());
     }
 
-    let recipient_ids: Vec<Uuid> = notification_entries
-        .iter()
-        .map(|(_, uid, _)| *uid)
-        .collect();
     let actor_display_name: Option<String> =
         sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
             .bind(ctx.actor_id)
