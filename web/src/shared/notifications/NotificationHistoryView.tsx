@@ -34,6 +34,7 @@ import {
   type DataTableSort,
 } from '@/components/ui/data-table';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import { useDelayedPending } from '@/shared/DesignPrimitives';
 import { getErrorMessage } from '@/shared/api';
@@ -72,23 +73,23 @@ const DEFAULT_SORT: DataTableSort = {
 
 const NOTIFICATION_TYPE_BADGE_CLASSES: Record<NotificationType, string> = {
   ticket_created:
-    'border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)]',
+    TONE_CLASSES.info,
   ticket_assigned:
-    'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+    TONE_CLASSES.accent,
   ticket_group_assigned:
     'border-[var(--color-problem-border)] bg-[var(--color-problem-bg)] text-[var(--color-problem-fg)]',
   ticket_status_changed:
-    'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+    TONE_CLASSES.waiting,
   public_comment_added:
-    'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+    TONE_CLASSES.resolved,
   internal_comment_added:
     'border-[var(--color-internal-border)] bg-[var(--color-internal-surface)] text-[var(--color-ink)]',
   priority_escalated:
-    'border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+    TONE_CLASSES.critical,
   approval_requested:
-    'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+    TONE_CLASSES.waiting,
   approval_decided:
-    'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+    TONE_CLASSES.resolved,
 };
 
 function isAbortError(error: unknown): boolean {

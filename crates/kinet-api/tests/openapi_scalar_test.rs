@@ -66,6 +66,11 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         "admin_delete_notification_outbox_item",
         "platform_get_captcha_settings",
         "platform_update_captcha_settings",
+        "auth_login_totp",
+        "auth_update_my_totp",
+        "users_reset_totp",
+        "tenant_get_settings",
+        "tenant_update_settings",
     ] {
         assert!(
             op_ids.contains(required_op),
@@ -73,8 +78,8 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         );
     }
     assert_eq!(
-        op_count, 125,
-        "expected all 125 REST operations in OpenAPI spec"
+        op_count, 130,
+        "expected all 130 REST operations in OpenAPI spec"
     );
 
     // PortalTicketRecord must omit internal operator assignment fields.

@@ -9,6 +9,8 @@ import {
 } from '@/components/ui/data-table';
 import type { TableHeaderFilterOption } from '@/components/ui/table-header-menu';
 import { TruncatedCell } from '@/components/ui/truncated-cell';
+import { TONE_CLASSES } from '@/lib/tones';
+import { cn } from '@/lib/utils';
 import {
   PriorityBadge,
   StatusPill,
@@ -457,7 +459,7 @@ export function buildTicketColumns({
         ticket.is_archived ? (
           <Badge
             variant="outline"
-            className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] font-mono text-[0.71875rem] text-[var(--color-waiting-fg)]"
+            className={cn(TONE_CLASSES.waiting, 'font-mono text-[0.71875rem]')}
           >
             <Archive className="size-3 shrink-0" aria-hidden="true" focusable="false" />
             <span>Archived</span>

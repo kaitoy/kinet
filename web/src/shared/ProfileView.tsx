@@ -19,6 +19,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import {
   EmailVerificationBadge,
@@ -28,6 +29,7 @@ import {
 } from './DesignPrimitives';
 import { ChangePasswordCard } from './ChangePasswordCard';
 import { ConnectedAppsCard } from './ConnectedAppsCard';
+import { TwoFactorCard } from './TwoFactorCard';
 import { UserAvatar } from './UserAvatar';
 import {
   ApiClientError,
@@ -85,8 +87,10 @@ export interface ProfileViewProps {
  * Displays read-only account attributes (including email verification state and a
  * resend action for unverified tenant accounts) and lets the user upload or remove a
  * custom avatar image, choose their generated fallback avatar style (`Kinet Emblem` or
- * `Kinetic Critter`), change their password via {@link ChangePasswordCard}, disconnect AI apps via
- * {@link ConnectedAppsCard}, and manage email notification preferences via the embedded {@link NotificationPreferencesCard}.
+ * `Kinetic Critter`), change their password via {@link ChangePasswordCard}, manage
+ * two-factor authentication via {@link TwoFactorCard}, disconnect AI apps via
+ * {@link ConnectedAppsCard}, and manage email notification preferences via the embedded
+ * {@link NotificationPreferencesCard}.
  * Zero PowerSync/WASM imports.
  */
 export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProps) {
@@ -388,7 +392,7 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
             <Alert
               role="region"
               aria-labelledby={verificationHeadingId}
-              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+              variant="warning"
             >
               <MailWarning aria-hidden="true" focusable="false" />
               <AlertTitle id={verificationHeadingId}>Email address not verified</AlertTitle>
@@ -426,7 +430,10 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
           {verificationStatus && !verificationError && (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] px-3 py-2 text-sm text-[var(--color-resolved-fg)]"
+              className={cn(
+                TONE_CLASSES.resolved,
+                'flex items-center gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-sm',
+              )}
             >
               <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" focusable="false" />
               <span>{verificationStatus}</span>
@@ -458,7 +465,10 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
           {statusMessage && !error && (
             <div
               role="status"
-              className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] px-3 py-2 text-sm text-[var(--color-resolved-fg)]"
+              className={cn(
+                TONE_CLASSES.resolved,
+                'flex items-center gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-sm',
+              )}
             >
               <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" focusable="false" />
               <span>{statusMessage}</span>
@@ -614,8 +624,9 @@ export function ProfileView({ workspaceKey, backLabel, onBack }: ProfileViewProp
         </CardContent>
       </Card>
 
-      {/* The server rejects password changes while impersonating. */}
+      {/* The server rejects password and MFA changes while impersonating. */}
       {!impersonatedBy && <ChangePasswordCard />}
+      {!impersonatedBy && <TwoFactorCard />}
 
       {/* Super admins cannot connect apps. */}
       {user.role !== 'super_admin' && <ConnectedAppsCard key={user.id} />}

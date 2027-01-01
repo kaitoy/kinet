@@ -6,13 +6,18 @@ import { Label } from '@/components/ui/label';
 import { RetryAlert } from '@/components/ui/retry-alert';
 import { ApiClientError } from '@/shared/api';
 import { useWorkspaceTheme } from '@/shared/theme';
+import type { TotpChallengeResponse } from '@/shared/types';
 import { AuthCard, AuthLink } from './AuthCard';
 import { PENDING_LOGOUT_MESSAGE, useAuth } from './AuthContext';
 import { readLastTenant } from './lastTenant';
+import { TotpStep } from './TotpStep';
 import { useLoginOptions } from './useLoginOptions';
 
 /**
  * Unauthenticated sign-in view adopting the calm `portal` workspace sub-theme.
+ *
+ * Supports both single-step password sign-in and two-step TOTP enrollment/verification
+ * challenges returned by `POST /api/v1/auth/login`.
  */
 export default function LoginPage() {
   useWorkspaceTheme('portal');
@@ -31,12 +36,26 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRetryingLogout, setIsRetryingLogout] = useState(false);
 
+  /** Pending second sign-in step, with the tenant the password step signed in to. */
+  const [totpStep, setTotpStep] = useState<{
+    challenge: TotpChallengeResponse;
+    tenant: string;
+  } | null>(null);
+
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    document.title = 'Sign In | kinet';
-  }, []);
+    if (!totpStep) {
+      document.title = 'Sign In | kinet';
+    }
+  }, [totpStep]);
+
+  function returnToPasswordStep(nextError: string | null) {
+    setTotpStep(null);
+    setPassword('');
+    setSubmitError(nextError);
+  }
 
   function validateEmailField(value: string): string | null {
     const trimmed = value.trim();
@@ -77,9 +96,13 @@ export default function LoginPage() {
       return;
     }
 
+    const normalizedTenant = hostTenant ?? tenant.trim().toLowerCase();
     setIsSubmitting(true);
     try {
-      await login(hostTenant ?? tenant.trim().toLowerCase(), email.trim(), password);
+      const challenge = await login(normalizedTenant, email.trim(), password);
+      if (challenge) {
+        setTotpStep({ challenge, tenant: normalizedTenant });
+      }
     } catch (error) {
       if (error instanceof ApiClientError) {
         if (error.status === 401) {
@@ -109,6 +132,10 @@ export default function LoginPage() {
     } finally {
       setIsRetryingLogout(false);
     }
+  }
+
+  if (totpStep) {
+    return <TotpStep {...totpStep} onExit={returnToPasswordStep} />;
   }
 
   return (

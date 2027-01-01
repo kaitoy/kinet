@@ -5,7 +5,7 @@ description: Manage users, roles, password resets, user groups, ticket queues, a
 
 # Administration
 
-Administrators (`admin` role) have access to six management views under **Administration** in the Operator Workbench sidebar: **Users**, **User Groups**, **Queues**, **Approval Policies**, **Ticket Fields**, and **Delivery Queue**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and the mail server belong to [Platform administration](./platform-administration.md).
+Administrators (`admin` role) have access to seven management views under **Administration** in the Operator Workbench sidebar: **Users**, **Security**, **User Groups**, **Queues**, **Approval Policies**, **Ticket Fields**, and **Delivery Queue**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and the mail server belong to [Platform administration](./platform-administration.md).
 
 ## User management
 
@@ -14,22 +14,33 @@ Open **Administration → Users** (`USR`) to provision and maintain accounts acr
 ### Filtering, sorting, and browsing
 
 - Use the top search bar to search across display names and email addresses, **Reset filters** to clear all search/filter/sort criteria, and **Columns** to toggle visible columns.
-- Click column headers to sort (**Display Name**, **Email**, **Role**, **Status**, **Created**, **Updated**) or filter per column (**Display Name** and **Email** text filters; **Role** and **Status** dropdowns). Each row displays the user's current avatar beside their display name.
+- Click column headers to sort (**Display Name**, **Email**, **Role**, **Status**, **2FA**, **Created**, **Updated**) or filter per column (**Display Name** and **Email** text filters; **Role**, **Status**, and **2FA** dropdowns). Each row displays the user's current avatar beside their display name.
+- The **2FA** column shows a **2FA** badge when the user has registered an authenticator app, **Pending** when two-factor authentication is enabled for the user or required by the tenant but not yet registered, and **Off** otherwise. Filter the column by **Enrolled** or **Not enrolled**.
 - Drag column header edges to resize columns; truncated cells reveal their full text in a tooltip on hover or focus.
 - Results are paginated at 25 users per page.
 
 ### Creating, editing, and deactivating users
 
 - **New User**: Enter **Display Name** (1–200 characters), **Email** (unique, normalized to lowercase), **Role**, **Avatar Style** (**Kinet Emblem** or **Kinetic Critter**, with a live preview), and an **Initial Password** (at least 12 characters, 12–1024 UTF-8 bytes). Any existing shadow-requester tickets matching the email address are linked automatically. Newly created accounts start with an unverified email address for outbound notifications; when SMTP and `APP_BASE_URL` are configured, kinet emails a confirmation link (valid for 24 hours) so the owner can verify their address before receiving notification emails. If email delivery is enabled later or the link expires, the user can click **Resend verification email** on their **Profile** page to request a fresh link.
-- **Edit**: Update a user's display name, email address (automatically links matching shadow tickets, resets email verification until confirmed again, cancels any pending outbound emails addressed to the previous mailbox, and sends a fresh verification link when configured), role, or **Avatar Style** (with a live preview; updating only the avatar style does not sign the user out).
+- **Edit**: Update a user's display name, email address (automatically links matching shadow tickets, resets email verification until confirmed again, cancels any pending outbound emails addressed to the previous mailbox, and sends a fresh verification link when configured), role, **Avatar Style** (with a live preview; updating only the avatar style does not sign the user out), or **Two-factor authentication**. Turning **Two-factor authentication** on prompts the user to register an authenticator app at their next sign-in; turning it off clears their registered authenticator app and invalidates remembered devices without signing out active sessions. While tenant-wide MFA enforcement is active, the toggle is locked on—use **Reset 2FA** to recover a lost authenticator app.
+- **Reset 2FA**: Shown for users who have an authenticator app enrolled. Use this when a user loses or replaces their authenticator device. Confirming clears the registered authenticator app and remembered devices, immediately signs out all active sessions for that user (including your own if you reset your own account), and prompts them to scan a new QR code at their next sign-in.
 - **Deactivate / Activate**: Disables or re-enables sign-in for an account without deleting historical ticket references.
 - **Reset Password**: Sets a new Argon2id-hashed password for the user.
 
 ### Built-in safety controls
 
 - **Last-admin lockout guard**: kinet rejects deactivating or demoting the last active `admin` user so the system cannot be left without an administrator.
-- **Immediate session revocation**: Deactivating a user, downgrading a user's role, or resetting a user's password immediately revokes all active refresh tokens for that user. If you trigger a self-revoking change on your own account, the workbench signs you out immediately.
+- **Immediate session revocation**: Deactivating a user, downgrading a user's role, resetting a user's password, or resetting a user's 2FA immediately revokes all active refresh tokens and sessions for that user. If you trigger a self-revoking change on your own account, the workbench signs you out immediately.
 - **Group membership cleanup**: Changing a user's role to `requester` removes them from every user group.
+
+## Security {#security}
+
+Open **Administration → Security** (`SEC`) to configure tenant-wide sign-in security policies.
+
+- **Require multi-factor authentication**: Turn this switch on and click **Save** to require TOTP two-factor authentication for every member of your tenant. Existing active sessions remain signed in. Members who do not yet have an authenticator app registered are prompted to enroll at their next password sign-in, and members cannot disable two-factor authentication on their own **Profile** page while enforcement is active.
+- **Read-only browsing**: When a super administrator browses your tenant read-only from Platform administration, this setting is displayed without edit controls and cannot be changed there.
+
+See [Two-factor authentication (TOTP MFA)](../architecture/authentication.md#two-factor-authentication) for details on the sign-in flow, replay protection, and remembered devices.
 
 ## User groups
 

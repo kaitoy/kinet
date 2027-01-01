@@ -84,6 +84,17 @@ Click your avatar button in the top header bar to open the account menu:
 - Click the centered **LIGHT / DARK** pill toggle to switch between light and dark appearance.
 - Click **Sign Out** to end your session.
 
+### Two-factor authentication {#two-factor-authentication}
+
+On your **Profile** page (`/portal/profile`), the **Two-factor authentication** card shows your current status (**Disabled**, **Pending setup**, or **Enabled**) and lets you protect your account with a 6-digit code from a standard authenticator app:
+
+- **Enable**: Enter your **Current password** and click **Enable two-factor authentication**. Your current session stays signed in, and you will scan a QR code or enter a manual setup key at your next password sign-in.
+- **Disable**: Enter your **Current password** and click **Disable two-factor authentication**. Disabling clears your registered authenticator app and invalidates any remembered devices.
+- **Organization enforcement**: When your organization enforces MFA, the card displays **Enforced by organization** (along with **Pending setup** or **Enrolled**) and disables self-removal.
+- **Lost device recovery**: If you lose access to your authenticator app, contact a tenant administrator to reset 2FA on your account.
+
+For details on the two-step sign-in flow, replay protection, and **Remember this device for 30 days**, see [Two-factor authentication (TOTP MFA)](../architecture/authentication.md#two-factor-authentication).
+
 ## Notifications
 
 The bell button in the top header bar alerts you when an Inquiry or Request you submitted—or one shared with you as a participant—changes status, or when your approval is requested. Click the bell to view unread notifications, open a ticket, or mark items as read, and click **View all notifications** (or visit `/portal/notifications`) for your full [Notification history](./notifications.md#notification-history). See [Notifications](./notifications.md) for details.

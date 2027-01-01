@@ -109,6 +109,12 @@ async fn main() -> anyhow::Result<()> {
                     "failed to rotate stored CAPTCHA secret ciphertext to the primary encryption key"
                 );
             }
+            if let Err(err) = kinet_api::auth::totp::rotate_totp_secrets(&pool, &cipher).await {
+                tracing::error!(
+                    error = %err,
+                    "failed to rotate stored TOTP secret ciphertexts to the primary encryption key"
+                );
+            }
             apply_captcha_env_overrides(&pool, &cipher, &config.captcha_overrides).await;
             let email_sender: Arc<dyn EmailSender> = Arc::new(LettreEmailSender);
             let captcha_verifier: Arc<dyn CaptchaVerifier> = Arc::new(

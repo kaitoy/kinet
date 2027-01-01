@@ -1196,3 +1196,130 @@ async fn mcp_agents_stay_inside_their_users_tenant(pool: PgPool) {
         common::send_request_with_headers(&app, Method::POST, "/mcp", Some(json!({})), auth).await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn totp_admin_endpoints_enforce_tenant_isolation_and_readonly_browsing(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+    common::create_tenant_user(
+        &pool,
+        DEFAULT_TENANT_ID,
+        "super-mfa@example.com",
+        "Super Admin",
+        PASSWORD,
+        Role::SuperAdmin,
+        true,
+    )
+    .await;
+
+    // Cross-tenant reset-totp yields 404.
+    for (auth, target_id) in [(&a.admin_auth, b.operator), (&b.admin_auth, a.operator)] {
+        let (st, body) = call(
+            &app,
+            Method::POST,
+            &format!("/api/v1/users/{target_id}/reset-totp"),
+            None,
+            auth,
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "reset-totp cross-tenant: {body}");
+    }
+
+    // Tenant A enabling require_mfa does not affect Tenant B.
+    let (st_a, body_a) = call(
+        &app,
+        Method::PATCH,
+        "/api/v1/tenant/settings",
+        Some(json!({ "require_mfa": true })),
+        &a.admin_auth,
+    )
+    .await;
+    assert_eq!(st_a, StatusCode::OK, "tenant A settings: {body_a}");
+    assert_eq!(body_a["require_mfa"], true);
+
+    let (st_b, body_b) = call(
+        &app,
+        Method::GET,
+        "/api/v1/tenant/settings",
+        None,
+        &b.admin_auth,
+    )
+    .await;
+    assert_eq!(st_b, StatusCode::OK, "tenant B settings: {body_b}");
+    assert_eq!(body_b["require_mfa"], false);
+
+    // Cross-tenant PATCH /api/v1/users/{id} with totp_enabled: false still yields 404 even when
+    // Tenant A has require_mfa = true.
+    let (cross_patch_st, _) = call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{}", b.operator),
+        Some(json!({ "totp_enabled": false })),
+        &a.admin_auth,
+    )
+    .await;
+    assert_eq!(cross_patch_st, StatusCode::NOT_FOUND);
+
+    // Operator and requester get 403 on tenant settings and reset-totp.
+    for auth in [&a.operator_auth, &a.requester_auth] {
+        let (g_st, _) = call(&app, Method::GET, "/api/v1/tenant/settings", None, auth).await;
+        assert_eq!(g_st, StatusCode::FORBIDDEN);
+
+        let (p_st, _) = call(
+            &app,
+            Method::PATCH,
+            "/api/v1/tenant/settings",
+            Some(json!({ "require_mfa": false })),
+            auth,
+        )
+        .await;
+        assert_eq!(p_st, StatusCode::FORBIDDEN);
+
+        let (r_st, _) = call(
+            &app,
+            Method::POST,
+            &format!("/api/v1/users/{}/reset-totp", a.operator),
+            None,
+            auth,
+        )
+        .await;
+        assert_eq!(r_st, StatusCode::FORBIDDEN);
+    }
+
+    // Super admin browsing Tenant A can GET /tenant/settings (200) but mutations return 403.
+    let mut sa = Session::login(&app, "", "super-mfa@example.com", PASSWORD)
+        .await
+        .expect("super admin login");
+    assert_eq!(
+        sa.change(&app, "tenant", Some(json!({ "tenant_id": a.id })))
+            .await,
+        StatusCode::OK
+    );
+
+    let (sa_get_st, sa_get_body) = sa
+        .call(&app, Method::GET, "/api/v1/tenant/settings", None)
+        .await;
+    assert_eq!(sa_get_st, StatusCode::OK, "sa get settings: {sa_get_body}");
+    assert_eq!(sa_get_body["require_mfa"], true);
+
+    let (sa_patch_st, _) = sa
+        .call(
+            &app,
+            Method::PATCH,
+            "/api/v1/tenant/settings",
+            Some(json!({ "require_mfa": false })),
+        )
+        .await;
+    assert_eq!(sa_patch_st, StatusCode::FORBIDDEN);
+
+    let (sa_reset_st, _) = sa
+        .call(
+            &app,
+            Method::POST,
+            &format!("/api/v1/users/{}/reset-totp", a.operator),
+            None,
+        )
+        .await;
+    assert_eq!(sa_reset_st, StatusCode::FORBIDDEN);
+}

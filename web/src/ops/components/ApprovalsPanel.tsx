@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ListMore } from '@/components/ui/list-more';
 import { Textarea } from '@/components/ui/textarea';
+import { TONE_CLASSES } from '@/lib/tones';
 import { ApprovalVoteForm } from '@/shared/ApprovalVoteForm';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import { formatStatusLabel, getStatusOptions, isClosedStatusFromSchema } from '@/shared/ticketSchema';
@@ -46,26 +47,26 @@ const STATUS_META: Record<ApprovalStatus, { label: string; Icon: LucideIcon; cla
     label: 'Pending',
     Icon: Clock,
     className:
-      'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+      TONE_CLASSES.waiting,
   },
   approved: {
     label: 'Approved',
     Icon: CircleCheck,
     className:
-      'border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)]',
+      TONE_CLASSES.resolved,
   },
   rejected: {
     label: 'Rejected',
     Icon: CircleX,
     className:
-      'border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+      TONE_CLASSES.critical,
   },
   cancelled: { label: 'Cancelled', Icon: Ban, className: 'text-muted-foreground' },
   overridden: {
     label: 'Overridden',
     Icon: ShieldAlert,
     className:
-      'border-[var(--color-critical-border)] bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)]',
+      TONE_CLASSES.critical,
   },
 };
 

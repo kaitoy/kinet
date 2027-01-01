@@ -37,6 +37,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import { WorkspaceViewHeader, useDelayedPending } from '@/shared/DesignPrimitives';
 import { ApiClientError, apiFetch } from '@/shared/api';
@@ -819,7 +820,8 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
           <Alert
             role="status"
             aria-live="polite"
-            className="items-center border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+            variant="success"
+            className="items-center"
           >
             <CheckCircle2 aria-hidden="true" focusable="false" />
             <AlertDescription>{statusBanner}</AlertDescription>
@@ -1095,7 +1097,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                               {field.is_system && (
                                 <Badge
                                   variant="outline"
-                                  className="border-[var(--color-info-border)] bg-[var(--color-info-bg)] font-mono text-[0.6875rem] text-[var(--color-info-fg)]"
+                                  className={cn(TONE_CLASSES.info, 'font-mono text-[0.6875rem]')}
                                 >
                                   System
                                 </Badge>
@@ -1103,7 +1105,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                               {field.is_required && (
                                 <Badge
                                   variant="outline"
-                                  className="border-[var(--color-high-border)] bg-[var(--color-high-bg)] font-mono text-[0.6875rem] text-[var(--color-high-fg)]"
+                                  className={cn(TONE_CLASSES.high, 'font-mono text-[0.6875rem]')}
                                 >
                                   Required
                                 </Badge>
@@ -1111,7 +1113,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                               {field.requester_visible && (
                                 <Badge
                                   variant="outline"
-                                  className="border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.6875rem] text-[var(--color-on-accent-soft)]"
+                                  className={cn(TONE_CLASSES.accent, 'font-mono text-[0.6875rem]')}
                                 >
                                   Portal
                                 </Badge>
@@ -1119,7 +1121,7 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                               {!field.is_active && (
                                 <Badge
                                   variant="outline"
-                                  className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] font-mono text-[0.6875rem] text-[var(--color-waiting-fg)]"
+                                  className={cn(TONE_CLASSES.waiting, 'font-mono text-[0.6875rem]')}
                                 >
                                   Inactive
                                 </Badge>
@@ -1497,7 +1499,10 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                                   {opt.is_initial && (
                                     <Badge
                                       variant="outline"
-                                      className="border-[var(--color-info-border)] bg-[var(--color-info-bg)] font-mono text-[0.6875rem] text-[var(--color-info-fg)]"
+                                      className={cn(
+                                        TONE_CLASSES.info,
+                                        'font-mono text-[0.6875rem]',
+                                      )}
                                     >
                                       Initial
                                     </Badge>
@@ -1505,7 +1510,10 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                                   {opt.is_reopen_target && (
                                     <Badge
                                       variant="outline"
-                                      className="border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.6875rem] text-[var(--color-on-accent-soft)]"
+                                      className={cn(
+                                        TONE_CLASSES.accent,
+                                        'font-mono text-[0.6875rem]',
+                                      )}
                                     >
                                       Reopen Target
                                     </Badge>
@@ -1518,7 +1526,10 @@ export function FieldCustomizationView({ onBackToActive }: FieldCustomizationVie
                                   {!opt.is_active && (
                                     <Badge
                                       variant="outline"
-                                      className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] font-mono text-[0.6875rem] text-[var(--color-waiting-fg)]"
+                                      className={cn(
+                                        TONE_CLASSES.waiting,
+                                        'font-mono text-[0.6875rem]',
+                                      )}
                                     >
                                       Inactive
                                     </Badge>

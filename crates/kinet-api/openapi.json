@@ -2067,11 +2067,11 @@
         },
         "responses": {
           "200": {
-            "description": "Authenticated session with Bearer access token",
+            "description": "Authenticated session or pending TOTP challenge",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_AuthTokenResponse"
+                  "$ref": "#/components/schemas/ApiResponse_LoginResponse"
                 }
               }
             }
@@ -2143,6 +2143,77 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiResponse_LoginOptionsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login/totp": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Complete a pending two-step TOTP enrollment or verification challenge and issue a session.",
+        "operationId": "auth_login_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyLoginTotpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated session with Bearer access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AuthTokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed verification code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid code or expired/invalid challenge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account or tenant is inactive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed sign-in attempts; see Retry-After header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -2565,6 +2636,103 @@
           },
           "502": {
             "description": "SMTP relay failed to send the verification email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/me/totp": {
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Enable or disable TOTP multi-factor authentication for the authenticated user.",
+        "description": "Requires the current account password. Wrong current passwords count as failed sign-ins and\nreturn `400`, because `401` tells clients that the session itself is invalid. Active sessions\nremain signed in; disabling MFA clears the stored secret, invalidates remembered devices, and\nsends a clearing `kinet_totp_device` cookie.",
+        "operationId": "auth_update_my_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMyTotpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated authenticated user profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_UserProfileResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Current password is incorrect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account or tenant is inactive, or not allowed while impersonating",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Two-factor authentication is required by the tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Password hashing capacity temporarily exhausted; see Retry-After header",
             "content": {
               "application/json": {
                 "schema": {
@@ -3814,7 +3982,7 @@
         "tags": [
           "platform"
         ],
-        "summary": "List tenants. Fields: `id`, `slug`, `display_name`, `is_active`, `user_count`, `created_at`.",
+        "summary": "List tenants. Fields: `id`, `slug`, `display_name`, `is_active`, `require_mfa`, `user_count`, `created_at`.",
         "operationId": "platform_list_tenants",
         "parameters": [
           {
@@ -4053,7 +4221,7 @@
         "tags": [
           "platform"
         ],
-        "summary": "Rename, disable, or re-enable a tenant.",
+        "summary": "Rename, disable, re-enable, or change MFA enforcement for a tenant.",
         "operationId": "platform_update_tenant",
         "parameters": [
           {
@@ -4142,7 +4310,7 @@
           "platform"
         ],
         "summary": "List a tenant's users, to choose whom to impersonate.",
-        "description": "Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`, `created_at`,\n`updated_at`.",
+        "description": "Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`, `totp_enabled`,\n`totp_enrolled`, `created_at`, `updated_at`.",
         "operationId": "platform_list_tenant_users",
         "parameters": [
           {
@@ -7085,6 +7253,116 @@
         ]
       }
     },
+    "/api/v1/tenant/settings": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Get the current tenant's security settings.",
+        "operationId": "tenant_get_settings",
+        "responses": {
+          "200": {
+            "description": "Tenant security settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TenantSettingsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Update the current tenant's security settings without revoking active sessions.",
+        "operationId": "tenant_update_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated tenant security settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TenantSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/ticket-queues": {
       "get": {
         "tags": [
@@ -9375,7 +9653,7 @@
           "users"
         ],
         "summary": "List local user accounts, newest first by default.",
-        "description": "Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`, `created_at`,\n`updated_at`.",
+        "description": "Fields: `id`, `display_name`, `email`, `name_or_email`, `role`, `is_active`, `totp_enabled`,\n`totp_enrolled`, `created_at`, `updated_at`.",
         "operationId": "users_list",
         "parameters": [
           {
@@ -9625,7 +9903,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Update user metadata, role, or active status while guarding against last-admin lockout.",
+        "summary": "Update user metadata, role, active status, or MFA flag while guarding against last-admin lockout.",
         "operationId": "users_update",
         "parameters": [
           {
@@ -9701,7 +9979,7 @@
             }
           },
           "409": {
-            "description": "Duplicate email or last-active-admin conflict",
+            "description": "Duplicate email, last-active-admin, or tenant MFA enforcement conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -9861,6 +10139,75 @@
           },
           "503": {
             "description": "Password hashing capacity temporarily exhausted; see Retry-After header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}/reset-totp": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Clear a user's enrolled TOTP authenticator and revoke all active sessions.",
+        "description": "Leaves `totp_enabled` unchanged so users who have MFA enabled (or belong to a tenant with MFA\nenforcement) must enroll a new authenticator app at their next sign-in.",
+        "operationId": "users_reset_totp",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "User UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authenticator reset and active sessions revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_ManagedUserResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -10638,6 +10985,43 @@
           }
         }
       },
+      "ApiResponse_LoginResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthTokenResponse",
+                "description": "Completed authentication session (when MFA is not required or the device is remembered)."
+              },
+              {
+                "$ref": "#/components/schemas/TotpChallengeResponse",
+                "description": "Pending TOTP enrollment or verification challenge."
+              }
+            ],
+            "description": "Untagged response payload returned by `POST /api/v1/auth/login`."
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_ManagedUserResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -10656,6 +11040,8 @@
               "is_active",
               "email_verified",
               "avatar_style",
+              "totp_enabled",
+              "totp_enrolled",
               "created_at",
               "updated_at"
             ],
@@ -10709,6 +11095,14 @@
               "role": {
                 "type": "string",
                 "description": "Assigned authorization role (`\"admin\"`, `\"operator\"`, or `\"requester\"`)."
+              },
+              "totp_enabled": {
+                "type": "boolean",
+                "description": "Whether TOTP multi-factor authentication is enabled for this user."
+              },
+              "totp_enrolled": {
+                "type": "boolean",
+                "description": "Whether the user has completed TOTP authenticator enrollment."
               },
               "updated_at": {
                 "type": "string",
@@ -11605,6 +11999,8 @@
                     "is_active",
                     "email_verified",
                     "avatar_style",
+                    "totp_enabled",
+                    "totp_enrolled",
                     "created_at",
                     "updated_at"
                   ],
@@ -11658,6 +12054,14 @@
                     "role": {
                       "type": "string",
                       "description": "Assigned authorization role (`\"admin\"`, `\"operator\"`, or `\"requester\"`)."
+                    },
+                    "totp_enabled": {
+                      "type": "boolean",
+                      "description": "Whether TOTP multi-factor authentication is enabled for this user."
+                    },
+                    "totp_enrolled": {
+                      "type": "boolean",
+                      "description": "Whether the user has completed TOTP authenticator enrollment."
                     },
                     "updated_at": {
                       "type": "string",
@@ -12281,6 +12685,7 @@
                     "slug",
                     "display_name",
                     "is_active",
+                    "require_mfa",
                     "user_count",
                     "created_at",
                     "updated_at"
@@ -12300,6 +12705,10 @@
                     "is_active": {
                       "type": "boolean",
                       "description": "Users of an inactive tenant cannot sign in or refresh their session."
+                    },
+                    "require_mfa": {
+                      "type": "boolean",
+                      "description": "Whether all members of this tenant must authenticate with TOTP MFA."
                     },
                     "slug": {
                       "type": "string",
@@ -13831,6 +14240,7 @@
               "slug",
               "display_name",
               "is_active",
+              "require_mfa",
               "user_count",
               "created_at",
               "updated_at"
@@ -13851,6 +14261,10 @@
                 "type": "boolean",
                 "description": "Users of an inactive tenant cannot sign in or refresh their session."
               },
+              "require_mfa": {
+                "type": "boolean",
+                "description": "Whether all members of this tenant must authenticate with TOTP MFA."
+              },
               "slug": {
                 "type": "string",
                 "description": "Name typed at sign-in; fixed after creation."
@@ -13862,6 +14276,49 @@
               "user_count": {
                 "type": "integer",
                 "format": "int64"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_TenantSettingsResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Tenant-wide security settings returned by `GET` and `PATCH /api/v1/tenant/settings`.",
+            "required": [
+              "require_mfa",
+              "updated_at"
+            ],
+            "properties": {
+              "require_mfa": {
+                "type": "boolean",
+                "description": "Whether all members of the tenant must authenticate with TOTP MFA."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timestamp when the tenant settings were last updated."
               }
             }
           },
@@ -14622,7 +15079,10 @@
               "role",
               "is_active",
               "email_verified",
-              "avatar_style"
+              "avatar_style",
+              "totp_enabled",
+              "totp_enrolled",
+              "totp_required_by_tenant"
             ],
             "properties": {
               "avatar_style": {
@@ -14664,6 +15124,18 @@
               },
               "role": {
                 "type": "string"
+              },
+              "totp_enabled": {
+                "type": "boolean",
+                "description": "Whether TOTP multi-factor authentication is enabled for this user."
+              },
+              "totp_enrolled": {
+                "type": "boolean",
+                "description": "Whether the user has completed TOTP authenticator enrollment."
+              },
+              "totp_required_by_tenant": {
+                "type": "boolean",
+                "description": "Whether the user's tenant requires TOTP multi-factor authentication (always `false` for super admins)."
               }
             }
           },
@@ -15283,7 +15755,10 @@
           "email",
           "role",
           "email_verified",
-          "avatar_style"
+          "avatar_style",
+          "totp_enabled",
+          "totp_enrolled",
+          "totp_required_by_tenant"
         ],
         "properties": {
           "avatar_style": {
@@ -15322,6 +15797,18 @@
           },
           "role": {
             "type": "string"
+          },
+          "totp_enabled": {
+            "type": "boolean",
+            "description": "Whether TOTP multi-factor authentication is enabled for this user."
+          },
+          "totp_enrolled": {
+            "type": "boolean",
+            "description": "Whether the user has completed TOTP authenticator enrollment."
+          },
+          "totp_required_by_tenant": {
+            "type": "boolean",
+            "description": "Whether the user's tenant requires TOTP multi-factor authentication (always `false` for super admins)."
           }
         }
       },
@@ -16563,6 +17050,19 @@
           }
         }
       },
+      "LoginResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AuthTokenResponse",
+            "description": "Completed authentication session (when MFA is not required or the device is remembered)."
+          },
+          {
+            "$ref": "#/components/schemas/TotpChallengeResponse",
+            "description": "Pending TOTP enrollment or verification challenge."
+          }
+        ],
+        "description": "Untagged response payload returned by `POST /api/v1/auth/login`."
+      },
       "ManagedUserResponse": {
         "type": "object",
         "description": "User record returned by admin user management endpoints.",
@@ -16574,6 +17074,8 @@
           "is_active",
           "email_verified",
           "avatar_style",
+          "totp_enabled",
+          "totp_enrolled",
           "created_at",
           "updated_at"
         ],
@@ -16627,6 +17129,14 @@
           "role": {
             "type": "string",
             "description": "Assigned authorization role (`\"admin\"`, `\"operator\"`, or `\"requester\"`)."
+          },
+          "totp_enabled": {
+            "type": "boolean",
+            "description": "Whether TOTP multi-factor authentication is enabled for this user."
+          },
+          "totp_enrolled": {
+            "type": "boolean",
+            "description": "Whether the user has completed TOTP authenticator enrollment."
           },
           "updated_at": {
             "type": "string",
@@ -17828,6 +18338,7 @@
           "slug",
           "display_name",
           "is_active",
+          "require_mfa",
           "user_count",
           "created_at",
           "updated_at"
@@ -17848,6 +18359,10 @@
             "type": "boolean",
             "description": "Users of an inactive tenant cannot sign in or refresh their session."
           },
+          "require_mfa": {
+            "type": "boolean",
+            "description": "Whether all members of this tenant must authenticate with TOTP MFA."
+          },
           "slug": {
             "type": "string",
             "description": "Name typed at sign-in; fixed after creation."
@@ -17859,6 +18374,25 @@
           "user_count": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "TenantSettingsResponse": {
+        "type": "object",
+        "description": "Tenant-wide security settings returned by `GET` and `PATCH /api/v1/tenant/settings`.",
+        "required": [
+          "require_mfa",
+          "updated_at"
+        ],
+        "properties": {
+          "require_mfa": {
+            "type": "boolean",
+            "description": "Whether all members of the tenant must authenticate with TOTP MFA."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the tenant settings were last updated."
           }
         }
       },
@@ -18612,6 +19146,53 @@
           }
         }
       },
+      "TotpChallengeMode": {
+        "type": "string",
+        "description": "Mode of a pending two-step TOTP login challenge.",
+        "enum": [
+          "enroll",
+          "verify"
+        ]
+      },
+      "TotpChallengeResponse": {
+        "type": "object",
+        "description": "Challenge payload returned by `POST /api/v1/auth/login` when a second TOTP step is required.",
+        "required": [
+          "totp_required",
+          "mode",
+          "expires_in"
+        ],
+        "properties": {
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds until the pending challenge cookie expires.",
+            "minimum": 0
+          },
+          "mode": {
+            "$ref": "#/components/schemas/TotpChallengeMode",
+            "description": "Whether the caller must enroll a new authenticator (`\"enroll\"`) or verify an existing one (`\"verify\"`)."
+          },
+          "otpauth_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provisioning URI for authenticator apps during [`TotpChallengeMode::Enroll`]."
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Base32 TOTP secret for manual entry during [`TotpChallengeMode::Enroll`]."
+          },
+          "totp_required": {
+            "type": "boolean",
+            "description": "Always `true` when the caller must complete `POST /api/v1/auth/login/totp`."
+          }
+        }
+      },
       "UpdateCaptchaSettingsRequest": {
         "type": "object",
         "description": "Partial `PATCH` request body for updating the singleton CAPTCHA settings.",
@@ -18723,6 +19304,24 @@
           "avatar_style": {
             "type": "string",
             "description": "Selected seed-avatar variant (`\"emblem\"` or `\"critter\"`)."
+          }
+        }
+      },
+      "UpdateMyTotpRequest": {
+        "type": "object",
+        "description": "Request payload for `PATCH /api/v1/auth/me/totp`.",
+        "required": [
+          "enabled",
+          "current_password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "description": "Current account password required to confirm the change."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether TOTP multi-factor authentication should be enabled for the account."
           }
         }
       },
@@ -18886,6 +19485,26 @@
               "boolean",
               "null"
             ]
+          },
+          "require_mfa": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether all members of this tenant must authenticate with TOTP MFA."
+          }
+        }
+      },
+      "UpdateTenantSettingsRequest": {
+        "type": "object",
+        "description": "Request payload for `PATCH /api/v1/tenant/settings`.",
+        "properties": {
+          "require_mfa": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether all members of the tenant must authenticate with TOTP MFA."
           }
         }
       },
@@ -19011,6 +19630,13 @@
               "null"
             ],
             "description": "Updated authorization role (`\"admin\"`, `\"operator\"`, or `\"requester\"`)."
+          },
+          "totp_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Updated TOTP multi-factor authentication flag (`true` preserves enrollment; `false` clears it)."
           }
         }
       },
@@ -19145,7 +19771,10 @@
           "role",
           "is_active",
           "email_verified",
-          "avatar_style"
+          "avatar_style",
+          "totp_enabled",
+          "totp_enrolled",
+          "totp_required_by_tenant"
         ],
         "properties": {
           "avatar_style": {
@@ -19187,6 +19816,18 @@
           },
           "role": {
             "type": "string"
+          },
+          "totp_enabled": {
+            "type": "boolean",
+            "description": "Whether TOTP multi-factor authentication is enabled for this user."
+          },
+          "totp_enrolled": {
+            "type": "boolean",
+            "description": "Whether the user has completed TOTP authenticator enrollment."
+          },
+          "totp_required_by_tenant": {
+            "type": "boolean",
+            "description": "Whether the user's tenant requires TOTP multi-factor authentication (always `false` for super admins)."
           }
         }
       },
@@ -19219,6 +19860,23 @@
             "type": "string",
             "format": "date-time",
             "description": "UTC timestamp recorded in `users.email_verified_at`."
+          }
+        }
+      },
+      "VerifyLoginTotpRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/auth/login/totp`.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Six-digit RFC 6238 verification code (ASCII whitespace is ignored)."
+          },
+          "remember_device": {
+            "type": "boolean",
+            "description": "When `true`, issues a 30-day remembered-device cookie scoped to this user."
           }
         }
       }
@@ -19268,6 +19926,10 @@
     {
       "name": "users",
       "description": "Admin user account and user group management"
+    },
+    {
+      "name": "tenant",
+      "description": "Tenant-wide administration settings"
     },
     {
       "name": "platform",

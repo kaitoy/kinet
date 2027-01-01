@@ -44,6 +44,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import {
   KineticLogoMark,
@@ -76,6 +77,7 @@ import { ConflictToast } from './components/ConflictToast';
 import { CreateTicketModal } from './components/CreateTicketModal';
 import { DeliveryQueueView } from './components/DeliveryQueueView';
 import { FieldCustomizationView } from './components/FieldCustomizationView';
+import { SecuritySettingsView } from './components/SecuritySettingsView';
 import { TicketDetail } from './components/TicketDetail';
 import { TicketList } from './components/TicketList';
 import { TicketSidebar, type OpsView, type SidebarTicketView } from './components/TicketSidebar';
@@ -144,14 +146,14 @@ const SYNC_STATE_META: Record<
     label: 'Syncing',
     Icon: RefreshCw,
     badgeClass:
-      'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-on-accent-soft)]',
+      TONE_CLASSES.accent,
     iconClass: 'size-3 shrink-0 motion-safe:animate-spin',
   },
   connecting: {
     label: 'Connecting',
     Icon: Loader2,
     badgeClass:
-      'border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)]',
+      TONE_CLASSES.waiting,
     iconClass: 'size-3 shrink-0 motion-safe:animate-spin',
   },
   offline: {
@@ -922,6 +924,8 @@ function OpsWorkspaceShellContent({
                     onBackToActive={() => navigateToView('tickets')}
                     onSelfSessionRevoked={() => void onSignOut()}
                   />
+                ) : activeView === 'security' && isAdmin ? (
+                  <SecuritySettingsView onBackToActive={() => navigateToView('tickets')} />
                 ) : activeView === 'groups' && isAdmin ? (
                   <UserGroupsView
                     groups={groups}

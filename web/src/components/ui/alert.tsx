@@ -1,10 +1,11 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 import type { ComponentProps } from 'react';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 
 /**
- * Style variants for {@link Alert}, mapping `default` and `destructive` states to
- * workspace-aware OKLCH card and critical tokens.
+ * Style variants for {@link Alert}, mapping `default`, `destructive`, `info`, `success`, and
+ * `warning` states to workspace-aware OKLCH card, critical, info, resolved, and waiting tokens.
  */
 export const alertVariants = cva(
   'relative grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-[var(--radius-control)] border px-4 py-3 text-sm has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] has-[>svg]:gap-x-3 [&>svg]:size-4 [&>svg]:translate-y-0.5 [&>svg]:text-current',
@@ -12,8 +13,22 @@ export const alertVariants = cva(
     variants: {
       variant: {
         default: 'border-border bg-card text-card-foreground',
-        destructive:
-          'border-[var(--color-critical-border)] border-s-[3px] border-s-destructive bg-[var(--color-critical-bg)] text-[var(--color-critical-fg)] [&>svg]:text-[var(--color-critical-fg)] *:data-[slot=alert-description]:text-[var(--color-critical-fg)]',
+        destructive: [
+          TONE_CLASSES.critical,
+          'border-s-[3px] border-s-destructive [&>svg]:text-[var(--color-critical-fg)] *:data-[slot=alert-description]:text-[var(--color-critical-fg)]',
+        ],
+        info: [
+          TONE_CLASSES.info,
+          '[&>svg]:text-[var(--color-info-fg)] *:data-[slot=alert-description]:text-[var(--color-info-fg)]',
+        ],
+        success: [
+          TONE_CLASSES.resolved,
+          '[&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]',
+        ],
+        warning: [
+          TONE_CLASSES.waiting,
+          '[&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]',
+        ],
       },
     },
     defaultVariants: {

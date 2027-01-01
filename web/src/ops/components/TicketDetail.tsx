@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn, fromSelectValue, toSelectValue } from '@/lib/utils';
 import {
   AttachmentDropzone,
@@ -997,7 +998,7 @@ export function TicketDetail({
           {currentTicket.is_archived && (
             <Badge
               variant="outline"
-              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] font-mono text-[0.71875rem] text-[var(--color-waiting-fg)]"
+              className={cn(TONE_CLASSES.waiting, 'font-mono text-[0.71875rem]')}
             >
               <Archive className="size-3 shrink-0" aria-hidden="true" focusable="false" />
               <span>Archived</span>
@@ -1021,7 +1022,10 @@ export function TicketDetail({
         {readOnlyProp && !workspaceReadOnly && (
           <div
             role="status"
-            className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-info-border)] bg-[var(--color-info-bg)] px-3 py-2 text-xs font-medium text-[var(--color-info-fg)]"
+            className={cn(
+              TONE_CLASSES.info,
+              'flex items-center gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-xs font-medium',
+            )}
           >
             <Lock className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
             <span>
@@ -1033,7 +1037,10 @@ export function TicketDetail({
         {!readOnly && !closed && (approvalVoidable || overrideVoidable) && (
           <div
             role="note"
-            className="flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] px-3 py-2 text-xs font-medium text-[var(--color-waiting-fg)]"
+            className={cn(
+              TONE_CLASSES.waiting,
+              'flex items-center gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-xs font-medium',
+            )}
           >
             <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
             <span>

@@ -1,5 +1,7 @@
 import { Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { TONE_CLASSES } from '@/lib/tones';
+import { cn } from '@/lib/utils';
 
 /**
  * Props for {@link SuggestionChip}.
@@ -44,7 +46,12 @@ export function SuggestionChip({
   const confidencePercentLabel = formatConfidencePercent(confidence);
 
   return (
-    <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-md border border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] px-2.5 py-1.5 text-[0.8125rem] text-[var(--color-on-accent-soft)]">
+    <div
+      className={cn(
+        TONE_CLASSES.accent,
+        'mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-md border px-2.5 py-1.5 text-[0.8125rem]',
+      )}
+    >
       <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
         <Sparkles className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
         <span className="font-semibold">Suggested:</span>{' '}

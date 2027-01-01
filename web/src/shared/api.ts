@@ -13,7 +13,11 @@ import type {
   AuthSessionResponse,
   CurrentUser,
   FieldConflict,
+  LoginApiResponse,
+  ManagedUserRecord,
+  TenantSettings,
   TenantSummary,
+  TotpChallengeResponse,
 } from './types';
 
 /** Returns a user-facing message for an unknown thrown value, or `fallback` when it has none. */
@@ -53,6 +57,7 @@ const PENDING_LOGOUT_KEY = 'kinet:pending_logout';
 
 const NO_REFRESH_PATHS = new Set([
   '/api/v1/auth/login',
+  '/api/v1/auth/login/totp',
   '/api/v1/auth/refresh',
   '/api/v1/auth/logout',
   '/api/v1/auth/verify-email',
@@ -525,6 +530,50 @@ async function apiFetchResponse(path: string, init?: RequestInit): Promise<Respo
 /** Performs an authenticated request and returns the `data` of the successful `{ meta, data, error }` body. */
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return parseSuccessBody<T>(await apiFetchResponse(path, init));
+}
+
+/** Returns whether a `POST /api/v1/auth/login` response requires a second TOTP step. */
+export function isTotpChallengeResponse(value: LoginApiResponse): value is TotpChallengeResponse {
+  return 'totp_required' in value;
+}
+
+/**
+ * Enables or disables TOTP MFA for the signed-in user via `PATCH /api/v1/auth/me/totp`,
+ * confirmed by their current password.
+ */
+export async function updateMyTotp(
+  enabled: boolean,
+  currentPassword: string,
+): Promise<CurrentUser> {
+  return apiFetch<CurrentUser>('/api/v1/auth/me/totp', {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled, current_password: currentPassword }),
+  });
+}
+
+/** Fetches the current tenant's security settings via `GET /api/v1/tenant/settings`. */
+export async function getTenantSettings(): Promise<TenantSettings> {
+  return apiFetch<TenantSettings>('/api/v1/tenant/settings');
+}
+
+/** Updates the current tenant's security settings via `PATCH /api/v1/tenant/settings`. */
+export async function updateTenantSettings(patch: {
+  require_mfa: boolean;
+}): Promise<TenantSettings> {
+  return apiFetch<TenantSettings>('/api/v1/tenant/settings', {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+/**
+ * Resets a tenant user's enrolled authenticator and revokes their active sessions via
+ * `POST /api/v1/users/{id}/reset-totp`.
+ */
+export async function resetUserTotp(userId: string): Promise<ManagedUserRecord> {
+  return apiFetch<ManagedUserRecord>(`/api/v1/users/${encodeURIComponent(userId)}/reset-totp`, {
+    method: 'POST',
+  });
 }
 
 /**

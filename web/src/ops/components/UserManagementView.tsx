@@ -8,6 +8,7 @@ import {
   Power,
   RotateCcw,
   Search,
+  ShieldOff,
   UserPlus,
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -25,8 +26,10 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useColumnVisibility } from '@/lib/useColumnVisibility';
+import { TONE_CLASSES } from '@/lib/tones';
 import { cn } from '@/lib/utils';
 import {
+  MfaBadge,
   RoleBadge,
   UserStatusBadge,
   WorkspaceViewHeader,
@@ -40,13 +43,16 @@ import {
   USER_ROLE_LABELS,
   type ManagedUserRecord,
   type Page,
+  type TenantSettings,
   type UserRole,
 } from '@/shared/types';
+import { useApiResource } from '@/shared/useApiResource';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import {
   CreateUserDialog,
   EditUserDialog,
   ResetPasswordDialog,
+  ResetTotpDialog,
   ToggleUserActiveDialog,
 } from './UserManagementDialogs';
 import { EditOnly } from '../readOnly';
@@ -59,6 +65,7 @@ interface UserFilterState {
   email: string;
   role: UserRole | '';
   isActive: '' | 'true' | 'false';
+  totpEnrolled: '' | 'true' | 'false';
   sort: DataTableSort | null;
 }
 
@@ -68,6 +75,7 @@ const INITIAL_FILTERS: UserFilterState = {
   email: '',
   role: '',
   isActive: '',
+  totpEnrolled: '',
   sort: null,
 };
 
@@ -82,6 +90,7 @@ function hasFilterValues(filters: UserFilterState): boolean {
       filters.email.trim() ||
       filters.role ||
       filters.isActive !== '' ||
+      filters.totpEnrolled !== '' ||
       filters.sort,
   );
 }
@@ -123,6 +132,9 @@ export function UserManagementView({
   const [editingUser, setEditingUser] = useState<ManagedUserRecord | null>(null);
   const [togglingUser, setTogglingUser] = useState<ManagedUserRecord | null>(null);
   const [resettingUser, setResettingUser] = useState<ManagedUserRecord | null>(null);
+  const [resettingTotpUser, setResettingTotpUser] = useState<ManagedUserRecord | null>(null);
+  const tenantRequireMfa =
+    useApiResource<TenantSettings>('/api/v1/tenant/settings').data?.require_mfa ?? false;
 
   const abortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
@@ -146,6 +158,7 @@ export function UserManagementView({
           ['email', 'like', filters.email],
           ['role', 'eq', filters.role],
           ['is_active', 'eq', filters.isActive],
+          ['totp_enrolled', 'eq', filters.totpEnrolled],
         ],
         sort: filters.sort,
         limit: PAGE_SIZE,
@@ -230,6 +243,8 @@ export function UserManagementView({
             return { ...prev, role: scalar as UserRole | '' };
           case 'is_active':
             return { ...prev, isActive: scalar as '' | 'true' | 'false' };
+          case 'totp_enrolled':
+            return { ...prev, totpEnrolled: scalar as '' | 'true' | 'false' };
           default:
             return prev;
         }
@@ -270,7 +285,7 @@ export function UserManagementView({
               {isSelf && (
                 <Badge
                   variant="outline"
-                  className="shrink-0 border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] font-mono text-[0.71875rem] text-[var(--color-on-accent-soft)]"
+                  className={cn(TONE_CLASSES.accent, 'shrink-0 font-mono text-[0.71875rem]')}
                 >
                   (You)
                 </Badge>
@@ -319,6 +334,30 @@ export function UserManagementView({
           ],
         },
         cell: (entry) => <UserStatusBadge isActive={entry.is_active} />,
+      },
+      {
+        id: 'totp_enrolled',
+        header: '2FA',
+        visibility: 'default',
+        noTruncate: true,
+        sortKey: 'totp_enrolled',
+        filterKey: 'totp_enrolled',
+        filter: {
+          kind: 'select',
+          allLabel: 'All 2FA states',
+          options: [
+            { value: 'true', label: 'Enrolled' },
+            { value: 'false', label: 'Not enrolled' },
+          ],
+        },
+        cell: (entry) =>
+          entry.totp_enrolled ? (
+            <MfaBadge state="enrolled" />
+          ) : entry.totp_enabled || tenantRequireMfa ? (
+            <MfaBadge state="pending" />
+          ) : (
+            <span className="text-xs text-muted-foreground">Off</span>
+          ),
       },
       {
         id: 'created_at',
@@ -380,6 +419,18 @@ export function UserManagementView({
                 <KeyRound className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
                 <span>Reset Password</span>
               </Button>
+              {entry.totp_enrolled && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  aria-label={`Reset 2FA for ${entry.display_name}`}
+                  onClick={() => setResettingTotpUser(entry)}
+                >
+                  <ShieldOff className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
+                  <span>Reset 2FA</span>
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -399,7 +450,7 @@ export function UserManagementView({
         ),
       },
     ],
-    [currentUserId],
+    [currentUserId, tenantRequireMfa],
   );
 
   const { visibleColumns, options, selected, setSelected, reset, customized } =
@@ -411,6 +462,7 @@ export function UserManagementView({
       email: submittedFilters.email,
       role: submittedFilters.role,
       is_active: submittedFilters.isActive,
+      totp_enrolled: submittedFilters.totpEnrolled,
     }),
     [submittedFilters],
   );
@@ -497,7 +549,8 @@ export function UserManagementView({
         <Alert
           role="status"
           aria-live="polite"
-          className="items-center border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+          variant="success"
+          className="items-center"
         >
           <CheckCircle2 aria-hidden="true" focusable="false" />
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -594,6 +647,7 @@ export function UserManagementView({
         open={editingUser !== null}
         user={editingUser}
         currentUserId={currentUserId}
+        tenantRequireMfa={tenantRequireMfa}
         onClose={() => setEditingUser(null)}
         onUpdated={(updated, sessionRevokedForSelf) => {
           if (sessionRevokedForSelf) {
@@ -634,6 +688,23 @@ export function UserManagementView({
           }
           setStatusMessage(
             `Password reset for ${targetUser.display_name} (${targetUser.email}). Active sessions have been revoked.`,
+          );
+          void fetchUsers(submittedFilters, offset);
+        }}
+      />
+
+      <ResetTotpDialog
+        open={resettingTotpUser !== null}
+        user={resettingTotpUser}
+        currentUserId={currentUserId}
+        onClose={() => setResettingTotpUser(null)}
+        onResetComplete={(updated, sessionRevokedForSelf) => {
+          if (sessionRevokedForSelf) {
+            onSelfSessionRevoked?.();
+            return;
+          }
+          setStatusMessage(
+            `Reset 2FA for ${updated.display_name} (${updated.email}). Active sessions have been revoked.`,
           );
           void fetchUsers(submittedFilters, offset);
         }}

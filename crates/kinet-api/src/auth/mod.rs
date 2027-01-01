@@ -8,6 +8,8 @@ pub mod rate_limit;
 pub mod routes;
 /// Refresh-token rotation, tenant selection, and impersonation of the current session.
 pub mod session;
+/// RFC 6238 TOTP cryptography, encrypted MFA cookies, and secret key rotation.
+pub mod totp;
 
 use std::fmt;
 use std::str::FromStr;
@@ -213,8 +215,10 @@ pub async fn seed_operator(
 }
 
 /// Create or update an active account with `role`, in the default tenant unless it is a super
-/// admin, who belongs to no tenant. Updating an account signs it out everywhere, because this is
-/// the only way to reset a super admin's password.
+/// admin, who belongs to no tenant. Updating an account signs it out everywhere, clears any stored
+/// TOTP secret (while preserving `totp_enabled` so the user must re-enroll), and bumps
+/// `totp_device_epoch` to invalidate remembered-device cookies, because this is the only way to
+/// recover a super admin's password or lost authenticator.
 pub async fn seed_user_with_role(
     pool: &PgPool,
     email: &str,
@@ -243,16 +247,18 @@ pub async fn seed_user_with_role(
     .await?;
 
     let user_id = if let Some(id) = existing_id {
-        sqlx::query(
+        sqlx::query(&format!(
             "UPDATE users
              SET display_name = $2,
                  email = $3,
                  role = $4,
                  is_active = TRUE,
                  email_verified_at = COALESCE(email_verified_at, NOW()),
+                 {},
                  updated_at = NOW()
              WHERE id = $1",
-        )
+            totp::CLEAR_AUTHENTICATOR_SQL
+        ))
         .bind(id)
         .bind(trimmed_name)
         .bind(&normalized_email)

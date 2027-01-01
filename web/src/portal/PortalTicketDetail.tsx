@@ -23,6 +23,8 @@ import { RetryAlert } from '@/components/ui/retry-alert';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
+import { TONE_CLASSES } from '@/lib/tones';
+import { cn } from '@/lib/utils';
 import {
   PriorityBadge,
   StatusPill,
@@ -397,7 +399,7 @@ export function PortalTicketDetail({
       {statusNotice ? (
         <Alert
           role="status"
-          className="border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] text-[var(--color-resolved-fg)] [&>svg]:text-[var(--color-resolved-fg)] *:data-[slot=alert-description]:text-[var(--color-resolved-fg)]"
+          variant="success"
         >
           <CheckCircle2 aria-hidden="true" focusable="false" />
           <AlertDescription>{statusNotice}</AlertDescription>
@@ -573,7 +575,7 @@ export function PortalTicketDetail({
                         </strong>
                         <Badge
                           variant="outline"
-                          className="border-[var(--color-resolved-border)] bg-[var(--color-resolved-bg)] font-mono text-[0.71875rem] text-[var(--color-resolved-fg)]"
+                          className={cn(TONE_CLASSES.resolved, 'font-mono text-[0.71875rem]')}
                         >
                           Public
                         </Badge>
@@ -613,7 +615,7 @@ export function PortalTicketDetail({
               {canAutoResume ? (
                 <Alert
                   role={undefined}
-                  className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+                  variant="warning"
                 >
                   <Info aria-hidden="true" focusable="false" />
                   <AlertDescription>

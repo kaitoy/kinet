@@ -9,11 +9,12 @@ A **super admin** (`super_admin` role) runs the deployment as a whole. The accou
 
 ## Tenants {#tenants}
 
-**Tenants** lists every tenant with its user count and status. Select a column header to sort or filter the list. Sorting and filtering cover all tenants, and the list shows 25 of them per page. The user list of a tenant and **Impersonation History** work the same way.
+**Tenants** lists every tenant with its user count, status, and **MFA** policy (**Required** or **Optional**). Select a column header to sort or filter the list (including filtering **MFA** by **Required** or **Optional**). Sorting and filtering cover all tenants, and the list shows 25 of them per page. The user list of a tenant and **Impersonation History** work the same way.
 
 - **New Tenant** creates a tenant with the built-in ticket fields and its first admin, who then adds the other accounts. The tenant name is typed at sign-in and cannot be changed later. The display name can. If the deployment sets a [tenant limit](../operations/configuration.md), creating a tenant fails once it is reached.
 - Organizations can also create their own tenant when [sign-up](../getting-started/initial-setup.md#sign-up) is turned on. Such tenants appear in the same list.
-- Open a tenant to rename it, to disable or enable it, and to find its users. **Find a user** searches names and email addresses together.
+- Open a tenant to rename it, to toggle **Require multi-factor authentication**, to disable or enable it, and to find its users. **Find a user** searches names and email addresses together.
+- **Require multi-factor authentication** takes effect at the next password sign-in: existing active sessions remain signed in, members without an authenticator app must enroll the next time they sign in with their password, and members cannot disable two-factor authentication on their **Profile** page while enforcement is enabled.
 - **Disable Tenant** blocks sign-in for all of the tenant's users. Those already signed in lose access within 15 minutes. No data is deleted.
 
 ## Browsing a tenant {#browsing-a-tenant}
@@ -29,9 +30,15 @@ To make changes, or to see exactly what one person sees, open the tenant and sel
 - Once an impersonation ends, no more changes can be made through it, not even from another browser tab.
 - Signing out also ends the impersonation. So does disabling the user or their tenant, within 15 minutes.
 - Super admins cannot be impersonated.
-- You cannot change the impersonated user's password.
+- You cannot change the impersonated user's password or two-factor authentication setting.
 
 Leaving a tenant or an impersonation removes the tenant's data from your browser.
+
+## Super admin two-factor authentication {#super-admin-mfa}
+
+Super administrators are unaffected by any tenant's **Require multi-factor authentication** setting and manage their own two-factor authentication from **Profile** (`/platform/profile`). See [Two-factor authentication (TOTP MFA)](../architecture/authentication.md#two-factor-authentication) for how enrollment, verification, and remembered devices work.
+
+If a super administrator loses access to their authenticator app, re-run `kinet-api seed-super-admin` from the server command line (see [Initial setup](../getting-started/initial-setup.md#seeding-a-super-admin)). Re-running the command resets the super admin's password, revokes active sessions, clears the stored authenticator and remembered devices, and prompts them to enroll a new authenticator app at their next sign-in.
 
 ## Email delivery {#email-delivery}
 

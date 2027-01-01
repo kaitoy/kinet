@@ -571,6 +571,10 @@ export interface ManagedUserRecord {
   avatar_style: AvatarStyle;
   /** Timestamp when the user's custom avatar image was last updated (`null` when unset). */
   avatar_updated_at?: string | null;
+  /** Whether TOTP multi-factor authentication is enabled for this user. */
+  totp_enabled: boolean;
+  /** Whether the user has completed TOTP authenticator enrollment. */
+  totp_enrolled: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -598,6 +602,12 @@ export interface CurrentUser {
   avatar_style: AvatarStyle;
   /** Timestamp when the signed-in user's custom avatar image was last updated (`null` when unset). */
   avatar_updated_at?: string | null;
+  /** Whether TOTP multi-factor authentication is enabled for the signed-in user. */
+  totp_enabled?: boolean;
+  /** Whether the signed-in user has completed TOTP authenticator enrollment. */
+  totp_enrolled?: boolean;
+  /** Whether the signed-in user's tenant requires TOTP multi-factor authentication. */
+  totp_required_by_tenant?: boolean;
 }
 
 /** Response returned by `POST /api/v1/auth/verify-email`. */
@@ -619,8 +629,18 @@ export interface TenantSummary {
 /** Tenant as managed by super admins. */
 export interface PlatformTenant extends TenantSummary {
   is_active: boolean;
+  /** Whether all members of the tenant must authenticate with TOTP MFA. */
+  require_mfa: boolean;
   user_count: number;
   created_at: string;
+  updated_at: string;
+}
+
+/** Tenant-level security policy returned by `GET` and `PATCH /api/v1/tenant/settings`. */
+export interface TenantSettings {
+  /** Whether all members of the tenant must authenticate with TOTP MFA. */
+  require_mfa: boolean;
+  /** ISO-8601 UTC timestamp when the tenant settings were last updated. */
   updated_at: string;
 }
 
@@ -723,6 +743,26 @@ export interface SignupRequest {
   /** Optional CAPTCHA verification token required when a CAPTCHA provider is active. */
   captcha_token?: string;
 }
+
+/** Mode of a pending TOTP challenge returned by `POST /api/v1/auth/login`. */
+export type TotpChallengeMode = 'enroll' | 'verify';
+
+/** Pending TOTP enrollment or verification challenge returned by `POST /api/v1/auth/login`. */
+export interface TotpChallengeResponse {
+  /** Always `true` when step 2 (`POST /api/v1/auth/login/totp`) is required. */
+  totp_required: true;
+  /** Whether the user must enroll a new authenticator (`'enroll'`) or verify an existing one (`'verify'`). */
+  mode: TotpChallengeMode;
+  /** Provisioning URI for authenticator apps when `mode` is `'enroll'`. */
+  otpauth_uri?: string | null;
+  /** Base32 TOTP secret for manual entry when `mode` is `'enroll'`. */
+  secret?: string | null;
+  /** Seconds until the pending challenge cookie expires. */
+  expires_in: number;
+}
+
+/** Untagged response returned by `POST /api/v1/auth/login`. */
+export type LoginApiResponse = AuthSessionResponse | TotpChallengeResponse;
 
 export interface AuthSessionResponse {
   access_token: string;

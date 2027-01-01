@@ -29,6 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import {
   MAX_PASSWORD_BYTES,
@@ -38,7 +39,13 @@ import {
   validateNewPassword,
 } from '@/shared/PasswordFields';
 import { UserAvatar } from '@/shared/UserAvatar';
-import { ApiClientError, apiFetch, updateCurrentUser } from '@/shared/api';
+import {
+  ApiClientError,
+  apiFetch,
+  getSessionEpoch,
+  resetUserTotp,
+  updateCurrentUser,
+} from '@/shared/api';
 import { normalizeAvatarStyle } from '@/shared/avatarGenerator';
 import {
   AVATAR_STYLES,
@@ -530,6 +537,8 @@ export interface EditUserDialogProps {
   user: ManagedUserRecord | null;
   /** Signed-in admin user ID for self-demotion session revocation detection. */
   currentUserId: string;
+  /** Whether the tenant security policy requires MFA for every member. */
+  tenantRequireMfa?: boolean;
   /** Called to close the modal dialog. */
   onClose: () => void;
   /**
@@ -540,13 +549,15 @@ export interface EditUserDialogProps {
 }
 
 /**
- * Accessible modal dialog for editing a user's display name, email, or role via
- * `PATCH /api/v1/users/{id}`, surfacing role-downgrade warnings and conflict errors inline.
+ * Accessible modal dialog for editing a user's display name, email, role, avatar style,
+ * or two-factor authentication setting via `PATCH /api/v1/users/{id}`, surfacing
+ * role-downgrade warnings and conflict errors inline.
  */
 export function EditUserDialog({
   open,
   user,
   currentUserId,
+  tenantRequireMfa = false,
   onClose,
   onUpdated,
 }: EditUserDialogProps) {
@@ -559,6 +570,7 @@ export function EditUserDialog({
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('operator');
   const [avatarStyle, setAvatarStyle] = useState<AvatarStyle>('emblem');
+  const [totpEnabled, setTotpEnabled] = useState(false);
 
   const [displayNameError, setDisplayNameError] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -575,6 +587,7 @@ export function EditUserDialog({
       setEmail(user.email);
       setRole(user.role);
       setAvatarStyle(normalizeAvatarStyle(user.avatar_style));
+      setTotpEnabled(Boolean(user.totp_enabled));
       setDisplayNameError(null);
       setEmailError(null);
       setSubmitError(null);
@@ -615,6 +628,7 @@ export function EditUserDialog({
       email?: string;
       role?: UserRole;
       avatar_style?: AvatarStyle;
+      totp_enabled?: boolean;
     } = {};
 
     if (trimmedName !== user.display_name) {
@@ -629,12 +643,16 @@ export function EditUserDialog({
     if (avatarStyle !== normalizeAvatarStyle(user.avatar_style)) {
       patchPayload.avatar_style = avatarStyle;
     }
+    if (!tenantRequireMfa && totpEnabled !== user.totp_enabled) {
+      patchPayload.totp_enabled = totpEnabled;
+    }
 
     if (Object.keys(patchPayload).length === 0) {
       onClose();
       return;
     }
 
+    const expectedEpoch = getSessionEpoch();
     const isCurrentSubmission = submissionGuard.begin();
     setIsSubmitting(true);
     try {
@@ -651,12 +669,17 @@ export function EditUserDialog({
       const sessionRevokedForSelf =
         isSelf && ROLE_PRIVILEGE_RANK[updated.role] < ROLE_PRIVILEGE_RANK[user.role];
       if (isSelf && !sessionRevokedForSelf) {
-        updateCurrentUser({
-          display_name: updated.display_name,
-          email: updated.email,
-          role: updated.role,
-          avatar_style: normalizeAvatarStyle(updated.avatar_style),
-        });
+        updateCurrentUser(
+          {
+            display_name: updated.display_name,
+            email: updated.email,
+            role: updated.role,
+            avatar_style: normalizeAvatarStyle(updated.avatar_style),
+            totp_enabled: updated.totp_enabled,
+            totp_enrolled: updated.totp_enrolled,
+          },
+          expectedEpoch,
+        );
       }
       onUpdated(updated, sessionRevokedForSelf);
       onClose();
@@ -840,10 +863,41 @@ export function EditUserDialog({
             </div>
           </div>
 
+          <div className="flex flex-col gap-1.5 rounded-[var(--radius-control)] border border-border bg-muted/30 p-3">
+            <div className="flex items-center justify-between gap-3">
+              <Label
+                htmlFor={`${idPrefix}-totp-enabled`}
+                className="text-[0.8125rem] font-semibold text-foreground"
+              >
+                Two-factor authentication
+              </Label>
+              <Switch
+                id={`${idPrefix}-totp-enabled`}
+                checked={tenantRequireMfa || totpEnabled}
+                disabled={isSubmitting || tenantRequireMfa}
+                aria-describedby={`${idPrefix}-totp-enabled-desc`}
+                onCheckedChange={(checked) => {
+                  setTotpEnabled(checked);
+                  setSubmitError(null);
+                }}
+              />
+            </div>
+            <p
+              id={`${idPrefix}-totp-enabled-desc`}
+              className="text-xs leading-relaxed text-muted-foreground"
+            >
+              {tenantRequireMfa
+                ? 'Required by tenant security policy. To recover a lost authenticator app, use Reset 2FA.'
+                : user.totp_enrolled
+                  ? 'Authenticator app is enrolled. Turning this off clears the authenticator and invalidates remembered devices.'
+                  : 'When enabled, the user will set up an authenticator app at their next sign-in.'}
+            </p>
+          </div>
+
           {isRoleDowngrade && (
             <Alert
               role={undefined}
-              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+              variant="warning"
             >
               <AlertTriangle aria-hidden="true" focusable="false" />
               <AlertDescription>
@@ -865,6 +919,148 @@ export function EditUserDialog({
         </form>
       )}
     </UserDialogFrame>
+  );
+}
+
+interface ConfirmUserDialogProps {
+  /** Identifies what is being confirmed while the dialog is open; `null` closes it. */
+  activeKey: string | null;
+  title: ReactNode;
+  description: ReactNode;
+  /** Consequence to highlight, if any. */
+  warning?: ReactNode;
+  confirmLabel: string;
+  submittingLabel: string;
+  destructive: boolean;
+  /** Message for a failure that has none of its own. */
+  errorFallback: string;
+  /** Sends the request and returns what to do with its result, skipped if the dialog moved on. */
+  onConfirm: () => Promise<() => void>;
+  onClose: () => void;
+}
+
+/**
+ * Confirmation `AlertDialog` for an action on a user, retaining errors inline and preventing
+ * dismissal while a request is in flight.
+ */
+function ConfirmUserDialog({
+  activeKey,
+  title,
+  description,
+  warning,
+  confirmLabel,
+  submittingLabel,
+  destructive,
+  errorFallback,
+  onConfirm,
+  onClose,
+}: ConfirmUserDialogProps) {
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevActiveKeyRef = useRef<string | null>(null);
+
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const submissionGuard = useDialogSubmissionGuard(activeKey);
+  useEffect(() => {
+    if (!activeKey) {
+      setIsSubmitting(false);
+    } else if (prevActiveKeyRef.current !== activeKey) {
+      setSubmitError(null);
+      setIsSubmitting(false);
+    }
+    prevActiveKeyRef.current = activeKey;
+  }, [activeKey]);
+
+  async function handleConfirm() {
+    if (!activeKey || isSubmitting) {
+      return;
+    }
+    const isCurrentSubmission = submissionGuard.begin();
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      const applyResult = await onConfirm();
+      if (!isCurrentSubmission()) {
+        return;
+      }
+      applyResult();
+      onClose();
+    } catch (error) {
+      if (!isCurrentSubmission()) {
+        return;
+      }
+      setSubmitError(formatMutationError(error, errorFallback));
+    } finally {
+      if (isCurrentSubmission()) {
+        setIsSubmitting(false);
+      }
+    }
+  }
+
+  return (
+    <AlertDialog
+      open={activeKey !== null}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !isSubmitting) {
+          onClose();
+        }
+      }}
+    >
+      <AlertDialogContent
+        className="sm:max-w-[32rem]"
+        onOpenAutoFocus={(event) => {
+          if (cancelBtnRef.current) {
+            event.preventDefault();
+            cancelBtnRef.current.focus();
+          }
+        }}
+        onEscapeKeyDown={(event) => {
+          if (isSubmitting) {
+            event.preventDefault();
+          }
+        }}
+      >
+        <AlertDialogHeader className="text-start">
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription className="text-foreground">{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+
+        {submitError && (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" focusable="false" />
+            <AlertDescription>{submitError}</AlertDescription>
+          </Alert>
+        )}
+
+        {warning && (
+          <Alert
+            role={undefined}
+            variant="warning"
+          >
+            <AlertTriangle aria-hidden="true" focusable="false" />
+            <AlertDescription>{warning}</AlertDescription>
+          </Alert>
+        )}
+
+        <AlertDialogFooter className="pt-1">
+          <AlertDialogCancel ref={cancelBtnRef} type="button" disabled={isSubmitting}>
+            Cancel
+          </AlertDialogCancel>
+          <AlertDialogAction
+            type="button"
+            disabled={isSubmitting}
+            className={cn('min-w-32', destructive && buttonVariants({ variant: 'destructive' }))}
+            onClick={(event) => {
+              event.preventDefault();
+              void handleConfirm();
+            }}
+          >
+            {isSubmitting ? submittingLabel : confirmLabel}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -897,159 +1093,53 @@ export function ToggleUserActiveDialog({
   onClose,
   onUpdated,
 }: ToggleUserActiveDialogProps) {
-  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
-  const prevOpenUserKeyRef = useRef<string | null>(null);
-
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const activeUserKey = open && user ? `${user.id}:${String(user.is_active)}` : null;
-  const submissionGuard = useDialogSubmissionGuard(activeUserKey);
-  useEffect(() => {
-    if (!activeUserKey) {
-      setIsSubmitting(false);
-    } else if (prevOpenUserKeyRef.current !== activeUserKey) {
-      setSubmitError(null);
-      setIsSubmitting(false);
-    }
-    prevOpenUserKeyRef.current = activeUserKey;
-  }, [activeUserKey]);
-
-  const targetActive = user ? !user.is_active : false;
-  const isSelf = Boolean(user && user.id === currentUserId);
-  const title = targetActive ? 'Activate User' : 'Deactivate User';
-
-  async function handleConfirm() {
-    if (!user || isSubmitting) {
-      return;
-    }
-    const isCurrentSubmission = submissionGuard.begin();
-    setIsSubmitting(true);
-    setSubmitError(null);
-    try {
-      const updated = await apiFetch<ManagedUserRecord>(
-        `/api/v1/users/${encodeURIComponent(user.id)}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ is_active: targetActive }),
-        },
-      );
-      if (!isCurrentSubmission()) {
-        return;
-      }
-      const sessionRevokedForSelf = isSelf && !updated.is_active;
-      onUpdated(updated, sessionRevokedForSelf);
-      onClose();
-    } catch (error) {
-      if (!isCurrentSubmission()) {
-        return;
-      }
-      setSubmitError(
-        formatMutationError(
-          error,
-          targetActive ? 'Unable to activate user.' : 'Unable to deactivate user.',
-        ),
-      );
-    } finally {
-      if (isCurrentSubmission()) {
-        setIsSubmitting(false);
-      }
-    }
+  if (!user) {
+    return null;
   }
+  const targetActive = !user.is_active;
+  const isSelf = user.id === currentUserId;
 
   return (
-    <AlertDialog
-      open={open && user !== null}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen && !isSubmitting) {
-          onClose();
-        }
-      }}
-    >
-      <AlertDialogContent
-        className="sm:max-w-[32rem]"
-        onOpenAutoFocus={(event) => {
-          if (cancelBtnRef.current) {
-            event.preventDefault();
-            cancelBtnRef.current.focus();
-          }
-        }}
-        onEscapeKeyDown={(event) => {
-          if (isSubmitting) {
-            event.preventDefault();
-          }
-        }}
-      >
-        {user && (
+    <ConfirmUserDialog
+      activeKey={open ? `${user.id}:${String(user.is_active)}` : null}
+      title={targetActive ? 'Activate User' : 'Deactivate User'}
+      description={
+        targetActive ? (
           <>
-            <AlertDialogHeader className="text-start">
-              <AlertDialogTitle>{title}</AlertDialogTitle>
-              <AlertDialogDescription className="text-foreground">
-                {targetActive ? (
-                  <>
-                    Are you sure you want to activate <strong>{user.display_name}</strong> (
-                    {user.email})? Activating this account restores sign-in access with the{' '}
-                    {USER_ROLE_LABELS[user.role]} role.
-                  </>
-                ) : (
-                  <>
-                    Are you sure you want to deactivate <strong>{user.display_name}</strong> (
-                    {user.email})?
-                  </>
-                )}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-
-            {submitError && (
-              <Alert variant="destructive">
-                <AlertCircle aria-hidden="true" focusable="false" />
-                <AlertDescription>{submitError}</AlertDescription>
-              </Alert>
-            )}
-
-            {!targetActive && (
-              <Alert
-                role={undefined}
-                className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
-              >
-                <AlertTriangle aria-hidden="true" focusable="false" />
-                <AlertDescription>
-                  Deactivating this account blocks sign-in and immediately revokes all active
-                  sessions.
-                  {isSelf ? ' You will be signed out immediately.' : ''}
-                </AlertDescription>
-              </Alert>
-            )}
-
-            <AlertDialogFooter className="pt-1">
-              <AlertDialogCancel ref={cancelBtnRef} type="button" disabled={isSubmitting}>
-                Cancel
-              </AlertDialogCancel>
-              <AlertDialogAction
-                type="button"
-                disabled={isSubmitting}
-                className={cn(
-                  'min-w-32',
-                  !targetActive && buttonVariants({ variant: 'destructive' }),
-                )}
-                onClick={(event) => {
-                  event.preventDefault();
-                  void handleConfirm();
-                }}
-              >
-                {targetActive
-                  ? isSubmitting
-                    ? 'Activating...'
-                    : 'Activate User'
-                  : isSubmitting
-                    ? 'Deactivating...'
-                    : 'Deactivate User'}
-              </AlertDialogAction>
-            </AlertDialogFooter>
+            Are you sure you want to activate <strong>{user.display_name}</strong> ({user.email})?
+            Activating this account restores sign-in access with the {USER_ROLE_LABELS[user.role]}{' '}
+            role.
           </>
-        )}
-      </AlertDialogContent>
-    </AlertDialog>
+        ) : (
+          <>
+            Are you sure you want to deactivate <strong>{user.display_name}</strong> ({user.email})?
+          </>
+        )
+      }
+      warning={
+        targetActive ? undefined : (
+          <>
+            Deactivating this account blocks sign-in and immediately revokes all active sessions.
+            {isSelf ? ' You will be signed out immediately.' : ''}
+          </>
+        )
+      }
+      confirmLabel={targetActive ? 'Activate User' : 'Deactivate User'}
+      submittingLabel={targetActive ? 'Activating...' : 'Deactivating...'}
+      destructive={!targetActive}
+      errorFallback={targetActive ? 'Unable to activate user.' : 'Unable to deactivate user.'}
+      onConfirm={async () => {
+        const updated = await apiFetch<ManagedUserRecord>(
+          `/api/v1/users/${encodeURIComponent(user.id)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ is_active: targetActive }),
+          },
+        );
+        return () => onUpdated(updated, isSelf && !updated.is_active);
+      }}
+      onClose={onClose}
+    />
   );
 }
 
@@ -1187,7 +1277,7 @@ export function ResetPasswordDialog({
           {isSelf && (
             <Alert
               role={undefined}
-              className="border-[var(--color-waiting-border)] bg-[var(--color-waiting-bg)] text-[var(--color-waiting-fg)] [&>svg]:text-[var(--color-waiting-fg)] *:data-[slot=alert-description]:text-[var(--color-waiting-fg)]"
+              variant="warning"
             >
               <AlertTriangle aria-hidden="true" focusable="false" />
               <AlertDescription>
@@ -1255,5 +1345,63 @@ export function ResetPasswordDialog({
         </form>
       )}
     </UserDialogFrame>
+  );
+}
+
+/** Props for {@link ResetTotpDialog}. */
+export interface ResetTotpDialogProps {
+  /** Whether the Reset 2FA confirmation dialog is currently open. */
+  open: boolean;
+  /** Target user record whose enrolled authenticator will be reset, or `null` when closed. */
+  user: ManagedUserRecord | null;
+  /** Signed-in admin user ID for self-revocation warning and detection. */
+  currentUserId: string;
+  /** Called to close the confirmation dialog. */
+  onClose: () => void;
+  /**
+   * Called after `POST /api/v1/users/{id}/reset-totp` succeeds.
+   * `sessionRevokedForSelf` is `true` when the signed-in admin reset their own authenticator.
+   */
+  onResetComplete: (user: ManagedUserRecord, sessionRevokedForSelf: boolean) => void;
+}
+
+/**
+ * Accessible confirmation `AlertDialog` for resetting a user's enrolled authenticator app
+ * via `POST /api/v1/users/{id}/reset-totp`, revoking active sessions and remembered devices.
+ */
+export function ResetTotpDialog({
+  open,
+  user,
+  currentUserId,
+  onClose,
+  onResetComplete,
+}: ResetTotpDialogProps) {
+  if (!user) {
+    return null;
+  }
+  const isSelf = user.id === currentUserId;
+
+  return (
+    <ConfirmUserDialog
+      activeKey={open ? user.id : null}
+      title={<>Reset 2FA for {user.display_name}?</>}
+      description={
+        <>
+          Their registered authenticator app and remembered devices will be cleared,{' '}
+          <strong>all active sessions will be signed out immediately</strong>, and they will need to
+          scan a new QR code at their next sign-in.
+        </>
+      }
+      warning={isSelf ? 'This is your own account — you will be signed out immediately.' : undefined}
+      confirmLabel="Reset 2FA"
+      submittingLabel="Resetting..."
+      destructive
+      errorFallback="Unable to reset 2FA."
+      onConfirm={async () => {
+        const updated = await resetUserTotp(user.id);
+        return () => onResetComplete(updated, isSelf);
+      }}
+      onClose={onClose}
+    />
   );
 }

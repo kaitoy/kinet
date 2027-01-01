@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
+import { MfaBadge, UserStatusBadge, WorkspaceViewHeader } from '@/shared/DesignPrimitives';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import { MIN_PASSWORD_CHARS } from '@/shared/PasswordFields';
 import type { PlatformTenant } from '@/shared/types';
@@ -79,6 +79,27 @@ const COLUMNS: readonly PlatformColumn<PlatformTenant>[] = [
     filter: ACTIVE_FILTER,
     noTruncate: true,
     cell: (tenant) => <UserStatusBadge isActive={tenant.is_active} />,
+  },
+  {
+    id: 'require_mfa',
+    header: 'MFA',
+    sortField: 'require_mfa',
+    filterField: 'require_mfa',
+    filter: {
+      kind: 'select',
+      allLabel: 'All MFA policies',
+      options: [
+        { value: 'true', label: 'Required' },
+        { value: 'false', label: 'Optional' },
+      ],
+    },
+    noTruncate: true,
+    cell: (tenant) =>
+      tenant.require_mfa ? (
+        <MfaBadge state="required" />
+      ) : (
+        <span className="text-xs text-muted-foreground">Optional</span>
+      ),
   },
   {
     id: 'created_at',

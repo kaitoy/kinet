@@ -2,6 +2,7 @@ import { Eye, UserCog } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
+import { TONE_CLASSES } from '@/lib/tones';
 import { useAsyncAction } from './useAsyncAction';
 
 const BANNER_CLASSES =
@@ -34,7 +35,7 @@ export function SessionBanner({ confirmStop }: SessionBannerProps) {
     return (
       <div
         role="status"
-        className={`${BANNER_CLASSES} border-[var(--color-high-border)] bg-[var(--color-high-bg)] text-[var(--color-high-fg)]`}
+        className={`${BANNER_CLASSES} ${TONE_CLASSES.high}`}
       >
         <UserCog className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
         <span>
@@ -58,7 +59,7 @@ export function SessionBanner({ confirmStop }: SessionBannerProps) {
     return (
       <div
         role="status"
-        className={`${BANNER_CLASSES} border-[var(--color-info-border)] bg-[var(--color-info-bg)] text-[var(--color-info-fg)]`}
+        className={`${BANNER_CLASSES} ${TONE_CLASSES.info}`}
       >
         <Eye className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
         <span>

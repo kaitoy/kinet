@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/auth/AuthContext';
 import {
   applyAuthSession,
   clearAuthSession,
   getCurrentUser,
+  updateCurrentUser,
 } from '@/shared/api';
 import { clearAvatarCache } from '@/shared/avatarCache';
 import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
@@ -56,6 +57,10 @@ describe('ProfileView', () => {
     email_verified_at?: string | null;
     avatar_style?: 'emblem' | 'critter';
     avatar_updated_at?: string | null;
+    totp_enabled?: boolean;
+    totp_enrolled?: boolean;
+    totp_required_by_tenant?: boolean;
+    impersonated_by?: { id: string; display_name: string } | null;
   }) {
     const user = {
       id: '01950000-0000-7000-8000-000000000010',
@@ -67,12 +72,16 @@ describe('ProfileView', () => {
       email_verified_at: overrides?.email_verified_at,
       avatar_style: overrides?.avatar_style ?? ('emblem' as const),
       avatar_updated_at: overrides?.avatar_updated_at ?? null,
+      totp_enabled: overrides?.totp_enabled,
+      totp_enrolled: overrides?.totp_enrolled,
+      totp_required_by_tenant: overrides?.totp_required_by_tenant,
     };
     applyAuthSession({
       access_token: 'token-a',
       token_type: 'Bearer',
       expires_in: 900,
       attachments: ATTACHMENTS,
+      impersonated_by: overrides?.impersonated_by ?? null,
       user,
     });
     return user;
@@ -581,5 +590,336 @@ describe('ProfileView', () => {
     });
     expect(await screen.findByText('Verified')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Resend verification email/i })).toBeNull();
+  });
+
+  it('enables and disables TOTP MFA via PATCH /api/v1/auth/me/totp after current-password confirmation and syncs CurrentUser', async () => {
+    const initialUser = seedUser({
+      totp_enabled: false,
+      totp_enrolled: false,
+      totp_required_by_tenant: false,
+    });
+    let serverUser = { ...initialUser };
+    const totpRequests: unknown[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          user: serverUser,
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(serverUser);
+      }
+      if (url === '/api/v1/auth/me/totp' && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as {
+          enabled: boolean;
+          current_password: string;
+        };
+        totpRequests.push(body);
+        serverUser = {
+          ...serverUser,
+          totp_enabled: body.enabled,
+          totp_enrolled: body.enabled ? Boolean(serverUser.totp_enrolled) : false,
+          totp_required_by_tenant: false,
+        };
+        return jsonResponse(serverUser);
+      }
+      return embeddedCardResponse(url);
+    }) as typeof fetch;
+
+    render(
+      <AuthProvider>
+        <ProfileView workspaceKey="ops" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    const heading = await screen.findByRole('heading', { name: /Two-factor authentication/i });
+    const card = heading.closest('[data-slot="card"]') as HTMLElement;
+    expect(within(card).getByText('Disabled')).toBeTruthy();
+
+    // Blank password shows inline validation and does not call API
+    fireEvent.click(within(card).getByRole('button', { name: /Enable two-factor authentication/i }));
+    expect(within(card).getByText('Enter your current password.')).toBeTruthy();
+    expect(totpRequests).toHaveLength(0);
+
+    // Enable MFA
+    const passwordInput = within(card).getByLabelText(/Current password/i) as HTMLInputElement;
+    expect(passwordInput.getAttribute('autocomplete')).toBe('current-password');
+    fireEvent.change(passwordInput, { target: { value: 'correct-horse-battery' } });
+    fireEvent.click(within(card).getByRole('button', { name: /Enable two-factor authentication/i }));
+
+    await waitFor(() => {
+      expect(totpRequests).toEqual([
+        { enabled: true, current_password: 'correct-horse-battery' },
+      ]);
+    });
+    await waitFor(() => {
+      expect(getCurrentUser()?.totp_enabled).toBe(true);
+    });
+    expect(getCurrentUser()?.totp_enrolled).toBe(false);
+    expect(getCurrentUser()?.totp_required_by_tenant).toBe(false);
+    expect(within(card).getByText('Pending setup')).toBeTruthy();
+    expect(within(card).getByRole('status').textContent).toContain('next sign-in');
+    expect(passwordInput.value).toBe('');
+
+    // Simulate user completing enrollment, then disable MFA
+    serverUser = { ...serverUser, totp_enrolled: true };
+    act(() => {
+      updateCurrentUser({ totp_enrolled: true });
+    });
+    expect(within(card).getByText('Enabled')).toBeTruthy();
+
+    fireEvent.change(within(card).getByLabelText(/Current password/i), {
+      target: { value: 'correct-horse-battery' },
+    });
+    fireEvent.click(
+      within(card).getByRole('button', { name: /Disable two-factor authentication/i }),
+    );
+
+    await waitFor(() => {
+      expect(totpRequests).toEqual([
+        { enabled: true, current_password: 'correct-horse-battery' },
+        { enabled: false, current_password: 'correct-horse-battery' },
+      ]);
+    });
+    await waitFor(() => {
+      expect(getCurrentUser()?.totp_enabled).toBe(false);
+    });
+    expect(getCurrentUser()?.totp_enrolled).toBe(false);
+    expect(within(card).getByText('Disabled')).toBeTruthy();
+    expect(within(card).getByRole('status').textContent).toContain('Remembered devices');
+  });
+
+  it('shows tenant enforcement notice and disallows disabling when totp_required_by_tenant is true', async () => {
+    let serverUser = seedUser({
+      totp_enabled: false,
+      totp_enrolled: false,
+      totp_required_by_tenant: true,
+    });
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          user: serverUser,
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(serverUser);
+      }
+      return embeddedCardResponse(url);
+    }) as typeof fetch;
+
+    render(
+      <AuthProvider>
+        <ProfileView workspaceKey="portal" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    const heading = await screen.findByRole('heading', { name: /Two-factor authentication/i });
+    const card = heading.closest('[data-slot="card"]') as HTMLElement;
+
+    // Pending setup under tenant enforcement
+    expect(within(card).getByText('Enforced by organization')).toBeTruthy();
+    expect(within(card).getByText('Pending setup')).toBeTruthy();
+    expect(within(card).getByText(/required by your organization and cannot be disabled/i)).toBeTruthy();
+    expect(within(card).getByText(/scan a QR code/i)).toBeTruthy();
+    expect(within(card).queryByRole('button', { name: /Disable two-factor authentication/i })).toBeNull();
+    expect(within(card).queryByRole('button', { name: /Enable two-factor authentication/i })).toBeNull();
+    expect(within(card).queryByLabelText(/Current password/i)).toBeNull();
+
+    // Enrolled under tenant enforcement
+    serverUser = { ...serverUser, totp_enrolled: true };
+    act(() => {
+      updateCurrentUser({ totp_enrolled: true });
+    });
+    expect(within(card).getByText('Enforced by organization')).toBeTruthy();
+    expect(within(card).getByText('Enrolled')).toBeTruthy();
+    expect(within(card).getByText(/contact a tenant administrator to reset 2FA/i)).toBeTruthy();
+    expect(within(card).queryByRole('button', { name: /Disable two-factor authentication/i })).toBeNull();
+    expect(within(card).queryByLabelText(/Current password/i)).toBeNull();
+  });
+
+  it('allows super_admin to toggle MFA freely and hides TwoFactorCard while impersonating', async () => {
+    const superAdmin = seedUser({
+      role: 'super_admin',
+      totp_enabled: false,
+      totp_enrolled: false,
+      totp_required_by_tenant: false,
+    });
+    const totpRequests: unknown[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          user: superAdmin,
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(superAdmin);
+      }
+      if (url === '/api/v1/auth/me/totp' && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as {
+          enabled: boolean;
+          current_password: string;
+        };
+        totpRequests.push(body);
+        return jsonResponse({
+          ...superAdmin,
+          totp_enabled: body.enabled,
+          totp_enrolled: false,
+          totp_required_by_tenant: false,
+        });
+      }
+      return jsonResponse({ code: 'not_found', message: 'Not found' }, 404);
+    }) as typeof fetch;
+
+    const { unmount } = render(
+      <AuthProvider>
+        <ProfileView workspaceKey="ops" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    const heading = await screen.findByRole('heading', { name: /Two-factor authentication/i });
+    const card = heading.closest('[data-slot="card"]') as HTMLElement;
+    fireEvent.change(within(card).getByLabelText(/Current password/i), {
+      target: { value: 'super-secret-pass' },
+    });
+    fireEvent.click(within(card).getByRole('button', { name: /Enable two-factor authentication/i }));
+
+    await waitFor(() => {
+      expect(totpRequests).toEqual([{ enabled: true, current_password: 'super-secret-pass' }]);
+    });
+    await waitFor(() => {
+      expect(getCurrentUser()?.totp_enabled).toBe(true);
+    });
+
+    unmount();
+
+    // Impersonated session hides TwoFactorCard (and ChangePasswordCard)
+    const impersonatedUser = seedUser({
+      role: 'operator',
+      totp_enabled: true,
+      totp_enrolled: true,
+      totp_required_by_tenant: false,
+      impersonated_by: { id: 'admin-1', display_name: 'Platform Admin' },
+    });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          impersonated_by: { id: 'admin-1', display_name: 'Platform Admin' },
+          user: impersonatedUser,
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(impersonatedUser);
+      }
+      return embeddedCardResponse(url);
+    }) as typeof fetch;
+
+    render(
+      <AuthProvider>
+        <ProfileView workspaceKey="ops" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { name: /^Profile$/i })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: /Two-factor authentication/i })).toBeNull();
+  });
+
+  it('shows errors on invalid password (400) and refreshes profile on concurrent enforcement (409)', async () => {
+    const user = seedUser({
+      totp_enabled: true,
+      totp_enrolled: true,
+      totp_required_by_tenant: false,
+    });
+    let enforced = false;
+    let attempt = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/refresh') {
+        return jsonResponse({
+          access_token: 'token-a',
+          token_type: 'Bearer',
+          expires_in: 900,
+          attachments: ATTACHMENTS,
+          user: { ...user, totp_required_by_tenant: enforced },
+        });
+      }
+      if (url === '/api/v1/auth/me' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({ ...user, totp_required_by_tenant: enforced });
+      }
+      if (url === '/api/v1/auth/me/totp' && init?.method === 'PATCH') {
+        attempt += 1;
+        if (attempt === 1) {
+          return jsonResponse(
+            { code: 'invalid_credentials', message: 'Current password is incorrect.' },
+            400,
+          );
+        }
+        enforced = true;
+        return jsonResponse(
+          {
+            code: 'conflict',
+            message: 'Two-factor authentication is required by your organization.',
+          },
+          409,
+        );
+      }
+      return embeddedCardResponse(url);
+    }) as typeof fetch;
+
+    render(
+      <AuthProvider>
+        <ProfileView workspaceKey="ops" backLabel="Back" onBack={vi.fn()} />
+      </AuthProvider>,
+    );
+
+    const heading = await screen.findByRole('heading', { name: /Two-factor authentication/i });
+    const card = heading.closest('[data-slot="card"]') as HTMLElement;
+
+    fireEvent.change(within(card).getByLabelText(/Current password/i), {
+      target: { value: 'wrong-password' },
+    });
+    fireEvent.click(
+      within(card).getByRole('button', { name: /Disable two-factor authentication/i }),
+    );
+    expect((await within(card).findByRole('alert')).textContent).toContain(
+      'Current password is incorrect.',
+    );
+
+    fireEvent.change(within(card).getByLabelText(/Current password/i), {
+      target: { value: 'correct-horse-battery' },
+    });
+    fireEvent.click(
+      within(card).getByRole('button', { name: /Disable two-factor authentication/i }),
+    );
+
+    await waitFor(() => {
+      expect(getCurrentUser()?.totp_required_by_tenant).toBe(true);
+    });
+    expect(within(card).getByText('Enforced by organization')).toBeTruthy();
+    expect(within(card).getByRole('alert').textContent).toContain('required by your organization');
+    expect(within(card).queryByRole('button', { name: /Disable two-factor authentication/i })).toBeNull();
   });
 });

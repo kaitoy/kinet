@@ -84,6 +84,17 @@ description: Requester Portal での問い合わせ・申請の起票、進捗�
 - 中央の **LIGHT / DARK** ピルトグルをクリックするとライト / ダーク表示を切り替えられます。
 - **Sign Out** でサインアウトできます。
 
+### 二要素認証 {#two-factor-authentication}
+
+**Profile** ページ（`/portal/profile`）の **Two-factor authentication** カードには現在の状態（**Disabled**、**Pending setup**、または **Enabled**）が表示され、標準的な認証アプリの 6 桁コードでアカウントを保護できます。
+
+- **有効化**: **Current password** を入力し、**Enable two-factor authentication** をクリックします。現在のセッションは維持され、次回のパスワードサインイン時に QR コードのスキャンまたは手動セットアップキーの入力を求められます。
+- **無効化**: **Current password** を入力し、**Disable two-factor authentication** をクリックします。無効化すると登録済みの認証アプリが削除され、記憶済みブラウザがすべて無効化されます。
+- **組織による必須化**: 組織で MFA が必須化されている場合は、カードに **Enforced by organization**（および **Pending setup** または **Enrolled**）が表示され、自身での無効化はできなくなります。
+- **デバイス紛失時の復旧**: 認証アプリへアクセスできなくなった場合は、テナント管理者に連絡して 2FA のリセットを依頼してください。
+
+2 段階サインイン、リプレイ防止、および **Remember this device for 30 days** の詳細は[二要素認証（TOTP MFA）](../architecture/authentication.md#two-factor-authentication)を参照してください。
+
 ## 通知 {#notifications}
 
 トップヘッダーの通知ベルは、自分が起票した Inquiry や Request、または参加者として共有されたチケットのステータスが変わったときに知らせます。ベルをクリックすると未読通知の確認、チケットの閲覧、既読化ができ、**View all notifications**（または `/portal/notifications`）からすべての [通知履歴](./notifications.md#notification-history) を確認できます。詳しくは [通知](./notifications.md) を参照してください。
