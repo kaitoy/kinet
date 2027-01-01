@@ -1,8 +1,6 @@
 import { BellRing, ExternalLink } from 'lucide-react';
-import { useEffect, useRef } from 'react';
 import type { TicketExternalRef } from '@/generated/api/types.gen';
 import { formatTimestamp } from '@/shared/formatTimestamp';
-import { useApiResource } from '@/shared/useApiResource';
 
 /** Display names of the tools that send alerts. */
 export const ALERT_SOURCE_LABELS: Record<TicketExternalRef['source'], string> = {
@@ -14,36 +12,17 @@ export const ALERT_SOURCE_LABELS: Record<TicketExternalRef['source'], string> = 
 
 /** Props for {@link TicketAlert}. */
 export interface TicketAlertProps {
-  ticketId: string;
-  /** Changes whenever the alert may have left a trace in the ticket, which fetches it again. */
-  revision: string;
+  alert: TicketExternalRef;
 }
 
-/**
- * The monitoring alert that opened an Incident. Not synced, so it is fetched and simply missing
- * while it loads, offline, and for Incidents opened by people.
- */
-export function TicketAlert({ ticketId, revision }: TicketAlertProps) {
-  const { data, reload } = useApiResource<TicketExternalRef | null>(
-    `/api/v1/tickets/${encodeURIComponent(ticketId)}/external-ref`,
-  );
-  const loadedRevision = useRef(revision);
-  useEffect(() => {
-    if (loadedRevision.current !== revision) {
-      loadedRevision.current = revision;
-      reload();
-    }
-  }, [revision, reload]);
-
-  if (!data?.fingerprint) {
-    return null;
-  }
+/** The monitoring alert that opened an Incident. */
+export function TicketAlert({ alert }: TicketAlertProps) {
   const facts: [label: string, value: string][] = [
-    ['Fingerprint', data.fingerprint],
-    ['Severity', data.severity ?? '—'],
-    ['Occurrences', String(data.occurrence_count)],
-    ['Last fired', formatTimestamp(data.last_fired_at)],
-    ['Resolved', data.resolved_at ? formatTimestamp(data.resolved_at) : 'Not yet'],
+    ['Fingerprint', alert.fingerprint],
+    ['Severity', alert.severity ?? '—'],
+    ['Occurrences', String(alert.occurrence_count)],
+    ['Last fired', formatTimestamp(alert.last_fired_at)],
+    ['Resolved', alert.resolved_at ? formatTimestamp(alert.resolved_at) : 'Not yet'],
   ];
   return (
     <section
@@ -53,11 +32,11 @@ export function TicketAlert({ ticketId, revision }: TicketAlertProps) {
       <div className="inline-flex flex-wrap items-center gap-1.5 font-semibold">
         <BellRing className="size-3.5 shrink-0" aria-hidden="true" focusable="false" />
         <span>
-          Alert from {data.integration_name} ({ALERT_SOURCE_LABELS[data.source]})
+          Alert from {alert.integration_name} ({ALERT_SOURCE_LABELS[alert.source]})
         </span>
-        {data.url && (
+        {alert.url && (
           <a
-            href={data.url}
+            href={alert.url}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 font-medium text-primary underline-offset-2 hover:underline"

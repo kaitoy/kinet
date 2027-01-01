@@ -30,7 +30,7 @@ import {
 import { useAdminRequest } from '@/shared/useAdminRequest';
 import { useAsyncAction } from '@/shared/useAsyncAction';
 import { useApiResource } from '@/shared/useApiResource';
-import { ACTIVE_FILTER, type PlatformColumn, PlatformTable } from './PlatformTable';
+import { ACTIVE_FILTER, type PlatformColumn, PlatformTable } from '@/shared/PlatformTable';
 import { usePlatformList } from '@/shared/usePlatformList';
 
 /** One tenant: rename or disable it, and find the user to impersonate. */

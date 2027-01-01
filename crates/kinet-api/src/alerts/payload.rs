@@ -78,7 +78,8 @@ pub(crate) fn parse(
         .collect())
 }
 
-/// PostgreSQL cannot store NUL characters, and failing on them would make senders retry forever.
+/// PostgreSQL cannot store NUL characters. Nobody is there to correct an alert, so it does without
+/// them instead of being refused.
 fn strip_nul(value: &mut Value) {
     match value {
         Value::String(text) => text.retain(|c| c != '\0'),
@@ -147,17 +148,17 @@ fn prometheus(alert: PrometheusAlert) -> Result<Alert, String> {
         .iter()
         .map(|(key, value)| format!("\n{key}: {value}"))
         .collect();
+    let labels = format!("Labels:{labels}");
     let text = annotation("description").or_else(|| annotation("message"));
     Ok(Alert {
         resolved: is_resolved(&alert.status)?,
         title: annotation("summary")
             .or_else(|| label("alertname"))
             .unwrap_or_default(),
-        description: [text, filled(Some(format!("Labels:{labels}")))]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n\n"),
+        description: match text {
+            Some(text) => format!("{text}\n\n{labels}"),
+            None => labels,
+        },
         severity: label("severity"),
         service: label("service").or_else(|| label("job")),
         detected_at: parse_time(alert.starts_at.as_deref()),

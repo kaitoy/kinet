@@ -15,8 +15,8 @@ use kinet_api::domain::{
     MAX_DETAIL_TEXT_CHARS, MAX_TICKET_DESCRIPTION_CHARS, MAX_TICKET_TITLE_CHARS,
 };
 use kinet_api::error::ApiError;
-use kinet_api::notifications::retention::run_notification_retention_sweep;
 use kinet_api::query::{MAX_LIKE_PATTERN_CHARS, MAX_QUERY_FILTERS, MAX_SORT_TERMS};
+use kinet_api::retention::run_retention_sweep;
 use kinet_api::tickets::{MAX_AUDIT_DIFF_TEXT_CHARS, TICKET_LIST_DESCRIPTION_EXCERPT_CHARS};
 use serde_json::{json, Value};
 use sqlx::postgres::PgPoolOptions;
@@ -748,7 +748,7 @@ async fn notification_title_truncation_fanout_cap_and_retention_cleanup(pool: sq
     .await
     .unwrap();
 
-    let stats = run_notification_retention_sweep(&pool, 90).await.unwrap();
+    let stats = run_retention_sweep(&pool, 90).await.unwrap();
     assert!(stats.acquired_lock);
     assert_eq!(stats.deleted_notifications, 1);
 
@@ -933,4 +933,61 @@ async fn suggestions_query_bounds_candidate_description_and_scan(pool: sqlx::PgP
     );
 
     server.abort();
+}
+
+/// PostgreSQL cannot store NUL characters, in text or in JSON.
+#[sqlx::test(migrations = "./migrations")]
+async fn nul_characters_are_a_validation_error(pool: sqlx::PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let ops_id = common::create_local_user(
+        &pool,
+        "ops@example.com",
+        "Ops",
+        "OpsPassword123!",
+        Role::Operator,
+        true,
+    )
+    .await;
+    let auth = common::bearer_for(&state, ops_id, Role::Operator);
+    let tickets = "/api/v1/tickets";
+    let body = json!({ "ticket_type": "incident", "title": "Disk full" });
+    let (status, ticket) = common::call(&app, Method::POST, tickets, Some(body), &auth).await;
+    assert_eq!(status, StatusCode::CREATED, "{ticket}");
+    let uri = format!("{tickets}/{}", ticket["id"].as_str().unwrap());
+
+    let upload = json!({ "ops": [{
+        "op": "PUT", "table": "tickets", "id": Uuid::now_v7(),
+        "data": { "ticket_type": "incident", "title": "a\u{0}b", "requester_id": ops_id },
+    }]});
+    for (method, uri, body) in [
+        (
+            Method::POST,
+            tickets.to_string(),
+            Some(json!({ "ticket_type": "incident", "title": "a\u{0}b" })),
+        ),
+        (
+            Method::PATCH,
+            uri.clone(),
+            Some(json!({ "details": { "affected_service": "a\u{0}b" } })),
+        ),
+        (
+            Method::POST,
+            format!("{uri}/comments"),
+            Some(json!({ "body": "a\u{0}b", "visibility": "internal" })),
+        ),
+        (
+            Method::POST,
+            "/api/v1/sync/upload".to_string(),
+            Some(upload),
+        ),
+        (
+            Method::GET,
+            format!("{tickets}/search?q=title:like:a%00b"),
+            None,
+        ),
+    ] {
+        let (status, answer) = common::call(&app, method, &uri, body, &auth).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {answer}");
+        assert!(answer.to_string().contains("NUL"), "{uri}: {answer}");
+    }
 }

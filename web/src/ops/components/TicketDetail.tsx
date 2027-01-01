@@ -57,6 +57,7 @@ import {
   VisibilityLabel,
 } from '@/shared/DesignPrimitives';
 import { UserAvatar } from '@/shared/UserAvatar';
+import type { TicketExternalRef } from '@/generated/api/types.gen';
 import { resolveExternalRequesterSeed } from '@/shared/avatarGenerator';
 import {
   DEFAULT_TICKET_SCHEMA,
@@ -149,6 +150,8 @@ export interface TicketDetailProps {
   watchers?: readonly TicketWatcherRecord[];
   /** Approval steps of the ticket, cancelled ones included (defaults to none). */
   approvals?: readonly TicketApprovalRecord[];
+  /** Monitoring alert that opened the ticket, if one did. */
+  alert?: TicketExternalRef | null;
   /** Set when the lists above hold only the pages loaded so far; omit it for complete lists. */
   paging?: TicketDetailPaging;
   /** Authenticated operator user ID used for new comments and links. */
@@ -210,6 +213,7 @@ export function TicketDetail({
   attachments = [],
   watchers = NO_WATCHERS,
   approvals = NO_APPROVALS,
+  alert = null,
   paging,
   currentUserId,
   operators,
@@ -1364,13 +1368,7 @@ export function TicketDetail({
             </dd>
           </div>
         </dl>
-        {currentTicket.ticket_type === 'incident' && (
-          <TicketAlert
-            key={currentTicket.id}
-            ticketId={currentTicket.id}
-            revision={`${currentTicket.version}/${comments.length}`}
-          />
-        )}
+        {alert && <TicketAlert alert={alert} />}
       </header>
 
       {actionError && (

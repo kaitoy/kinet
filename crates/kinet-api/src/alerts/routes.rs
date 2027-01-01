@@ -14,12 +14,12 @@ use super::{
     get_ticket_external_ref, ingest_alerts, AlertOutcome, AlertSource, ResolveAction, SeverityMap,
     SeverityMapping, INCIDENT,
 };
-use crate::api_keys::{self, issuing_admin, validate_expiry, ApiKeyScope};
+use crate::api_keys::{self, issuing_admin, ApiKeyScope};
 use crate::auth::{AdminUser, AuthUser};
 use crate::error::{ApiError, ErrorResponse};
-use crate::groups::validate_name;
 use crate::query::{fetch_page, ColumnKind, ListColumn, Page, PageParams};
 use crate::response::{ApiOk, ApiResponse};
+use crate::schema::routes::record_diff_if_changed;
 use crate::schema::TicketSchemaSnapshot;
 use crate::AppState;
 
@@ -240,20 +240,17 @@ pub async fn create_alert_integration(
     Json(req): Json<CreateAlertIntegrationRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let admin = issuing_admin(auth)?;
-    let name = validate_name(&req.name)?;
-    validate_expiry(req.expires_at)?;
-
     let mut tx = state.pool.begin().await?;
-    let schema = TicketSchemaSnapshot::load_tx(&mut tx, admin.tenant_id).await?;
     let issued = api_keys::insert_key(
         &mut tx,
         admin,
-        &name,
+        &req.name,
         &[ApiKeyScope::AlertsIngest],
         req.expires_at,
         &headers,
     )
     .await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx, admin.tenant_id).await?;
     let integration: AlertIntegrationResponse = sqlx::query_as(&format!(
         "WITH i AS (
              INSERT INTO alert_integrations
@@ -359,18 +356,17 @@ pub async fn update_alert_integration(
 ) -> Result<impl IntoResponse, ApiError> {
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, admin.tenant_id).await?;
-    let select = format!(
+    let current: AlertIntegrationResponse = sqlx::query_as(&format!(
         "SELECT {INTEGRATION_COLUMNS}
          FROM alert_integrations i JOIN api_keys k ON k.id = i.api_key_id
          WHERE i.id = $1 AND i.tenant_id = $2
          FOR UPDATE OF i"
-    );
-    let current: AlertIntegrationResponse = sqlx::query_as(&select)
-        .bind(id)
-        .bind(admin.tenant_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    ))
+    .bind(id)
+    .bind(admin.tenant_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
 
     let severity_map = match req.severity_map {
         Some(map) => validate_severity_map(&schema, map)?,
@@ -382,13 +378,10 @@ pub async fn update_alert_integration(
             schema.validate_status(INCIDENT, &status, None)?;
             Some(status)
         }
-        (ResolveAction::Transition, None) if current.resolve_status.is_some() => {
-            current.resolve_status.clone()
-        }
         (ResolveAction::Transition, None) => {
-            return Err(ApiError::Validation(
-                "on_resolve 'transition' needs a resolve_status".to_string(),
-            ));
+            Some(current.resolve_status.clone().ok_or_else(|| {
+                ApiError::Validation("on_resolve 'transition' needs a resolve_status".to_string())
+            })?)
         }
         (_, Some(_)) => {
             return Err(ApiError::Validation(
@@ -399,21 +392,20 @@ pub async fn update_alert_integration(
     };
 
     let mut diffs = Map::new();
-    let mut compare = |field: &str, before: Value, after: Value| {
-        if before != after {
-            diffs.insert(
-                field.to_string(),
-                json!({ "before": before, "after": after }),
-            );
-        }
-    };
-    compare(
+    record_diff_if_changed(
+        &mut diffs,
         "severity_map",
         json!(current.severity_map),
         json!(severity_map),
     );
-    compare("on_resolve", json!(current.on_resolve), json!(on_resolve));
-    compare(
+    record_diff_if_changed(
+        &mut diffs,
+        "on_resolve",
+        json!(current.on_resolve),
+        json!(on_resolve),
+    );
+    record_diff_if_changed(
+        &mut diffs,
         "resolve_status",
         json!(current.resolve_status),
         json!(resolve_status),
@@ -422,16 +414,20 @@ pub async fn update_alert_integration(
         return Ok(ApiOk(current));
     }
 
-    sqlx::query(
-        "UPDATE alert_integrations
-         SET severity_map = $2, on_resolve = $3, resolve_status = $4, updated_at = NOW()
-         WHERE id = $1",
-    )
+    let updated: AlertIntegrationResponse = sqlx::query_as(&format!(
+        "WITH i AS (
+             UPDATE alert_integrations
+             SET severity_map = $2, on_resolve = $3, resolve_status = $4, updated_at = NOW()
+             WHERE id = $1
+             RETURNING *
+         )
+         SELECT {INTEGRATION_COLUMNS} FROM i JOIN api_keys k ON k.id = i.api_key_id"
+    ))
     .bind(id)
     .bind(SqlJson(severity_map))
     .bind(on_resolve)
     .bind(resolve_status)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
     api_keys::log(
         &mut tx,
@@ -442,11 +438,6 @@ pub async fn update_alert_integration(
         &headers,
     )
     .await?;
-    let updated: AlertIntegrationResponse = sqlx::query_as(&select)
-        .bind(id)
-        .bind(admin.tenant_id)
-        .fetch_one(&mut *tx)
-        .await?;
     tx.commit().await?;
     Ok(ApiOk(updated))
 }

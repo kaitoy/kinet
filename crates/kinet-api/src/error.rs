@@ -109,6 +109,11 @@ impl From<sqlx::Error> for ApiError {
                 tracing::warn!(error = ?err, "database query canceled by statement_timeout");
                 return Self::GatewayTimeout("database query timed out".to_string());
             }
+            // Text is always valid UTF-8 here, so NUL is all that PostgreSQL can refuse: in text
+            // (`22021`) or in JSON (`22P05`).
+            if matches!(db_err.code().as_deref(), Some("22021" | "22P05")) {
+                return Self::Validation("text must not contain NUL characters".to_string());
+            }
         }
         Self::Internal(anyhow::Error::new(err))
     }

@@ -16,14 +16,13 @@ use axum::http::HeaderMap;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map};
 use sqlx::types::Json as SqlJson;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use self::payload::Alert;
-use crate::approvals::plan_move;
 use crate::auth::{OperatorUser, TenantUser};
 use crate::domain::{
     TicketType, MAX_DETAIL_TEXT_CHARS, MAX_TICKET_DESCRIPTION_CHARS, MAX_TICKET_TITLE_CHARS,
@@ -31,17 +30,14 @@ use crate::domain::{
 use crate::error::{ApiError, ErrorResponse};
 use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
-use crate::sync::upload::apply_ops;
+use crate::sync::upload::apply_ops_with_schema;
 use crate::tickets::change::{ChangeContext, LockedTicket};
 use crate::tickets::search::ensure_ticket_exists;
-use crate::tickets::status::transition_status;
-use crate::tickets::write::put_op;
+use crate::tickets::status::{try_transition, Transition};
+use crate::tickets::write::{put_op, CreateTicketRequest};
 use crate::AppState;
 
 pub use routes::router;
-
-/// Days that entries of the ingestion log are kept.
-pub(crate) const LOG_RETENTION_DAYS: i64 = 30;
 
 const INCIDENT: TicketType = TicketType::Incident;
 
@@ -91,6 +87,7 @@ pub(crate) type SeverityMap = BTreeMap<String, SeverityMapping>;
 #[derive(sqlx::FromRow)]
 struct Integration {
     id: Uuid,
+    name: String,
     source: AlertSource,
     severity_map: SqlJson<SeverityMap>,
     on_resolve: ResolveAction,
@@ -187,7 +184,7 @@ pub async fn ingest_alerts(
     body: Bytes,
 ) -> Result<ApiOk<IngestAlertsResponse>, ApiError> {
     let integration: Integration = sqlx::query_as(
-        "SELECT i.id, i.source, i.severity_map, i.on_resolve, i.resolve_status
+        "SELECT i.id, k.name, i.source, i.severity_map, i.on_resolve, i.resolve_status
          FROM alert_integrations i
          JOIN api_keys k ON k.id = i.api_key_id
          WHERE k.service_user_id = $1 AND i.tenant_id = $2",
@@ -218,32 +215,27 @@ pub async fn ingest_alerts(
     let ctx = ChangeContext::new(&state, &schema, caller, &headers);
     let mut results = Vec::with_capacity(alerts.len());
     for alert in alerts {
+        let mut tx = state.pool.begin().await?;
         let result = match alert {
-            Ok(alert) => {
-                let mut tx = state.pool.begin().await?;
-                match process(&mut tx, &ctx, caller, &integration, &alert).await {
-                    Ok(result) => {
-                        log(&mut *tx, caller, integration.id, &result).await?;
-                        tx.commit().await?;
-                        results.push(result);
-                        continue;
-                    }
-                    // The tenant's rules refuse the alert, and would again.
-                    Err(
-                        err @ (ApiError::Validation(_)
-                        | ApiError::BusinessConflict(_)
-                        | ApiError::NotFound),
-                    ) => {
-                        tx.rollback().await?;
-                        failed(Some(alert.fingerprint), err.to_string())
-                    }
-                    // Otherwise the tool should try again; what is done already is not repeated.
-                    Err(err) => return Err(err),
+            Ok(alert) => match process(&mut tx, &ctx, caller, &integration, &alert).await {
+                Ok(result) => result,
+                // The tenant's rules refuse the alert, and would again.
+                Err(
+                    err @ (ApiError::Validation(_)
+                    | ApiError::BusinessConflict(_)
+                    | ApiError::NotFound),
+                ) => {
+                    tx.rollback().await?;
+                    tx = state.pool.begin().await?;
+                    failed(Some(alert.fingerprint), err.to_string())
                 }
-            }
+                // Otherwise the tool should try again; what is done already is not repeated.
+                Err(err) => return Err(err),
+            },
             Err(unreadable) => failed(unreadable.fingerprint, unreadable.reason),
         };
-        log(&state.pool, caller, integration.id, &result).await?;
+        log(&mut *tx, caller, integration.id, &result).await?;
+        tx.commit().await?;
         results.push(result);
     }
     tracing::debug!(
@@ -411,7 +403,7 @@ async fn add_comment(
 ) -> Result<(), ApiError> {
     let data = json!({ "ticket_id": ticket_id, "visibility": "internal", "body": body });
     let op = put_op("ticket_comments", Uuid::now_v7(), &data)?;
-    apply_ops(tx, ctx.config, caller, ctx.request_id, &[op]).await?;
+    apply_ops_with_schema(tx, ctx.schema, ctx.config, caller, ctx.request_id, &[op]).await?;
     Ok(())
 }
 
@@ -424,30 +416,24 @@ async fn resolve(
     integration: &Integration,
     ticket_id: Uuid,
 ) -> Result<Option<String>, ApiError> {
-    const COMMENT: &str = "The alert is resolved.";
-    match (integration.on_resolve, &integration.resolve_status) {
-        (ResolveAction::None, _) => Ok(None),
+    let problem = match (integration.on_resolve, &integration.resolve_status) {
+        (ResolveAction::None, _) => return Ok(None),
         (ResolveAction::Transition, Some(status)) => {
-            if let Err(err) = ctx.schema.validate_status(INCIDENT, status, None) {
-                add_comment(tx, ctx, caller, ticket_id, COMMENT).await?;
-                return Ok(Some(err.to_string()));
-            }
             let ticket = LockedTicket::lock(tx, ctx.tenant_id, ticket_id).await?;
-            // Someone may have moved or closed the ticket just now.
-            if ticket.status == *status || ctx.schema.is_closed_status(INCIDENT, &ticket.status) {
+            // Someone may have closed the ticket just now.
+            if ctx.schema.is_closed_status(INCIDENT, &ticket.status) {
                 return Ok(None);
             }
-            let plan = plan_move(tx, ctx, &ticket, status).await?.ok_or_else(|| {
-                ApiError::BusinessConflict(format!("moving to '{status}' needs approval"))
-            })?;
-            transition_status(tx, ctx, &ticket, &plan, None).await?;
-            Ok(None)
+            match try_transition(tx, ctx, &ticket, status, None).await? {
+                Transition::Moved | Transition::Unchanged => return Ok(None),
+                Transition::Unavailable(reason) => Some(reason),
+                Transition::NeedsApproval => Some(format!("moving to '{status}' needs approval")),
+            }
         }
-        _ => {
-            add_comment(tx, ctx, caller, ticket_id, COMMENT).await?;
-            Ok(None)
-        }
-    }
+        _ => None,
+    };
+    add_comment(tx, ctx, caller, ticket_id, "The alert is resolved.").await?;
+    Ok(problem)
 }
 
 /// Open the Incident of an alert and remember that they belong together.
@@ -459,17 +445,21 @@ async fn open_ticket(
     alert: &Alert,
 ) -> Result<(Uuid, String), ApiError> {
     let id = Uuid::now_v7();
-    let data = ticket_data(ctx.schema, &integration.severity_map, alert, caller.user_id);
-    let op = put_op("tickets", id, &data)?;
-    let mut keys = apply_ops(tx, ctx.config, caller, ctx.request_id, &[op]).await?;
+    let request = ticket_request(ctx.schema, &integration.severity_map, alert, caller.user_id);
+    let op = put_op("tickets", id, &request)?;
+    let mut keys =
+        apply_ops_with_schema(tx, ctx.schema, ctx.config, caller, ctx.request_id, &[op]).await?;
     sqlx::query(
         "INSERT INTO ticket_external_refs
-             (ticket_id, tenant_id, integration_id, fingerprint, url, severity)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+             (ticket_id, tenant_id, integration_id, integration_name, source, fingerprint, url,
+              severity)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(id)
     .bind(ctx.tenant_id)
     .bind(integration.id)
+    .bind(&integration.name)
+    .bind(integration.source)
     .bind(&alert.fingerprint)
     .bind(&alert.url)
     .bind(&alert.severity)
@@ -482,14 +472,14 @@ fn truncate(text: &str, max_chars: usize) -> String {
     text.trim().chars().take(max_chars).collect()
 }
 
-/// Fields of the Incident for an alert. What the tenant's schema does not (or no longer) have is left
+/// The Incident to open for an alert. What the tenant's schema does not (or no longer) have is left
 /// out, since a ticket without a severity beats none.
-fn ticket_data(
+fn ticket_request(
     schema: &TicketSchemaSnapshot,
     severity_map: &SeverityMap,
     alert: &Alert,
     requester_id: Uuid,
-) -> Map<String, Value> {
+) -> CreateTicketRequest {
     let mapping = alert
         .severity
         .as_ref()
@@ -527,27 +517,23 @@ fn ticket_data(
         ),
     );
 
-    let title = truncate(&alert.title, MAX_TICKET_TITLE_CHARS);
-    let mut data = Map::new();
-    data.insert("ticket_type".to_string(), json!(INCIDENT.as_str()));
-    data.insert(
-        "title".to_string(),
-        json!(if title.is_empty() {
-            format!("Alert {}", truncate(&alert.fingerprint, 100))
-        } else {
-            title
-        }),
-    );
-    data.insert(
-        "description".to_string(),
-        json!(truncate(&alert.description, MAX_TICKET_DESCRIPTION_CHARS)),
-    );
-    data.insert("requester_id".to_string(), json!(requester_id));
-    data.insert("details".to_string(), Value::Object(details));
-    if let Some(priority) = priority {
-        data.insert("priority".to_string(), json!(priority));
+    let mut title = truncate(&alert.title, MAX_TICKET_TITLE_CHARS);
+    if title.is_empty() {
+        title = format!("Alert {}", truncate(&alert.fingerprint, 100));
     }
-    data
+    CreateTicketRequest {
+        ticket_type: INCIDENT,
+        title,
+        description: Some(truncate(&alert.description, MAX_TICKET_DESCRIPTION_CHARS)),
+        status: None,
+        priority: priority.map(str::to_string),
+        requester_id: Some(requester_id),
+        requester_email: None,
+        requester_name: None,
+        assignee_id: None,
+        assignee_group_id: None,
+        details: Some(details),
+    }
 }
 
 /// Get the alert that opened a ticket, or `null` for other tickets.
@@ -572,43 +558,14 @@ pub async fn get_ticket_external_ref(
 ) -> Result<ApiOk<Option<TicketExternalRef>>, ApiError> {
     ensure_ticket_exists(&state.pool, operator.tenant_id, ticket_id).await?;
     let external_ref = sqlx::query_as(
-        "SELECT k.name AS integration_name, i.source, r.fingerprint, r.url, r.severity,
-                r.occurrence_count, r.last_fired_at, r.resolved_at
-         FROM ticket_external_refs r
-         JOIN alert_integrations i ON i.id = r.integration_id
-         JOIN api_keys k ON k.id = i.api_key_id
-         WHERE r.ticket_id = $1 AND r.tenant_id = $2",
+        "SELECT integration_name, source, fingerprint, url, severity, occurrence_count,
+                last_fired_at, resolved_at
+         FROM ticket_external_refs
+         WHERE ticket_id = $1 AND tenant_id = $2",
     )
     .bind(ticket_id)
     .bind(operator.tenant_id)
     .fetch_optional(&state.pool)
     .await?;
     Ok(ApiOk(external_ref))
-}
-
-/// Delete entries of the ingestion log that are past [`LOG_RETENTION_DAYS`], in batches that stay
-/// below the statement timeout. Returns how many there were.
-pub async fn purge_ingest_logs(pool: &PgPool) -> Result<u64, sqlx::Error> {
-    const BATCH: u64 = 5_000;
-    let mut total = 0;
-    loop {
-        let deleted = sqlx::query(
-            "DELETE FROM alert_ingest_logs
-             WHERE id IN (
-                 SELECT id FROM alert_ingest_logs
-                 WHERE created_at < NOW() - make_interval(days => $1)
-                 LIMIT $2
-                 FOR UPDATE SKIP LOCKED
-             )",
-        )
-        .bind(LOG_RETENTION_DAYS as i32)
-        .bind(BATCH as i64)
-        .execute(pool)
-        .await?
-        .rows_affected();
-        total += deleted;
-        if deleted < BATCH {
-            return Ok(total);
-        }
-    }
 }

@@ -27,7 +27,7 @@ use crate::notifications::NotificationType;
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::change::{ChangeContext, LockedTicket};
 use crate::tickets::insert_ticket_audit_log;
-use crate::tickets::status::transition_status;
+use crate::tickets::status::{try_transition, Transition};
 use crate::AppState;
 
 /// Build the router for approval policies, ticket approval steps, and decisions.
@@ -596,8 +596,8 @@ async fn expand_approvers(
     groups: &[Uuid],
 ) -> Result<Vec<Uuid>, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM users
-         WHERE tenant_id = $1 AND is_active AND role <> 'service'
+        "SELECT id FROM people
+         WHERE tenant_id = $1 AND is_active
            AND (id = ANY($2)
                 OR id IN (SELECT m.user_id
                           FROM user_group_members m
@@ -953,22 +953,13 @@ async fn auto_transition(
     trigger_status: &str,
     target: &str,
 ) -> Result<(), ApiError> {
-    let ticket_type = ticket.ticket_type()?;
-    if ticket.status != trigger_status || target == ticket.status {
+    if ticket.status != trigger_status {
         return Ok(());
     }
-    if ctx
-        .schema
-        .validate_status(ticket_type, target, None)
-        .is_err()
-    {
-        tracing::warn!(ticket_id = %ticket.id, target, "approval target status is not available");
-        return Ok(());
+    if let Transition::Unavailable(reason) = try_transition(tx, ctx, ticket, target, None).await? {
+        tracing::warn!(ticket_id = %ticket.id, reason, "approval target status is not available");
     }
-    match plan_move(tx, ctx, ticket, target).await? {
-        Some(plan) => transition_status(tx, ctx, ticket, &plan, None).await,
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 #[cfg(test)]

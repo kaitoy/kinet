@@ -36,7 +36,7 @@ export interface PlatformTableProps<T> {
   emptyMessage: string;
 }
 
-/** {@link DataTable} over a page of a platform list, with its loading and empty states and pager. */
+/** {@link DataTable} over a page of an admin list, with its loading and empty states and pager. */
 export function PlatformTable<T extends { id: string }>({
   list,
   columns,

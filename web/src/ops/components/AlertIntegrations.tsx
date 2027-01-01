@@ -1,6 +1,5 @@
-import { AlertCircle, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { type FormEvent, useId, useState } from 'react';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -8,14 +7,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ListPager } from '@/components/ui/list-pager';
 import { RetryAlert } from '@/components/ui/retry-alert';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import type {
   AlertIntegrationResponse,
   AlertIntegrationSecretResponse,
@@ -27,6 +18,7 @@ import type {
 import { type Tone, TONE_CLASSES } from '@/lib/tones';
 import { apiFetch } from '@/shared/api';
 import { formatTimestamp } from '@/shared/formatTimestamp';
+import { type PlatformColumn, PlatformTable } from '@/shared/PlatformTable';
 import { formatStatusLabel, getDetailFields, getPriorityOptions, getStatusOptions } from '@/shared/ticketSchema';
 import type { TicketSchemaBundle } from '@/shared/types';
 import { useAsyncAction } from '@/shared/useAsyncAction';
@@ -45,11 +37,12 @@ const SOURCE_OPTIONS = Object.entries(ALERT_SOURCE_LABELS).map(([value, label]) 
   label,
 }));
 
-const RESOLVE_OPTIONS: readonly { value: ResolveAction; label: string }[] = [
-  { value: 'comment', label: 'Add an internal comment' },
-  { value: 'transition', label: 'Change the status' },
-  { value: 'none', label: 'Do nothing' },
-];
+const RESOLVE_LABELS: Record<ResolveAction, string> = {
+  comment: 'Add an internal comment',
+  transition: 'Change the status',
+  none: 'Do nothing',
+};
+const RESOLVE_OPTIONS = Object.entries(RESOLVE_LABELS).map(([value, label]) => ({ value, label }));
 
 const OUTCOMES: Record<AlertOutcome, { label: string; tone?: Tone }> = {
   created: { label: 'Ticket opened', tone: 'info' },
@@ -59,7 +52,54 @@ const OUTCOMES: Record<AlertOutcome, { label: string; tone?: Tone }> = {
   ignored: { label: 'No open ticket' },
   failed: { label: 'Failed', tone: 'critical' },
 };
-const OUTCOME_OPTIONS = Object.entries(OUTCOMES).map(([value, { label }]) => ({ value, label }));
+
+const LOG_COLUMNS: readonly PlatformColumn<AlertLogItem>[] = [
+  {
+    id: 'created_at',
+    header: 'Received',
+    sortField: 'created_at',
+    noTruncate: true,
+    cell: (log) => formatTimestamp(log.created_at),
+  },
+  { id: 'integration', header: 'Integration', cell: (log) => log.integration_name },
+  {
+    id: 'outcome',
+    header: 'Result',
+    sortField: 'outcome',
+    filterField: 'outcome',
+    filter: {
+      kind: 'select',
+      allLabel: 'All results',
+      options: Object.entries(OUTCOMES).map(([value, { label }]) => ({ value, label })),
+    },
+    noTruncate: true,
+    cell: (log) => {
+      const { label, tone } = OUTCOMES[log.outcome];
+      return (
+        <Badge variant="outline" className={tone && TONE_CLASSES[tone]}>
+          {label}
+        </Badge>
+      );
+    },
+  },
+  {
+    id: 'ticket',
+    header: 'Ticket',
+    noTruncate: true,
+    className: 'font-mono text-xs',
+    cell: (log) => log.ticket_key ?? '—',
+  },
+  {
+    id: 'fingerprint',
+    header: 'Fingerprint',
+    sortField: 'fingerprint',
+    filterField: 'fingerprint',
+    filter: { kind: 'text', placeholder: 'Filter fingerprint...' },
+    className: 'font-mono text-xs',
+    cell: (log) => log.fingerprint ?? '—',
+  },
+  { id: 'error', header: 'Error', cell: (log) => log.error ?? '' },
+];
 
 /** Props for {@link AlertIntegrations}. */
 export interface AlertIntegrationsProps {
@@ -72,7 +112,6 @@ export interface AlertIntegrationsProps {
  * what became of recent alerts.
  */
 export function AlertIntegrations({ schema }: AlertIntegrationsProps) {
-  const id = useId();
   const integrations = usePlatformList<AlertIntegrationResponse>(INTEGRATIONS_PATH);
   const logs = usePlatformList<AlertLogItem>(`${INTEGRATIONS_PATH}/logs`);
   const { run, pending, error } = useAsyncAction();
@@ -110,11 +149,10 @@ export function AlertIntegrations({ schema }: AlertIntegrationsProps) {
   }
 
   function describeResolve({ on_resolve, resolve_status }: AlertIntegrationResponse): string {
-    return on_resolve === 'transition' && resolve_status
-      ? `When resolved: change the status to ${formatStatusLabel(schema, 'incident', resolve_status)}`
-      : on_resolve === 'none'
-        ? 'When resolved: do nothing'
-        : 'When resolved: add an internal comment';
+    const target = resolve_status
+      ? ` to ${formatStatusLabel(schema, 'incident', resolve_status)}`
+      : '';
+    return `When resolved: ${RESOLVE_LABELS[on_resolve].toLowerCase()}${target}`;
   }
 
   return (
@@ -130,12 +168,7 @@ export function AlertIntegrations({ schema }: AlertIntegrationsProps) {
         </EditOnly>
       </Card>
 
-      {error && (
-        <Alert variant="destructive" className="items-center">
-          <AlertCircle aria-hidden="true" focusable="false" />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      {error && <RetryAlert message={error} />}
       {integrations.error && (
         <RetryAlert size="compact" message={integrations.error} onRetry={integrations.reload} />
       )}
@@ -190,64 +223,24 @@ export function AlertIntegrations({ schema }: AlertIntegrationsProps) {
         <ListPager page={integrations.data} onOffsetChange={integrations.setOffset} />
       )}
 
-      <Card className="gap-3 p-4" aria-label="Recent alerts">
-        <div className="flex flex-wrap items-end justify-between gap-2">
+      <Card className="flex min-w-0 flex-col gap-0 overflow-hidden py-0" aria-label="Recent alerts">
+        <div className="flex flex-wrap items-center justify-between gap-2 p-4">
           <h3 className="text-base font-semibold text-foreground">Recent Alerts</h3>
-          <div className="inline-flex items-end gap-2">
-            <OptionSelect
-              id={`${id}-outcome`}
-              label="Result"
-              emptyLabel="All"
-              value={logs.filters.outcome ?? ''}
-              options={OUTCOME_OPTIONS}
-              onChange={(value) => logs.setFilter('outcome', 'eq', value)}
-            />
-            <Button type="button" variant="outline" onClick={logs.reload}>
-              Refresh
-            </Button>
-          </div>
+          <Button type="button" variant="outline" onClick={logs.reload}>
+            Refresh
+          </Button>
         </div>
-        {logs.error && <RetryAlert size="compact" message={logs.error} onRetry={logs.reload} />}
-        {logs.data?.total === 0 ? (
-          <p className="text-[0.8125rem] text-muted-foreground">
-            {logs.filtered ? 'No alerts with this result.' : 'No alerts received yet.'}
-          </p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Received</TableHead>
-                <TableHead>Integration</TableHead>
-                <TableHead>Result</TableHead>
-                <TableHead>Ticket</TableHead>
-                <TableHead>Fingerprint</TableHead>
-                <TableHead>Error</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {logs.data?.items.map((log) => {
-                const { label, tone } = OUTCOMES[log.outcome];
-                return (
-                  <TableRow key={log.id}>
-                    <TableCell>{formatTimestamp(log.created_at)}</TableCell>
-                    <TableCell>{log.integration_name}</TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className={tone && TONE_CLASSES[tone]}>
-                        {label}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">{log.ticket_key ?? '—'}</TableCell>
-                    <TableCell className="max-w-48 font-mono text-xs break-all whitespace-normal">
-                      {log.fingerprint ?? '—'}
-                    </TableCell>
-                    <TableCell className="whitespace-normal">{log.error ?? ''}</TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+        {logs.error && (
+          <div className="px-4 pb-4">
+            <RetryAlert size="compact" message={logs.error} onRetry={logs.reload} />
+          </div>
         )}
-        {logs.data && <ListPager page={logs.data} onOffsetChange={logs.setOffset} />}
+        <PlatformTable
+          list={logs}
+          columns={LOG_COLUMNS}
+          caption="Recent alerts"
+          emptyMessage="No alerts received yet."
+        />
       </Card>
 
       {issued && (

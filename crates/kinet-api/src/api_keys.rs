@@ -275,7 +275,7 @@ pub(crate) fn issuing_admin(auth: AuthUser) -> Result<TenantUser, ApiError> {
     Ok(user)
 }
 
-pub(crate) fn validate_expiry(expires_at: Option<DateTime<Utc>>) -> Result<(), ApiError> {
+fn validate_expiry(expires_at: Option<DateTime<Utc>>) -> Result<(), ApiError> {
     if expires_at.is_some_and(|at| at <= Utc::now()) {
         return Err(ApiError::Validation(
             "expires_at must be in the future".to_string(),
@@ -334,7 +334,8 @@ pub(crate) async fn log(
     Ok(())
 }
 
-/// Create a key with its service account, log it, and return it with the secret.
+/// Create a key with its service account, log it, and return it with the secret. Checks the name and
+/// the expiry; the caller gets `admin` from [`issuing_admin`].
 pub(crate) async fn insert_key(
     tx: &mut Transaction<'_, Postgres>,
     admin: TenantUser,
@@ -343,6 +344,8 @@ pub(crate) async fn insert_key(
     expires_at: Option<DateTime<Utc>>,
     headers: &HeaderMap,
 ) -> Result<ApiKeySecretResponse, ApiError> {
+    let name = validate_name(name)?;
+    validate_expiry(expires_at)?;
     let id = Uuid::now_v7();
     let service_user_id = Uuid::now_v7();
     let (secret, key_prefix) = generate_key();
@@ -354,7 +357,7 @@ pub(crate) async fn insert_key(
          VALUES ($1, $2, $3, 'service', TRUE, $4)",
     )
     .bind(service_user_id)
-    .bind(name)
+    .bind(&name)
     .bind(format!("{service_user_id}@service.invalid"))
     .bind(admin.tenant_id)
     .execute(&mut **tx)
@@ -366,7 +369,7 @@ pub(crate) async fn insert_key(
     )
     .bind(id)
     .bind(admin.tenant_id)
-    .bind(name)
+    .bind(&name)
     .bind(key_prefix)
     .bind(hash_token(&secret))
     .bind(service_user_id)
@@ -447,8 +450,6 @@ pub async fn create_api_key(
     Json(req): Json<CreateApiKeyRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let admin = issuing_admin(auth)?;
-    let name = validate_name(&req.name)?;
-    validate_expiry(req.expires_at)?;
     if req.scopes.contains(&ApiKeyScope::AlertsIngest) {
         return Err(ApiError::Validation(
             "a key with the scope alerts:ingest comes with an alert integration; create one instead"
@@ -465,7 +466,7 @@ pub async fn create_api_key(
     }
 
     let mut tx = state.pool.begin().await?;
-    let created = insert_key(&mut tx, admin, &name, &scopes, req.expires_at, &headers).await?;
+    let created = insert_key(&mut tx, admin, &req.name, &scopes, req.expires_at, &headers).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, ApiOk(created)))
 }

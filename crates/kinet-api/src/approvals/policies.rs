@@ -583,10 +583,9 @@ pub(super) async fn validate_approver_ids(
     let all_known: bool = sqlx::query_scalar(
         "SELECT NOT EXISTS (
                     SELECT 1 FROM unnest($2::uuid[]) AS wanted (id)
-                    WHERE NOT EXISTS (SELECT 1 FROM users u
-                                      WHERE u.id = wanted.id AND u.tenant_id = $1
-                                        AND u.role <> 'service'
-                                        AND (u.is_active OR NOT $4)))
+                    WHERE NOT EXISTS (SELECT 1 FROM people p
+                                      WHERE p.id = wanted.id AND p.tenant_id = $1
+                                        AND (p.is_active OR NOT $4)))
             AND NOT EXISTS (
                     SELECT 1 FROM unnest($3::uuid[]) AS wanted (id)
                     WHERE NOT EXISTS (SELECT 1 FROM user_groups g

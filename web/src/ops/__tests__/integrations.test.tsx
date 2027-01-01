@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TicketExternalRef } from '@/generated/api/types.gen';
 import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
 import { selectRadixOption } from '@/test-utils/radix';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
@@ -191,7 +192,7 @@ describe('AlertIntegrations', () => {
       if (method === 'GET') {
         queries.push(decodeURIComponent(url));
         const items = url.includes('/logs') ? [LOG] : [INTEGRATION];
-        return jsonResponse({ items, total: 1, limit: 25, offset: 0 });
+        return jsonResponse(pageOf<unknown>(items));
       }
       calls.push({ method, url, body: JSON.parse(String(init?.body)) as unknown });
       return method === 'POST'
@@ -261,14 +262,15 @@ describe('AlertIntegrations', () => {
   it('shows why alerts failed and filters them through the API', async () => {
     render(<AlertIntegrations schema={DEFAULT_TICKET_SCHEMA} />);
     await screen.findByText('the alert has no title');
-    selectRadixOption('Result', 'Failed');
+    fireEvent.click(screen.getByTestId('data-table-header-outcome'));
+    selectRadixOption('Filter Result', 'Failed');
     await waitFor(() =>
       expect(queries.some((url) => url.includes('/logs?q=outcome:eq:failed'))).toBe(true),
     );
   });
 });
 
-const ALERT = {
+const ALERT: TicketExternalRef = {
   integration_name: 'prod alerts',
   source: 'alertmanager',
   fingerprint: 'c0ffee',
@@ -280,35 +282,24 @@ const ALERT = {
 };
 
 describe('TicketAlert', () => {
-  const originalFetch = globalThis.fetch;
+  afterEach(cleanup);
 
-  afterEach(() => {
-    cleanup();
-    globalThis.fetch = originalFetch;
-  });
-
-  it('shows the alert of a ticket, and nothing for tickets without one', async () => {
-    const respond = (data: unknown) => {
-      globalThis.fetch = vi.fn(async () => jsonResponse(data)) as typeof fetch;
-    };
-    respond(ALERT);
-    const { rerender } = render(<TicketAlert ticketId="t-1" revision="1/0" />);
-    const alert = await screen.findByRole('region', { name: 'Alert' });
+  it('shows the alert and follows its changes', () => {
+    const { rerender } = render(<TicketAlert alert={ALERT} />);
+    const alert = screen.getByRole('region', { name: 'Alert' });
     expect(alert.textContent).toContain('prod alerts (Prometheus Alertmanager)');
     expect(alert.textContent).toContain('c0ffee');
+    expect(alert.textContent).toContain('Occurrences3');
     const link = within(alert).getByRole('link', { name: 'Open alert' });
     expect(link.getAttribute('href')).toBe('http://prometheus/graph');
     expect(alert.textContent).toContain('Not yet');
 
-    // The alert is resolved, which adds a comment to the ticket.
-    respond({ ...ALERT, resolved_at: '2027-01-01T01:00:00Z' });
-    rerender(<TicketAlert ticketId="t-1" revision="1/1" />);
-    await waitFor(() => expect(alert.textContent).not.toContain('Not yet'));
-    cleanup();
-
-    respond(null);
-    const { container } = render(<TicketAlert ticketId="t-2" revision="1/0" />);
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    expect(container.innerHTML).toBe('');
+    rerender(
+      <TicketAlert
+        alert={{ ...ALERT, occurrence_count: 4, resolved_at: '2027-01-01T01:00:00Z' }}
+      />,
+    );
+    expect(alert.textContent).toContain('Occurrences4');
+    expect(alert.textContent).not.toContain('Not yet');
   });
 });

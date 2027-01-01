@@ -6,10 +6,12 @@ use axum::http::{Method, StatusCode};
 use axum::Router;
 use common::{bearer_for, call, create_local_user, mcp_rpc, upload};
 use kinet_api::auth::Role;
+use kinet_api::openapi::ApiDoc;
 use kinet_api::AppState;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use utoipa::OpenApi;
 use uuid::Uuid;
 
 const KEYS: &str = "/api/v1/api-keys";
@@ -423,6 +425,80 @@ async fn scripts_create_update_and_comment_on_tickets(pool: PgPool) {
     assert!(logs.iter().all(|log| log["actor_id"] == *service));
 }
 
+/// Calls everything in the API description that needs a token, and returns what does not answer the
+/// key with `403`.
+async fn operations_open_to(app: &Router, auth: &str, ticket_id: &str) -> Vec<String> {
+    let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let mut open = Vec::new();
+    let mut called = 0;
+    for (path, operations) in spec["paths"].as_object().unwrap() {
+        let uri: Vec<&str> = path
+            .split('/')
+            .map(|part| {
+                if part.starts_with('{') {
+                    ticket_id
+                } else {
+                    part
+                }
+            })
+            .collect();
+        for (method, operation) in operations.as_object().unwrap() {
+            if operation.get("security").is_none() {
+                continue;
+            }
+            called += 1;
+            let method: Method = method.to_uppercase().parse().unwrap();
+            let status = common::send_request(
+                app,
+                method.clone(),
+                &uri.join("/"),
+                Some(json!({})),
+                Some(auth),
+                None,
+            )
+            .await
+            .status();
+            if status != StatusCode::FORBIDDEN {
+                open.push(format!("{method} {path}"));
+            }
+        }
+    }
+    assert!(called > 100, "only {called} operations need a token");
+    open.sort();
+    open
+}
+
+/// Endpoints a key without `tickets:read` can call must not return what is in a ticket. When this
+/// fails because of a new one, check its responses in [`write_only_keys_learn_nothing_about_tickets`]
+/// before adding it here.
+#[sqlx::test(migrations = "./migrations")]
+async fn keys_that_cannot_read_reach_only_known_endpoints(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin = admin(&pool, &state).await;
+    let ticket = create_incident(&app, &admin).await;
+    let ticket_id = ticket["id"].as_str().unwrap();
+
+    let (_, write) = create_key(&app, &admin, json!(["tickets:write"])).await;
+    assert_eq!(
+        operations_open_to(&app, &write, ticket_id).await,
+        [
+            "PATCH /api/v1/tickets/{id}",
+            "POST /api/v1/tickets",
+            "POST /api/v1/tickets/{id}/comments",
+            "POST /api/v1/tickets/{id}/reopen",
+        ]
+    );
+
+    let body = json!({ "name": "alerts", "source": "generic" });
+    let uri = "/api/v1/alert-integrations";
+    let (_, integration) = call(&app, Method::POST, uri, Some(body), &admin).await;
+    let ingest = format!("Bearer {}", integration["secret"].as_str().unwrap());
+    assert_eq!(
+        operations_open_to(&app, &ingest, ticket_id).await,
+        ["POST /api/v1/integrations/alerts"]
+    );
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn write_only_keys_learn_nothing_about_tickets(pool: PgPool) {
     let (app, state) = common::test_app(pool.clone());
@@ -432,26 +508,74 @@ async fn write_only_keys_learn_nothing_about_tickets(pool: PgPool) {
 
     let created = create_incident(&app, &write).await;
     assert_eq!(created, receipt(&created, 1));
+    let body = json!({
+        "ticket_type": "request", "title": "Laptop", "requester_email": "admin@example.com",
+    });
+    let (status, filed) = call(&app, Method::POST, TICKETS, Some(body), &write).await;
+    assert_eq!(status, StatusCode::CREATED, "{filed}");
+    assert_eq!(filed, receipt(&filed, 1));
 
-    let ticket = create_incident(&app, &admin).await;
-    assert_eq!(ticket["title"], "Disk full");
+    // Everything people wrote into this ticket contains the word.
+    let body = json!({
+        "ticket_type": "incident", "title": "Hush title", "description": "Hush description",
+        "requester_email": "hush@example.com", "requester_name": "Hush name",
+        "details": { "affected_service": "hush service" },
+    });
+    let (status, ticket) = call(&app, Method::POST, TICKETS, Some(body), &admin).await;
+    assert_eq!(status, StatusCode::CREATED, "{ticket}");
+    assert_eq!(ticket["title"], "Hush title");
     let uri = format!("{TICKETS}/{}", ticket["id"].as_str().unwrap());
-    let body = json!({ "assignee_id": null });
-    let (status, unchanged) = call(&app, Method::PATCH, &uri, Some(body), &write).await;
-    assert_eq!(status, StatusCode::OK, "{unchanged}");
-    assert_eq!(unchanged, receipt(&ticket, 1));
-    let body = json!({ "title": "Mine", "expected_version": 9 });
-    let (status, conflict) = call(&app, Method::PATCH, &uri, Some(body), &write).await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert!(!conflict.to_string().contains("Disk full"), "{conflict}");
+    let (comments, reopen) = (format!("{uri}/comments"), format!("{uri}/reopen"));
+    let body = json!({ "body": "Hush comment", "visibility": "internal" });
+    let (status, _) = call(&app, Method::POST, &comments, Some(body), &admin).await;
+    assert_eq!(status, StatusCode::CREATED);
 
+    let send = |method: Method, uri: &str, body: Value, expected: StatusCode| {
+        let (app, uri, write) = (app.clone(), uri.to_string(), write.clone());
+        async move {
+            let (status, answer) = call(&app, method, &uri, Some(body), &write).await;
+            assert_eq!(status, expected, "{uri}: {answer}");
+            let text = answer.to_string().to_lowercase();
+            assert!(!text.contains("hush"), "{uri}: {answer}");
+            answer
+        }
+    };
+    for (body, version) in [
+        (json!({ "assignee_id": null }), 1),
+        (json!({ "priority": "high" }), 2),
+        (json!({ "details": { "severity": "sev2" } }), 3),
+        (json!({ "status": "in_progress" }), 4),
+    ] {
+        let answer = send(Method::PATCH, &uri, body, StatusCode::OK).await;
+        assert_eq!(answer, receipt(&ticket, version));
+    }
+    for (body, status) in [
+        (
+            json!({ "title": "Mine", "expected_version": 9 }),
+            StatusCode::CONFLICT,
+        ),
+        (json!({ "title": " " }), StatusCode::BAD_REQUEST),
+        (json!({ "status": "nope" }), StatusCode::BAD_REQUEST),
+        (
+            json!({ "details": { "severity": "nope" } }),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        send(Method::PATCH, &uri, body, status).await;
+    }
+
+    let body = json!({ "body": "Mine", "visibility": "public" });
+    let comment = send(Method::POST, &comments, body, StatusCode::CREATED).await;
+    assert_eq!(comment["body"], "Mine");
+    assert_eq!(comment["author_display_name"], "deploy bot");
+    let body = json!({ "body": " ", "visibility": "public" });
+    send(Method::POST, &comments, body, StatusCode::BAD_REQUEST).await;
+
+    send(Method::POST, &reopen, json!({}), StatusCode::BAD_REQUEST).await;
     sqlx::query("UPDATE tickets SET status = 'closed', closed_at = NOW()")
         .execute(&pool)
         .await
         .unwrap();
-    let reopen = format!("{uri}/reopen");
-    let (status, reopened) = call(&app, Method::POST, &reopen, None, &write).await;
-    assert_eq!(status, StatusCode::OK, "{reopened}");
-    let version = reopened["version"].as_i64().unwrap() as i32;
-    assert_eq!(reopened, receipt(&ticket, version));
+    let reopened = send(Method::POST, &reopen, json!({}), StatusCode::OK).await;
+    assert_eq!(reopened, receipt(&ticket, 5));
 }

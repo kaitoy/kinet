@@ -4,7 +4,7 @@ import { Card } from '@/components/ui/card';
 import { WorkspaceViewHeader } from '@/shared/DesignPrimitives';
 import type { ImpersonationRecord } from '@/shared/types';
 import { formatTimestamp } from '@/shared/formatTimestamp';
-import { type PlatformColumn, PlatformTable } from './PlatformTable';
+import { type PlatformColumn, PlatformTable } from '@/shared/PlatformTable';
 import { usePlatformList } from '@/shared/usePlatformList';
 
 const END_STATES = { ended: 'Ended', in_progress: 'In progress', expired: 'Session expired' };

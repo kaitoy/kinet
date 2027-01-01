@@ -5,8 +5,9 @@ mod common;
 use axum::http::{Method, StatusCode};
 use axum::Router;
 use common::{bearer_for, call, create_local_user};
-use kinet_api::alerts::purge_ingest_logs;
 use kinet_api::auth::Role;
+use kinet_api::retention::run_retention_sweep;
+use kinet_api::tickets::run_archive_sweep;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
@@ -385,7 +386,8 @@ async fn alerts_that_cannot_be_processed_are_logged(pool: PgPool) {
     .execute(&setup.pool)
     .await
     .unwrap();
-    assert_eq!(purge_ingest_logs(&setup.pool).await.unwrap(), 3);
+    let stats = run_retention_sweep(&setup.pool, 90).await.unwrap();
+    assert_eq!(stats.deleted_alert_logs, 3);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -433,6 +435,67 @@ async fn only_the_key_of_an_integration_sends_alerts(pool: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let list = setup.get(INTEGRATIONS).await;
     assert!(list["items"][0]["revoked_at"].is_string());
+}
+
+/// The key cannot read tickets, so what people wrote into one must not come back.
+#[sqlx::test(migrations = "./migrations")]
+async fn senders_learn_only_the_key_of_a_ticket(pool: PgPool) {
+    let setup = Setup::new(pool, "generic").await;
+    setup.alert("firing", "warning").await;
+    let id = setup.ticket("INC-1").await["id"].clone();
+    let uri = format!("/api/v1/tickets/{}", id.as_str().unwrap());
+    let body = json!({
+        "title": "Hush title", "description": "Hush description",
+        "details": { "affected_service": "hush service" },
+    });
+    let (status, body) = call(&setup.app, Method::PATCH, &uri, Some(body), &setup.admin).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    for (status, severity, outcome) in [
+        ("firing", "warning", "repeated"),
+        ("firing", "critical", "updated"),
+        ("resolved", "critical", "resolved"),
+        ("resolved", "critical", "ignored"),
+    ] {
+        let alert = json!({
+            "fingerprint": "disk", "status": status, "title": "Disk full", "severity": severity,
+        });
+        let expected = json!([{
+            "fingerprint": "disk", "outcome": outcome, "ticket_id": id, "ticket_key": "INC-1",
+            "error": null,
+        }]);
+        assert_eq!(json!(setup.send(alert).await), expected);
+    }
+}
+
+/// The workbench syncs the alerts of the tickets it syncs.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_alert_is_archived_and_reopened_with_its_ticket(pool: PgPool) {
+    let setup = Setup::new(pool, "generic").await;
+    setup.alert("firing", "error").await;
+    setup.set_status("INC-1", "closed").await;
+    sqlx::query("UPDATE tickets SET closed_at = NOW() - INTERVAL '91 days'")
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    let is_archived = || async {
+        sqlx::query_scalar::<_, bool>("SELECT is_archived FROM ticket_external_refs")
+            .fetch_one(&setup.pool)
+            .await
+            .unwrap()
+    };
+    assert!(!is_archived().await);
+    run_archive_sweep(&setup.pool, 90).await.unwrap();
+    assert!(is_archived().await);
+
+    let id = setup.ticket("INC-1").await["id"].clone();
+    let uri = format!("/api/v1/tickets/{}", id.as_str().unwrap());
+    let external = setup.get(&format!("{uri}/external-ref")).await;
+    assert_eq!(external["fingerprint"], "disk");
+    let reopen = format!("{uri}/reopen");
+    let (status, _) = call(&setup.app, Method::POST, &reopen, None, &setup.admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!is_archived().await);
 }
 
 #[sqlx::test(migrations = "./migrations")]

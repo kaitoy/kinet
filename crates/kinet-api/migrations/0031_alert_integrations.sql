@@ -30,6 +30,10 @@ CREATE TABLE ticket_external_refs (
     ticket_id UUID PRIMARY KEY,
     tenant_id UUID NOT NULL,
     integration_id UUID NOT NULL,
+    -- Name and source of the integration, which never change, so that the workbench can show them
+    -- without syncing the integrations and their keys.
+    integration_name TEXT NOT NULL,
+    source TEXT NOT NULL,
     fingerprint TEXT NOT NULL CHECK (char_length(fingerprint) <= 500),
     url TEXT,
     -- As last reported.
@@ -37,6 +41,7 @@ CREATE TABLE ticket_external_refs (
     occurrence_count INTEGER NOT NULL DEFAULT 1,
     last_fired_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     resolved_at TIMESTAMPTZ,
+    is_archived BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     FOREIGN KEY (tenant_id, ticket_id) REFERENCES tickets (tenant_id, id) ON DELETE CASCADE,
     FOREIGN KEY (tenant_id, integration_id) REFERENCES alert_integrations (tenant_id, id)
@@ -44,6 +49,14 @@ CREATE TABLE ticket_external_refs (
 
 CREATE INDEX idx_ticket_external_refs_fingerprint
     ON ticket_external_refs (integration_id, fingerprint, created_at DESC);
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'powersync') THEN
+        ALTER PUBLICATION powersync ADD TABLE ticket_external_refs;
+    END IF;
+END
+$$;
 
 -- What became of every alert received. Payloads are not kept, since they may contain secrets.
 CREATE TABLE alert_ingest_logs (

@@ -33,6 +33,8 @@ pub mod query;
 pub mod queues;
 /// Per-request correlation middleware and `{ meta, data, error }` response envelopes.
 pub mod response;
+/// Daily deletion of rows that are past their retention period.
+pub mod retention;
 /// Runtime-customizable ticket field and selectable option metadata, validation, and admin routes.
 pub mod schema;
 /// Self-service sign-up, which creates a tenant and its first admin.

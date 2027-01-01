@@ -96,7 +96,6 @@ function ApiKeys() {
   const [issued, setIssued] = useState<ApiKeySecretResponse | null>(null);
   const [rotating, setRotating] = useState<ApiKeyResponse | null>(null);
   const [revoking, setRevoking] = useState<ApiKeyResponse | null>(null);
-  const total = keys.data?.total ?? 0;
 
   /** Sends a change and reloads the lists; resolves whether it succeeded. */
   async function save(path: string, body?: unknown): Promise<boolean> {
@@ -135,7 +134,7 @@ function ApiKeys() {
         </Alert>
       )}
       {keys.error && <RetryAlert size="compact" message={keys.error} onRetry={keys.reload} />}
-      {keys.data && total === 0 && (
+      {keys.data?.total === 0 && (
         <p className="px-1 text-sm text-muted-foreground">No API keys yet.</p>
       )}
 

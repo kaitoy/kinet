@@ -516,3 +516,20 @@ async fn api_error_maps_variants_to_expected_http_responses() {
         Some("3")
     );
 }
+
+/// A view does not pick up columns that are added to its table later.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_people_view_has_all_columns_of_users(pool: sqlx::PgPool) {
+    let missing: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name::text FROM information_schema.columns WHERE table_name = 'users'
+         EXCEPT
+         SELECT column_name::text FROM information_schema.columns WHERE table_name = 'people'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        missing.is_empty(),
+        "run CREATE OR REPLACE VIEW people again to add {missing:?}"
+    );
+}

@@ -73,7 +73,7 @@ An alert integration lets a monitoring tool open `Incident` tickets. Create one 
 | A resolved alert firing again while its Incident is open | Adds an internal comment |
 | An alert whose Incident is closed | Opens a new Incident; the closed one stays closed |
 
-kinet tells alerts apart by the **fingerprint** the tool sends. It never overwrites what people changed in a ticket, such as the priority. The Incident shows its alert with the fingerprint, the number of occurrences, and a link to the tool.
+kinet tells alerts apart by the **fingerprint** the tool sends. It never overwrites what people changed in a ticket, such as the priority. The Incident shows its alert with the fingerprint, the number of occurrences, and a link to the tool, and keeps them up to date while you have it open.
 
 New Incidents have no assignee, so all operators are notified. Each alert opens its own Incident, even if the tool sends several in one message.
 
@@ -88,7 +88,7 @@ kinet also fills in **Affected Service** and **Detected At**, unless you removed
 
 ### Recent Alerts {#recent-alerts}
 
-**Recent Alerts** shows what became of each alert of the last 30 days and why any failed. An alert fails, for example, when your Incidents have a required custom field without a default value, or when the ticket limit is reached. kinet does not store what the tool sent, since it may contain secrets.
+**Recent Alerts** shows what became of each alert of the last 30 days and why any failed. Click a column header to sort or filter the list, for example by **Result**. An alert fails, for example, when your Incidents have a required custom field without a default value, or when the ticket limit is reached. kinet does not store what the tool sent, since it may contain secrets.
 
 ### Prometheus Alertmanager {#alertmanager}
 

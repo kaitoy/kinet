@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@powersync/react';
 import type { CommonPowerSyncDatabase } from '@powersync/web';
+import type { TicketExternalRef } from '@/generated/api/types.gen';
 import { normalizeAvatarStyle } from '../../shared/avatarGenerator';
 import {
   DEFAULT_TICKET_SCHEMA,
@@ -110,6 +111,8 @@ export interface TicketDetailResult {
   watchers: TicketWatcherRecord[];
   /** Approval steps of the ticket, cancelled ones included, in step order. */
   approvals: TicketApprovalRecord[];
+  /** Monitoring alert that opened the ticket, if one did. */
+  alert: TicketExternalRef | null;
   isLoading: boolean;
   error?: Error;
 }
@@ -850,6 +853,13 @@ export async function queryTicketApprovals(
   return rows.map(mapApprovalRow);
 }
 
+const TICKET_ALERT_SQL = `
+  SELECT integration_name, source, fingerprint, url, severity, occurrence_count,
+         last_fired_at, resolved_at
+  FROM ticket_external_refs
+  WHERE id = ?
+`;
+
 const TICKET_LINKS_SQL = `
   SELECT
     l.id,
@@ -893,6 +903,8 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
     active,
   });
 
+  const alertResult = useQuery<TicketExternalRef>(TICKET_ALERT_SQL, singleParams, { active });
+
   const ticket = useMemo(
     () => (active && ticketResult.data.length > 0 ? mapTicketRow(ticketResult.data[0]) : null),
     [active, ticketResult.data],
@@ -925,6 +937,7 @@ export function useTicketDetail(id: string | null): TicketDetailResult {
     attachments,
     watchers,
     approvals,
+    alert: (active && alertResult.data[0]) || null,
     isLoading:
       active && (ticketResult.isLoading || commentsResult.isLoading || linksResult.isLoading),
     error: ticketResult.error ?? commentsResult.error ?? linksResult.error,

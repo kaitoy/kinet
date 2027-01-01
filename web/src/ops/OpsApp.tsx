@@ -1003,6 +1003,7 @@ function OpsWorkspaceShellContent({
                         attachments={detail.attachments}
                         watchers={detail.watchers}
                         approvals={detail.approvals}
+                        alert={detail.alert}
                         currentUserId={user?.id ?? ''}
                         operators={operators}
                         usersById={usersById}
