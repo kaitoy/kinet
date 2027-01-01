@@ -6,6 +6,8 @@ pub(crate) mod status;
 /// Operator ticket field and linked-ticket suggestions backed by the Decision API.
 pub mod suggestions;
 pub(crate) mod watchers;
+/// REST endpoints with which scripts create, update and comment on tickets.
+pub mod write;
 
 use axum::routing::{get, post};
 use axum::Router;
@@ -55,6 +57,22 @@ pub struct TicketRecord {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub closed_at: Option<DateTime<Utc>>,
+}
+
+/// Fetch one ticket, archived or not; `404` unless `tenant_id` has it.
+pub(crate) async fn fetch_ticket(
+    executor: impl sqlx::PgExecutor<'_>,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> Result<TicketRecord, ApiError> {
+    sqlx::query_as(&format!(
+        "SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1 AND tenant_id = $2"
+    ))
+    .bind(id)
+    .bind(tenant_id)
+    .fetch_optional(executor)
+    .await?
+    .ok_or(ApiError::NotFound)
 }
 
 /// Take the next `ticket_key` of the tenant's own per-type numbering.
@@ -259,15 +277,19 @@ pub(crate) async fn insert_ticket_audit_log(
 /// Build the router for operator on-demand ticket search, detail, audit logs, reopen, and suggestions endpoints.
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/v1/tickets", post(write::create_ticket))
         .route("/api/v1/tickets/search", get(search::search_tickets))
         .route(
             "/api/v1/tickets/resolve-names",
             post(search::resolve_ticket_names),
         )
-        .route("/api/v1/tickets/{id}", get(search::get_ticket_detail))
+        .route(
+            "/api/v1/tickets/{id}",
+            get(search::get_ticket_detail).patch(write::update_ticket),
+        )
         .route(
             "/api/v1/tickets/{id}/comments",
-            get(search::list_ticket_comments),
+            get(search::list_ticket_comments).post(write::create_ticket_comment),
         )
         .route("/api/v1/tickets/{id}/links", get(search::list_ticket_links))
         .route(

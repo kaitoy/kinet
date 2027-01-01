@@ -25,8 +25,11 @@ kinet enforces role-based access control at three layers: the web router, the AP
 | **User Management (`Users`)** | Yes | No | No |
 | **Ticket Fields customization (`Ticket Fields`)** | Yes | No | No |
 | **Approval policies and emergency override** | Yes | No | No |
+| **API keys (`API Keys & Alerts`)** | Yes | No | No |
 
 A fourth role, **Super Admin** (`super_admin`), sits above the tenants: it manages them in its own workspace, browses any one of them read-only, and impersonates their users. See [Platform administration](../guides/platform-administration.md).
+
+Scripts and monitoring tools have no role. They use [API keys](../guides/integrations.md), each limited to the scopes an administrator chose.
 
 ## Workspace isolation
 

@@ -1,4 +1,6 @@
 pub mod api_doc;
+/// API keys with which scripts and monitoring tools call the REST API as a service account.
+pub mod api_keys;
 /// Multi-step approvals of Change Requests and Requests, with policies and status gates.
 pub mod approvals;
 /// Ticket and comment file attachments backed by S3-compatible object storage.
@@ -144,6 +146,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .merge(api_doc::router())
+        .merge(api_keys::router())
         .merge(approvals::router())
         .merge(attachments::router(
             state.config.attachment_max_bytes,

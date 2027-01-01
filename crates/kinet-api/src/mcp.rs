@@ -842,32 +842,10 @@ impl ToolCall<'_> {
         }))
     }
 
-    async fn create(&self, args: CreateTicketArgs) -> ToolResult {
-        let for_caller = args.requester_id.is_none() && args.requester_email.is_none();
-        if for_caller && args.requester_name.is_some() {
-            return Err(ToolError::new(
-                "validation_error",
-                "requester_name needs requester_id or requester_email; without them the ticket \
-                 would be the signed-in user's",
-            ));
-        }
-        let mut data = serde_json::to_value(args).map_err(ToolError::internal)?;
-        if for_caller {
-            data["requester_id"] = json!(self.caller.user_id);
-        }
-        let id = Uuid::now_v7();
-        self.upload(json!({ "op": "PUT", "table": "tickets", "id": id, "data": data }))
-            .await?;
-        self.ticket(id).await
-    }
-
-    async fn portal_create(&self, args: &PortalCreateTicketArgs) -> ToolResult {
+    /// Create a ticket from [`CreateTicketArgs`], or for requesters [`PortalCreateTicketArgs`].
+    async fn create(&self, args: &impl Serialize) -> ToolResult {
         let created = self
-            .api(
-                Method::POST,
-                "/api/v1/portal/tickets",
-                json!(args).to_string(),
-            )
+            .api(Method::POST, self.tickets_path(), json!(args).to_string())
             .await?;
         let id = created["id"].as_str().and_then(|id| id.parse().ok());
         self.ticket(id.ok_or_else(|| ToolError::internal("created ticket has no ID"))?)
@@ -894,19 +872,14 @@ impl ToolCall<'_> {
 
     async fn comment(&self, args: &AddCommentArgs) -> ToolResult {
         let ticket_id = self.ticket_id(&args.ticket).await?;
-        let id = Uuid::now_v7();
-        self.upload(json!({
-            "op": "PUT",
-            "table": "ticket_comments",
-            "id": id,
-            "data": {
-                "ticket_id": ticket_id,
-                "visibility": args.visibility,
-                "body": args.body,
-            },
-        }))
-        .await?;
-        Ok(json!({ "comment_id": id, "ticket_id": ticket_id }))
+        let added = self
+            .api(
+                Method::POST,
+                &format!("/api/v1/tickets/{ticket_id}/comments"),
+                json!({ "visibility": args.visibility, "body": args.body }).to_string(),
+            )
+            .await?;
+        Ok(json!({ "comment_id": added["id"], "ticket_id": ticket_id }))
     }
 
     async fn portal_comment(&self, args: &PortalAddCommentArgs) -> ToolResult {
@@ -1114,8 +1087,11 @@ impl ToolCall<'_> {
                 self.ticket_with_comments(id, false).await
             }
             ("find_assignees", false) => self.assignees(&parse(arguments)?).await,
-            ("create_ticket", false) => self.create(parse(arguments)?).await,
-            ("create_ticket", true) => self.portal_create(&parse(arguments)?).await,
+            ("create_ticket", false) => self.create(&parse::<CreateTicketArgs>(arguments)?).await,
+            ("create_ticket", true) => {
+                self.create(&parse::<PortalCreateTicketArgs>(arguments)?)
+                    .await
+            }
             ("update_ticket", false) => self.update(parse(arguments)?).await,
             ("add_comment", false) => self.comment(&parse(arguments)?).await,
             ("add_comment", true) => self.portal_comment(&parse(arguments)?).await,

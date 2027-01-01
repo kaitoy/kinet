@@ -76,6 +76,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { ConflictToast } from './components/ConflictToast';
 import { CreateTicketModal } from './components/CreateTicketModal';
 import { DeliveryQueueView } from './components/DeliveryQueueView';
+import { IntegrationsView } from './components/IntegrationsView';
 import { FieldCustomizationView } from './components/FieldCustomizationView';
 import { SecuritySettingsView } from './components/SecuritySettingsView';
 import { TicketDetail } from './components/TicketDetail';
@@ -950,6 +951,8 @@ function OpsWorkspaceShellContent({
                   />
                 ) : activeView === 'fields' && isAdmin ? (
                   <FieldCustomizationView onBackToActive={() => navigateToView('tickets')} />
+                ) : activeView === 'integrations' && isAdmin ? (
+                  <IntegrationsView onBackToActive={() => navigateToView('tickets')} />
                 ) : activeView === 'deliveryQueue' && isAdmin ? (
                   <DeliveryQueueView onBack={() => navigateToView('tickets')} />
                 ) : (

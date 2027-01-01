@@ -10,7 +10,7 @@ use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::change::{ChangeContext, LockedTicket};
 use crate::tickets::status::transition_status;
-use crate::tickets::{TicketRecord, TICKET_COLUMNS};
+use crate::tickets::{fetch_ticket, TicketRecord};
 use crate::AppState;
 
 /// Reopen a closed or archived ticket (in its initial status when approvals block the usual one), restoring it, its comments, and connected links to active sync.
@@ -69,12 +69,7 @@ pub async fn handle_reopen(
     )
     .await?;
     transition_status(&mut tx, &ctx, &ticket, &plan, None).await?;
-    let reopened: TicketRecord = sqlx::query_as(&format!(
-        "SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1"
-    ))
-    .bind(ticket_id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let reopened = fetch_ticket(&mut *tx, operator.tenant_id, ticket_id).await?;
 
     tx.commit().await?;
 

@@ -34,6 +34,124 @@ export type ApiEnvelopeError = {
 };
 
 /**
+ * Entry of the history of API keys.
+ */
+export type ApiKeyAuditLogItem = {
+    /**
+     * `created`, `rotated` or `revoked`.
+     */
+    action: string;
+    /**
+     * Display name of that admin.
+     */
+    actor_display_name: string;
+    /**
+     * Admin who changed it.
+     */
+    actor_id: string;
+    /**
+     * Key that changed.
+     */
+    api_key_id: string;
+    /**
+     * Name of that key.
+     */
+    api_key_name: string;
+    /**
+     * When it happened.
+     */
+    created_at: string;
+    /**
+     * Changed fields, each `{ before, after }`. Never contains a secret.
+     */
+    diffs: {
+        [key: string]: unknown;
+    };
+    /**
+     * Entry UUID.
+     */
+    id: string;
+    /**
+     * Correlation ID of the request.
+     */
+    request_id?: string | null;
+};
+
+/**
+ * API key as admins see it, without the secret.
+ */
+export type ApiKeyResponse = {
+    /**
+     * Creation timestamp.
+     */
+    created_at: string;
+    /**
+     * Admin who created the key.
+     */
+    created_by: string;
+    /**
+     * Display name of that admin.
+     */
+    created_by_name: string;
+    /**
+     * When the key stops working; `null` if never.
+     */
+    expires_at?: string | null;
+    /**
+     * Key UUID.
+     */
+    id: string;
+    /**
+     * First characters of the key, to recognize it by.
+     */
+    key_prefix: string;
+    /**
+     * Last use, to the minute.
+     */
+    last_used_at?: string | null;
+    /**
+     * Name of the key and of its service account.
+     */
+    name: string;
+    /**
+     * When the key was revoked, if it was.
+     */
+    revoked_at?: string | null;
+    /**
+     * What the key may do.
+     */
+    scopes: Array<ApiKeyScope>;
+    /**
+     * User recorded as the author of what the key does.
+     */
+    service_user_id: string;
+};
+
+/**
+ * Permission of an API key.
+ */
+export const ApiKeyScope = { TICKETS_READ: 'tickets:read', TICKETS_WRITE: 'tickets:write' } as const;
+
+/**
+ * Permission of an API key.
+ */
+export type ApiKeyScope = typeof ApiKeyScope[keyof typeof ApiKeyScope];
+
+/**
+ * A new or rotated key. This is the only response that contains the secret.
+ */
+export type ApiKeySecretResponse = {
+    /**
+     * The key's record.
+     */
+    api_key: ApiKeyResponse;
+    /**
+     * The key to send as `Authorization: Bearer <secret>`. It cannot be shown again.
+     */
+    secret: string;
+};
+
+/**
  * Request metadata block included in every `{ meta, data, error }` response envelope.
  */
 export type ApiMeta = {
@@ -49,6 +167,96 @@ export type ApiMeta = {
      * UTC timestamp when the response envelope was constructed.
      */
     responded_at: string;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseApiKeyResponse = {
+    /**
+     * API key as admins see it, without the secret.
+     */
+    data?: {
+        /**
+         * Creation timestamp.
+         */
+        created_at: string;
+        /**
+         * Admin who created the key.
+         */
+        created_by: string;
+        /**
+         * Display name of that admin.
+         */
+        created_by_name: string;
+        /**
+         * When the key stops working; `null` if never.
+         */
+        expires_at?: string | null;
+        /**
+         * Key UUID.
+         */
+        id: string;
+        /**
+         * First characters of the key, to recognize it by.
+         */
+        key_prefix: string;
+        /**
+         * Last use, to the minute.
+         */
+        last_used_at?: string | null;
+        /**
+         * Name of the key and of its service account.
+         */
+        name: string;
+        /**
+         * When the key was revoked, if it was.
+         */
+        revoked_at?: string | null;
+        /**
+         * What the key may do.
+         */
+        scopes: Array<ApiKeyScope>;
+        /**
+         * User recorded as the author of what the key does.
+         */
+        service_user_id: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseApiKeySecretResponse = {
+    /**
+     * A new or rotated key. This is the only response that contains the secret.
+     */
+    data?: {
+        /**
+         * The key's record.
+         */
+        api_key: ApiKeyResponse;
+        /**
+         * The key to send as `Authorization: Bearer <secret>`. It cannot be shown again.
+         */
+        secret: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
 };
 
 /**
@@ -751,6 +959,142 @@ export type ApiResponseNotificationRecord = {
          * Short human-readable summary shown as the notification heading.
          */
         title: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageApiKeyAuditLogItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * `created`, `rotated` or `revoked`.
+             */
+            action: string;
+            /**
+             * Display name of that admin.
+             */
+            actor_display_name: string;
+            /**
+             * Admin who changed it.
+             */
+            actor_id: string;
+            /**
+             * Key that changed.
+             */
+            api_key_id: string;
+            /**
+             * Name of that key.
+             */
+            api_key_name: string;
+            /**
+             * When it happened.
+             */
+            created_at: string;
+            /**
+             * Changed fields, each `{ before, after }`. Never contains a secret.
+             */
+            diffs: {
+                [key: string]: unknown;
+            };
+            /**
+             * Entry UUID.
+             */
+            id: string;
+            /**
+             * Correlation ID of the request.
+             */
+            request_id?: string | null;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageApiKeyResponse = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * Creation timestamp.
+             */
+            created_at: string;
+            /**
+             * Admin who created the key.
+             */
+            created_by: string;
+            /**
+             * Display name of that admin.
+             */
+            created_by_name: string;
+            /**
+             * When the key stops working; `null` if never.
+             */
+            expires_at?: string | null;
+            /**
+             * Key UUID.
+             */
+            id: string;
+            /**
+             * First characters of the key, to recognize it by.
+             */
+            key_prefix: string;
+            /**
+             * Last use, to the minute.
+             */
+            last_used_at?: string | null;
+            /**
+             * Name of the key and of its service account.
+             */
+            name: string;
+            /**
+             * When the key was revoked, if it was.
+             */
+            revoked_at?: string | null;
+            /**
+             * What the key may do.
+             */
+            scopes: Array<ApiKeyScope>;
+            /**
+             * User recorded as the author of what the key does.
+             */
+            service_user_id: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -2247,6 +2591,42 @@ export type ApiResponseTicketAttachmentRecord = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseTicketCommentItem = {
+    /**
+     * Comment record returned by the operator and portal comment endpoints.
+     */
+    data?: {
+        /**
+         * Persisted seed-avatar variant of the comment author (`"emblem"` or `"critter"`).
+         */
+        author_avatar_style: string;
+        /**
+         * Timestamp when the comment author's custom avatar image was last updated (`None` when unset).
+         */
+        author_avatar_updated_at?: string | null;
+        author_display_name: string;
+        author_id: string;
+        body: string;
+        created_at: string;
+        id: string;
+        is_archived: boolean;
+        ticket_id: string;
+        updated_at: string;
+        visibility: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseTicketDetailResponse = {
     /**
      * Operator ticket detail response of `GET /api/v1/tickets/{id}`.
@@ -3134,6 +3514,24 @@ export type CompleteSignupRequest = {
 };
 
 /**
+ * Request payload for `POST /api/v1/api-keys`.
+ */
+export type CreateApiKeyRequest = {
+    /**
+     * When the key stops working; omit or `null` for never.
+     */
+    expires_at?: string | null;
+    /**
+     * Name of the key and its service account (trimmed, 1..=200 characters).
+     */
+    name: string;
+    /**
+     * What the key may do; at least one.
+     */
+    scopes: Array<ApiKeyScope>;
+};
+
+/**
  * Request payload for adding an approval step to a ticket by hand.
  */
 export type CreateApprovalRequest = {
@@ -3258,6 +3656,20 @@ export type CreateTenantRequest = {
 };
 
 /**
+ * Request payload for `POST /api/v1/tickets/{id}/comments`.
+ */
+export type CreateTicketCommentRequest = {
+    /**
+     * Comment text (trimmed, 1..=20000 characters).
+     */
+    body: string;
+    /**
+     * `public` comments are shown to the requester; `internal` notes only to operators and admins.
+     */
+    visibility: CommentVisibility;
+};
+
+/**
  * Request payload for `POST /api/v1/ticket-queues`.
  */
 export type CreateTicketQueueRequest = {
@@ -3283,6 +3695,58 @@ export type CreateTicketQueueRequest = {
      * Display name (trimmed, 1..=200 characters).
      */
     name: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/tickets`.
+ */
+export type CreateTicketRequest = {
+    /**
+     * Assigned user group.
+     */
+    assignee_group_id?: string | null;
+    /**
+     * Assigned user.
+     */
+    assignee_id?: string | null;
+    /**
+     * Description; empty by default.
+     */
+    description?: string | null;
+    /**
+     * Custom fields by field key.
+     */
+    details?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Priority key; defaults to the tenant's default.
+     */
+    priority?: string | null;
+    /**
+     * Email of the person the ticket is for; they need not have an account.
+     */
+    requester_email?: string | null;
+    /**
+     * User the ticket is for. Without it and `requester_email`, the caller.
+     */
+    requester_id?: string | null;
+    /**
+     * Name of that person; only together with `requester_id` or `requester_email`.
+     */
+    requester_name?: string | null;
+    /**
+     * Status key; defaults to the initial status of the ticket type.
+     */
+    status?: string | null;
+    /**
+     * Ticket type, which cannot be changed later.
+     */
+    ticket_type: TicketType;
+    /**
+     * Title (trimmed, 1..=500 characters).
+     */
+    title: string;
 };
 
 /**
@@ -4358,6 +4822,16 @@ export const Role = {
 export type Role = typeof Role[keyof typeof Role];
 
 /**
+ * Request payload for `POST /api/v1/api-keys/{id}/rotate`.
+ */
+export type RotateApiKeyRequest = {
+    /**
+     * New expiry; `null` for never, omit to keep the current one.
+     */
+    expires_at?: string | null;
+};
+
+/**
  * Schema audit log entry enriched with actor display name.
  */
 export type SchemaAuditLogItem = {
@@ -5137,6 +5611,43 @@ export type UpdateTicketQueueRequest = {
 };
 
 /**
+ * Request payload for `PATCH /api/v1/tickets/{id}`. Fields that are left out keep their value.
+ */
+export type UpdateTicketRequest = {
+    /**
+     * New assigned group; `null` unassigns.
+     */
+    assignee_group_id?: string | null;
+    /**
+     * New assigned user; `null` unassigns.
+     */
+    assignee_id?: string | null;
+    /**
+     * New description; an empty string clears it.
+     */
+    description?: string | null;
+    /**
+     * Custom fields to change, by field key; `null` clears one. Others keep their value.
+     */
+    details?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * New priority key.
+     */
+    priority?: string | null;
+    /**
+     * New status key. Moving to a closed status closes the ticket, and moving back reopens it. The
+     * ticket may end up in another status when an approval is required.
+     */
+    status?: string | null;
+    /**
+     * New title.
+     */
+    title?: string | null;
+};
+
+/**
  * Request payload for `PATCH /api/v1/user-groups/{id}`.
  */
 export type UpdateUserGroupRequest = {
@@ -5685,6 +6196,225 @@ export type AdminSendSmtpTestEmailResponses = {
 };
 
 export type AdminSendSmtpTestEmailResponse = AdminSendSmtpTestEmailResponses[keyof AdminSendSmtpTestEmailResponses];
+
+export type ApiKeysListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/api-keys';
+};
+
+export type ApiKeysListErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type ApiKeysListError = ApiKeysListErrors[keyof ApiKeysListErrors];
+
+export type ApiKeysListResponses = {
+    /**
+     * One page of the list
+     */
+    200: ApiResponsePageApiKeyResponse;
+};
+
+export type ApiKeysListResponse = ApiKeysListResponses[keyof ApiKeysListResponses];
+
+export type ApiKeysCreateData = {
+    body: CreateApiKeyRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/api-keys';
+};
+
+export type ApiKeysCreateErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required, and not through impersonation
+     */
+    403: ErrorResponse;
+};
+
+export type ApiKeysCreateError = ApiKeysCreateErrors[keyof ApiKeysCreateErrors];
+
+export type ApiKeysCreateResponses = {
+    /**
+     * Created key with its secret
+     */
+    201: ApiResponseApiKeySecretResponse;
+};
+
+export type ApiKeysCreateResponse = ApiKeysCreateResponses[keyof ApiKeysCreateResponses];
+
+export type ApiKeysListAuditLogsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/api-keys/audit-logs';
+};
+
+export type ApiKeysListAuditLogsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type ApiKeysListAuditLogsError = ApiKeysListAuditLogsErrors[keyof ApiKeysListAuditLogsErrors];
+
+export type ApiKeysListAuditLogsResponses = {
+    /**
+     * One page of the list
+     */
+    200: ApiResponsePageApiKeyAuditLogItem;
+};
+
+export type ApiKeysListAuditLogsResponse = ApiKeysListAuditLogsResponses[keyof ApiKeysListAuditLogsResponses];
+
+export type ApiKeysRevokeData = {
+    body?: never;
+    path: {
+        /**
+         * API key UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/api-keys/{id}/revoke';
+};
+
+export type ApiKeysRevokeErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Key not found
+     */
+    404: ErrorResponse;
+};
+
+export type ApiKeysRevokeError = ApiKeysRevokeErrors[keyof ApiKeysRevokeErrors];
+
+export type ApiKeysRevokeResponses = {
+    /**
+     * Revoked key
+     */
+    200: ApiResponseApiKeyResponse;
+};
+
+export type ApiKeysRevokeResponse = ApiKeysRevokeResponses[keyof ApiKeysRevokeResponses];
+
+export type ApiKeysRotateData = {
+    body: RotateApiKeyRequest;
+    path: {
+        /**
+         * API key UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/api-keys/{id}/rotate';
+};
+
+export type ApiKeysRotateErrors = {
+    /**
+     * The expiry is in the past
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required, and not through impersonation
+     */
+    403: ErrorResponse;
+    /**
+     * Key not found
+     */
+    404: ErrorResponse;
+    /**
+     * The key is revoked
+     */
+    409: ErrorResponse;
+};
+
+export type ApiKeysRotateError = ApiKeysRotateErrors[keyof ApiKeysRotateErrors];
+
+export type ApiKeysRotateResponses = {
+    /**
+     * Key with its new secret
+     */
+    200: ApiResponseApiKeySecretResponse;
+};
+
+export type ApiKeysRotateResponse = ApiKeysRotateResponses[keyof ApiKeysRotateResponses];
 
 export type ApprovalPoliciesListData = {
     body?: never;
@@ -9411,6 +10141,47 @@ export type TicketQueuesUpdateResponses = {
 
 export type TicketQueuesUpdateResponse = TicketQueuesUpdateResponses[keyof TicketQueuesUpdateResponses];
 
+export type TicketsCreateData = {
+    body: CreateTicketRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/tickets';
+};
+
+export type TicketsCreateErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role or the tickets:write scope required
+     */
+    403: ErrorResponse;
+    /**
+     * Referenced user or group not found
+     */
+    404: ErrorResponse;
+    /**
+     * The status needs approval, or the ticket limit is reached
+     */
+    409: ErrorResponse;
+};
+
+export type TicketsCreateError = TicketsCreateErrors[keyof TicketsCreateErrors];
+
+export type TicketsCreateResponses = {
+    /**
+     * Created ticket
+     */
+    201: ApiResponseTicketRecord;
+};
+
+export type TicketsCreateResponse = TicketsCreateResponses[keyof TicketsCreateResponses];
+
 export type TicketsResolveNamesData = {
     body: ResolveIdsRequest;
     path?: never;
@@ -9532,6 +10303,52 @@ export type TicketsGetDetailResponses = {
 };
 
 export type TicketsGetDetailResponse = TicketsGetDetailResponses[keyof TicketsGetDetailResponses];
+
+export type TicketsUpdateData = {
+    body: UpdateTicketRequest;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/tickets/{id}';
+};
+
+export type TicketsUpdateErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role or the tickets:write scope required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket, or a referenced user or group, not found
+     */
+    404: ErrorResponse;
+    /**
+     * The ticket changed since expected_version, or the status needs approval
+     */
+    409: ErrorResponse;
+};
+
+export type TicketsUpdateError = TicketsUpdateErrors[keyof TicketsUpdateErrors];
+
+export type TicketsUpdateResponses = {
+    /**
+     * Updated ticket
+     */
+    200: ApiResponseTicketRecord;
+};
+
+export type TicketsUpdateResponse = TicketsUpdateResponses[keyof TicketsUpdateResponses];
 
 export type TicketsListApprovalsData = {
     body?: never;
@@ -9959,6 +10776,52 @@ export type TicketsListCommentsResponses = {
 };
 
 export type TicketsListCommentsResponse = TicketsListCommentsResponses[keyof TicketsListCommentsResponses];
+
+export type TicketsCreateCommentData = {
+    body: CreateTicketCommentRequest;
+    path: {
+        /**
+         * Ticket UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/tickets/{id}/comments';
+};
+
+export type TicketsCreateCommentErrors = {
+    /**
+     * Validation error
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Operator role or the tickets:write scope required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+    /**
+     * The comment limit of the ticket is reached
+     */
+    409: ErrorResponse;
+};
+
+export type TicketsCreateCommentError = TicketsCreateCommentErrors[keyof TicketsCreateCommentErrors];
+
+export type TicketsCreateCommentResponses = {
+    /**
+     * Created comment
+     */
+    201: ApiResponseTicketCommentItem;
+};
+
+export type TicketsCreateCommentResponse = TicketsCreateCommentResponses[keyof TicketsCreateCommentResponses];
 
 export type TicketsListLinksData = {
     body?: never;

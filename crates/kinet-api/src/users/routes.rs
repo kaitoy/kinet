@@ -221,7 +221,7 @@ pub async fn list_users(
         "-created_at",
         USER_COLUMNS,
         |qb| {
-            qb.push(" FROM users WHERE tenant_id = ")
+            qb.push(" FROM users WHERE role <> 'service' AND tenant_id = ")
                 .push_bind(admin.tenant_id);
         },
     )
@@ -355,8 +355,10 @@ pub async fn update_user(
     let locked_by_tenant =
         disables_totp && crate::tenants::lock_require_mfa(&mut tx, admin.tenant_id).await?;
 
-    let select_sql =
-        format!("SELECT {USER_COLUMNS} FROM users WHERE id = $1 AND tenant_id = $2 FOR UPDATE");
+    let select_sql = format!(
+        "SELECT {USER_COLUMNS} FROM users
+         WHERE id = $1 AND tenant_id = $2 AND role <> 'service' FOR UPDATE"
+    );
     let current: UserRow = sqlx::query_as(&select_sql)
         .bind(user_id)
         .bind(admin.tenant_id)
@@ -544,12 +546,14 @@ pub async fn reset_user_password(
         password::hash_password_async_with_limiter(req.password, &state.password_limiter).await?;
 
     let mut tx = state.pool.begin().await?;
-    let exists: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM users WHERE id = $1 AND tenant_id = $2 FOR UPDATE")
-            .bind(user_id)
-            .bind(admin.tenant_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let exists: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users
+         WHERE id = $1 AND tenant_id = $2 AND role <> 'service' FOR UPDATE",
+    )
+    .bind(user_id)
+    .bind(admin.tenant_id)
+    .fetch_optional(&mut *tx)
+    .await?;
     if exists.is_none() {
         return Err(ApiError::NotFound);
     }
@@ -603,7 +607,7 @@ pub async fn reset_user_totp(
         "UPDATE users
          SET {},
              updated_at = NOW()
-         WHERE id = $1 AND tenant_id = $2
+         WHERE id = $1 AND tenant_id = $2 AND role <> 'service'
          RETURNING {USER_COLUMNS}",
         totp::CLEAR_AUTHENTICATOR_SQL
     ))
@@ -648,10 +652,11 @@ async fn create_managed_user_tx(
         .bind(tenant_id)
         .execute(&mut *tx)
         .await?;
-    let user_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE tenant_id = $1")
-        .bind(tenant_id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let user_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE tenant_id = $1 AND role <> 'service'")
+            .bind(tenant_id)
+            .fetch_one(&mut *tx)
+            .await?;
     if user_count >= max_users {
         return Err(ApiError::BusinessConflict(format!(
             "tenant user limit ({max_users}) reached"

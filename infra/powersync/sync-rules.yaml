@@ -36,9 +36,10 @@ bucket_definitions:
                content_type, size_bytes, sha256, created_at
         FROM ticket_attachments
         WHERE is_archived = false AND tenant_id = bucket.tenant_id
+      # Service accounts of API keys are nobody to assign or mention; their names resolve over REST.
       - SELECT id, display_name, email, role, is_active, avatar_style, avatar_updated_at, updated_at
         FROM users
-        WHERE tenant_id = bucket.tenant_id
+        WHERE tenant_id = bucket.tenant_id AND role != 'service'
       - SELECT id, name, slug, description, is_active, created_at, updated_at
         FROM user_groups
         WHERE tenant_id = bucket.tenant_id

@@ -3,11 +3,13 @@ use axum::http::request::Parts;
 use axum::http::{header, HeaderMap};
 use uuid::Uuid;
 
+use crate::api_keys;
 use crate::auth::Role;
 use crate::error::ApiError;
 use crate::AppState;
 
-/// Authenticated caller extracted from a verified RS256 Bearer token.
+/// Authenticated caller extracted from a verified RS256 Bearer token, or from an API key on the
+/// endpoints its scopes allow (see [`crate::api_keys`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthUser {
     pub user_id: Uuid,
@@ -51,6 +53,20 @@ impl AuthUser {
         let (user, upload_id, request_id) = state.jwt.verify_upload_token(token)?;
         user.ensure_live(state).await?;
         Ok((user, upload_id, request_id))
+    }
+
+    /// The caller as a user of a tenant acting for themselves, who may issue credentials.
+    ///
+    /// A credential would outlive an impersonation, and a super admin only reads tenants.
+    pub(crate) fn acting_for_self(self) -> Result<TenantUser, ApiError> {
+        if self.role == Role::SuperAdmin || self.impersonation_event_id.is_some() {
+            return Err(ApiError::Forbidden);
+        }
+        Ok(TenantUser {
+            user_id: self.user_id,
+            role: self.role,
+            tenant_id: self.tenant_id.ok_or(ApiError::Forbidden)?,
+        })
     }
 
     /// Check the user of a verified token against the live database state, as described at
@@ -128,6 +144,9 @@ impl FromRequestParts<AppState> for AuthUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let token = bearer_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
+        if token.starts_with(api_keys::KEY_PREFIX) {
+            return api_keys::authenticate(state, parts, token).await;
+        }
         Self::from_access_token(state, token).await
     }
 }

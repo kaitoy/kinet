@@ -20,7 +20,7 @@ use crate::query::{
 };
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::{FieldKind, TicketSchemaSnapshot};
-use crate::tickets::{TicketRecord, TICKET_COLUMNS};
+use crate::tickets::{fetch_ticket, TicketRecord};
 use crate::AppState;
 
 const QUALIFIED_TICKET_LIST_COLUMNS: &str = "
@@ -305,14 +305,7 @@ pub async fn get_ticket_detail(
     OperatorUser(operator): OperatorUser,
     Path(ticket_id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let ticket_sql =
-        format!("SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1 AND tenant_id = $2");
-    let ticket: TicketRecord = sqlx::query_as(&ticket_sql)
-        .bind(ticket_id)
-        .bind(operator.tenant_id)
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let ticket = fetch_ticket(&state.pool, operator.tenant_id, ticket_id).await?;
     Ok(ApiOk(TicketDetailResponse { ticket }))
 }
 

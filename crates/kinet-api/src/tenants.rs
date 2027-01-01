@@ -26,7 +26,7 @@ const MAX_SLUG_CHARS: usize = 63;
 const RESERVED_SLUGS: [&str; 5] = ["admin", "api", "app", "staging", "www"];
 const TENANT_COLUMNS: &str =
     "t.id, t.slug, t.display_name, t.is_active, t.require_mfa, t.created_at, t.updated_at,
-     (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) AS user_count";
+     (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.role <> 'service') AS user_count";
 /// Whether an impersonation ended, is in progress, or ran out with its session.
 const IMPERSONATION_STATE: &str = "(CASE
          WHEN e.ended_at IS NOT NULL THEN 'ended'
@@ -47,7 +47,7 @@ const TENANT_LIST: &[ListColumn] = &[
     ListColumn::new("require_mfa", "t.require_mfa", ColumnKind::Bool),
     ListColumn::new(
         "user_count",
-        "(SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id)",
+        "(SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.role <> 'service')",
         ColumnKind::Int,
     ),
     ListColumn::new("created_at", "t.created_at", ColumnKind::Timestamp),
@@ -560,7 +560,8 @@ pub async fn list_tenant_users(
         "display_name",
         "id, display_name, email, role, is_active",
         |qb| {
-            qb.push(" FROM users WHERE tenant_id = ").push_bind(id);
+            qb.push(" FROM users WHERE role <> 'service' AND tenant_id = ")
+                .push_bind(id);
         },
     )
     .await?;
