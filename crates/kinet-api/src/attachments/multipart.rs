@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, HttpBody};
-use axum::extract::{FromRequestParts, Path, Request, State};
+use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
@@ -25,14 +25,17 @@ use sqlx::PgPool;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::gc::is_missing_upload_error;
 use super::hash::ResumableSha256;
 use super::{
     acquire_upload_permit, attachment_added_diffs, check_attachment_quota,
     delete_object_best_effort, normalize_content_type, sanitize_filename, storage,
     validate_file_type, validate_operator_target, validate_portal_target, AttachmentStore,
-    TicketAttachmentRecord, ATTACHMENT_COLUMNS,
+    TicketAttachmentRecord, UploadPermit, UploadTokenQuery, ATTACHMENT_COLUMNS,
+    UPLOAD_PERMIT_TIMEOUT,
 };
-use crate::auth::{OperatorUser, RequesterUser};
+use crate::auth::jwt::UPLOAD_TOKEN_TTL_SECS;
+use crate::auth::{AuthUser, OperatorUser, RequesterUser, Role};
 use crate::config::ATTACHMENT_MAX_PARTS;
 use crate::domain::comment::CommentVisibility;
 use crate::error::{ApiError, ErrorResponse};
@@ -50,6 +53,11 @@ const EARLY_REJECT_DRAIN_OVERHEAD_BYTES: u64 = 1024 * 1024;
 const EARLY_REJECT_DRAIN_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Maximum total time spent draining an unread request body before returning an early error.
 const EARLY_REJECT_DRAIN_TOTAL_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a partly received file waits for its next global upload slot. Longer than for a new
+/// upload, as giving up loses the file, but within Nginx's `proxy_send_timeout` of 120 seconds.
+const NEXT_PART_PERMIT_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long an upload session stays open after its creation or its last accepted part.
+const SESSION_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 const SESSION_RESPONSE_COLUMNS: &str = "id AS upload_id, ticket_id, filename, content_type, \
      expected_size_bytes AS size_bytes, part_size_bytes, total_parts, \
@@ -117,14 +125,12 @@ pub struct UploadSessionResponse {
     pub expires_at: DateTime<Utc>,
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 struct UploadSessionRow {
     id: Uuid,
     ticket_id: Uuid,
     comment_id: Option<Uuid>,
-    #[allow(dead_code)]
     uploaded_by: Uuid,
-    #[allow(dead_code)]
     workspace: String,
     visibility: String,
     filename: String,
@@ -500,6 +506,196 @@ pub async fn portal_abort_upload_session(
     abort_upload_inner(&state, upload_id, requester.user_id, WORKSPACE_PORTAL).await
 }
 
+/// Receive a whole file for an upload session, authorized by a token instead of a bearer token.
+///
+/// Lets an AI agent send a file with one plain `curl -T`, however many parts it takes. If the
+/// upload breaks off after the first part, the session ends and a new URL is needed. If only the
+/// final step fails, sending the file again finishes the upload.
+#[utoipa::path(
+    put,
+    path = "/api/v1/attachments/upload",
+    operation_id = "attachments_upload_with_token",
+    tag = "attachments",
+    params(UploadTokenQuery),
+    request_body(
+        content = inline(BinaryPartPayload),
+        content_type = "application/octet-stream",
+        description = "Raw bytes of the file, exactly as many as announced"
+    ),
+    responses(
+        (status = 200, description = "Stored attachment metadata", body = ApiResponse<TicketAttachmentRecord>),
+        (status = 400, description = "Unexpected file length, or the ticket was closed", body = ErrorResponse),
+        (status = 401, description = "Missing, invalid, or expired token", body = ErrorResponse),
+        (status = 404, description = "Upload session not found or expired", body = ErrorResponse),
+        (status = 408, description = "The file arrived too slowly", body = ErrorResponse),
+        (status = 409, description = "An earlier upload with this URL broke off", body = ErrorResponse),
+        (status = 429, description = "This URL is already receiving the file, or too many concurrent uploads; retry later", body = ErrorResponse),
+        (status = 503, description = "Attachment storage is not configured or upload capacity is temporarily exhausted", body = ErrorResponse),
+    )
+)]
+pub async fn upload_with_token(
+    State(state): State<AppState>,
+    Query(query): Query<UploadTokenQuery>,
+    headers: HeaderMap,
+    mut body: Body,
+) -> Result<ApiOk<TicketAttachmentRecord>, ApiError> {
+    let result = receive_whole_file(&state, &query.token, &headers, &mut body).await;
+    // The client may still be sending, and the file may be large: read on while the response is
+    // on its way, as closing the connection now could cost the client the response.
+    tokio::spawn(drain_unread_body(body, u64::MAX));
+    result.map(ApiOk)
+}
+
+/// How long the session of an [`upload_with_token`] URL stays open after its creation or its last
+/// stored part: long enough to start just before the token expires and then to receive one part.
+fn token_session_lifetime(state: &AppState) -> Duration {
+    Duration::from_secs(UPLOAD_TOKEN_TTL_SECS)
+        + UPLOAD_PERMIT_TIMEOUT
+        + state.config.attachment_upload_total_timeout
+}
+
+/// Let a new upload session end soon after the token of its [`upload_with_token`] URL, so that
+/// unused URLs do not count against the user's open sessions and the tenant's quota for longer.
+pub(crate) async fn end_session_with_token(
+    state: &AppState,
+    upload_id: Uuid,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE attachment_upload_sessions
+         SET expires_at = NOW() + make_interval(secs => $2)
+         WHERE id = $1",
+    )
+    .bind(upload_id)
+    .bind(token_session_lifetime(state).as_secs_f64())
+    .execute(&state.pool)
+    .await?;
+    Ok(())
+}
+
+async fn receive_whole_file(
+    state: &AppState,
+    token: &str,
+    headers: &HeaderMap,
+    body: &mut Body,
+) -> Result<TicketAttachmentRecord, ApiError> {
+    let (user, upload_id, request_id) = AuthUser::from_upload_token(state, token).await?;
+    let tenant_id = user.tenant_id.ok_or(ApiError::Unauthorized)?;
+    let workspace = if user.role == Role::Requester {
+        WORKSPACE_PORTAL
+    } else {
+        WORKSPACE_OPS
+    };
+    // Held for the whole file, except for the global slot: the file must not lose its turn to its
+    // own tenant halfway, and nothing else may touch the session meanwhile.
+    let mut permit = acquire_upload_permit(state, tenant_id, user.user_id, Some(upload_id)).await?;
+    let complete = || {
+        complete_upload_inner(
+            state,
+            upload_id,
+            tenant_id,
+            user.user_id,
+            workspace,
+            &request_id,
+        )
+    };
+    let Some(mut session) =
+        load_active_session(&state.pool, upload_id, user.user_id, workspace).await?
+    else {
+        // Answers a repeated upload with the file stored the first time.
+        return complete().await;
+    };
+    let abort = || abort_upload_inner(state, upload_id, user.user_id, workspace);
+    // Otherwise an earlier attempt stored the whole file, and only the last step is missing.
+    if session.next_part_number <= session.total_parts {
+        if session.next_part_number != 1 {
+            return Err(ApiError::BusinessConflict(
+                "an earlier upload with this URL broke off; request a new URL".to_string(),
+            ));
+        }
+        if content_length(headers)
+            .is_some_and(|length| length != session.expected_size_bytes as u64)
+        {
+            return Err(wrong_file_size(&session));
+        }
+        if let Err(err) = store_whole_file(state, &mut permit, &mut session, body).await {
+            // Until part 1 is stored, the same URL still works.
+            if session.next_part_number > 1 {
+                abort().await.ok();
+            }
+            return Err(err);
+        }
+    }
+    let result = complete().await;
+    if result.as_ref().is_err_and(|err| !may_complete_later(err)) {
+        abort().await.ok();
+    }
+    result
+}
+
+/// Whether completing an upload may work on another try after it failed with `err`.
+fn may_complete_later(err: &ApiError) -> bool {
+    match err {
+        // An earlier try used up the stored parts and failed after that.
+        ApiError::Internal(err) => !err
+            .downcast_ref::<object_store::Error>()
+            .is_some_and(is_missing_upload_error),
+        ApiError::ServiceUnavailable(_) | ApiError::GatewayTimeout(_) => true,
+        _ => false,
+    }
+}
+
+fn wrong_file_size(session: &UploadSessionRow) -> ApiError {
+    ApiError::Validation(format!(
+        "the file must have exactly the announced {} bytes",
+        session.expected_size_bytes
+    ))
+}
+
+/// Store all parts of a new upload session from `body`, keeping `session` up to date.
+///
+/// The global slot of `permit` is passed on after every part, so that a large or slow file does not
+/// keep other tenants waiting for longer than one part takes.
+async fn store_whole_file(
+    state: &AppState,
+    permit: &mut UploadPermit,
+    session: &mut UploadSessionRow,
+    body: &mut Body,
+) -> Result<(), ApiError> {
+    let idle_timeout = state.config.attachment_upload_idle_timeout;
+    // Received bytes that belong to the next part.
+    let mut rest = Bytes::new();
+    for part_number in 1..=session.total_parts {
+        if part_number > 1 {
+            let deadline = tokio::time::Instant::now() + NEXT_PART_PERMIT_TIMEOUT;
+            state.upload_limiter.renew_global(permit, deadline).await?;
+        }
+        let part_len = expected_part_len(session, part_number)?;
+        let mut part = BytesMut::with_capacity(part_len);
+        let deadline = tokio::time::Instant::now() + state.config.attachment_upload_total_timeout;
+        loop {
+            part.extend_from_slice(&rest.split_to(rest.len().min(part_len - part.len())));
+            if part.len() == part_len {
+                break;
+            }
+            rest = next_chunk(body, deadline, idle_timeout)
+                .await?
+                .ok_or_else(|| wrong_file_size(session))?;
+        }
+        let lifetime = token_session_lifetime(state);
+        *session = store_part(state, session, part_number, part.freeze(), lifetime).await?;
+    }
+    permit.release_global();
+
+    let deadline = tokio::time::Instant::now() + idle_timeout;
+    while rest.is_empty() {
+        match next_chunk(body, deadline, idle_timeout).await? {
+            Some(chunk) => rest = chunk,
+            None => return Ok(()),
+        }
+    }
+    Err(wrong_file_size(session))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn init_upload_session(
     state: &AppState,
@@ -617,7 +813,7 @@ async fn init_upload_session(
          VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11,
-             $12, $13, $14, NOW() + INTERVAL '1 hour', $15
+             $12, $13, $14, NOW() + make_interval(secs => $16), $15
          )
          RETURNING {SESSION_RESPONSE_COLUMNS}"
     );
@@ -637,6 +833,7 @@ async fn init_upload_session(
         .bind(&multipart_upload_id)
         .bind(&initial_sha256[..])
         .bind(tenant_id)
+        .bind(SESSION_LIFETIME.as_secs_f64())
         .fetch_one(&mut *tx)
         .await;
 
@@ -695,35 +892,33 @@ async fn handle_part_upload_request(
     match result {
         Ok(session) => Ok(ApiOk(session)),
         Err(err) => {
+            let max_drain_bytes = state
+                .config
+                .attachment_part_bytes
+                .saturating_add(EARLY_REJECT_DRAIN_OVERHEAD_BYTES);
+            let too_long = content_length(&parts.headers).is_some_and(|len| len > max_drain_bytes);
             // Do not spend extra time draining a slow client that already hit a read timeout.
-            if !matches!(err, ApiError::RequestTimeout(_)) {
-                drain_unread_body(
-                    &parts.headers,
-                    body,
-                    state
-                        .config
-                        .attachment_part_bytes
-                        .saturating_add(EARLY_REJECT_DRAIN_OVERHEAD_BYTES),
-                )
-                .await;
+            if !too_long && !matches!(err, ApiError::RequestTimeout(_)) {
+                drain_unread_body(body, max_drain_bytes).await;
             }
             Err(err)
         }
     }
 }
 
-async fn drain_unread_body(headers: &HeaderMap, body: Body, max_drain_bytes: u64) {
+fn content_length(headers: &HeaderMap) -> Option<u64> {
+    headers
+        .get(header::CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .parse()
+        .ok()
+}
+
+/// Read and discard the rest of `body`, up to `max_drain_bytes` and for a short time only.
+async fn drain_unread_body(body: Body, max_drain_bytes: u64) {
     if body.is_end_stream() {
         return;
-    }
-    if let Some(content_length) = headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-    {
-        if content_length > max_drain_bytes {
-            return;
-        }
     }
 
     let deadline = tokio::time::Instant::now() + EARLY_REJECT_DRAIN_TOTAL_TIMEOUT;
@@ -761,8 +956,6 @@ async fn upload_part_inner(
     workspace: &str,
     body: &mut Body,
 ) -> Result<UploadSessionResponse, ApiError> {
-    let store = storage(state)?;
-
     let session = load_active_session(&state.pool, upload_id, actor_id, workspace)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -804,11 +997,28 @@ async fn upload_part_inner(
             bytes.len()
         )));
     }
+    let session = store_part(state, &session, part_number, bytes, SESSION_LIFETIME).await?;
+    Ok(session.into_response())
+}
 
+/// Store the complete part `part_number` and return the session as it is afterwards, open for
+/// another `lifetime`.
+///
+/// `session` must be in the state in which that part is the next or the last uploaded one, and the
+/// caller must hold an upload permit.
+async fn store_part(
+    state: &AppState,
+    session: &UploadSessionRow,
+    part_number: i32,
+    bytes: Bytes,
+    lifetime: Duration,
+) -> Result<UploadSessionRow, ApiError> {
+    let store = storage(state)?;
+    let part_len = bytes.len() as i64;
     let part_sha256 = hex::encode(Sha256::digest(&bytes));
     if part_number == session.next_part_number - 1 {
         if session.last_part_sha256.as_deref() == Some(part_sha256.as_str()) {
-            return Ok(session.into_response());
+            return Ok(session.clone());
         }
         return Err(ApiError::BusinessConflict(format!(
             "part {part_number} was already uploaded with different data"
@@ -846,40 +1056,46 @@ async fn upload_part_inner(
              sha256_state = $5,
              final_sha256 = $6,
              last_part_sha256 = $7,
-             expires_at = NOW() + INTERVAL '1 hour',
+             expires_at = NOW() + make_interval(secs => $10),
              updated_at = NOW()
          WHERE id = $1
            AND uploaded_by = $2
            AND workspace = $8
            AND next_part_number = $9
            AND expires_at > NOW()
-         RETURNING {SESSION_RESPONSE_COLUMNS}"
+         RETURNING {SESSION_FULL_COLUMNS}"
     );
-    let updated: Option<UploadSessionResponse> = sqlx::query_as(&update_sql)
-        .bind(upload_id)
-        .bind(actor_id)
-        .bind(expected_len as i64)
+    let updated: Option<UploadSessionRow> = sqlx::query_as(&update_sql)
+        .bind(session.id)
+        .bind(session.uploaded_by)
+        .bind(part_len)
         .bind(&part_id.content_id)
         .bind(&next_sha256_state)
         .bind(final_sha256.as_deref())
         .bind(&part_sha256)
-        .bind(workspace)
+        .bind(&session.workspace)
         .bind(part_number)
+        .bind(lifetime.as_secs_f64())
         .fetch_optional(&state.pool)
         .await?;
 
-    if let Some(resp) = updated {
-        return Ok(resp);
+    if let Some(updated) = updated {
+        return Ok(updated);
     }
 
     // Lost a concurrent CAS update: succeed idempotently only if the winner uploaded identical bytes.
-    let current = load_active_session(&state.pool, upload_id, actor_id, workspace)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let current = load_active_session(
+        &state.pool,
+        session.id,
+        session.uploaded_by,
+        &session.workspace,
+    )
+    .await?
+    .ok_or(ApiError::NotFound)?;
     if current.next_part_number == part_number + 1
         && current.last_part_sha256.as_deref() == Some(part_sha256.as_str())
     {
-        Ok(current.into_response())
+        Ok(current)
     } else {
         Err(ApiError::BusinessConflict(format!(
             "part {part_number} conflicts with current next_part_number {}",
@@ -1221,6 +1437,23 @@ async fn read_part_body(
     let mut buf = BytesMut::with_capacity(expected_len.min(limit));
     let deadline = tokio::time::Instant::now() + total_timeout;
 
+    while let Some(chunk) = next_chunk(body, deadline, idle_timeout).await? {
+        if buf.len().saturating_add(chunk.len()) > limit {
+            return Err(ApiError::PayloadTooLarge(format!(
+                "part exceeds the {max_bytes}-byte limit"
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf.freeze())
+}
+
+/// Wait for the next bytes of `body`; `None` at its end.
+async fn next_chunk(
+    body: &mut Body,
+    deadline: tokio::time::Instant,
+    idle_timeout: Duration,
+) -> Result<Option<Bytes>, ApiError> {
     loop {
         let now = tokio::time::Instant::now();
         let Some(remaining) = deadline.checked_duration_since(now) else {
@@ -1236,7 +1469,7 @@ async fn read_part_body(
         .await;
         let frame_result = match next_frame {
             Ok(Some(res)) => res,
-            Ok(None) => break,
+            Ok(None) => return Ok(None),
             Err(_) => {
                 let msg = if tokio::time::Instant::now() >= deadline {
                     "attachment part upload exceeded the total time limit"
@@ -1248,15 +1481,9 @@ async fn read_part_body(
         };
         let frame = frame_result.map_err(|err| ApiError::Validation(err.to_string()))?;
         if let Ok(chunk) = frame.into_data() {
-            if buf.len().saturating_add(chunk.len()) > limit {
-                return Err(ApiError::PayloadTooLarge(format!(
-                    "part exceeds the {max_bytes}-byte limit"
-                )));
-            }
-            buf.extend_from_slice(&chunk);
+            return Ok(Some(chunk));
         }
     }
-    Ok(buf.freeze())
 }
 
 fn parse_part_ids(raw: &Value, total_parts: i32) -> Result<Vec<PartId>, ApiError> {

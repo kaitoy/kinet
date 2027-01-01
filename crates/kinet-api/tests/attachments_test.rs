@@ -814,19 +814,7 @@ async fn streamed_multichunk_upload_computes_sha256_and_portal_rejects_closed_ti
     );
 
     // Split the multipart request into small chunks to exercise incremental chunked SHA-256 hashing.
-    let chunks: Vec<bytes::Bytes> = raw_multipart
-        .chunks(257)
-        .map(bytes::Bytes::copy_from_slice)
-        .collect();
-    let mem = object_store::memory::InMemory::new();
-    let mem_path = object_store::path::Path::from("chunked-multipart");
-    object_store::ObjectStoreExt::put(&mem, &mem_path, object_store::PutPayload::from_iter(chunks))
-        .await
-        .unwrap();
-    let stream = object_store::ObjectStoreExt::get(&mem, &mem_path)
-        .await
-        .unwrap()
-        .into_stream();
+    let chunked = common::chunked_body(&raw_multipart, 257).await;
     let req = Request::builder()
         .method(Method::POST)
         .uri(&uri)
@@ -835,7 +823,7 @@ async fn streamed_multichunk_upload_computes_sha256_and_portal_rejects_closed_ti
             header::CONTENT_TYPE,
             format!("multipart/form-data; boundary={BOUNDARY}"),
         )
-        .body(Body::from_stream(stream))
+        .body(chunked)
         .unwrap();
     let resp = f.app.clone().oneshot(req).await.unwrap();
     let (status, _, body) = common::read_response_json(resp).await;
@@ -1922,6 +1910,17 @@ async fn part_upload_early_rejections_drain_request_body_over_http(pool: PgPool)
     .await;
     assert_eq!(status, 413, "expected 413 JSON response, got body: {body}");
     assert!(body.contains("\"payload_too_large\""), "{body}");
+
+    // 5. A whole file, many times larger than a part, sent to an invalid upload URL.
+    let (status, body) = raw_http_put(
+        addr,
+        "/api/v1/attachments/upload?token=invalid",
+        "",
+        &vec![0x5Au8; 10 * part_bytes],
+    )
+    .await;
+    assert_eq!(status, 401, "expected 401 JSON response, got body: {body}");
+    assert!(body.contains("\"unauthorized\""), "{body}");
 
     server.abort();
 }

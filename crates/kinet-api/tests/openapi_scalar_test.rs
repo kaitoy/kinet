@@ -73,8 +73,8 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         );
     }
     assert_eq!(
-        op_count, 124,
-        "expected all 124 REST operations in OpenAPI spec"
+        op_count, 125,
+        "expected all 125 REST operations in OpenAPI spec"
     );
 
     // PortalTicketRecord must omit internal operator assignment fields.

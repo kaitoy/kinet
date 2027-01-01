@@ -26,6 +26,24 @@ struct Tenant {
     requester_auth: String,
 }
 
+/// Inserts the metadata of a public file that the tenant's operator attached to `ticket`.
+async fn insert_attachment(pool: &PgPool, tenant: &Tenant, ticket: Uuid) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO ticket_attachments (id, tenant_id, ticket_id, uploaded_by, visibility,
+             filename, content_type, size_bytes, storage_key, sha256)
+         VALUES ($1, $2, $3, $4, 'public', 'f.txt', 'text/plain', 1, 'k', 'x')",
+    )
+    .bind(id)
+    .bind(tenant.id)
+    .bind(ticket)
+    .bind(tenant.operator)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
 /// Creates (or reuses the default) tenant with one user per role; emails are equal across tenants.
 async fn tenant(pool: &PgPool, state: &AppState, slug: &str) -> Tenant {
     let id = if slug == "default" {
@@ -258,19 +276,7 @@ async fn records_of_another_tenant_are_not_found(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let attachment = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO ticket_attachments (id, tenant_id, ticket_id, uploaded_by, visibility,
-             filename, content_type, size_bytes, storage_key, sha256)
-         VALUES ($1, $2, $3, $4, 'public', 'f.txt', 'text/plain', 1, 'k', 'x')",
-    )
-    .bind(attachment)
-    .bind(a.id)
-    .bind(incident)
-    .bind(a.operator)
-    .execute(&pool)
-    .await
-    .unwrap();
+    let attachment = insert_attachment(&pool, &a, incident).await;
     sqlx::query(
         "INSERT INTO user_avatars (user_id, content_type, data) VALUES ($1, 'image/png', 'x')",
     )
@@ -1117,6 +1123,19 @@ async fn mcp_agents_stay_inside_their_users_tenant(pool: PgPool) {
                 "add_comment",
                 json!({ "body": "Hello", "visibility": "public" }),
             ),
+            (
+                "upload_attachment",
+                json!({ "filename": "a.txt", "visibility": "public", "text": "a" }),
+            ),
+            (
+                "read_attachment",
+                json!({ "attachment_id": Uuid::now_v7() }),
+            ),
+            ("remove_link", json!({ "link_id": Uuid::now_v7() })),
+            (
+                "add_link",
+                json!({ "link_type": "related_to", "target_ticket": Uuid::now_v7() }),
+            ),
         ] {
             let mut arguments = extra;
             arguments["ticket"] = ticket.clone();
@@ -1126,6 +1145,24 @@ async fn mcp_agents_stay_inside_their_users_tenant(pool: PgPool) {
     }
     let page = tool("search_tickets", json!({})).await;
     assert_eq!(page["total"], 0, "{page}");
+
+    // A's ticket and attachment are just as unknown from a ticket of B.
+    let own = json!({ "ticket_type": "problem", "title": "B" });
+    let own = tool("create_ticket", own).await["id"].take();
+    let attachment_a = insert_attachment(&pool, &a, ticket_a).await;
+    for (name, arguments) in [
+        (
+            "add_link",
+            json!({ "ticket": own, "link_type": "related_to", "target_ticket": ticket_a }),
+        ),
+        (
+            "read_attachment",
+            json!({ "ticket": own, "attachment_id": attachment_a }),
+        ),
+    ] {
+        let result = tool(name, arguments).await;
+        assert_eq!(result["code"], "not_found", "{name}: {result}");
+    }
 
     let found = tool("find_assignees", json!({})).await;
     let ids: Vec<Uuid> = found["users"]

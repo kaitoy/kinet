@@ -276,8 +276,10 @@ pub fn router() -> Router<AppState> {
     Router::new().merge(upload_route).merge(download_route)
 }
 
-/// Detect an allowed raster image MIME type from its magic-byte signature.
-pub fn sniff_avatar_content_type(data: &[u8]) -> Option<&'static str> {
+/// Detect a PNG, JPEG, GIF or WebP image from its magic-byte signature and return its MIME type.
+///
+/// These are the allowed avatar formats and the images the MCP tool `read_attachment` returns.
+pub fn sniff_image_content_type(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Some("image/png");
     }
@@ -317,7 +319,7 @@ pub fn validate_avatar_upload(
         )));
     }
 
-    let sniffed = sniff_avatar_content_type(data).ok_or_else(|| {
+    let sniffed = sniff_image_content_type(data).ok_or_else(|| {
         ApiError::Validation(
             "unsupported image format; expected PNG, JPEG, WebP, or GIF".to_string(),
         )
@@ -451,7 +453,7 @@ pub fn sanitize_avatar_image(
 /// Fast-path inspection detecting whether stored avatar bytes may carry EXIF, XMP, ICC,
 /// or text/comment metadata (e.g. legacy rows persisted before upload re-encoding).
 pub fn avatar_may_contain_metadata(content_type: &str, data: &[u8]) -> bool {
-    let detected = sniff_avatar_content_type(data).unwrap_or(content_type);
+    let detected = sniff_image_content_type(data).unwrap_or(content_type);
     match detected {
         "image/jpeg" if data.starts_with(b"\xff\xd8\xff") => jpeg_has_metadata_segments(data),
         "image/png" if data.starts_with(b"\x89PNG\r\n\x1a\n") => png_has_metadata_chunks(data),
@@ -739,7 +741,7 @@ pub async fn get_user_avatar(
 
     let (served_content_type, served_data) =
         if avatar_may_contain_metadata(&avatar.content_type, &avatar.data) {
-            let sniffed = sniff_avatar_content_type(&avatar.data)
+            let sniffed = sniff_image_content_type(&avatar.data)
                 .unwrap_or(avatar.content_type.as_str())
                 .to_string();
             let raw_data = avatar.data;
@@ -942,22 +944,22 @@ mod tests {
     #[test]
     fn sniffs_supported_image_signatures() {
         assert_eq!(
-            sniff_avatar_content_type(b"\x89PNG\r\n\x1a\nrest"),
+            sniff_image_content_type(b"\x89PNG\r\n\x1a\nrest"),
             Some("image/png")
         );
         assert_eq!(
-            sniff_avatar_content_type(b"\xff\xd8\xff\xe0jpeg"),
+            sniff_image_content_type(b"\xff\xd8\xff\xe0jpeg"),
             Some("image/jpeg")
         );
         assert_eq!(
-            sniff_avatar_content_type(b"GIF89a\x01\x00"),
+            sniff_image_content_type(b"GIF89a\x01\x00"),
             Some("image/gif")
         );
         assert_eq!(
-            sniff_avatar_content_type(b"RIFF\x24\x00\x00\x00WEBPVP8 "),
+            sniff_image_content_type(b"RIFF\x24\x00\x00\x00WEBPVP8 "),
             Some("image/webp")
         );
-        assert_eq!(sniff_avatar_content_type(b"<svg></svg>"), None);
+        assert_eq!(sniff_image_content_type(b"<svg></svg>"), None);
     }
 
     #[test]

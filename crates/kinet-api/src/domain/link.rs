@@ -8,8 +8,11 @@ use uuid::Uuid;
 use crate::domain::DomainError;
 
 /// Directed ITSM traceability relationship between two distinct tickets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 pub enum LinkType {
     CausedBy,
     ResolvedBy,
