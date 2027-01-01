@@ -145,10 +145,15 @@ pub(crate) async fn authenticate(
 
     // To the minute is enough, and spares busy keys a write per request.
     if last_use_is_stale {
-        sqlx::query("UPDATE api_keys SET last_used_at = NOW() WHERE id = $1")
-            .bind(key_id)
-            .execute(&state.pool)
-            .await?;
+        // Checked again, so that of requests that arrive together only the first one writes.
+        sqlx::query(
+            "UPDATE api_keys SET last_used_at = NOW()
+             WHERE id = $1
+               AND COALESCE(last_used_at < NOW() - INTERVAL '1 minute', TRUE)",
+        )
+        .bind(key_id)
+        .execute(&state.pool)
+        .await?;
     }
     Ok(AuthUser {
         user_id,
@@ -243,17 +248,13 @@ pub struct ApiKeyAuditLogItem {
     pub created_at: DateTime<Utc>,
 }
 
-/// The admin who may issue a key: one of a tenant, acting for themselves, since a key would outlive
-/// an impersonation.
+/// The admin who may issue a key.
 fn issuing_admin(auth: AuthUser) -> Result<TenantUser, ApiError> {
-    if auth.role != Role::Admin || auth.impersonation_event_id.is_some() {
+    let user = auth.acting_for_self()?;
+    if user.role != Role::Admin {
         return Err(ApiError::Forbidden);
     }
-    Ok(TenantUser {
-        user_id: auth.user_id,
-        role: auth.role,
-        tenant_id: auth.tenant_id.ok_or(ApiError::Forbidden)?,
-    })
+    Ok(user)
 }
 
 fn validate_expiry(expires_at: Option<DateTime<Utc>>) -> Result<(), ApiError> {

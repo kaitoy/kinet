@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { jsonResponse } from '@/test-utils/apiResponse';
+import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
 import { clearAuthSession, setAccessToken } from '../../shared/api';
 import { IntegrationsView } from '../components/IntegrationsView';
 import { ReadOnlyProvider } from '../readOnly';
@@ -56,7 +56,7 @@ describe('IntegrationsView', () => {
             },
           ]
         : keys;
-      return jsonResponse({ items, total: items.length, limit: 25, offset: 0 });
+      return jsonResponse(pageOf<unknown>(items));
     }) as typeof fetch;
   });
 

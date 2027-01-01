@@ -400,20 +400,6 @@ async fn validate_authorization(
     })
 }
 
-/// The user who may connect an app: one of a tenant, acting for themselves.
-///
-/// A connection would outlive an impersonation, and a super admin only reads tenants.
-fn connecting_user(auth: AuthUser) -> Result<TenantUser, ApiError> {
-    if auth.role == Role::SuperAdmin || auth.impersonation_event_id.is_some() {
-        return Err(ApiError::Forbidden);
-    }
-    Ok(TenantUser {
-        user_id: auth.user_id,
-        role: auth.role,
-        tenant_id: auth.tenant_id.ok_or(ApiError::Forbidden)?,
-    })
-}
-
 /// Check an app's authorization request and describe it for the consent page.
 #[utoipa::path(
     get,
@@ -436,7 +422,7 @@ pub async fn preview_authorization(
     auth: AuthUser,
     Query(request): Query<AuthorizationRequest>,
 ) -> Result<ApiOk<AuthorizationPreview>, ApiError> {
-    connecting_user(auth)?;
+    auth.acting_for_self()?;
     let valid = validate_authorization(&state, &request).await?;
     Ok(ApiOk(AuthorizationPreview {
         client_name: valid.client_name,
@@ -468,7 +454,7 @@ pub async fn decide_authorization(
     auth: AuthUser,
     Json(AuthorizationDecisionRequest { request, approve }): Json<AuthorizationDecisionRequest>,
 ) -> Result<ApiOk<AuthorizationDecisionResponse>, ApiError> {
-    let user = connecting_user(auth)?;
+    let user = auth.acting_for_self()?;
     let valid = validate_authorization(&state, &request).await?;
     let (key, value) = if approve {
         let code = create_connection(

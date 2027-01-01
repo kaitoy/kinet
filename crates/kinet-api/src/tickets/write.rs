@@ -9,18 +9,17 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth::{OperatorUser, TenantUser};
+use crate::auth::OperatorUser;
 use crate::domain::{CommentVisibility, TicketType};
 use crate::error::{ApiError, ErrorResponse};
 use crate::queues::present;
 use crate::response::{request_id, ApiOk, ApiResponse};
 use crate::sync::upload::{apply_ops, CrudOp};
 use crate::tickets::search::{TicketCommentItem, COMMENT_COLUMNS};
-use crate::tickets::{TicketRecord, TICKET_COLUMNS};
+use crate::tickets::{fetch_ticket, TicketRecord};
 use crate::AppState;
 
 /// Request payload for `POST /api/v1/tickets`.
@@ -32,31 +31,31 @@ pub struct CreateTicketRequest {
     /// Title (trimmed, 1..=500 characters).
     pub title: String,
     /// Description; empty by default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub description: Option<String>,
     /// Status key; defaults to the initial status of the ticket type.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub status: Option<String>,
     /// Priority key; defaults to the tenant's default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub priority: Option<String>,
     /// User the ticket is for. Without it and `requester_email`, the caller.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub requester_id: Option<Uuid>,
     /// Email of the person the ticket is for; they need not have an account.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub requester_email: Option<String>,
     /// Name of that person; only together with `requester_id` or `requester_email`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub requester_name: Option<String>,
     /// Assigned user.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub assignee_id: Option<Uuid>,
     /// Assigned user group.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub assignee_group_id: Option<Uuid>,
     /// Custom fields by field key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     #[schema(value_type = Option<Object>)]
     pub details: Option<Map<String, Value>>,
 }
@@ -70,17 +69,17 @@ pub struct UpdateTicketRequest {
     #[serde(default, skip_serializing)]
     pub expected_version: Option<i32>,
     /// New title.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// New description; an empty string clears it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// New status key. Moving to a closed status closes the ticket, and moving back reopens it. The
     /// ticket may end up in another status when an approval is required.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     /// New priority key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
     /// New assigned user; `null` unassigns.
     #[serde(
@@ -99,7 +98,7 @@ pub struct UpdateTicketRequest {
     #[schema(value_type = Option<Uuid>, nullable)]
     pub assignee_group_id: Option<Option<Uuid>>,
     /// Custom fields to change, by field key; `null` clears one. Others keep their value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Object>)]
     pub details: Option<Map<String, Value>>,
 }
@@ -125,42 +124,15 @@ fn op_data(request: &impl Serialize) -> Result<Map<String, Value>, ApiError> {
 }
 
 /// Build the operation that stores `data` as a new row.
-pub(crate) fn put_op(table: &str, id: Uuid, data: Map<String, Value>) -> CrudOp {
-    CrudOp {
+pub(crate) fn put_op(table: &str, id: Uuid, data: &impl Serialize) -> Result<CrudOp, ApiError> {
+    Ok(CrudOp {
         op: "PUT".to_string(),
         table: table.to_string(),
         id,
-        data: Some(data),
+        data: Some(op_data(data)?),
         previous: None,
         expected_version: None,
-    }
-}
-
-/// Name of the caller if it is a service account. Tickets it requests have to carry the name, since
-/// the workbench does not sync service accounts.
-pub(crate) async fn service_account_name(
-    tx: &mut Transaction<'_, Postgres>,
-    caller: TenantUser,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1 AND role = 'service'")
-        .bind(caller.user_id)
-        .fetch_optional(&mut **tx)
-        .await
-}
-
-async fn fetch_ticket(
-    tx: &mut Transaction<'_, Postgres>,
-    caller: TenantUser,
-    id: Uuid,
-) -> Result<TicketRecord, ApiError> {
-    sqlx::query_as(&format!(
-        "SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1 AND tenant_id = $2"
-    ))
-    .bind(id)
-    .bind(caller.tenant_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(ApiError::NotFound)
+    })
 }
 
 /// Create a ticket of any type.
@@ -186,7 +158,6 @@ pub async fn create_ticket(
     headers: HeaderMap,
     Json(mut req): Json<CreateTicketRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let mut tx = state.pool.begin().await?;
     if req.requester_id.is_none() && req.requester_email.is_none() {
         if req.requester_name.is_some() {
             return Err(ApiError::Validation(
@@ -194,13 +165,13 @@ pub async fn create_ticket(
             ));
         }
         req.requester_id = Some(caller.user_id);
-        req.requester_name = service_account_name(&mut tx, caller).await?;
     }
     let id = Uuid::now_v7();
-    let op = put_op("tickets", id, op_data(&req)?);
+    let op = put_op("tickets", id, &req)?;
 
+    let mut tx = state.pool.begin().await?;
     apply_ops(&mut tx, &state.config, caller, request_id(&headers), &[op]).await?;
-    let ticket = fetch_ticket(&mut tx, caller, id).await?;
+    let ticket = fetch_ticket(&mut *tx, caller.tenant_id, id).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, ApiOk(ticket)))
 }
@@ -238,25 +209,28 @@ pub async fn update_ticket(
     }
 
     let mut tx = state.pool.begin().await?;
-    // Locking the row first makes "the current version" still current when the update is applied.
-    let current_version: i32 = sqlx::query_scalar(
-        "SELECT version FROM tickets WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
-    )
-    .bind(id)
-    .bind(caller.tenant_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ApiError::NotFound)?;
+    let expected_version: i32 = match req.expected_version {
+        Some(version) => version,
+        // Locking the row makes "the current version" still current when the update is applied.
+        None => sqlx::query_scalar(
+            "SELECT version FROM tickets WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
+        )
+        .bind(id)
+        .bind(caller.tenant_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ApiError::NotFound)?,
+    };
     let op = CrudOp {
         op: "PATCH".to_string(),
         table: "tickets".to_string(),
         id,
         data: Some(data),
         previous: None,
-        expected_version: Some(req.expected_version.unwrap_or(current_version)),
+        expected_version: Some(expected_version),
     };
     apply_ops(&mut tx, &state.config, caller, request_id(&headers), &[op]).await?;
-    let ticket = fetch_ticket(&mut tx, caller, id).await?;
+    let ticket = fetch_ticket(&mut *tx, caller.tenant_id, id).await?;
     tx.commit().await?;
     Ok(ApiOk(ticket))
 }
@@ -287,21 +261,15 @@ pub async fn create_ticket_comment(
     Json(req): Json<CreateTicketCommentRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let id = Uuid::now_v7();
-    let data = op_data(&json!({
+    let data = json!({
         "ticket_id": ticket_id,
         "visibility": req.visibility,
         "body": req.body,
-    }))?;
+    });
+    let op = put_op("ticket_comments", id, &data)?;
 
     let mut tx = state.pool.begin().await?;
-    apply_ops(
-        &mut tx,
-        &state.config,
-        caller,
-        request_id(&headers),
-        &[put_op("ticket_comments", id, data)],
-    )
-    .await?;
+    apply_ops(&mut tx, &state.config, caller, request_id(&headers), &[op]).await?;
     let comment: TicketCommentItem = sqlx::query_as(&format!(
         "SELECT {COMMENT_COLUMNS} FROM ticket_comments c JOIN users u ON u.id = c.author_id
          WHERE c.id = $1"

@@ -55,6 +55,20 @@ impl AuthUser {
         Ok((user, upload_id, request_id))
     }
 
+    /// The caller as a user of a tenant acting for themselves, who may issue credentials.
+    ///
+    /// A credential would outlive an impersonation, and a super admin only reads tenants.
+    pub(crate) fn acting_for_self(self) -> Result<TenantUser, ApiError> {
+        if self.role == Role::SuperAdmin || self.impersonation_event_id.is_some() {
+            return Err(ApiError::Forbidden);
+        }
+        Ok(TenantUser {
+            user_id: self.user_id,
+            role: self.role,
+            tenant_id: self.tenant_id.ok_or(ApiError::Forbidden)?,
+        })
+    }
+
     /// Check the user of a verified token against the live database state, as described at
     /// [`Self::from_access_token`].
     async fn ensure_live(&self, state: &AppState) -> Result<(), ApiError> {

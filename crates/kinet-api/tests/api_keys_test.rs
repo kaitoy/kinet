@@ -364,6 +364,15 @@ async fn scripts_create_update_and_comment_on_tickets(pool: PgPool) {
         .unwrap();
     assert_eq!(recipients.len(), 1);
     assert_ne!(json!(recipients[0]), *service);
+    // It carries the name too when someone else files it for the service account.
+    let body = json!({ "ticket_type": "request", "title": "For the bot", "requester_id": service });
+    let (status, filed) = call(&app, Method::POST, TICKETS, Some(body), &admin).await;
+    assert_eq!(status, StatusCode::CREATED, "{filed}");
+    assert_eq!(filed["requester_name"], "deploy bot");
+    // Nobody can assign a ticket to it, though.
+    let body = json!({ "ticket_type": "request", "title": "Do it, bot", "assignee_id": service });
+    let (status, _) = call(&app, Method::POST, TICKETS, Some(body), &admin).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let uri = format!("{TICKETS}/{}", ticket["id"].as_str().unwrap());
     let patch = |body: Value| {
@@ -385,6 +394,7 @@ async fn scripts_create_update_and_comment_on_tickets(pool: PgPool) {
         json!({}),
         json!({ "status": "nope" }),
         json!({ "expected_version": 3 }),
+        json!({ "assignee_id": service }),
     ] {
         assert_eq!(patch(bad).await.0, StatusCode::BAD_REQUEST);
     }

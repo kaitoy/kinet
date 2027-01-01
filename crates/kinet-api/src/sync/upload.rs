@@ -274,7 +274,7 @@ async fn put_ticket(
     let mut requester_id = optional_nullable_uuid(data, "requester_id")?.flatten();
     let requester_email =
         optional_nullable_mapped_str(data, "requester_email", normalize_email)?.flatten();
-    let requester_name =
+    let mut requester_name =
         optional_nullable_mapped_str(data, "requester_name", |s| s.trim().to_string())?.flatten();
     let assignee_id = optional_nullable_uuid(data, "assignee_id")?.flatten();
     let assignee_group_id = optional_nullable_uuid(data, "assignee_group_id")?.flatten();
@@ -286,7 +286,17 @@ async fn put_ticket(
     }
 
     if let Some(uid) = requester_id {
-        ensure_user_exists(tx, operator.tenant_id, uid, "requester_id").await?;
+        let role = ensure_user_exists(tx, operator.tenant_id, uid, "requester_id").await?;
+        if role == "service" && requester_name.is_none() {
+            // The workbench does not sync service accounts, so their tickets carry the name.
+            requester_name = sqlx::query_scalar(
+                "SELECT display_name FROM users WHERE id = $1 AND tenant_id = $2",
+            )
+            .bind(uid)
+            .bind(operator.tenant_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+        }
     } else if let Some(ref email) = requester_email {
         requester_id = sqlx::query_scalar::<_, Uuid>(
             "SELECT id FROM users WHERE tenant_id = $2 AND lower(trim(email)) = $1 LIMIT 1",
@@ -298,7 +308,7 @@ async fn put_ticket(
     }
 
     if let Some(uid) = assignee_id {
-        ensure_user_exists(tx, operator.tenant_id, uid, "assignee_id").await?;
+        ensure_assignable(tx, operator.tenant_id, uid).await?;
     }
     if let Some(gid) = assignee_group_id {
         ensure_active_group(tx, operator.tenant_id, gid).await?;
@@ -792,7 +802,7 @@ async fn parse_ticket_patch(
 
     let assignee_id = optional_nullable_uuid(data, "assignee_id")?;
     if let Some(Some(uid)) = assignee_id {
-        ensure_user_exists(tx, tenant_id, uid, "assignee_id").await?;
+        ensure_assignable(tx, tenant_id, uid).await?;
     }
 
     let assignee_group_id = optional_nullable_uuid(data, "assignee_group_id")?;
@@ -1287,24 +1297,37 @@ async fn delete_link(
     Ok(())
 }
 
+/// Check that tickets can be assigned to a user: anyone of the tenant but service accounts.
+async fn ensure_assignable(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    if ensure_user_exists(tx, tenant_id, user_id, "assignee_id").await? == "service" {
+        return Err(ApiError::Validation(format!(
+            "referenced assignee_id '{user_id}' is a service account"
+        )));
+    }
+    Ok(())
+}
+
+/// Check that the tenant has a user, and return the user's role.
 async fn ensure_user_exists(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     user_id: Uuid,
     field_name: &str,
-) -> Result<(), ApiError> {
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND tenant_id = $2)")
-            .bind(user_id)
-            .bind(tenant_id)
-            .fetch_one(&mut **tx)
-            .await?;
-    if !exists {
-        return Err(ApiError::Validation(format!(
-            "referenced {field_name} '{user_id}' does not exist"
-        )));
-    }
-    Ok(())
+) -> Result<String, ApiError> {
+    sqlx::query_scalar("SELECT role FROM users WHERE id = $1 AND tenant_id = $2")
+        .bind(user_id)
+        .bind(tenant_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| {
+            ApiError::Validation(format!(
+                "referenced {field_name} '{user_id}' does not exist"
+            ))
+        })
 }
 
 async fn ensure_active_group(

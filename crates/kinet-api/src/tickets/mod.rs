@@ -59,6 +59,22 @@ pub struct TicketRecord {
     pub closed_at: Option<DateTime<Utc>>,
 }
 
+/// Fetch one ticket, archived or not; `404` unless `tenant_id` has it.
+pub(crate) async fn fetch_ticket(
+    executor: impl sqlx::PgExecutor<'_>,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> Result<TicketRecord, ApiError> {
+    sqlx::query_as(&format!(
+        "SELECT {TICKET_COLUMNS} FROM tickets WHERE id = $1 AND tenant_id = $2"
+    ))
+    .bind(id)
+    .bind(tenant_id)
+    .fetch_optional(executor)
+    .await?
+    .ok_or(ApiError::NotFound)
+}
+
 /// Take the next `ticket_key` of the tenant's own per-type numbering.
 ///
 /// The counter row stays locked until the transaction ends, so a rollback leaves no gap.
