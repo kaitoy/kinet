@@ -18,6 +18,7 @@ export const OPS_STORAGE_OWNER_KEY = 'kinet.opsOwner';
 /** `localStorage` key tracking local workbench database filenames created in this browser profile. */
 export const OPS_STORAGE_FILES_KEY = 'kinet.opsDbFiles';
 
+const UUID_PATTERN = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 const SIDECAR_SUFFIXES = ['', '-wal', '-shm', '-journal'] as const;
 const HELD_HANDLE_ERROR_NAMES = new Set(['NoModificationAllowedError', 'InvalidStateError']);
 const DEFAULT_HELD_RETRY_DELAYS_MS = [25, 50, 100] as const;
@@ -125,12 +126,18 @@ export function sanitizeSessionKeyForFilename(sessionKey: string): string {
 
 /**
  * Derives a per-identity OPFS SQLite filename (`kinet-ops-<sanitizedKey>.db`) from `sessionKey`.
+ *
+ * UUIDs are written in base 36, because PowerSync rejects filenames over 112 characters and an
+ * impersonation key holds three UUIDs.
  */
 export function getOpsDbFilename(sessionKey: string): string {
   if (!sessionKey || sessionKey.trim().length === 0) {
     throw new Error('Cannot derive local workspace database filename from an empty session key.');
   }
-  return `${OPS_DB_FILENAME_PREFIX}-${sanitizeSessionKeyForFilename(sessionKey)}.db`;
+  const compactKey = sessionKey.replace(UUID_PATTERN, (uuid) =>
+    BigInt(`0x${uuid.replaceAll('-', '')}`).toString(36),
+  );
+  return `${OPS_DB_FILENAME_PREFIX}-${sanitizeSessionKeyForFilename(compactKey)}.db`;
 }
 
 /**

@@ -196,7 +196,15 @@ describe('opsStorage per-identity filenames and OPFS cleanup', () => {
       expect(filename.endsWith('.db')).toBe(true);
       expect(filename).not.toMatch(/[/\\]|\.\./);
       expect(isOpsDbEntryName(filename)).toBe(true);
+      // PowerSync refuses to open a database with a longer filename.
+      expect(filename.length).toBeLessThanOrEqual(112);
     }
+
+    // Impersonation filenames must fit even for the largest UUID, and differ per impersonator.
+    const maxUuid = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+    const largest = getOpsDbFilename(`${maxUuid}:t=${maxUuid}:imp=${maxUuid}`);
+    expect(largest.length).toBeLessThanOrEqual(112);
+    expect(getOpsDbFilename(`${maxUuid}:t=${maxUuid}:imp=${maxUuid.slice(0, -1)}e`)).not.toBe(largest);
 
     expect(getOpsDbFilename('../evil/path')).not.toMatch(/[/\\]|\.\./);
     expect(() => getOpsDbFilename('   ')).toThrow(/empty session key/i);
