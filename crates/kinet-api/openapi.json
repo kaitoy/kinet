@@ -8546,7 +8546,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_TicketRecord"
+                  "$ref": "#/components/schemas/ApiResponse_WrittenTicket"
                 }
               }
             }
@@ -8877,7 +8877,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_TicketRecord"
+                  "$ref": "#/components/schemas/ApiResponse_WrittenTicket"
                 }
               }
             }
@@ -10118,7 +10118,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiResponse_TicketRecord"
+                  "$ref": "#/components/schemas/ApiResponse_WrittenTicket"
                 }
               }
             }
@@ -17261,130 +17261,6 @@
           }
         }
       },
-      "ApiResponse_TicketRecord": {
-        "type": "object",
-        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
-        "required": [
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "type": "object",
-            "description": "Full ticket record returned by operator search, detail, and reopen endpoints.",
-            "required": [
-              "id",
-              "ticket_key",
-              "ticket_type",
-              "title",
-              "description",
-              "status",
-              "priority",
-              "details",
-              "version",
-              "is_archived",
-              "created_at",
-              "updated_at"
-            ],
-            "properties": {
-              "assignee_group_id": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "uuid"
-              },
-              "assignee_id": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "uuid"
-              },
-              "closed_at": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "date-time"
-              },
-              "created_at": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "description": {
-                "type": "string"
-              },
-              "details": {
-                "type": "object"
-              },
-              "id": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "is_archived": {
-                "type": "boolean"
-              },
-              "priority": {
-                "type": "string"
-              },
-              "requester_email": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "requester_id": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "format": "uuid"
-              },
-              "requester_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "status": {
-                "type": "string"
-              },
-              "ticket_key": {
-                "type": "string"
-              },
-              "ticket_type": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              },
-              "updated_at": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "version": {
-                "type": "integer",
-                "format": "int32"
-              }
-            }
-          },
-          "error": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ApiEnvelopeError",
-                "description": "Structured error details when the request failed, or `null` on success."
-              }
-            ]
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta",
-            "description": "Per-request timing and correlation metadata."
-          }
-        }
-      },
       "ApiResponse_TicketSchemaResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -17886,6 +17762,43 @@
                 "description": "UTC timestamp recorded in `users.email_verified_at`."
               }
             }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_WrittenTicket": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TicketRecord",
+                "description": "The whole ticket."
+              },
+              {
+                "$ref": "#/components/schemas/TicketReceipt",
+                "description": "Only what identifies the ticket."
+              }
+            ],
+            "description": "A created or changed ticket: a receipt for API keys without the `tickets:read` scope, the whole\nticket for everyone else."
           },
           "error": {
             "oneOf": [
@@ -21680,6 +21593,32 @@
           }
         }
       },
+      "TicketReceipt": {
+        "type": "object",
+        "description": "What a caller who may not read tickets learns about one they created or changed.",
+        "required": [
+          "id",
+          "ticket_key",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Ticket UUID."
+          },
+          "ticket_key": {
+            "type": "string",
+            "description": "Readable key, such as `INC-42`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Version after the change, for `expected_version`."
+          }
+        },
+        "additionalProperties": false
+      },
       "TicketRecord": {
         "type": "object",
         "description": "Full ticket record returned by operator search, detail, and reopen endpoints.",
@@ -22849,6 +22788,19 @@
             "description": "When `true`, issues a 30-day remembered-device cookie scoped to this user."
           }
         }
+      },
+      "WrittenTicket": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TicketRecord",
+            "description": "The whole ticket."
+          },
+          {
+            "$ref": "#/components/schemas/TicketReceipt",
+            "description": "Only what identifies the ticket."
+          }
+        ],
+        "description": "A created or changed ticket: a receipt for API keys without the `tickets:read` scope, the whole\nticket for everyone else."
       }
     },
     "securitySchemes": {

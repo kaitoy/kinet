@@ -4,13 +4,13 @@ use axum::response::IntoResponse;
 use uuid::Uuid;
 
 use crate::approvals::{self, TicketState};
-use crate::auth::OperatorUser;
 use crate::error::{ApiError, ErrorResponse};
 use crate::response::{ApiOk, ApiResponse};
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::change::{ChangeContext, LockedTicket};
+use crate::tickets::fetch_ticket;
 use crate::tickets::status::transition_status;
-use crate::tickets::{fetch_ticket, TicketRecord};
+use crate::tickets::write::{TicketWriter, WrittenTicket};
 use crate::AppState;
 
 /// Reopen a closed or archived ticket (in its initial status when approvals block the usual one), restoring it, its comments, and connected links to active sync.
@@ -24,7 +24,7 @@ use crate::AppState;
         ("id" = Uuid, Path, description = "Ticket UUID")
     ),
     responses(
-        (status = 200, description = "Reopened ticket record", body = ApiResponse<TicketRecord>),
+        (status = 200, description = "Reopened ticket record", body = ApiResponse<WrittenTicket>),
         (status = 400, description = "Ticket is already in an open status", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Operator role required", body = ErrorResponse),
@@ -33,10 +33,11 @@ use crate::AppState;
 )]
 pub async fn handle_reopen(
     State(state): State<AppState>,
-    OperatorUser(operator): OperatorUser,
+    writer: TicketWriter,
     Path(ticket_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
+    let operator = writer.user;
     let mut tx = state.pool.begin().await?;
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, operator.tenant_id).await?;
 
@@ -73,5 +74,5 @@ pub async fn handle_reopen(
 
     tx.commit().await?;
 
-    Ok(ApiOk(reopened))
+    Ok(ApiOk(writer.view(reopened)))
 }

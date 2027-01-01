@@ -32,16 +32,21 @@ export interface ExpiryFieldProps {
   id: string;
   value: string;
   onChange: (value: string) => void;
+  /** Refuse an empty date instead of taking it as never. */
+  required?: boolean;
+  disabled?: boolean;
 }
 
 /** Date after which a key stops working. */
-export function ExpiryField({ id, value, onChange }: ExpiryFieldProps) {
+export function ExpiryField({ id, value, onChange, required, disabled }: ExpiryFieldProps) {
   return (
     <div className="flex flex-col gap-1">
-      <Label htmlFor={id}>Expires after (empty for never)</Label>
+      <Label htmlFor={id}>{required ? 'Expires after' : 'Expires after (empty for never)'}</Label>
       <Input
         id={id}
         type="date"
+        required={required}
+        disabled={disabled}
         min={toDateInput(new Date().toISOString())}
         value={value}
         onChange={(event) => onChange(event.target.value)}

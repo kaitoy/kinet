@@ -587,7 +587,8 @@ async fn approver_ids(
     .await?)
 }
 
-/// Active users among `users` and the members of the active groups in `groups`, without duplicates.
+/// Active users among `users` and the members of the active groups in `groups`, without duplicates
+/// or service accounts.
 async fn expand_approvers(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
@@ -596,7 +597,7 @@ async fn expand_approvers(
 ) -> Result<Vec<Uuid>, ApiError> {
     Ok(sqlx::query_scalar(
         "SELECT id FROM users
-         WHERE tenant_id = $1 AND is_active
+         WHERE tenant_id = $1 AND is_active AND role <> 'service'
            AND (id = ANY($2)
                 OR id IN (SELECT m.user_id
                           FROM user_group_members m

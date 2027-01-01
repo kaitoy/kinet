@@ -63,7 +63,8 @@ pub enum ApiKeyScope {
     /// Search and read tickets with their comments, links, watchers and history.
     #[serde(rename = "tickets:read")]
     TicketsRead,
-    /// Create, update, reopen and comment on tickets.
+    /// Create, update, reopen and comment on tickets. Without `tickets:read`, responses contain only
+    /// the `id`, `ticket_key` and `version` of the ticket.
     #[serde(rename = "tickets:write")]
     TicketsWrite,
     /// Send alerts. Only for the key of an alert integration, which is created along with it.
@@ -80,6 +81,10 @@ impl ApiKeyScope {
         }
     }
 }
+
+/// Request extension of calls made with an API key that lacks [`ApiKeyScope::TicketsRead`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct WriteOnlyKey;
 
 /// The endpoints API keys can call, with the scope each needs.
 const ENDPOINTS: &[(&str, &str, ApiKeyScope)] = {
@@ -113,10 +118,11 @@ pub fn router() -> Router<AppState> {
 /// Authenticate a request made with an API key as the key's service account.
 ///
 /// Rejects with `401` if the key is unknown, revoked or expired or its tenant is inactive, and with
-/// `403` if none of its scopes covers the endpoint.
+/// `403` if none of its scopes covers the endpoint. Marks the request with [`WriteOnlyKey`] if the
+/// key may not read tickets.
 pub(crate) async fn authenticate(
     state: &AppState,
-    parts: &Parts,
+    parts: &mut Parts,
     key: &str,
 ) -> Result<AuthUser, ApiError> {
     let row: Option<(Uuid, Uuid, Uuid, Vec<String>, i64, bool)> = sqlx::query_as(
@@ -147,6 +153,12 @@ pub(crate) async fn authenticate(
     });
     if !allowed {
         return Err(ApiError::Forbidden);
+    }
+    if !scopes
+        .iter()
+        .any(|granted| granted == ApiKeyScope::TicketsRead.as_str())
+    {
+        parts.extensions.insert(WriteOnlyKey);
     }
 
     // To the minute is enough, and spares busy keys a write per request.

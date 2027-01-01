@@ -253,6 +253,8 @@ impl Modify for SecurityAddon {
             crate::sync::upload::CrudOp,
             crate::sync::upload::SyncUploadResponse,
             crate::tickets::TicketRecord,
+            crate::tickets::write::WrittenTicket,
+            crate::tickets::write::TicketReceipt,
             crate::tickets::write::CreateTicketRequest,
             crate::tickets::write::UpdateTicketRequest,
             crate::tickets::write::CreateTicketCommentRequest,

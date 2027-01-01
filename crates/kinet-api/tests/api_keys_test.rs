@@ -387,6 +387,9 @@ async fn scripts_create_update_and_comment_on_tickets(pool: PgPool) {
 
     let (status, conflict) = patch(json!({ "title": "Stale", "expected_version": 1 })).await;
     assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    // Also if the ticket already has the value, so that only one of two scripts can claim it.
+    let (status, conflict) = patch(json!({ "priority": "high", "expected_version": 1 })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
     let (status, updated) = patch(json!({ "title": "Forced", "assignee_id": null })).await;
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(updated["title"], "Forced");
@@ -418,4 +421,37 @@ async fn scripts_create_update_and_comment_on_tickets(pool: PgPool) {
     let actions: Vec<&str> = logs.iter().map(|l| l["action"].as_str().unwrap()).collect();
     assert_eq!(actions, ["created", "updated", "updated", "comment_added"]);
     assert!(logs.iter().all(|log| log["actor_id"] == *service));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn write_only_keys_learn_nothing_about_tickets(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let admin = admin(&pool, &state).await;
+    let (_, write) = create_key(&app, &admin, json!(["tickets:write"])).await;
+    let receipt = |ticket: &Value, version: i32| json!({ "id": ticket["id"], "ticket_key": ticket["ticket_key"], "version": version });
+
+    let created = create_incident(&app, &write).await;
+    assert_eq!(created, receipt(&created, 1));
+
+    let ticket = create_incident(&app, &admin).await;
+    assert_eq!(ticket["title"], "Disk full");
+    let uri = format!("{TICKETS}/{}", ticket["id"].as_str().unwrap());
+    let body = json!({ "assignee_id": null });
+    let (status, unchanged) = call(&app, Method::PATCH, &uri, Some(body), &write).await;
+    assert_eq!(status, StatusCode::OK, "{unchanged}");
+    assert_eq!(unchanged, receipt(&ticket, 1));
+    let body = json!({ "title": "Mine", "expected_version": 9 });
+    let (status, conflict) = call(&app, Method::PATCH, &uri, Some(body), &write).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(!conflict.to_string().contains("Disk full"), "{conflict}");
+
+    sqlx::query("UPDATE tickets SET status = 'closed', closed_at = NOW()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let reopen = format!("{uri}/reopen");
+    let (status, reopened) = call(&app, Method::POST, &reopen, None, &write).await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    let version = reopened["version"].as_i64().unwrap() as i32;
+    assert_eq!(reopened, receipt(&ticket, version));
 }

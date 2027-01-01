@@ -145,7 +145,8 @@ impl FromRequestParts<AppState> for AuthUser {
     ) -> Result<Self, Self::Rejection> {
         let token = bearer_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
         if token.starts_with(api_keys::KEY_PREFIX) {
-            return api_keys::authenticate(state, parts, token).await;
+            let key = token.to_owned();
+            return api_keys::authenticate(state, parts, &key).await;
         }
         Self::from_access_token(state, token).await
     }

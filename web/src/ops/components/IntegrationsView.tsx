@@ -352,9 +352,11 @@ interface RotateKeyDialogProps {
 
 function RotateKeyDialog({ apiKey, pending, onCancel, onRotate }: RotateKeyDialogProps) {
   const id = useId();
-  const initial = isExpired(apiKey) ? '' : toDateInput(apiKey.expires_at);
+  const expired = isExpired(apiKey);
+  const initial = expired ? '' : toDateInput(apiKey.expires_at);
   const [expiry, setExpiry] = useState(initial);
-  const keepsExpiry = expiry === initial && !isExpired(apiKey);
+  const [never, setNever] = useState(false);
+  const keepsExpiry = expiry === initial && !expired;
 
   return (
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
@@ -363,7 +365,7 @@ function RotateKeyDialog({ apiKey, pending, onCancel, onRotate }: RotateKeyDialo
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            void onRotate(keepsExpiry ? {} : { expires_at: endOfDay(expiry) });
+            void onRotate(keepsExpiry ? {} : { expires_at: endOfDay(never ? '' : expiry) });
           }}
         >
           <DialogHeader>
@@ -372,7 +374,25 @@ function RotateKeyDialog({ apiKey, pending, onCancel, onRotate }: RotateKeyDialo
               You get a new key, and the current one stops working at once.
             </DialogDescription>
           </DialogHeader>
-          <ExpiryField id={`${id}-expiry`} value={expiry} onChange={setExpiry} />
+          <ExpiryField
+            id={`${id}-expiry`}
+            value={expiry}
+            onChange={setExpiry}
+            required={expired}
+            disabled={never}
+          />
+          {expired && (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id={`${id}-never`}
+                checked={never}
+                onCheckedChange={(checked) => setNever(checked === true)}
+              />
+              <Label htmlFor={`${id}-never`} className="font-normal">
+                Never expires
+              </Label>
+            </div>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onCancel}>
               Cancel

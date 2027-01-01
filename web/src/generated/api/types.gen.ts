@@ -3189,45 +3189,6 @@ export type ApiResponseTicketQueueResponse = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
-export type ApiResponseTicketRecord = {
-    /**
-     * Full ticket record returned by operator search, detail, and reopen endpoints.
-     */
-    data?: {
-        assignee_group_id?: string | null;
-        assignee_id?: string | null;
-        closed_at?: string | null;
-        created_at: string;
-        description: string;
-        details: {
-            [key: string]: unknown;
-        };
-        id: string;
-        is_archived: boolean;
-        priority: string;
-        requester_email?: string | null;
-        requester_id?: string | null;
-        requester_name?: string | null;
-        status: string;
-        ticket_key: string;
-        ticket_type: string;
-        title: string;
-        updated_at: string;
-        version: number;
-    };
-    error?: null | ApiEnvelopeError;
-    /**
-     * Per-request timing and correlation metadata.
-     */
-    meta: ApiMeta;
-};
-
-/**
- * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
- *
- * Successful responses are produced by [`ApiOk`]; error responses by
- * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
- */
 export type ApiResponseTicketSchemaResponse = {
     /**
      * Full or portal-scoped ticket field and option schema response.
@@ -3516,6 +3477,25 @@ export type ApiResponseVerifyEmailResponse = {
          */
         email_verified_at: string;
     };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseWrittenTicket = {
+    /**
+     * A created or changed ticket: a receipt for API keys without the `tickets:read` scope, the whole
+     * ticket for everyone else.
+     */
+    data?: TicketRecord | TicketReceipt;
     error?: null | ApiEnvelopeError;
     /**
      * Per-request timing and correlation metadata.
@@ -5802,6 +5782,24 @@ export type TicketQueueResponse = {
 };
 
 /**
+ * What a caller who may not read tickets learns about one they created or changed.
+ */
+export type TicketReceipt = {
+    /**
+     * Ticket UUID.
+     */
+    id: string;
+    /**
+     * Readable key, such as `INC-42`.
+     */
+    ticket_key: string;
+    /**
+     * Version after the change, for `expected_version`.
+     */
+    version: number;
+};
+
+/**
  * Full ticket record returned by operator search, detail, and reopen endpoints.
  */
 export type TicketRecord = {
@@ -6454,6 +6452,12 @@ export type VerifyLoginTotpRequest = {
      */
     remember_device?: boolean;
 };
+
+/**
+ * A created or changed ticket: a receipt for API keys without the `tickets:read` scope, the whole
+ * ticket for everyone else.
+ */
+export type WrittenTicket = TicketRecord | TicketReceipt;
 
 export type AuthJwksData = {
     body?: never;
@@ -10984,7 +10988,7 @@ export type TicketsCreateResponses = {
     /**
      * Created ticket
      */
-    201: ApiResponseTicketRecord;
+    201: ApiResponseWrittenTicket;
 };
 
 export type TicketsCreateResponse = TicketsCreateResponses[keyof TicketsCreateResponses];
@@ -11152,7 +11156,7 @@ export type TicketsUpdateResponses = {
     /**
      * Updated ticket
      */
-    200: ApiResponseTicketRecord;
+    200: ApiResponseWrittenTicket;
 };
 
 export type TicketsUpdateResponse = TicketsUpdateResponses[keyof TicketsUpdateResponses];
@@ -11765,7 +11769,7 @@ export type TicketsReopenResponses = {
     /**
      * Reopened ticket record
      */
-    200: ApiResponseTicketRecord;
+    200: ApiResponseWrittenTicket;
 };
 
 export type TicketsReopenResponse = TicketsReopenResponses[keyof TicketsReopenResponses];

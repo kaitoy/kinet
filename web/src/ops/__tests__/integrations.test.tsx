@@ -15,7 +15,7 @@ const KEY = {
   key_prefix: 'kinet_AbCdEf',
   service_user_id: 'service-1',
   scopes: ['tickets:read'],
-  expires_at: null,
+  expires_at: null as string | null,
   last_used_at: null,
   revoked_at: null as string | null,
   created_by: 'admin-1',
@@ -100,6 +100,24 @@ describe('IntegrationsView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Rotate Key' }));
     await screen.findByText('kinet_AbCdEf-the-secret');
     expect(calls).toEqual([{ method: 'POST', url: '/api/v1/api-keys/key-1/rotate', body: {} }]);
+  });
+
+  it('asks for a new expiry when the rotated key has expired', async () => {
+    keys = [{ ...KEY, expires_at: '2020-01-01T00:00:00Z' }];
+    render(<IntegrationsView schema={DEFAULT_TICKET_SCHEMA} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rotate deploy bot' }));
+    const dialog = screen.getByRole('dialog');
+    const rotate = within(dialog).getByRole('button', { name: 'Rotate Key' });
+    const date = within(dialog).getByLabelText('Expires after') as HTMLInputElement;
+    expect(date.required).toBe(true);
+    fireEvent.click(rotate);
+    expect(calls).toEqual([]);
+
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Never expires' }));
+    expect(date.disabled).toBe(true);
+    fireEvent.click(rotate);
+    await screen.findByText('kinet_AbCdEf-the-secret');
+    expect(calls.map((call) => call.body)).toEqual([{ expires_at: null }]);
   });
 
   it('revokes a key only after confirmation', async () => {

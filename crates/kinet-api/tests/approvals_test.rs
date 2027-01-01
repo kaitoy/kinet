@@ -1391,3 +1391,42 @@ async fn a_demoted_approver_keeps_the_queued_request(pool: PgPool) {
     .unwrap();
     assert_eq!(queued, ["approval_requested"]);
 }
+
+/// Nobody can sign in as a service account, so a step it had to approve would block the ticket.
+#[sqlx::test(migrations = "./migrations")]
+async fn service_accounts_cannot_be_approvers(pool: PgPool) {
+    let w = World::new(pool).await;
+    let body = json!({ "name": "bot", "scopes": ["tickets:write"] });
+    let (status, key) = w.post("/api/v1/api-keys", body, &w.admin.auth).await;
+    assert_eq!(status, StatusCode::CREATED, "{key}");
+    let service = &key["api_key"]["service_user_id"];
+
+    let id = w.normal_change().await;
+    let ad_hoc = json!({
+        "title": "Sign-off", "approver_user_ids": [service],
+        "quorum_mode": "any", "gated_statuses": ["completed"],
+    });
+    let uri = format!("/api/v1/tickets/{id}/approvals");
+    let (status, body) = w.post(&uri, ad_hoc, &w.operator.auth).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // A policy that names one anyway does not ask it.
+    let policy = w
+        .policy(json!({ "approver_user_ids": [w.manager.id, w.colleague.id] }))
+        .await;
+    sqlx::query(
+        "UPDATE approval_policy_approvers SET user_id = $1 WHERE policy_id = $2 AND user_id = $3",
+    )
+    .bind(service.as_str().unwrap().parse::<Uuid>().unwrap())
+    .bind(policy)
+    .bind(w.colleague.id)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    w.submit(id).await;
+    let asked: Vec<Uuid> = sqlx::query_scalar("SELECT approver_id FROM ticket_approval_decisions")
+        .fetch_all(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(asked, [w.manager.id]);
+}
