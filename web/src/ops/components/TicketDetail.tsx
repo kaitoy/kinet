@@ -98,6 +98,7 @@ import {
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import { useOpsTicketSchema } from '../TicketSchemaContext';
 import { editVoidsApproval, findBlockingStep, isEmergencyChange } from '../approvals';
+import { useResolvedUsers } from '../hooks/useResolvedNames';
 import { useTicketSuggestions } from '../hooks/useTicketSuggestions';
 import {
   addCommentOptimistic,
@@ -514,6 +515,13 @@ export function TicketDetail({
       cancelled = true;
     };
   }, [db, linkSearch, readOnly, ticket?.id]);
+
+  // Service accounts of API keys write comments too but are not synced, so their names are fetched.
+  const authorIds = useMemo(
+    () => comments.filter((c) => !c.author_display_name).map((c) => c.author_id),
+    [comments],
+  );
+  const commentAuthors = useResolvedUsers(authorIds, usersById);
 
   const linkTargetCandidates = useMemo(() => {
     if (!ticket) {
@@ -1904,7 +1912,7 @@ export function TicketDetail({
                   {comments.map((comment) => {
                     const authorName =
                       comment.author_display_name ??
-                      usersById.get(comment.author_id)?.display_name ??
+                      commentAuthors.get(comment.author_id)?.display_name ??
                       'Operator';
                     const isAuthor = comment.author_id === currentUserId;
                     const isEditing = editingCommentId === comment.id;

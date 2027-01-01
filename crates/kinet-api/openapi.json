@@ -579,6 +579,436 @@
         ]
       }
     },
+    "/api/v1/api-keys": {
+      "get": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "List the tenant's API keys, newest first by default.",
+        "description": "Fields: `id`, `name`, `expires_at`, `last_used_at`, `is_revoked`, `created_at`.",
+        "operationId": "api_keys_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_ApiKeyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "Create an API key. The response is the only one that contains the secret.",
+        "operationId": "api_keys_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created key with its secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_ApiKeySecretResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required, and not through impersonation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/api-keys/audit-logs": {
+      "get": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "List who created, rotated and revoked API keys, newest first by default.",
+        "description": "Fields: `id`, `api_key_id`, `action`, `created_at`.",
+        "operationId": "api_keys_list_audit_logs",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_ApiKeyAuditLogItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/api-keys/{id}/revoke": {
+      "post": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "Revoke a key for good. Revoking it again changes nothing.",
+        "operationId": "api_keys_revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "API key UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_ApiKeyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Key not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/api-keys/{id}/rotate": {
+      "post": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "Replace a key's secret. The old one stops working at once; the service account stays.",
+        "operationId": "api_keys_rotate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "API key UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateApiKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Key with its new secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_ApiKeySecretResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The expiry is in the past",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required, and not through impersonation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Key not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key is revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/approval-policies": {
       "get": {
         "tags": [
@@ -7673,6 +8103,92 @@
         ]
       }
     },
+    "/api/v1/tickets": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Create a ticket of any type.",
+        "operationId": "tickets_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTicketRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role or the tickets:write scope required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Referenced user or group not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The status needs approval, or the ticket limit is reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/tickets/resolve-names": {
       "post": {
         "tags": [
@@ -7892,6 +8408,102 @@
           },
           "404": {
             "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Update fields of a ticket.",
+        "operationId": "tickets_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTicketRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role or the tickets:write scope required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket, or a referenced user or group, not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ticket changed since expected_version, or the status needs approval",
             "content": {
               "application/json": {
                 "schema": {
@@ -8762,6 +9374,102 @@
           },
           "404": {
             "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Add a comment to a ticket.",
+        "operationId": "tickets_create_comment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Ticket UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTicketCommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created comment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_TicketCommentItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Operator role or the tickets:write scope required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The comment limit of the ticket is reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -10357,6 +11065,170 @@
           }
         }
       },
+      "ApiKeyAuditLogItem": {
+        "type": "object",
+        "description": "Entry of the history of API keys.",
+        "required": [
+          "id",
+          "api_key_id",
+          "api_key_name",
+          "actor_id",
+          "actor_display_name",
+          "action",
+          "diffs",
+          "created_at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`created`, `rotated` or `revoked`."
+          },
+          "actor_display_name": {
+            "type": "string",
+            "description": "Display name of that admin."
+          },
+          "actor_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Admin who changed it."
+          },
+          "api_key_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Key that changed."
+          },
+          "api_key_name": {
+            "type": "string",
+            "description": "Name of that key."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it happened."
+          },
+          "diffs": {
+            "type": "object",
+            "description": "Changed fields, each `{ before, after }`. Never contains a secret."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Entry UUID."
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Correlation ID of the request."
+          }
+        }
+      },
+      "ApiKeyResponse": {
+        "type": "object",
+        "description": "API key as admins see it, without the secret.",
+        "required": [
+          "id",
+          "name",
+          "key_prefix",
+          "service_user_id",
+          "scopes",
+          "created_by",
+          "created_by_name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Creation timestamp."
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Admin who created the key."
+          },
+          "created_by_name": {
+            "type": "string",
+            "description": "Display name of that admin."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the key stops working; `null` if never."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Key UUID."
+          },
+          "key_prefix": {
+            "type": "string",
+            "description": "First characters of the key, to recognize it by."
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Last use, to the minute."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name of the key and of its service account."
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the key was revoked, if it was."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiKeyScope"
+            },
+            "description": "What the key may do."
+          },
+          "service_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "User recorded as the author of what the key does."
+          }
+        }
+      },
+      "ApiKeyScope": {
+        "type": "string",
+        "description": "Permission of an API key.",
+        "enum": [
+          "tickets:read",
+          "tickets:write"
+        ]
+      },
+      "ApiKeySecretResponse": {
+        "type": "object",
+        "description": "A new or rotated key. This is the only response that contains the secret.",
+        "required": [
+          "api_key",
+          "secret"
+        ],
+        "properties": {
+          "api_key": {
+            "$ref": "#/components/schemas/ApiKeyResponse",
+            "description": "The key's record."
+          },
+          "secret": {
+            "type": "string",
+            "description": "The key to send as `Authorization: Bearer <secret>`. It cannot be shown again."
+          }
+        }
+      },
       "ApiMeta": {
         "type": "object",
         "description": "Request metadata block included in every `{ meta, data, error }` response envelope.",
@@ -10379,6 +11251,151 @@
             "type": "string",
             "format": "date-time",
             "description": "UTC timestamp when the response envelope was constructed."
+          }
+        }
+      },
+      "ApiResponse_ApiKeyResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "API key as admins see it, without the secret.",
+            "required": [
+              "id",
+              "name",
+              "key_prefix",
+              "service_user_id",
+              "scopes",
+              "created_by",
+              "created_by_name",
+              "created_at"
+            ],
+            "properties": {
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Creation timestamp."
+              },
+              "created_by": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Admin who created the key."
+              },
+              "created_by_name": {
+                "type": "string",
+                "description": "Display name of that admin."
+              },
+              "expires_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When the key stops working; `null` if never."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Key UUID."
+              },
+              "key_prefix": {
+                "type": "string",
+                "description": "First characters of the key, to recognize it by."
+              },
+              "last_used_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Last use, to the minute."
+              },
+              "name": {
+                "type": "string",
+                "description": "Name of the key and of its service account."
+              },
+              "revoked_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When the key was revoked, if it was."
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ApiKeyScope"
+                },
+                "description": "What the key may do."
+              },
+              "service_user_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "User recorded as the author of what the key does."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_ApiKeySecretResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "A new or rotated key. This is the only response that contains the secret.",
+            "required": [
+              "api_key",
+              "secret"
+            ],
+            "properties": {
+              "api_key": {
+                "$ref": "#/components/schemas/ApiKeyResponse",
+                "description": "The key's record."
+              },
+              "secret": {
+                "type": "string",
+                "description": "The key to send as `Authorization: Bearer <secret>`. It cannot be shown again."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
           }
         }
       },
@@ -11574,6 +12591,248 @@
               "title": {
                 "type": "string",
                 "description": "Short human-readable summary shown as the notification heading."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_ApiKeyAuditLogItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Entry of the history of API keys.",
+                  "required": [
+                    "id",
+                    "api_key_id",
+                    "api_key_name",
+                    "actor_id",
+                    "actor_display_name",
+                    "action",
+                    "diffs",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "action": {
+                      "type": "string",
+                      "description": "`created`, `rotated` or `revoked`."
+                    },
+                    "actor_display_name": {
+                      "type": "string",
+                      "description": "Display name of that admin."
+                    },
+                    "actor_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Admin who changed it."
+                    },
+                    "api_key_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Key that changed."
+                    },
+                    "api_key_name": {
+                      "type": "string",
+                      "description": "Name of that key."
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When it happened."
+                    },
+                    "diffs": {
+                      "type": "object",
+                      "description": "Changed fields, each `{ before, after }`. Never contains a secret."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Entry UUID."
+                    },
+                    "request_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Correlation ID of the request."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_ApiKeyResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "API key as admins see it, without the secret.",
+                  "required": [
+                    "id",
+                    "name",
+                    "key_prefix",
+                    "service_user_id",
+                    "scopes",
+                    "created_by",
+                    "created_by_name",
+                    "created_at"
+                  ],
+                  "properties": {
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Creation timestamp."
+                    },
+                    "created_by": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Admin who created the key."
+                    },
+                    "created_by_name": {
+                      "type": "string",
+                      "description": "Display name of that admin."
+                    },
+                    "expires_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "When the key stops working; `null` if never."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Key UUID."
+                    },
+                    "key_prefix": {
+                      "type": "string",
+                      "description": "First characters of the key, to recognize it by."
+                    },
+                    "last_used_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "Last use, to the minute."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Name of the key and of its service account."
+                    },
+                    "revoked_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "When the key was revoked, if it was."
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ApiKeyScope"
+                      },
+                      "description": "What the key may do."
+                    },
+                    "service_user_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "User recorded as the author of what the key does."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
               }
             }
           },
@@ -14546,6 +15805,92 @@
           }
         }
       },
+      "ApiResponse_TicketCommentItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Comment record returned by the operator and portal comment endpoints.",
+            "required": [
+              "id",
+              "ticket_id",
+              "author_id",
+              "author_display_name",
+              "author_avatar_style",
+              "visibility",
+              "body",
+              "is_archived",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "author_avatar_style": {
+                "type": "string",
+                "description": "Persisted seed-avatar variant of the comment author (`\"emblem\"` or `\"critter\"`)."
+              },
+              "author_avatar_updated_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Timestamp when the comment author's custom avatar image was last updated (`None` when unset)."
+              },
+              "author_display_name": {
+                "type": "string"
+              },
+              "author_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "body": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "is_archived": {
+                "type": "boolean"
+              },
+              "ticket_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "visibility": {
+                "type": "string"
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_TicketDetailResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -16103,6 +17448,36 @@
           }
         }
       },
+      "CreateApiKeyRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/api-keys`.",
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the key stops working; omit or `null` for never."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name of the key and its service account (trimmed, 1..=200 characters)."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiKeyScope"
+            },
+            "description": "What the key may do; at least one."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateApprovalRequest": {
         "type": "object",
         "description": "Request payload for adding an approval step to a ticket by hand.",
@@ -16365,6 +17740,25 @@
           }
         }
       },
+      "CreateTicketCommentRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/tickets/{id}/comments`.",
+        "required": [
+          "body",
+          "visibility"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Comment text (trimmed, 1..=20000 characters)."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/CommentVisibility",
+            "description": "`public` comments are shown to the requester; `internal` notes only to operators and admins."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateTicketQueueRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/ticket-queues`.",
@@ -16407,6 +17801,91 @@
             "description": "Display name (trimmed, 1..=200 characters)."
           }
         }
+      },
+      "CreateTicketRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/tickets`.",
+        "required": [
+          "ticket_type",
+          "title"
+        ],
+        "properties": {
+          "assignee_group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Assigned user group."
+          },
+          "assignee_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Assigned user."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Description; empty by default."
+          },
+          "details": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Custom fields by field key."
+          },
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Priority key; defaults to the tenant's default."
+          },
+          "requester_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Email of the person the ticket is for; they need not have an account."
+          },
+          "requester_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "User the ticket is for. Without it and `requester_email`, the caller."
+          },
+          "requester_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name of that person; only together with `requester_id` or `requester_email`."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Status key; defaults to the initial status of the ticket type."
+          },
+          "ticket_type": {
+            "$ref": "#/components/schemas/TicketType",
+            "description": "Ticket type, which cannot be changed later."
+          },
+          "title": {
+            "type": "string",
+            "description": "Title (trimmed, 1..=500 characters)."
+          }
+        },
+        "additionalProperties": false
       },
       "CreateUploadRequest": {
         "type": "object",
@@ -18088,6 +19567,21 @@
           "requester"
         ]
       },
+      "RotateApiKeyRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/api-keys/{id}/rotate`.",
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "New expiry; `null` for never, omit to keep the current one."
+          }
+        },
+        "additionalProperties": false
+      },
       "SchemaAuditLogItem": {
         "type": "object",
         "description": "Schema audit log entry enriched with actor display name.",
@@ -19558,6 +21052,64 @@
           }
         }
       },
+      "UpdateTicketRequest": {
+        "type": "object",
+        "description": "Request payload for `PATCH /api/v1/tickets/{id}`. Fields that are left out keep their value.",
+        "properties": {
+          "assignee_group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "New assigned group; `null` unassigns."
+          },
+          "assignee_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "New assigned user; `null` unassigns."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New description; an empty string clears it."
+          },
+          "details": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Custom fields to change, by field key; `null` clears one. Others keep their value."
+          },
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New priority key."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New status key. Moving to a closed status closes the ticket, and moving back reopens it. The\nticket may end up in another status when an approval is required."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New title."
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdateUserGroupRequest": {
         "type": "object",
         "description": "Request payload for `PATCH /api/v1/user-groups/{id}`.",
@@ -19886,7 +21438,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT",
-        "description": "Short-lived RS256 access token issued by POST /api/v1/auth/login or POST /api/v1/auth/refresh"
+        "description": "Short-lived RS256 access token issued by POST /api/v1/auth/login or POST /api/v1/auth/refresh, or an API key (`kinet_…`) on the endpoints its scopes allow"
       }
     }
   },
@@ -19938,6 +21490,10 @@
     {
       "name": "approvals",
       "description": "Approval policies, approval steps of tickets, and decisions"
+    },
+    {
+      "name": "api-keys",
+      "description": "Admin management of API keys for scripts and monitoring tools"
     },
     {
       "name": "queues",

@@ -6,6 +6,8 @@ pub(crate) mod status;
 /// Operator ticket field and linked-ticket suggestions backed by the Decision API.
 pub mod suggestions;
 pub(crate) mod watchers;
+/// REST endpoints with which scripts create, update and comment on tickets.
+pub mod write;
 
 use axum::routing::{get, post};
 use axum::Router;
@@ -259,15 +261,19 @@ pub(crate) async fn insert_ticket_audit_log(
 /// Build the router for operator on-demand ticket search, detail, audit logs, reopen, and suggestions endpoints.
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/v1/tickets", post(write::create_ticket))
         .route("/api/v1/tickets/search", get(search::search_tickets))
         .route(
             "/api/v1/tickets/resolve-names",
             post(search::resolve_ticket_names),
         )
-        .route("/api/v1/tickets/{id}", get(search::get_ticket_detail))
+        .route(
+            "/api/v1/tickets/{id}",
+            get(search::get_ticket_detail).patch(write::update_ticket),
+        )
         .route(
             "/api/v1/tickets/{id}/comments",
-            get(search::list_ticket_comments),
+            get(search::list_ticket_comments).post(write::create_ticket_comment),
         )
         .route("/api/v1/tickets/{id}/links", get(search::list_ticket_links))
         .route(

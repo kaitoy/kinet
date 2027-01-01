@@ -33,6 +33,8 @@ LOCK TABLE
   user_group_members,
   ticket_counters,
   schema_audit_logs,
+  api_key_audit_logs,
+  api_keys,
   ticket_field_options,
   refresh_tokens,
   oauth_connections,
@@ -71,9 +73,11 @@ DELETE FROM user_groups;
 -- 2. Reset ticket numbering so demo keys stay clean (INC-1, REQ-1, ...)
 DELETE FROM ticket_counters;
 
--- 3. Revoke all active refresh sessions
+-- 3. Revoke all active refresh sessions, connected apps and API keys
 DELETE FROM refresh_tokens;
 DELETE FROM oauth_connections;
+DELETE FROM api_key_audit_logs;
+DELETE FROM api_keys;
 DELETE FROM impersonation_events;
 
 -- 4. Remove sign-ups and every tenant but the default one, so they stop counting toward MAX_TENANTS.

@@ -3,11 +3,13 @@ use axum::http::request::Parts;
 use axum::http::{header, HeaderMap};
 use uuid::Uuid;
 
+use crate::api_keys;
 use crate::auth::Role;
 use crate::error::ApiError;
 use crate::AppState;
 
-/// Authenticated caller extracted from a verified RS256 Bearer token.
+/// Authenticated caller extracted from a verified RS256 Bearer token, or from an API key on the
+/// endpoints its scopes allow (see [`crate::api_keys`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthUser {
     pub user_id: Uuid,
@@ -128,6 +130,9 @@ impl FromRequestParts<AppState> for AuthUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let token = bearer_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
+        if token.starts_with(api_keys::KEY_PREFIX) {
+            return api_keys::authenticate(state, parts, token).await;
+        }
         Self::from_access_token(state, token).await
     }
 }

@@ -5,7 +5,7 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 
 # 管理機能
 
-管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**Security**、**User Groups**、**Queues**、**Approval Policies**、**Ticket Fields**、**Delivery Queue** の 7 つの管理画面を利用できます。管理できるのは自分の[テナント](../concepts/tenants.md)だけです。テナントそのものとメールサーバーの管理は[プラットフォーム管理](./platform-administration.md)で行います。
+管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**Security**、**User Groups**、**Queues**、**Approval Policies**、**Ticket Fields**、**API Keys & Alerts**、**Delivery Queue** の 8 つの管理画面を利用できます。管理できるのは自分の[テナント](../concepts/tenants.md)だけです。テナントそのものとメールサーバーの管理は[プラットフォーム管理](./platform-administration.md)で行います。
 
 ## ユーザー管理 {#user-management}
 
@@ -113,6 +113,10 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 項目や選択肢を無効化すると新規作成フォームからは隠れますが、既存チケットに保存済みの値は `(Inactive)` 表示付きで保持されるため、過去チケットの閲覧や非破壊編集を維持できます。未使用のカスタム項目や選択肢は完全に削除できます。
 
 スキーマ変更は PowerSync を通じて接続中の全 Operator Workbench ブラウザへ自動同期され、Requester Portal にも次回のスキーマ取得時に反映されます。
+
+## API Keys & Alerts {#api-keys}
+
+**Administration → API Keys & Alerts**（`API`）では、スクリプトや監視ツールが kinet を呼び出すためのキーを管理します。[API キーと連携](./integrations.md)を参照してください。
 
 ## 配信キュー {#delivery-queue}
 

@@ -1323,3 +1323,45 @@ async fn totp_admin_endpoints_enforce_tenant_isolation_and_readonly_browsing(poo
         .await;
     assert_eq!(sa_reset_st, StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn api_keys_reach_only_their_own_tenant(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+    let foreign_ticket = Uuid::now_v7();
+    create_incident(&app, &b, foreign_ticket, "Theirs").await;
+
+    let keys = "/api/v1/api-keys";
+    let body = json!({ "name": "bot", "scopes": ["tickets:read", "tickets:write"] });
+    let (status, created) = call(&app, Method::POST, keys, Some(body), &a.admin_auth).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let auth = format!("Bearer {}", created["secret"].as_str().unwrap());
+
+    let uri = format!("/api/v1/tickets/{foreign_ticket}");
+    let comments = format!("{uri}/comments");
+    let comment = json!({ "body": "x", "visibility": "internal" });
+    for (method, uri, body) in [
+        (Method::GET, &uri, None),
+        (Method::GET, &comments, None),
+        (Method::PATCH, &uri, Some(json!({ "title": "Mine" }))),
+        (Method::POST, &comments, Some(comment)),
+    ] {
+        let (status, _) = call(&app, method, uri, body, &auth).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    let (_, found) = call(&app, Method::GET, "/api/v1/tickets/search", None, &auth).await;
+    assert_eq!(found["total"], 0);
+
+    // The other tenant's admin neither sees nor changes the key.
+    for list in [keys.to_string(), format!("{keys}/audit-logs")] {
+        let (_, page) = call(&app, Method::GET, &list, None, &b.admin_auth).await;
+        assert_eq!(page["total"], 0, "{list}");
+    }
+    let id = created["api_key"]["id"].as_str().unwrap();
+    for action in ["rotate", "revoke"] {
+        let uri = format!("{keys}/{id}/{action}");
+        let (status, _) = call(&app, Method::POST, &uri, Some(json!({})), &b.admin_auth).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}

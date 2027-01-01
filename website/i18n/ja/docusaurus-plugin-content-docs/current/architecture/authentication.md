@@ -14,6 +14,7 @@ kinet は標準的な RFC 7517 JWKS エンドポイント（`/.well-known/jwks.j
 | **アクセストークン (RS256 JWT)** | ブラウザメモリに保持、`Authorization: Bearer <token>` で送信 | 最大 15 分（`JWT_ACCESS_TTL_SECS`、デフォルト `900`） | API リクエスト（`aud: kinet-api`）と、`operator`・`admin`・`super_admin` セッションに限り PowerSync 同期ストリーム（`aud: kinet-powersync`）を認証。`requester` のトークンには `aud: kinet-api` のみが付与され、PowerSync では拒否される。`sub`、`iss`、`aud`、`exp`、`kinet_role`、`kinet_tenant` およびユーザー単位のトークンバージョン（`tv`）を含む。API リクエストごとにアカウントとテナントが有効であること、ロールとトークンバージョンが一致すること、および `kinet_impersonation` が進行中であることを検証する。 |
 | **リフレッシュトークン (不透明)** | `kinet_refresh` `HttpOnly; SameSite=Lax; Path=/api/v1/auth` Cookie（`COOKIE_SECURE=true` 時は `Secure` 付与） | 30 日（`REFRESH_TTL_DAYS`、デフォルト `30`） | リフレッシュごとにローテーション。サーバー側では SHA-256 ハッシュのみを保存。 |
 | **MCP トークン (不透明)** | 接続した AI アプリが保持し、`Authorization: Bearer <token>` で `/mcp` に送信 | アクセス: JWT と同じ。リフレッシュ: `REFRESH_TTL_DAYS`（使用のたびに更新） | [AI エージェント](../guides/ai-agents.md)がユーザーとして操作するためのトークン。`/mcp` 専用で、REST API と PowerSync では拒否される。SHA-256 ハッシュのみを保存。 |
+| **API キー（不透明トークン）** | スクリプトや監視ツールが保持し、`Authorization: Bearer kinet_…` で送信 | 失効させるまで、または管理者が決めた期限まで | キーの[スコープ](../guides/integrations.md#scopes)が許す REST エンドポイントの呼び出し。PowerSync と `/mcp` では使えません。SHA-256 ハッシュだけを保存します。 |
 
 ローカルアカウントのパスワードは **Argon2id** でハッシュ化されます。
 

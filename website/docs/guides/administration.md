@@ -5,7 +5,7 @@ description: Manage users, roles, password resets, user groups, ticket queues, a
 
 # Administration
 
-Administrators (`admin` role) have access to seven management views under **Administration** in the Operator Workbench sidebar: **Users**, **Security**, **User Groups**, **Queues**, **Approval Policies**, **Ticket Fields**, and **Delivery Queue**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and the mail server belong to [Platform administration](./platform-administration.md).
+Administrators (`admin` role) have access to eight management views under **Administration** in the Operator Workbench sidebar: **Users**, **Security**, **User Groups**, **Queues**, **Approval Policies**, **Ticket Fields**, **API Keys & Alerts**, and **Delivery Queue**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and the mail server belong to [Platform administration](./platform-administration.md).
 
 ## User management
 
@@ -113,6 +113,10 @@ For any `Single Select` or `Multi Select` field—including the system **Priorit
 Deactivating a field or option hides it from new ticket forms while preserving any existing ticket values (shown with an `(Inactive)` indicator) so historical tickets remain readable and editable. Unused custom fields and options can be deleted permanently.
 
 All schema changes replicate automatically to connected Operator Workbench browsers via PowerSync and are picked up by the Requester Portal on its next schema fetch.
+
+## API Keys & Alerts {#api-keys}
+
+Open **Administration → API Keys & Alerts** (`API`) to manage the keys with which scripts and monitoring tools call kinet. See [API keys and integrations](./integrations.md).
 
 ## Delivery Queue {#delivery-queue}
 
