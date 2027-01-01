@@ -1,9 +1,10 @@
 //! Model Context Protocol server at [`MCP_PATH`]: ticket tools for AI agents that a user connected
 //! through [`crate::oauth`].
 //!
-//! Tools are thin. All but `find_assignees` call the REST API in-process as the connected user, so
-//! validation, approval gates, tenant isolation, audit logs and notifications are those of the REST
-//! API. Every user sees only the tools of their role. [`events`] tells agents about notifications.
+//! Tools are thin. All but `find_assignees` and `mark_notifications_read` call the REST API
+//! in-process as the connected user, so validation, approval gates, tenant isolation, audit logs and
+//! notifications are those of the REST API. Every user sees only the tools of their role. [`events`]
+//! tells agents about notifications.
 
 mod events;
 
@@ -633,6 +634,12 @@ impl KinetMcp {
             request_id: format!("mcp-{}", Uuid::now_v7()),
         })
     }
+
+    /// `path` as a URL outside programs can open.
+    fn absolute(&self, path: &str) -> String {
+        let origin = self.state.config.app_base_url.as_deref();
+        format!("{}{path}", origin.unwrap_or_default())
+    }
 }
 
 /// One tool call: who makes it, and the ID its changes carry in the audit log.
@@ -759,7 +766,7 @@ impl ToolCall<'_> {
     async fn ticket(&self, id: Uuid) -> ToolResult {
         let path = format!("{}/{id}", self.tickets_path());
         let mut ticket = self.get(&path, &[]).await?["ticket"].take();
-        ticket["url"] = json!(self.absolute(&ticket_path(self.caller.role, id)));
+        ticket["url"] = json!(self.server.absolute(&ticket_path(self.caller.role, id)));
         Ok(ticket)
     }
 
@@ -1057,15 +1064,9 @@ impl ToolCall<'_> {
         );
         error.0["details"] = json!({
             "attachment": attachment,
-            "download_url": self.absolute(link["url"].as_str().unwrap_or_default()),
+            "download_url": self.server.absolute(link["url"].as_str().unwrap_or_default()),
         });
         Err(error)
-    }
-
-    /// `path` as a URL outside programs can open.
-    fn absolute(&self, path: &str) -> String {
-        let origin = self.server.state.config.app_base_url.as_deref();
-        format!("{}{path}", origin.unwrap_or_default())
     }
 
     async fn upload_attachment(&self, args: UploadAttachmentArgs) -> ToolResult {
@@ -1124,7 +1125,7 @@ impl ToolCall<'_> {
             .map_err(ToolError::internal)?;
         Ok(json!({
             "attachment_id": upload_id,
-            "upload_url": self.absolute(&path),
+            "upload_url": self.server.absolute(&path),
             "method": "PUT",
             "size_bytes": size,
             "start_within_seconds": UPLOAD_TOKEN_TTL_SECS,
@@ -1150,7 +1151,7 @@ impl ToolCall<'_> {
         let mut page = self.get("/api/v1/notifications", &query).await?;
         for item in page["items"].as_array_mut().into_iter().flatten() {
             if let Some(path) = item.as_object_mut().and_then(|item| item.remove("path")) {
-                item["url"] = json!(self.absolute(path.as_str().unwrap_or_default()));
+                item["url"] = json!(self.server.absolute(path.as_str().unwrap_or_default()));
             }
         }
         Ok(page)
@@ -1161,16 +1162,19 @@ impl ToolCall<'_> {
             let message = format!("pass 1 to {MAX_MARKED} notification_ids");
             return Err(ToolError::new("validation_error", message));
         }
-        let (mut marked, mut missing) = (Vec::new(), Vec::new());
-        for id in &args.notification_ids {
-            let path = format!("/api/v1/notifications/{id}");
-            let body = json!({ "read": true }).to_string();
-            match self.api(Method::PATCH, &path, body).await {
-                Ok(_) => marked.push(id),
-                Err(ToolError(error)) if error["code"] == "not_found" => missing.push(id),
-                Err(error) => return Err(error),
-            }
-        }
+        let found: Vec<Uuid> = sqlx::query_scalar(
+            "UPDATE notifications SET read = TRUE
+             WHERE tenant_id = $1 AND user_id = $2 AND id = ANY($3)
+             RETURNING id",
+        )
+        .bind(self.caller.tenant_id)
+        .bind(self.caller.user_id)
+        .bind(&args.notification_ids)
+        .fetch_all(&self.server.state.pool)
+        .await
+        .map_err(ToolError::internal)?;
+        let ids = args.notification_ids.iter();
+        let (marked, missing): (Vec<&Uuid>, Vec<&Uuid>) = ids.partition(|id| found.contains(id));
         Ok(json!({ "marked_read": marked, "not_found": missing }))
     }
 
@@ -1236,12 +1240,14 @@ fn drop_avatars(page: &mut Value) {
     }
 }
 
-/// The authenticated user that [`handle`] attached to the HTTP request.
-fn caller(context: &RequestContext<RoleServer>) -> Result<AuthUser, ErrorData> {
+/// What [`handle`] attached to the HTTP request: the [`AuthUser`] or their connection.
+fn attached<T: Copy + Send + Sync + 'static>(
+    context: &RequestContext<RoleServer>,
+) -> Result<T, ErrorData> {
     context
         .extensions
         .get::<Parts>()
-        .and_then(|parts| parts.extensions.get::<AuthUser>())
+        .and_then(|parts| parts.extensions.get::<T>())
         .copied()
         .ok_or_else(|| ErrorData::internal_error("unauthenticated request", None))
 }
@@ -1267,7 +1273,7 @@ impl ServerHandler for KinetMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         Ok(ListToolsResult::with_all_items(tools_for(
-            caller(&context)?.role,
+            attached::<AuthUser>(&context)?.role,
         )))
     }
 
@@ -1276,7 +1282,7 @@ impl ServerHandler for KinetMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let caller = caller(&context)?;
+        let caller: AuthUser = attached(&context)?;
         if !tools_for(caller.role)
             .iter()
             .any(|tool| tool.name == request.name)

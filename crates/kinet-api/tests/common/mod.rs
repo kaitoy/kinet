@@ -271,6 +271,19 @@ pub fn test_app_with_config(pool: PgPool, config: Config) -> (Router, AppState) 
     test_app_with_email_sender(pool, config, Arc::new(MockEmailSender::new()))
 }
 
+/// Configuration of an app at the public URL `https://kinet.example.com`, which MCP and links in
+/// emails need.
+pub fn config_with_public_url() -> Config {
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.app_base_url = Some("https://kinet.example.com".to_string());
+    config
+}
+
+/// Like [`test_app`], with [`config_with_public_url`].
+pub fn test_app_with_public_url(pool: PgPool) -> (Router, AppState) {
+    test_app_with_config(pool, config_with_public_url())
+}
+
 pub fn test_app_with_email_sender(
     pool: PgPool,
     config: Config,
@@ -671,7 +684,9 @@ pub fn extract_cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 /// Connects an app to the user's account, without the browser part, with `token` as access token.
-pub async fn connect_mcp_app(pool: &PgPool, user_id: Uuid, token: &str) {
+/// Returns the ID of the connection.
+pub async fn connect_mcp_app(pool: &PgPool, user_id: Uuid, token: &str) -> Uuid {
+    let connection = Uuid::now_v7();
     sqlx::query(
         "WITH connection AS (
              INSERT INTO oauth_connections
@@ -685,22 +700,29 @@ pub async fn connect_mcp_app(pool: &PgPool, user_id: Uuid, token: &str) {
                 NOW() + INTERVAL '1 hour'
          FROM (VALUES ('access', ''), ('refresh', 'refresh-')) AS token (kind, prefix)",
     )
-    .bind(Uuid::now_v7())
+    .bind(connection)
     .bind(token)
     .bind(user_id)
     .execute(pool)
     .await
     .expect("connect app");
+    connection
 }
 
 /// Sends an `events/*` request the way clients of the 2026-07-28 protocol do.
-pub async fn mcp_event_request(
+pub async fn mcp_event_request(app: &Router, token: &str, method: &str, params: Value) -> Response {
+    let name = params["name"].as_str().unwrap_or_default().to_string();
+    mcp_event_request_named(app, token, method, &name, params).await
+}
+
+/// Like [`mcp_event_request`], with `name` in the `Mcp-Name` header whatever `params` say.
+pub async fn mcp_event_request_named(
     app: &Router,
     token: &str,
     method: &str,
+    name: &str,
     mut params: Value,
 ) -> Response {
-    let name = params["name"].as_str().unwrap_or_default().to_string();
     params["_meta"] = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
@@ -714,7 +736,7 @@ pub async fn mcp_event_request(
         (header("mcp-protocol-version"), "2026-07-28"),
         (header::HOST, "kinet.example.com"),
         (header("mcp-method"), method),
-        (header("mcp-name"), name.as_str()),
+        (header("mcp-name"), name),
         (header::AUTHORIZATION, auth.as_str()),
     ];
     let headers = headers.into_iter().filter(|(_, value)| !value.is_empty());
@@ -737,6 +759,34 @@ pub async fn mcp_event_rpc(
         assert!(body["result"].is_object(), "{body}");
         Ok(body["result"].take())
     }
+}
+
+/// Polls for `notification.created` events.
+pub async fn mcp_poll(app: &Router, token: &str, mut params: Value) -> Result<Value, Value> {
+    params["name"] = json!("notification.created");
+    mcp_event_rpc(app, token, "events/poll", params).await
+}
+
+/// Polls until `count` events followed `cursor`: transactions of tests that run at the same time
+/// may delay them for a moment.
+pub async fn mcp_events(
+    app: &Router,
+    token: &str,
+    cursor: &Value,
+    arguments: Value,
+    count: usize,
+) -> Value {
+    let params = json!({ "cursor": cursor, "arguments": arguments });
+    let mut page = Value::Null;
+    for _ in 0..100 {
+        page = mcp_poll(app, token, params.clone()).await.unwrap();
+        if page["events"].as_array().unwrap().len() >= count {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(page["events"].as_array().unwrap().len(), count, "{page}");
+    page
 }
 
 /// An open `events/stream` of an agent.

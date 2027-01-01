@@ -190,9 +190,7 @@ async fn unauthenticated_and_non_admin_requests_are_rejected(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn admin_smtp_settings_lifecycle_password_semantics_and_validation(pool: PgPool) {
-    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
-    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let (app, state) = common::test_app_with_public_url(pool.clone());
 
     let admin_id = common::create_local_user(
         &pool,

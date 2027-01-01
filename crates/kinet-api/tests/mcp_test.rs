@@ -13,7 +13,6 @@ use common::{
 };
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
 use kinet_api::captcha::verify::encode_form_urlencoded;
-use kinet_api::config::Config;
 use kinet_api::AppState;
 use reqwest::Url;
 use serde_json::{json, Value};
@@ -28,8 +27,7 @@ const REDIRECT: &str = "http://localhost:3118/callback";
 const PASSWORD: &str = "SamePassword123!";
 
 fn mcp_app(pool: PgPool) -> (Router, AppState) {
-    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    config.app_base_url = Some(BASE.to_string());
+    let mut config = common::config_with_public_url();
     // Small parts, so that uploads take several; resumable hashing needs whole 64-byte blocks.
     config.attachment_part_bytes = 64;
     common::test_app_with_config(pool, config)

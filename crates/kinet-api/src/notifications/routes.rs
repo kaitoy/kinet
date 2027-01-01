@@ -23,7 +23,8 @@ use crate::response::{ApiOk, ApiResponse};
 use crate::tickets::search::escape_ilike_pattern;
 use crate::AppState;
 
-const NOTIFICATION_COLUMNS: &str =
+/// Columns of `notifications` that a [`NotificationRow`] is read from.
+pub(crate) const NOTIFICATION_COLUMNS: &str =
     "id, ticket_id, actor_id, notification_type, title, body, payload, read, created_at";
 
 /// Build the router for authenticated notification endpoints (`/api/v1/notifications*`).
@@ -55,9 +56,10 @@ pub struct NotificationListQuery {
     pub q: Option<Vec<String>>,
 }
 
+/// A stored notification, selected with [`NOTIFICATION_COLUMNS`].
 #[derive(Debug, sqlx::FromRow)]
-struct NotificationRow {
-    id: Uuid,
+pub(crate) struct NotificationRow {
+    pub(crate) id: Uuid,
     ticket_id: Uuid,
     actor_id: Option<Uuid>,
     notification_type: String,
@@ -65,11 +67,12 @@ struct NotificationRow {
     body: Option<String>,
     payload: Value,
     read: bool,
-    created_at: DateTime<Utc>,
+    pub(crate) created_at: DateTime<Utc>,
 }
 
 impl NotificationRow {
-    fn into_record(self, role: Role) -> Result<NotificationRecord, ApiError> {
+    /// The notification as its recipient, who has `role`, gets to see it.
+    pub(crate) fn into_record(self, role: Role) -> Result<NotificationRecord, ApiError> {
         let notification_type = NotificationType::parse(&self.notification_type)?;
         Ok(NotificationRecord {
             id: self.id,

@@ -4,11 +4,10 @@ mod common;
 
 use std::time::Duration;
 
-use axum::http::{header, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use axum::Router;
 use common::{call, mcp_event_rpc as rpc, mcp_tool as tool, upload, McpEventStream};
 use kinet_api::auth::Role;
-use kinet_api::config::Config;
 use kinet_api::notifications::hub::MAX_STREAMS_PER_USER;
 use kinet_api::AppState;
 use serde_json::{json, Value};
@@ -31,9 +30,7 @@ struct World {
 }
 
 fn replica(pool: &PgPool) -> (Router, AppState) {
-    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
-    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let (app, state) = common::test_app_with_public_url(pool.clone());
     state.notification_hub.spawn_listener(pool.clone());
     (app, state)
 }
@@ -85,9 +82,8 @@ impl World {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
 
-    async fn poll(&self, token: &str, mut params: Value) -> Result<Value, Value> {
-        params["name"] = json!(EVENT);
-        rpc(&self.app, token, "events/poll", params).await
+    async fn poll(&self, token: &str, params: Value) -> Result<Value, Value> {
+        common::mcp_poll(&self.app, token, params).await
     }
 
     /// Cursor of the present.
@@ -98,20 +94,8 @@ impl World {
         page["cursor"].clone()
     }
 
-    /// Polls until `count` events followed `cursor`: transactions of tests that run at the same
-    /// time may delay them for a moment.
     async fn events(&self, token: &str, cursor: &Value, arguments: Value, count: usize) -> Value {
-        let params = json!({ "cursor": cursor, "arguments": arguments });
-        let mut page = Value::Null;
-        for _ in 0..100 {
-            page = self.poll(token, params.clone()).await.unwrap();
-            if page["events"].as_array().unwrap().len() >= count {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        assert_eq!(page["events"].as_array().unwrap().len(), count, "{page}");
-        page
+        common::mcp_events(&self.app, token, cursor, arguments, count).await
     }
 }
 
@@ -286,15 +270,15 @@ async fn subscriptions_are_filtered(pool: PgPool) {
     w.comment(&w.bob_auth, two, "internal", "Wake up").await;
     assert_eq!(stream.event().await["data"]["body"], "Wake up");
 
-    for (arguments, code) in [
-        (json!({ "notification_types": ["nonsense"] }), -32602),
-        (json!({ "queue": "mine" }), -32602),
-        (json!({ "ticket": "INC-99" }), -32602),
-        (json!({ "ticket": Uuid::now_v7() }), -32602),
+    for arguments in [
+        json!({ "notification_types": ["nonsense"] }),
+        json!({ "queue": "mine" }),
+        json!({ "ticket": "INC-99" }),
+        json!({ "ticket": Uuid::now_v7() }),
     ] {
         let params = json!({ "arguments": arguments });
         let refused = w.poll(ALICE, params).await.unwrap_err();
-        assert_eq!(refused["code"], code, "{refused}");
+        assert_eq!(refused["code"], -32602, "{refused}");
     }
 }
 
@@ -417,23 +401,10 @@ async fn clients_discover_the_event(pool: PgPool) {
     }
 
     // Proxies route by the header, so it must not lie.
-    let params = json!({ "name": EVENT, "_meta": {
-        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-        "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
-        "io.modelcontextprotocol/clientCapabilities": {},
-    }});
-    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "events/poll", "params": params });
-    let name = header::HeaderName::from_static;
-    let headers = [
-        (header::ACCEPT, "application/json, text/event-stream"),
-        (name("mcp-protocol-version"), "2026-07-28"),
-        (header::HOST, "kinet.example.com"),
-        (name("mcp-method"), "events/poll"),
-        (name("mcp-name"), "something.else"),
-        (header::AUTHORIZATION, "Bearer alice-token"),
-    ];
+    let params = json!({ "name": EVENT });
+    let other = "something.else";
     let response =
-        common::send_request_with_headers(&w.app, Method::POST, "/mcp", Some(body), headers).await;
+        common::mcp_event_request_named(&w.app, ALICE, "events/poll", other, params).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
     // Older protocol versions have no events.

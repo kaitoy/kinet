@@ -459,13 +459,11 @@ async fn deliver_notifications(
                 .push_bind(ctx.tenant_id);
         },
     );
+    notif_qb
+        .push(" RETURNING pg_notify(")
+        .push_bind(hub::CHANNEL)
+        .push(", user_id::text)");
     notif_qb.build().execute(&mut **tx).await?;
-
-    let recipient_ids: Vec<Uuid> = notification_entries
-        .iter()
-        .map(|(_, uid, _)| *uid)
-        .collect();
-    hub::announce(tx, &recipient_ids).await?;
 
     let smtp_row: Option<SmtpEnqueueSettingsRow> = sqlx::query_as(
         "SELECT enabled, host, from_email
@@ -489,6 +487,10 @@ async fn deliver_notifications(
         return Ok(());
     }
 
+    let recipient_ids: Vec<Uuid> = notification_entries
+        .iter()
+        .map(|(_, uid, _)| *uid)
+        .collect();
     let actor_display_name: Option<String> =
         sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
             .bind(ctx.actor_id)

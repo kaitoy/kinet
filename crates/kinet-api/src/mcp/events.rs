@@ -10,27 +10,28 @@ use std::time::Duration;
 
 use axum::http::request::Parts;
 use chrono::{DateTime, TimeDelta, Utc};
+use rmcp::handler::server::tool::schema_for_input;
 use rmcp::model::{
-    CustomNotification, CustomRequest, CustomResult, ErrorCode, NotificationMetaObject, RequestId,
-    ServerNotification,
+    CustomNotification, CustomRequest, CustomResult, ErrorCode, NotificationMetaObject,
+    ProtocolVersion, RequestId, ServerNotification,
 };
 use rmcp::service::{Peer, RequestContext, RoleServer};
 use rmcp::ErrorData;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::time::{timeout, Instant};
 use uuid::Uuid;
 
-use super::{caller, KinetMcp, ToolCall, ToolError};
-use crate::auth::Role;
+use super::{attached, KinetMcp, ToolError};
+use crate::auth::{AuthUser, Role};
 use crate::error::ApiError;
-use crate::notifications::{notification_path, NotificationType};
+use crate::notifications::routes::{NotificationRow, NOTIFICATION_COLUMNS};
+use crate::notifications::{NotificationRecord, NotificationType};
 use crate::oauth::{connected_role, ConnectionId};
 
 /// Identifier of the extension in the server's capabilities.
 pub(super) const EXTENSION: &str = "io.modelcontextprotocol/events";
-/// First protocol version that the extension is defined for.
-const MIN_PROTOCOL_VERSION: &str = "2026-07-28";
 const EVENT: &str = "notification.created";
 
 const NOT_FOUND: ErrorCode = ErrorCode(-32023);
@@ -38,12 +39,15 @@ const FORBIDDEN: ErrorCode = ErrorCode(-32024);
 const RESOURCE_EXHAUSTED: ErrorCode = ErrorCode(-32025);
 
 const MAX_BATCH: u32 = 100;
-const DEFAULT_HEARTBEAT_MS: u64 = 30_000;
-/// Proxies in front of kinet commonly close connections that are silent for 60 seconds.
-const HEARTBEAT_RANGE_MS: (u64, u64) = (5_000, 30_000);
+const MIN_HEARTBEAT_MS: u64 = 5_000;
+/// Also the default. Proxies in front of kinet commonly close connections that are silent for 60
+/// seconds.
+const MAX_HEARTBEAT_MS: u64 = 30_000;
 const POLL_INTERVAL_MS: u64 = 10_000;
-/// When to look again for a notification that still waits for an older transaction to end.
+/// When to look again for a notification that still waits for an older transaction to end. Streams
+/// double it up to [`MAX_PENDING_RETRY`] while they wait, as that transaction may run for long.
 const PENDING_RETRY: Duration = Duration::from_millis(250);
+const MAX_PENDING_RETRY: Duration = Duration::from_secs(1);
 /// How long a client may take to accept a message before its stream is ended.
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -53,9 +57,10 @@ pub(super) async fn handle(
     request: CustomRequest,
     context: RequestContext<RoleServer>,
 ) -> Result<CustomResult, ErrorData> {
+    // The first version that the extension is defined for.
     let supported = context
         .protocol_version()
-        .is_some_and(|version| version.as_str() >= MIN_PROTOCOL_VERSION);
+        .is_some_and(|version| version.as_str() >= ProtocolVersion::V_2026_07_28.as_str());
     let method = request.method.as_str();
     if !supported || !matches!(method, "events/list" | "events/poll" | "events/stream") {
         return Err(ErrorData::new(
@@ -64,9 +69,9 @@ pub(super) async fn handle(
             None,
         ));
     }
-    let call = server.call_as(caller(&context)?)?;
+    let caller: AuthUser = attached(&context)?;
     if method == "events/list" {
-        let events = [descriptor(call.caller.role)];
+        let events = [descriptor(caller.role)];
         return Ok(CustomResult(
             json!({ "resultType": "complete", "events": events }),
         ));
@@ -87,26 +92,55 @@ pub(super) async fn handle(
         let message = format!("unknown event '{name}'");
         return Err(ErrorData::new(NOT_FOUND, message, Some(data)));
     }
-    let connection = parts
-        .and_then(|parts| parts.extensions.get::<ConnectionId>())
-        .copied()
-        .ok_or_else(|| ErrorData::internal_error("unauthenticated request", None))?;
-    let params: SubscribeParams = serde_json::from_value(params)
+    let mut params: SubscribeParams = serde_json::from_value(params)
         .map_err(|err| ErrorData::invalid_params(format!("invalid parameters: {err}"), None))?;
-    let polls = method == "events/poll";
-    let subscription = Subscription::open(call, connection, &params).await?;
-    if polls {
-        subscription.poll(&params).await
+    let arguments = params.arguments.take().unwrap_or_default();
+    let subscription = Subscription::open(server, caller, arguments).await?;
+    if method == "events/poll" {
+        subscription.poll(caller.role, &params).await
     } else {
-        subscription.stream(&params, context).await
+        let connection = attached(&context)?;
+        subscription.stream(connection, &params, context).await
     }
 }
 
 /// What `events/list` tells about the one event type: the types a role gets differ.
 fn descriptor(role: Role) -> Value {
     let types: Vec<_> = NotificationType::allowed_for_role(role).collect();
+    let input = schema_for_input::<Arguments>().expect("arguments are an object");
+    let mut input = Value::Object(input.as_ref().clone());
+    input["properties"]["notification_types"]["items"]["enum"] = json!(types);
     let text = |description: &str| json!({ "type": "string", "description": description });
     let uuid = |description: &str| json!({ "type": "string", "format": "uuid", "description": description });
+    let properties = json!({
+        "notification_id": uuid("Also the `eventId`. Pass it to mark_notifications_read."),
+        "notification_type": { "type": "string", "enum": types },
+        "ticket_id": uuid("Ticket the notification is about."),
+        "ticket_key": text("Key of that ticket, such as INC-42."),
+        "actor_id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "User who caused the notification.",
+        },
+        "title": text("One-line summary."),
+        "body": {
+            "type": ["string", "null"],
+            "description": "Ticket title, or the first 200 characters of a comment.",
+        },
+        "payload": {
+            "type": "object",
+            "description": "Ticket type and title and, depending on the notification type, the \
+                old and new status or priority, or the assigned group.",
+        },
+        "read": { "type": "boolean" },
+        "url": text("Page of the web app where the user can act on it."),
+        "created_at": { "type": "string", "format": "date-time" },
+    });
+    let required: Vec<_> = properties
+        .as_object()
+        .into_iter()
+        .flat_map(|p| p.keys())
+        .collect();
     json!({
         "name": EVENT,
         "title": "Notification created",
@@ -117,55 +151,8 @@ fn descriptor(role: Role) -> Value {
             the ticket tools for details, and mark_notifications_read when a notification is dealt \
             with.",
         "delivery": ["push", "poll"],
-        "inputSchema": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "notification_types": {
-                    "type": "array",
-                    "items": { "type": "string", "enum": types },
-                    "description": "Only these types. Without it, all of them.",
-                },
-                "ticket": text("Only notifications of this ticket: key (such as INC-42) or UUID."),
-                "unread_only": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Leave out notifications that were marked as read before they \
-                        were delivered, for example while the agent was away.",
-                },
-            },
-        },
-        "payloadSchema": {
-            "type": "object",
-            "required": [
-                "notification_id", "notification_type", "ticket_id", "ticket_key", "actor_id",
-                "title", "body", "payload", "read", "url", "created_at",
-            ],
-            "properties": {
-                "notification_id": uuid("Also the `eventId`. Pass it to mark_notifications_read."),
-                "notification_type": { "type": "string", "enum": types },
-                "ticket_id": uuid("Ticket the notification is about."),
-                "ticket_key": text("Key of that ticket, such as INC-42."),
-                "actor_id": {
-                    "type": ["string", "null"],
-                    "format": "uuid",
-                    "description": "User who caused the notification.",
-                },
-                "title": text("One-line summary."),
-                "body": {
-                    "type": ["string", "null"],
-                    "description": "Ticket title, or the first 200 characters of a comment.",
-                },
-                "payload": {
-                    "type": "object",
-                    "description": "Ticket type and title and, depending on the notification \
-                        type, the old and new status or priority, or the assigned group.",
-                },
-                "read": { "type": "boolean" },
-                "url": text("Page of the web app where the user can act on it."),
-                "created_at": { "type": "string", "format": "date-time" },
-            },
-        },
+        "inputSchema": input,
+        "payloadSchema": { "type": "object", "required": required, "properties": properties },
     })
 }
 
@@ -179,12 +166,17 @@ struct SubscribeParams {
     heartbeat_ms: Option<u64>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Arguments {
+    /// Only these types. Without it, all of them.
     #[serde(default)]
+    #[schemars(with = "Vec<String>")]
     notification_types: Vec<NotificationType>,
+    /// Only notifications of this ticket: key (such as INC-42) or UUID.
     ticket: Option<String>,
+    /// Leave out notifications that were marked as read before they were delivered, for example
+    /// while the agent was away.
     #[serde(default)]
     unread_only: bool,
 }
@@ -253,22 +245,15 @@ impl Start {
         retention: TimeDelta,
         snapshot: &Snapshot,
     ) -> Self {
-        let Some(position) = cursor else {
+        // A cursor may be from the future: after the database was restored into a new cluster,
+        // which counts its transactions from the start.
+        let Some(position) = cursor.filter(|cursor| cursor.xact_id <= snapshot.xmax) else {
             return Self {
                 position: snapshot.end(),
                 not_before: None,
-                truncated: false,
+                truncated: cursor.is_some(),
             };
         };
-        if position.xact_id > snapshot.xmax {
-            // The cursor is from the future: the database was restored into a new cluster, which
-            // counts its transactions from the start.
-            return Self {
-                position: snapshot.end(),
-                not_before: None,
-                truncated: true,
-            };
-        }
         let ago = |age: TimeDelta| snapshot.now.checked_sub_signed(age);
         let max_age = max_age_ms.and_then(|ms| TimeDelta::try_milliseconds(ms.try_into().ok()?));
         let not_before = max_age.and_then(ago);
@@ -284,23 +269,16 @@ impl Start {
 #[derive(sqlx::FromRow)]
 struct Row {
     xact_id: i64,
-    id: Uuid,
-    ticket_id: Uuid,
-    actor_id: Option<Uuid>,
-    notification_type: String,
-    title: String,
-    body: Option<String>,
-    payload: Value,
-    read: bool,
-    created_at: DateTime<Utc>,
+    #[sqlx(flatten)]
+    notification: NotificationRow,
 }
 
 impl Row {
     fn position(&self) -> Position {
         Position {
             xact_id: self.xact_id,
-            id: self.id,
-            at: self.created_at,
+            id: self.notification.id,
+            at: self.notification.created_at,
         }
     }
 }
@@ -317,9 +295,9 @@ struct Batch {
 
 /// The agent's request for some of its user's notifications.
 struct Subscription<'a> {
-    call: ToolCall<'a>,
-    connection: ConnectionId,
+    server: &'a KinetMcp,
     tenant_id: Uuid,
+    user_id: Uuid,
     types: Vec<NotificationType>,
     ticket_id: Option<Uuid>,
     unread_only: bool,
@@ -327,14 +305,11 @@ struct Subscription<'a> {
 
 impl<'a> Subscription<'a> {
     async fn open(
-        call: ToolCall<'a>,
-        connection: ConnectionId,
-        params: &SubscribeParams,
+        server: &'a KinetMcp,
+        caller: AuthUser,
+        arguments: Arguments,
     ) -> Result<Self, ErrorData> {
-        let default = Arguments::default();
-        let arguments = params.arguments.as_ref().unwrap_or(&default);
-        let role = call.caller.role;
-        let refused = |kind: &&NotificationType| !kind.is_allowed_for_role(role);
+        let refused = |kind: &&NotificationType| !kind.is_allowed_for_role(caller.role);
         if let Some(kind) = arguments.notification_types.iter().find(refused) {
             let message = format!("your role does not get '{}' notifications", kind.as_str());
             return Err(ErrorData::new(FORBIDDEN, message, None));
@@ -342,9 +317,14 @@ impl<'a> Subscription<'a> {
         let ticket_id = match &arguments.ticket {
             None => None,
             Some(ticket) => {
+                let call = server.call_as(caller)?;
                 let found = async {
-                    let id = call.ticket_id(ticket).await?;
-                    call.ticket(id).await.map(|_| id)
+                    match Uuid::parse_str(ticket.trim()) {
+                        // `ticket_id` finds only keys of tickets the user can see, but does not
+                        // check UUIDs.
+                        Ok(id) => call.ticket(id).await.map(|_| id),
+                        Err(_) => call.ticket_id(ticket).await,
+                    }
                 };
                 Some(found.await.map_err(|ToolError(error)| {
                     if error["code"] == "internal_error" {
@@ -354,13 +334,13 @@ impl<'a> Subscription<'a> {
                 })?)
             }
         };
-        let tenant_id = call.caller.tenant_id;
         Ok(Self {
-            tenant_id: tenant_id
+            server,
+            tenant_id: caller
+                .tenant_id
                 .ok_or_else(|| ErrorData::internal_error("user without a tenant", None))?,
-            call,
-            connection,
-            types: arguments.notification_types.clone(),
+            user_id: caller.user_id,
+            types: arguments.notification_types,
             ticket_id,
             unread_only: arguments.unread_only,
         })
@@ -373,10 +353,10 @@ impl<'a> Subscription<'a> {
                     NOW() AS now
              FROM pg_current_snapshot() AS s",
         );
-        Ok(snapshot.fetch_one(&self.call.server.state.pool).await?)
+        Ok(snapshot.fetch_one(&self.server.state.pool).await?)
     }
 
-    async fn start(&self, params: &SubscribeParams) -> Result<Start, ErrorData> {
+    fn start(&self, params: &SubscribeParams, snapshot: &Snapshot) -> Result<Start, ErrorData> {
         let cursor = match &params.cursor {
             None => None,
             Some(cursor) => Some(
@@ -384,16 +364,18 @@ impl<'a> Subscription<'a> {
                     .ok_or_else(|| ErrorData::invalid_params("invalid cursor", None))?,
             ),
         };
-        let snapshot = self.snapshot().await.map_err(internal)?;
-        let retention = self.call.server.state.config.notification_retention_days;
+        let retention = self.server.state.config.notification_retention_days;
         let retention = TimeDelta::try_days(retention).unwrap_or(TimeDelta::MAX);
-        Ok(Start::new(cursor, params.max_age_ms, retention, &snapshot))
+        Ok(Start::new(cursor, params.max_age_ms, retention, snapshot))
     }
 
     /// Read up to `limit` notifications after `position` that a user with `role` may get.
+    /// `snapshot` has to be taken before, so that the query sees every transaction that had ended
+    /// by then.
     async fn read(
         &self,
         role: Role,
+        snapshot: &Snapshot,
         position: Position,
         not_before: Option<DateTime<Utc>>,
         limit: u32,
@@ -402,11 +384,8 @@ impl<'a> Subscription<'a> {
             .filter(|kind| self.types.is_empty() || self.types.contains(kind))
             .map(|kind| kind.as_str())
             .collect();
-        // Taken first, so that the query below sees every transaction that had ended by then.
-        let snapshot = self.snapshot().await?;
-        let mut rows: Vec<Row> = sqlx::query_as(
-            "SELECT xact_id::text::bigint AS xact_id, id, ticket_id, actor_id, notification_type,
-                    title, body, payload, read, created_at
+        let sql = format!(
+            "SELECT xact_id::text::bigint AS xact_id, {NOTIFICATION_COLUMNS}
              FROM notifications
              WHERE tenant_id = $1 AND user_id = $2
                AND (xact_id, id) > ($3::bigint::text::xid8, $4)
@@ -415,19 +394,20 @@ impl<'a> Subscription<'a> {
                AND NOT ($7 AND read)
                AND ($8::timestamptz IS NULL OR created_at >= $8)
              ORDER BY xact_id, id
-             LIMIT $9",
-        )
-        .bind(self.tenant_id)
-        .bind(self.call.caller.user_id)
-        .bind(position.xact_id)
-        .bind(position.id)
-        .bind(types)
-        .bind(self.ticket_id)
-        .bind(self.unread_only)
-        .bind(not_before)
-        .bind(i64::from(limit) + 1)
-        .fetch_all(&self.call.server.state.pool)
-        .await?;
+             LIMIT $9"
+        );
+        let mut rows: Vec<Row> = sqlx::query_as(&sql)
+            .bind(self.tenant_id)
+            .bind(self.user_id)
+            .bind(position.xact_id)
+            .bind(position.id)
+            .bind(types)
+            .bind(self.ticket_id)
+            .bind(self.unread_only)
+            .bind(not_before)
+            .bind(i64::from(limit) + 1)
+            .fetch_all(&self.server.state.pool)
+            .await?;
 
         let readable = rows.partition_point(|row| row.xact_id < snapshot.xmin);
         let pending = rows[readable..]
@@ -449,38 +429,37 @@ impl<'a> Subscription<'a> {
     }
 
     /// The event an agent gets for a notification.
-    fn occurrence(&self, role: Role, row: &Row) -> Result<Value, ApiError> {
-        let kind = NotificationType::parse(&row.notification_type)?;
-        let path = notification_path(kind, role, row.ticket_id);
+    fn occurrence(&self, role: Role, row: Row) -> Result<Value, ApiError> {
+        let record: NotificationRecord = row.notification.into_record(role)?;
         Ok(json!({
-            "eventId": row.id,
+            "eventId": record.id,
             "name": EVENT,
-            "timestamp": row.created_at,
+            "timestamp": record.created_at,
             "data": {
-                "notification_id": row.id,
-                "notification_type": kind,
-                "ticket_id": row.ticket_id,
-                "ticket_key": row.payload["ticket_key"],
-                "actor_id": row.actor_id,
-                "title": row.title,
-                "body": row.body,
-                "payload": row.payload,
-                "read": row.read,
-                "url": self.call.absolute(&path),
-                "created_at": row.created_at,
+                "notification_id": record.id,
+                "notification_type": record.notification_type,
+                "ticket_id": record.ticket_id,
+                "ticket_key": record.payload["ticket_key"],
+                "actor_id": record.actor_id,
+                "title": record.title,
+                "body": record.body,
+                "payload": record.payload,
+                "read": record.read,
+                "url": self.server.absolute(&record.path),
+                "created_at": record.created_at,
             },
         }))
     }
 
-    async fn poll(&self, params: &SubscribeParams) -> Result<CustomResult, ErrorData> {
-        let role = self.call.caller.role;
-        let start = self.start(params).await?;
+    async fn poll(&self, role: Role, params: &SubscribeParams) -> Result<CustomResult, ErrorData> {
+        let snapshot = self.snapshot().await.map_err(internal)?;
+        let start = self.start(params, &snapshot)?;
         let limit = params.max_events.unwrap_or(MAX_BATCH).clamp(1, MAX_BATCH);
-        let batch = self.read(role, start.position, start.not_before, limit);
+        let batch = self.read(role, &snapshot, start.position, start.not_before, limit);
         let batch = batch.await.map_err(internal)?;
         let events: Result<Vec<_>, _> = batch
             .rows
-            .iter()
+            .into_iter()
             .map(|row| self.occurrence(role, row))
             .collect();
         Ok(CustomResult(json!({
@@ -495,22 +474,23 @@ impl<'a> Subscription<'a> {
 
     async fn stream(
         &self,
+        connection: ConnectionId,
         params: &SubscribeParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CustomResult, ErrorData> {
-        let hub = &self.call.server.state.notification_hub;
+        let hub = &self.server.state.notification_hub;
         // Before the first read, so that nothing is missed in between.
         let mut place = hub
-            .open_stream(self.tenant_id, self.call.caller.user_id)
+            .open_stream(self.tenant_id, self.user_id)
             .map_err(|(scope, max)| {
                 let data = json!({ "limit": "subscriptions", "max": max });
                 let message = format!("too many open event streams of this {scope}");
                 ErrorData::new(RESOURCE_EXHAUSTED, message, Some(data))
             })?;
-        let start = self.start(params).await?;
-        let (min, max) = HEARTBEAT_RANGE_MS;
-        let heartbeat_ms = params.heartbeat_ms.unwrap_or(DEFAULT_HEARTBEAT_MS);
-        let heartbeat_ms = heartbeat_ms.clamp(min, max);
+        let snapshot = self.snapshot().await.map_err(internal)?;
+        let start = self.start(params, &snapshot)?;
+        let heartbeat_ms = params.heartbeat_ms.unwrap_or(MAX_HEARTBEAT_MS);
+        let heartbeat_ms = heartbeat_ms.clamp(MIN_HEARTBEAT_MS, MAX_HEARTBEAT_MS);
 
         let mut outbox = Outbox {
             peer: context.peer.clone(),
@@ -526,8 +506,9 @@ impl<'a> Subscription<'a> {
         let mut position = start.position;
         let run = async {
             outbox.send("active", active).await?;
+            let mut retry = PENDING_RETRY;
             loop {
-                let read = self.deliver(&mut outbox, &mut position, start.not_before);
+                let read = self.deliver(connection, &mut outbox, &mut position, start.not_before);
                 let pending = match read.await {
                     Ok(pending) => pending,
                     Err(Interrupted::Ended) => return Err(Interrupted::Ended),
@@ -540,11 +521,15 @@ impl<'a> Subscription<'a> {
                 };
                 let mut next_read = outbox.heartbeat_due;
                 if pending {
-                    next_read = next_read.min(Instant::now() + PENDING_RETRY);
+                    next_read = next_read.min(Instant::now() + retry);
+                } else {
+                    retry = PENDING_RETRY;
                 }
                 tokio::select! {
                     open = place.woken() => if !open { return Ok(()) },
-                    () = tokio::time::sleep_until(next_read) => {}
+                    () = tokio::time::sleep_until(next_read) => if pending {
+                        retry = (retry * 2).min(MAX_PENDING_RETRY);
+                    }
                 }
             }
         };
@@ -563,12 +548,13 @@ impl<'a> Subscription<'a> {
     /// `position`. Returns whether there are more that cannot be delivered yet.
     async fn deliver(
         &self,
+        connection: ConnectionId,
         outbox: &mut Outbox,
         position: &mut Position,
         not_before: Option<DateTime<Utc>>,
     ) -> Result<bool, Interrupted> {
         loop {
-            let Some(role) = connected_role(&self.call.server.state, self.connection).await? else {
+            let Some(role) = connected_role(&self.server.state, connection).await? else {
                 let error = ErrorData::new(
                     FORBIDDEN,
                     "Forbidden",
@@ -577,12 +563,16 @@ impl<'a> Subscription<'a> {
                 outbox.send("terminated", json!({ "error": error })).await?;
                 return Err(Interrupted::Ended);
             };
-            let batch = self.read(role, *position, not_before, MAX_BATCH).await?;
-            for row in &batch.rows {
+            let snapshot = self.snapshot().await?;
+            let batch = self
+                .read(role, &snapshot, *position, not_before, MAX_BATCH)
+                .await?;
+            for row in batch.rows {
+                let next = row.position();
                 let mut event = self.occurrence(role, row)?;
-                event["cursor"] = json!(row.position().to_string());
+                event["cursor"] = json!(next.to_string());
                 outbox.send("event", event).await?;
-                *position = row.position();
+                *position = next;
             }
             *position = batch.next;
             if batch.has_more {

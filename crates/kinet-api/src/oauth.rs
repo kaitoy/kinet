@@ -810,24 +810,27 @@ async fn issue_tokens(
     })
 }
 
+/// The connections that may be used: neither their user nor their tenant is disabled.
+const USABLE_CONNECTIONS: &str = "oauth_connections c
+     JOIN users u ON u.id = c.user_id AND u.is_active
+     JOIN tenants t ON t.id = c.tenant_id AND t.is_active";
+
 /// Return the user an MCP access token acts as, with their current role, or
 /// [`ApiError::Unauthorized`].
 pub(crate) async fn authenticate(
     state: &AppState,
     token: &str,
 ) -> Result<(AuthUser, ConnectionId), ApiError> {
-    let row: Option<(Uuid, Uuid, String, i64, Uuid)> = sqlx::query_as(
+    let sql = format!(
         "SELECT u.id, c.tenant_id, u.role, u.token_version, c.id
-         FROM oauth_tokens k
-         JOIN oauth_connections c ON c.id = k.connection_id
-         JOIN users u ON u.id = c.user_id
-         JOIN tenants t ON t.id = c.tenant_id
-         WHERE k.token_hash = $1 AND k.kind = 'access' AND k.expires_at > NOW()
-           AND u.is_active AND t.is_active",
-    )
-    .bind(hash_token(token))
-    .fetch_optional(&state.pool)
-    .await?;
+         FROM {USABLE_CONNECTIONS}
+         JOIN oauth_tokens k ON k.connection_id = c.id
+         WHERE k.token_hash = $1 AND k.kind = 'access' AND k.expires_at > NOW()"
+    );
+    let row: Option<(Uuid, Uuid, String, i64, Uuid)> = sqlx::query_as(&sql)
+        .bind(hash_token(token))
+        .fetch_optional(&state.pool)
+        .await?;
     let (user_id, tenant_id, role, token_version, connection) =
         row.ok_or(ApiError::Unauthorized)?;
     let user = AuthUser {
@@ -850,16 +853,11 @@ pub(crate) async fn connected_role(
     state: &AppState,
     connection: ConnectionId,
 ) -> Result<Option<Role>, ApiError> {
-    let role: Option<String> = sqlx::query_scalar(
-        "SELECT u.role
-         FROM oauth_connections c
-         JOIN users u ON u.id = c.user_id
-         JOIN tenants t ON t.id = c.tenant_id
-         WHERE c.id = $1 AND u.is_active AND t.is_active",
-    )
-    .bind(connection.0)
-    .fetch_optional(&state.pool)
-    .await?;
+    let sql = format!("SELECT u.role FROM {USABLE_CONNECTIONS} WHERE c.id = $1");
+    let role: Option<String> = sqlx::query_scalar(&sql)
+        .bind(connection.0)
+        .fetch_optional(&state.pool)
+        .await?;
     role.as_deref().map(Role::parse).transpose()
 }
 

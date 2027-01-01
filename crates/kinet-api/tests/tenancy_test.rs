@@ -7,7 +7,6 @@ use axum::http::{header, Method, StatusCode};
 use axum::Router;
 use common::{call, upload, Session};
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
-use kinet_api::config::Config;
 use kinet_api::notifications::worker::is_outbox_recipient_eligible;
 use kinet_api::AppState;
 use serde_json::{json, Value};
@@ -679,9 +678,7 @@ async fn equal_emails_do_not_connect_tenants(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn a_subdomain_signs_in_to_its_own_tenant_only(pool: PgPool) {
-    let mut config = kinet_api::config::Config::for_test("postgres://unused");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
-    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let (app, state) = common::test_app_with_public_url(pool.clone());
     let a = tenant(&pool, &state, "default").await;
     let b = tenant(&pool, &state, "acme").await;
 
@@ -773,8 +770,7 @@ async fn outgoing_emails_stay_inside_the_tenant(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn email_verification_tokens_stay_scoped_to_their_tenant(pool: PgPool) {
-    let mut config = kinet_api::config::Config::for_test("postgres://unused");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let config = common::config_with_public_url();
     let mail = std::sync::Arc::new(common::MockEmailSender::new());
     let (app, state) = common::test_app_with_email_sender(pool.clone(), config, mail.clone());
     common::enable_smtp(&pool).await;
@@ -1073,20 +1069,14 @@ async fn platform_captcha_settings_are_restricted_to_super_admins(pool: PgPool) 
 
 #[sqlx::test(migrations = "./migrations")]
 async fn mcp_agents_stay_inside_their_users_tenant(pool: PgPool) {
-    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
-    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let (app, state) = common::test_app_with_public_url(pool.clone());
     let a = tenant(&pool, &state, "default").await;
     let b = tenant(&pool, &state, "acme").await;
     let ticket_a = Uuid::now_v7();
     assert_eq!(create_incident(&app, &a, ticket_a, "A one").await, "INC-1");
 
     // An app connected to the account of B's operator.
-    common::connect_mcp_app(&pool, b.operator, "access-secret").await;
-    let connection: Uuid = sqlx::query_scalar("SELECT id FROM oauth_connections")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let connection = common::connect_mcp_app(&pool, b.operator, "access-secret").await;
 
     // What the agent sees, be it a result or an error.
     let tool = |name: &'static str, arguments: Value| {
@@ -1181,18 +1171,12 @@ async fn mcp_agents_stay_inside_their_users_tenant(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn mcp_events_stay_inside_their_users_tenant(pool: PgPool) {
-    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
-    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let (app, state) = common::test_app_with_public_url(pool.clone());
     let a = tenant(&pool, &state, "default").await;
     let b = tenant(&pool, &state, "acme").await;
     common::connect_mcp_app(&pool, a.admin, "a-secret").await;
     common::connect_mcp_app(&pool, b.admin, "b-secret").await;
-    let poll = |token: &'static str, mut params: Value| {
-        params["name"] = json!("notification.created");
-        let app = app.clone();
-        async move { common::mcp_event_rpc(&app, token, "events/poll", params).await }
-    };
+    let poll = |token, params| common::mcp_poll(&app, token, params);
     let from_a = poll("a-secret", json!({})).await.unwrap()["cursor"].take();
     let from_b = poll("b-secret", json!({})).await.unwrap()["cursor"].take();
 
@@ -1206,18 +1190,9 @@ async fn mcp_events_stay_inside_their_users_tenant(pool: PgPool) {
         // Cursors give no access either.
         ("b-secret", &from_a, ticket_b),
     ] {
-        let mut events = Vec::new();
-        // Transactions of tests that run at the same time may delay events for a moment.
-        for _ in 0..100 {
-            let mut page = poll(token, json!({ "cursor": cursor })).await.unwrap();
-            events = std::mem::take(page["events"].as_array_mut().unwrap());
-            if !events.is_empty() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        let tickets: Vec<_> = events.iter().map(|e| &e["data"]["ticket_id"]).collect();
-        assert_eq!(tickets, [&json!(ticket)], "{token}");
+        let page = common::mcp_events(&app, token, cursor, json!({}), 1).await;
+        let event = &page["events"][0];
+        assert_eq!(event["data"]["ticket_id"], json!(ticket), "{token}");
     }
 
     for ticket in [json!(ticket_a), json!("INC-404")] {

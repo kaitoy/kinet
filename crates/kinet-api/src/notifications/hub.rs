@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sqlx::postgres::PgListener;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 /// PostgreSQL channel whose payloads are the IDs of users with a new notification.
-const CHANNEL: &str = "kinet_notifications";
+pub(crate) const CHANNEL: &str = "kinet_notifications";
 const RECONNECT_DELAY: Duration = Duration::from_secs(5);
 /// Wake-ups a slow stream may fall behind before it just reads everything there is.
 const WAKE_BUFFER: usize = 1024;
@@ -22,19 +22,6 @@ const WAKE_BUFFER: usize = 1024;
 pub const MAX_STREAMS_PER_USER: usize = 5;
 /// Event streams all users of one tenant may have open on one API instance.
 pub const MAX_STREAMS_PER_TENANT: usize = 50;
-
-/// Announce new notifications of `user_ids` once the transaction commits.
-pub(crate) async fn announce(
-    tx: &mut Transaction<'_, Postgres>,
-    user_ids: &[Uuid],
-) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_notify($1, user_id::text) FROM unnest($2::uuid[]) AS user_id")
-        .bind(CHANNEL)
-        .bind(user_ids)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
 
 /// The event streams of this API instance: wakes them, limits them, and ends them on shutdown.
 #[derive(Debug)]
@@ -149,7 +136,11 @@ impl HubStream {
             };
             match wake {
                 Ok(Some(user_id)) if user_id != self.user_id => {}
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => return true,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    // The read that follows also covers all wake-ups that are queued by now.
+                    self.wakes = self.wakes.resubscribe();
+                    return true;
+                }
                 Err(broadcast::error::RecvError::Closed) => return false,
             }
         }
@@ -197,8 +188,14 @@ mod tests {
         );
         assert!(hub.open_stream(Uuid::now_v7(), Uuid::now_v7()).is_ok());
 
+        // Wake-ups that came together lead to one read.
+        hub.wakes.send(Some(user)).unwrap();
         hub.wakes.send(Some(user)).unwrap();
         assert!(streams[0].woken().await);
+        let again = streams[0].woken();
+        assert!(tokio::time::timeout(Duration::from_millis(20), again)
+            .await
+            .is_err());
         let other = others[0].woken();
         assert!(tokio::time::timeout(Duration::from_millis(20), other)
             .await
