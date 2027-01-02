@@ -11,7 +11,7 @@ use sqlx::types::Json as SqlJson;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::idle::{find_idle, forget_failed_runs};
+use super::idle::{find_idle, forget_idle_runs_without_effect};
 use super::rules::{validate, AutomationAction, AutomationCondition, AutomationTrigger};
 use super::worker::{AppliedAction, AutomationStatus, CommentFacts, Rule, Runner, TicketRow};
 use crate::auth::{AdminUser, TenantUser};
@@ -392,7 +392,7 @@ async fn save_rule(
         .await?;
     // The admin may just have fixed what was wrong, so try the tickets again.
     if let Some(rule_id) = existing {
-        forget_failed_runs(&mut tx, admin.tenant_id, rule_id).await?;
+        forget_idle_runs_without_effect(&mut tx, admin.tenant_id, rule_id).await?;
     }
     tx.commit().await?;
     Ok(rule)
@@ -545,9 +545,12 @@ pub async fn dry_run_rule(
     let rule = Rule::unsaved(rule, admin.tenant_id);
     let ticket = TicketRow::lock(&mut tx, admin.tenant_id, ticket_id).await?;
     let facts = ticket.facts(comment.as_ref());
-    let start = (Uuid::now_v7(), 0);
+    let cascade_id = Uuid::now_v7();
+    runner
+        .lock_linked(&mut tx, std::slice::from_ref(&rule), cascade_id, ticket_id)
+        .await?;
     let outcome = runner
-        .run(&mut tx, &rule, &ticket, &facts, start, false)
+        .run(&mut tx, &rule, &ticket, &facts, (cascade_id, 0), false)
         .await?;
     tx.rollback().await?;
     Ok(ApiOk(DryRunAutomationRuleResponse {
@@ -593,7 +596,7 @@ pub async fn count_idle(
     if let Some(rule_id) = req.rule_id {
         rule.id = rule_id;
         // As saving the rule does.
-        forget_failed_runs(&mut tx, admin.tenant_id, rule_id).await?;
+        forget_idle_runs_without_effect(&mut tx, admin.tenant_id, rule_id).await?;
     }
     let tickets = find_idle(&mut tx, &rule).await?.len();
     tx.rollback().await?;

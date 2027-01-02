@@ -14,7 +14,8 @@ CREATE TABLE automation_idle_runs (
     rule_id UUID NOT NULL,
     ticket_id UUID NOT NULL,
     tenant_id UUID NOT NULL,
-    failed BOOLEAN NOT NULL,
+    -- Whether the rule did anything. If not, it tries again once it is saved.
+    acted BOOLEAN NOT NULL,
     ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (rule_id, ticket_id),
     FOREIGN KEY (tenant_id, rule_id) REFERENCES automation_rules (tenant_id, id) ON DELETE CASCADE,

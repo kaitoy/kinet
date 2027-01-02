@@ -94,14 +94,14 @@ pub(super) async fn find_idle(
     Ok(found)
 }
 
-/// Forget on which tickets a rule failed, so that it runs on them again.
-pub(super) async fn forget_failed_runs(
+/// Forget on which tickets a rule failed or had nothing to do, so that it runs on them again.
+pub(super) async fn forget_idle_runs_without_effect(
     conn: &mut PgConnection,
     tenant_id: Uuid,
     rule_id: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "DELETE FROM automation_idle_runs WHERE rule_id = $1 AND tenant_id = $2 AND failed",
+        "DELETE FROM automation_idle_runs WHERE rule_id = $1 AND tenant_id = $2 AND NOT acted",
     )
     .bind(rule_id)
     .bind(tenant_id)
@@ -113,7 +113,8 @@ pub(super) async fn forget_failed_runs(
 /// Run all `status_idle` rules on the tickets that are due. Returns on how many they ran.
 ///
 /// Other instances may do the same at the same time; each ticket is checked again under the lock that
-/// only one worker can have. A ticket that cannot be handled for now is tried again next time.
+/// only one worker can have. A rule or ticket that cannot be handled for now is tried again next time,
+/// and does not keep the others waiting.
 pub async fn run_idle_rules(pool: &PgPool, config: &Config) -> Result<usize, ApiError> {
     let rules: Vec<Rule> = sqlx::query_as(&format!(
         "SELECT {} FROM automation_rules
@@ -125,22 +126,38 @@ pub async fn run_idle_rules(pool: &PgPool, config: &Config) -> Result<usize, Api
     .await?;
     let mut ran = 0;
     for rule in rules {
-        let tickets = find_idle(&mut *pool.acquire().await?, &rule).await?;
-        for turn in tickets.chunks(TURN_SIZE) {
-            for ticket_id in turn {
-                match run_on_ticket(pool, config, rule.id, *ticket_id).await {
-                    Ok(true) => ran += 1,
-                    Ok(false) => {}
-                    Err(err) => tracing::warn!(
-                        error = ?err, rule_id = %rule.id, %ticket_id,
-                        "automation rule for idle tickets failed"
-                    ),
-                }
-            }
-            process_pending(pool, config).await?;
+        if let Err(err) = run_idle_rule(pool, config, &rule, &mut ran).await {
+            tracing::warn!(
+                error = ?err, rule_id = %rule.id, tenant_id = %rule.tenant_id,
+                "automation rule for idle tickets stopped early"
+            );
         }
     }
     Ok(ran)
+}
+
+/// Run one rule on the tickets that are due, and add their number to `ran`.
+async fn run_idle_rule(
+    pool: &PgPool,
+    config: &Config,
+    rule: &Rule,
+    ran: &mut usize,
+) -> Result<(), ApiError> {
+    let tickets = find_idle(&mut *pool.acquire().await?, rule).await?;
+    for turn in tickets.chunks(TURN_SIZE) {
+        for ticket_id in turn {
+            match run_on_ticket(pool, config, rule.id, *ticket_id).await {
+                Ok(true) => *ran += 1,
+                Ok(false) => {}
+                Err(err) => tracing::warn!(
+                    error = ?err, rule_id = %rule.id, %ticket_id,
+                    "automation rule for idle tickets failed"
+                ),
+            }
+        }
+        process_pending(pool, config).await?;
+    }
+    Ok(())
 }
 
 async fn run_on_ticket(
@@ -173,6 +190,9 @@ async fn run_on_ticket(
 
     let runner = Runner::new(&mut tx, config, rule.tenant_id).await?;
     let cascade_id = Uuid::now_v7();
+    runner
+        .lock_linked(&mut tx, std::slice::from_ref(&rule), cascade_id, ticket_id)
+        .await?;
     let outcome = runner
         .run(
             &mut tx,
@@ -187,14 +207,14 @@ async fn run_on_ticket(
         return Ok(false);
     };
     sqlx::query(
-        "INSERT INTO automation_idle_runs (rule_id, ticket_id, tenant_id, failed)
+        "INSERT INTO automation_idle_runs (rule_id, ticket_id, tenant_id, acted)
          VALUES ($1, $2, $3, $4)
-         ON CONFLICT (rule_id, ticket_id) DO UPDATE SET failed = EXCLUDED.failed, ran_at = NOW()",
+         ON CONFLICT (rule_id, ticket_id) DO UPDATE SET acted = EXCLUDED.acted, ran_at = NOW()",
     )
     .bind(rule.id)
     .bind(ticket_id)
     .bind(rule.tenant_id)
-    .bind(status == AutomationStatus::Failed)
+    .bind(status == AutomationStatus::Matched)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

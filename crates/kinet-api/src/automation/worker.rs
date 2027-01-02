@@ -4,8 +4,9 @@
 //! is one transaction that also removes it from the queue, so it is applied exactly once.
 //!
 //! Rules react to the changes of other rules. Within one cascade, which is everything that follows
-//! from a change by a person or an integration, a rule runs at most once per ticket, and at most
-//! [`MAX_DEPTH`] rules run one after another.
+//! from a change by a person or an integration, a rule runs at most once per ticket, updates a linked
+//! ticket at most once and only if it has not run on it, and at most [`MAX_DEPTH`] rules run one after
+//! another.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -27,7 +28,7 @@ use super::rules::{
 use super::{automation_user, set_origin};
 use crate::auth::{Role, TenantUser};
 use crate::config::Config;
-use crate::domain::{CommentVisibility, LinkType, TicketType};
+use crate::domain::{CommentVisibility, LinkType, TicketType, MAX_COMMENT_BODY_CHARS};
 use crate::error::ApiError;
 use crate::notifications::emit::emit_direct_notifications;
 use crate::notifications::NotificationType;
@@ -265,6 +266,12 @@ fn render(template: &str, ticket: &TicketRow) -> String {
         .replace("{{title}}", &ticket.title)
 }
 
+/// Fill in the placeholders of a comment. What they make too long is cut off.
+fn render_comment(template: &str, ticket: &TicketRow) -> String {
+    let body = render(template, ticket);
+    body.chars().take(MAX_COMMENT_BODY_CHARS).collect()
+}
+
 /// Whether the domain rules refused a change, and would again.
 fn is_refusal(err: &ApiError) -> bool {
     matches!(
@@ -300,8 +307,8 @@ impl<'a> Runner<'a> {
 
     /// Run a rule on a ticket if its conditions match. Either all of its changes stay in `tx` or none.
     ///
-    /// `ticket` has to be locked and up to date, and `facts` are what conditions see of it. Only a rule
-    /// that [matched](AutomationStatus::Matched) makes them outdated.
+    /// `ticket` has to be locked and up to date, its linked tickets [too](Self::lock_linked), and `facts`
+    /// are what conditions see of it. Only a rule that [matched](AutomationStatus::Matched) makes them outdated.
     ///
     /// `cascade_id` and `depth` are those of the event; `is_last_try` turns unexpected errors into
     /// a failure of the rule.
@@ -350,7 +357,7 @@ impl<'a> Runner<'a> {
         let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
         set_origin(&mut savepoint, &origin).await?;
         match self
-            .apply(&mut savepoint, &rule.actions, ticket, facts)
+            .apply(&mut savepoint, rule, cascade_id, ticket, facts)
             .await
         {
             Ok(applied) => {
@@ -392,10 +399,12 @@ impl<'a> Runner<'a> {
     async fn apply(
         &self,
         tx: &mut Transaction<'_, Postgres>,
-        actions: &[AutomationAction],
+        rule: &Rule,
+        cascade_id: Uuid,
         ticket: &TicketRow,
         facts: &Facts,
     ) -> Result<Vec<AppliedAction>, ApiError> {
+        let actions = &rule.actions.0;
         let mut data = Map::new();
         let mut details = Map::new();
         for action in actions {
@@ -427,7 +436,7 @@ impl<'a> Runner<'a> {
             let AutomationAction::AddComment { visibility, body } = action else {
                 continue;
             };
-            let body = render(body, ticket);
+            let body = render_comment(body, ticket);
             ops.push(comment_op(ticket.id, *visibility, &body)?);
             comments.push(AppliedAction::AddComment {
                 visibility: *visibility,
@@ -451,8 +460,9 @@ impl<'a> Runner<'a> {
                     status,
                     comment,
                 } => {
+                    let run = (rule.id, cascade_id);
                     let linked = self
-                        .linked_tickets(tx, ticket.id, ticket_types, link_types)
+                        .linked_tickets(tx, run, ticket.id, ticket_types, link_types)
                         .await?;
                     for linked_id in linked {
                         applied.extend(
@@ -492,11 +502,57 @@ impl<'a> Runner<'a> {
         Ok(())
     }
 
-    /// Open tickets that are linked with a ticket in either direction. Always in the same order, so
-    /// that changes of several tickets do not block each other.
+    /// Lock all linked tickets that `rules` may update when they run on a ticket.
+    ///
+    /// This has to happen before the first of them runs: a change that sends emails locks the tenant's
+    /// email quota until the end of the transaction, and whoever saves one of these tickets meanwhile
+    /// would wait for the quota while the rules wait for the ticket.
+    pub(super) async fn lock_linked(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        rules: &[Rule],
+        cascade_id: Uuid,
+        ticket_id: Uuid,
+    ) -> Result<(), ApiError> {
+        let mut linked = BTreeSet::new();
+        for rule in rules {
+            for action in rule.actions.iter() {
+                if let AutomationAction::UpdateLinkedTickets {
+                    ticket_types,
+                    link_types,
+                    ..
+                } = action
+                {
+                    let run = (rule.id, cascade_id);
+                    linked.extend(
+                        self.linked_tickets(tx, run, ticket_id, ticket_types, link_types)
+                            .await?,
+                    );
+                }
+            }
+        }
+        if linked.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(
+            "SELECT 1 FROM tickets WHERE id = ANY($1) AND tenant_id = $2
+             ORDER BY id FOR NO KEY UPDATE",
+        )
+        .bind(linked.into_iter().collect::<Vec<_>>())
+        .bind(self.user.tenant_id)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Open tickets that are linked with a ticket in either direction, always in the same order.
+    ///
+    /// Leaves out those that the rule has run on or updated in the same cascade. Otherwise, each of
+    /// 100 tickets that got a comment could send one back.
     async fn linked_tickets(
         &self,
         tx: &mut Transaction<'_, Postgres>,
+        (rule_id, cascade_id): (Uuid, Uuid),
         ticket_id: Uuid,
         ticket_types: &[TicketType],
         link_types: &[LinkType],
@@ -512,12 +568,20 @@ impl<'a> Runner<'a> {
                AND l.tenant_id = $2 AND t.tenant_id = $2 AND NOT t.is_archived
                AND (cardinality($3::text[]) = 0 OR t.ticket_type = ANY($3))
                AND (cardinality($4::text[]) = 0 OR l.link_type = ANY($4))
+               AND NOT EXISTS (
+                   SELECT 1 FROM automation_executions e
+                   WHERE e.cascade_id = $5 AND e.rule_id = $6 AND e.status = 'matched'
+                     AND (e.ticket_id = t.id
+                          OR e.actions_applied @> jsonb_build_array(jsonb_build_object(
+                                 'type', 'update_linked_ticket', 'ticket_id', t.id, 'error', NULL))))
              ORDER BY t.id",
         )
         .bind(ticket_id)
         .bind(self.user.tenant_id)
         .bind(ticket_types)
         .bind(link_types)
+        .bind(cascade_id)
+        .bind(rule_id)
         .fetch_all(&mut **tx)
         .await?;
         let mut open = Vec::new();
@@ -555,7 +619,7 @@ impl<'a> Runner<'a> {
         }
         let comment = comment
             .as_ref()
-            .map(|comment| (comment.visibility, render(&comment.body, source)));
+            .map(|comment| (comment.visibility, render_comment(&comment.body, source)));
         if let Some((visibility, body)) = &comment {
             ops.push(comment_op(linked_id, *visibility, body)?);
         }
@@ -743,6 +807,9 @@ async fn process(
         return Ok(());
     }
     let runner = Runner::new(tx, config, event.tenant_id).await?;
+    runner
+        .lock_linked(tx, &rules, event.cascade_id, event.ticket_id)
+        .await?;
     let is_last_try = event.attempts + 1 >= MAX_ATTEMPTS;
     for rule in rules {
         let outcome = runner

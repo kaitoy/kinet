@@ -34,7 +34,7 @@ With **A ticket stays in a status**, a rule runs when nothing has happened for a
 
 - The time counts from the last change of the status or the last public comment of a requester, whichever is later. Comments by staff, internal comments, and other edits do not restart it.
 - kinet looks for such tickets every five minutes. Archived tickets are left alone.
-- The rule runs once. It runs again only after the status has changed or a requester has commented, and the time has passed once more. If it failed, it also tries again after you save the rule.
+- The rule runs once. It runs again only after the status has changed or a requester has commented, and the time has passed once more. If it failed or there was nothing to change, it also tries again after you save the rule.
 
 Tickets that are overdue when you save or enable the rule are included. kinet tells you how many there are and asks for confirmation first.
 
@@ -60,7 +60,7 @@ Conditions look at the ticket as it is when the rule runs. If someone changes th
 - **Add Linked Ticket Update**: Changes the status of linked tickets, comments on them, or both. You can limit it to certain ticket types and links; the direction of the link does not matter. Closed tickets are left alone, and one rule changes at most 100 linked tickets.
 - **Add Notification**: Sends a message to operators, administrators, or user groups, in the app and by email according to their [preferences](./notifications.md).
 
-In comments and messages, `{{ticket_key}}` and `{{title}}` stand for the key and title of the ticket that the rule runs on. Keep in mind that requesters can read public comments when you add the title to a linked ticket.
+In comments and messages, `{{ticket_key}}` and `{{title}}` stand for the key and title of the ticket that the rule runs on. Keep in mind that requesters can read public comments when you add the title to a linked ticket. A comment that gets longer than 20,000 characters this way is cut off.
 
 Rules follow the same checks as people. For example, a rule cannot move a ticket past a pending [approval](./approvals.md), and its changes send the usual [notifications](./notifications.md). If one action is refused, the rule changes nothing. Linked tickets are the exception: one that refuses the update stays as it is, and the others are still updated.
 
@@ -74,7 +74,7 @@ When you test a rule for comments, its conditions look at the latest comment of 
 
 Rules run from top to bottom, one or two seconds after the change (or within five minutes, for tickets that stay in a status). Use the arrows to move a rule. Each rule sees what the ones above it changed.
 
-The changes of a rule can set off other rules. To keep rules from setting each other off forever, each rule runs at most once per ticket after a change by a person or an integration, and at most five rules follow one another.
+The changes of a rule can set off other rules. To keep rules from setting each other off forever, each rule runs at most once per ticket after a change by a person or an integration, and at most five rules follow one another. A rule also updates each linked ticket only once, and leaves out tickets that it has already run on.
 
 Switch a rule off to pause it. A tenant can have up to 100 rules.
 
