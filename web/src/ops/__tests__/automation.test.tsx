@@ -89,7 +89,6 @@ describe('automation rules', () => {
         return jsonResponse({
           ticket_id: 'ticket-1',
           ticket_key: 'INC-7',
-          matched: true,
           conditions: [true],
           status: 'matched',
           actions_applied: EXECUTION.actions_applied,

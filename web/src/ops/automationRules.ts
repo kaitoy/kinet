@@ -7,23 +7,20 @@ import type {
   AutomationTrigger,
   ConditionOp,
 } from '@/generated/api/types.gen';
+import { BOOL_FILTER_OPTIONS } from '@/components/ui/data-table';
 import type { TableHeaderFilterOption } from '@/components/ui/table-header-menu';
-import {
-  getAllStatusOptions,
-  getDetailFields,
-  getPriorityOptions,
-  getStatusOptions,
-} from '@/shared/ticketSchema';
+import { getAllStatusOptions, getDetailFields, getPriorityOptions } from '@/shared/ticketSchema';
 import {
   TICKET_TYPE_LABELS,
   TICKET_TYPES,
+  type CommentVisibility,
   type FieldKind,
-  type TicketFieldOption,
   type TicketSchemaBundle,
   type TicketType,
   type UserGroupRecord,
   type UserRecord,
 } from '@/shared/types';
+import { toOption } from './components/ticketColumns';
 
 /** What sets a rule off, as a clause after "When". */
 export const TRIGGER_LABELS: Record<AutomationTrigger, string> = {
@@ -43,6 +40,12 @@ export const CONDITION_OP_LABELS: Record<ConditionOp, string> = {
   is_not_empty: 'is not empty',
 };
 
+/** Who can see a comment, as choices. */
+export const VISIBILITY_OPTIONS: readonly TableHeaderFilterOption[] = [
+  { value: 'internal', label: 'Internal' },
+  { value: 'public', label: 'Public' },
+];
+
 /** Whether conditions with this comparison have values. */
 export function opHasValues(op: ConditionOp): boolean {
   return op !== 'is_empty' && op !== 'is_not_empty';
@@ -55,8 +58,8 @@ export interface RuleField {
   label: string;
   /** Kind of value, which decides the input. */
   kind: FieldKind;
-  /** Values to choose from, of `select` and `multi_select` fields. */
-  options: TableHeaderFilterOption[];
+  /** Values to choose from; none for fields with free values. Includes inactive ones. */
+  options: readonly TableHeaderFilterOption[];
   /** Whether conditions can search the text of the field. */
   searchable: boolean;
   /** Whether rules can change the field. */
@@ -70,14 +73,6 @@ export interface RuleFieldSources {
   schema: TicketSchemaBundle;
   operators: readonly UserRecord[];
   groups: readonly UserGroupRecord[];
-}
-
-/** Includes inactive options, which existing rules may refer to, with a hint. */
-function toChoices(options: readonly TicketFieldOption[]): TableHeaderFilterOption[] {
-  return options.map((o) => ({
-    value: o.option_key,
-    label: o.is_active ? o.label : `${o.label} (inactive)`,
-  }));
 }
 
 function merge(
@@ -96,17 +91,12 @@ export function ruleFields(
   const select = { kind: 'select' as const, searchable: false, writable: true, clearable: false };
   const text = { kind: 'text' as const, options: [], searchable: true, writable: false, clearable: false };
   const all = { includeInactive: true };
-  const statuses =
-    ticketTypes.length === TICKET_TYPES.length
-      ? toChoices(getAllStatusOptions(schema, all))
-      : ticketTypes
-          .map((type) => toChoices(getStatusOptions(schema, type, all)))
-          .reduce(merge, []);
   const details = new Map<string, RuleField>();
   for (const type of ticketTypes) {
     for (const field of getDetailFields(schema, type)) {
       const key = `details.${field.field_key}`;
-      const options = toChoices(field.options);
+      const options =
+        field.field_kind === 'boolean' ? BOOL_FILTER_OPTIONS : field.options.map(toOption);
       const known = details.get(key);
       if (known) {
         known.options = merge(known.options, options);
@@ -117,7 +107,7 @@ export function ruleFields(
         label: field.label,
         kind: field.field_kind,
         options,
-        searchable: options.length === 0 && field.field_kind !== 'boolean',
+        searchable: options.length === 0,
         // The same date for every ticket makes no sense.
         writable: field.field_kind !== 'datetime',
         clearable: !field.is_required,
@@ -132,12 +122,17 @@ export function ruleFields(
       writable: false,
       options: TICKET_TYPES.map((type) => ({ value: type, label: TICKET_TYPE_LABELS[type] })),
     },
-    { ...select, key: 'status', label: 'Status', options: statuses },
+    {
+      ...select,
+      key: 'status',
+      label: 'Status',
+      options: getAllStatusOptions(schema, all, ticketTypes).map(toOption),
+    },
     {
       ...select,
       key: 'priority',
       label: 'Priority',
-      options: toChoices(getPriorityOptions(schema, all)),
+      options: getPriorityOptions(schema, all).map(toOption),
     },
     {
       ...select,
@@ -171,10 +166,7 @@ export function ruleFields(
       key: 'comment_visibility',
       label: 'Comment visibility',
       writable: false,
-      options: [
-        { value: 'public', label: 'Public' },
-        { value: 'internal', label: 'Internal' },
-      ],
+      options: VISIBILITY_OPTIONS,
     },
     ...details.values(),
   ];
@@ -256,7 +248,7 @@ export interface ConditionDraft {
 /** Action being edited. Field values are texts, or lists of them for `multi_select` fields. */
 export type ActionDraft = { key: number } & (
   | { type: 'set_field'; field: string; value: string | string[] }
-  | { type: 'add_comment'; visibility: 'public' | 'internal'; body: string }
+  | { type: 'add_comment'; visibility: CommentVisibility; body: string }
 );
 
 /** Form state of a rule. */

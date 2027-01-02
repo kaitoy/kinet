@@ -788,12 +788,13 @@ pub async fn resolve_user_names(
     if unique_ids.is_empty() {
         return Ok(ApiOk(Vec::new()));
     }
-    let rows: Vec<ResolvedUserName> = sqlx::query_as(
-        "SELECT u.id, u.display_name, u.avatar_style, u.avatar_updated_at,
-                (u.role = 'service' AND u.email = 'automation@service.invalid') AS is_automation
-         FROM users u
-         WHERE u.id = ANY($1) AND u.tenant_id = $2",
-    )
+    let rows: Vec<ResolvedUserName> = sqlx::query_as(concat!(
+        "SELECT u.id, u.display_name, u.avatar_style, u.avatar_updated_at, ",
+        crate::automation::is_automation_sql!(),
+        " AS is_automation
+             FROM users u
+             WHERE u.id = ANY($1) AND u.tenant_id = $2"
+    ))
     .bind(&unique_ids)
     .bind(operator.tenant_id)
     .fetch_all(&state.pool)

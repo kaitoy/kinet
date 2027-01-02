@@ -476,8 +476,6 @@ async fn patch_ticket(
 ) -> Result<(), ApiError> {
     let data = require_data(op)?;
 
-    // Not `FOR UPDATE`: adding a comment locks the comment limit and then needs the ticket row to
-    // exist, while edits that come with a comment do it the other way round.
     let row: TicketLockRow = sqlx::query_as(
         "SELECT ticket_key, ticket_type, version, title, description, status, priority,
                 assignee_id, assignee_group_id, requester_id, requester_email, requester_name,

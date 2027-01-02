@@ -17,18 +17,16 @@ use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::rules::{
-    evaluate, texts, AutomationAction, AutomationCondition, AutomationTrigger, Facts,
-};
-use super::{automation_user, ChangeOrigin};
+use super::rules::{evaluate, AutomationAction, AutomationCondition, AutomationTrigger, Facts};
+use super::{automation_user, set_origin};
 use crate::auth::{Role, TenantUser};
 use crate::config::Config;
 use crate::domain::CommentVisibility;
 use crate::error::ApiError;
 use crate::schema::TicketSchemaSnapshot;
-use crate::sync::upload::{apply_ops_with_schema, CrudOp};
-use crate::tickets::truncate_audit_diffs;
-use crate::tickets::write::put_op;
+use crate::sync::upload::apply_ops_with_schema;
+use crate::tickets::write::{comment_op, edit_op};
+use crate::tickets::{truncate_audit_diffs, truncate_audit_text};
 
 /// PostgreSQL transaction-level advisory lock key (`0x6b696e65745f6175` = `"kinet_au"`).
 pub const AUTOMATION_ADVISORY_LOCK_ID: i64 = 0x6b69_6e65_745f_6175;
@@ -108,7 +106,8 @@ pub(super) struct Outcome {
 }
 
 #[derive(sqlx::FromRow)]
-struct TicketRow {
+pub(super) struct TicketRow {
+    id: Uuid,
     ticket_type: String,
     status: String,
     priority: String,
@@ -123,16 +122,14 @@ struct TicketRow {
 }
 
 impl TicketRow {
-    async fn lock(
+    pub(super) async fn lock(
         tx: &mut Transaction<'_, Postgres>,
         tenant_id: Uuid,
         ticket_id: Uuid,
     ) -> Result<Self, ApiError> {
-        // Not `FOR UPDATE`, which would block comments of others while this waits for their lock on
-        // the comment limit.
         sqlx::query_as(
-            "SELECT t.ticket_type, t.status, t.priority, t.title, t.description, t.assignee_id,
-                    t.assignee_group_id, t.requester_id,
+            "SELECT t.id, t.ticket_type, t.status, t.priority, t.title, t.description,
+                    t.assignee_id, t.assignee_group_id, t.requester_id,
                     COALESCE(t.requester_email, u.email) AS requester_email, t.details, t.version
              FROM tickets t LEFT JOIN users u ON u.id = t.requester_id
              WHERE t.id = $1 AND t.tenant_id = $2
@@ -145,11 +142,7 @@ impl TicketRow {
         .ok_or(ApiError::NotFound)
     }
 
-    fn details(&self) -> Map<String, Value> {
-        self.details.as_object().cloned().unwrap_or_default()
-    }
-
-    fn facts(&self, comment: Option<&CommentFacts>) -> Facts {
+    pub(super) fn facts(&self, comment: Option<&CommentFacts>) -> Facts {
         let domain = self.requester_email.as_deref().and_then(|email| {
             let (_, domain) = email.rsplit_once('@')?;
             Some(domain)
@@ -165,33 +158,19 @@ impl TicketRow {
             ("description", json!(self.description)),
         ]
         .into_iter()
-        .map(|(field, value)| (field.to_string(), texts(&value)))
+        .map(|(field, value)| (field.to_string(), value))
         .collect();
-        for (key, value) in self.details() {
-            facts.insert(format!("details.{key}"), texts(&value));
+        for (key, value) in self.details.as_object().into_iter().flatten() {
+            facts.insert(format!("details.{key}"), value.clone());
         }
         if let Some(comment) = comment {
             let by_requester =
                 comment.author_role == "requester" || self.requester_id == Some(comment.author_id);
             let author = if by_requester { "requester" } else { "staff" };
-            facts.insert("comment_author".to_string(), vec![author.to_string()]);
-            let visibility = comment.visibility.clone().into_iter().collect();
-            facts.insert("comment_visibility".to_string(), visibility);
+            facts.insert("comment_author".to_string(), json!(author));
+            facts.insert("comment_visibility".to_string(), json!(comment.visibility));
         }
         facts
-    }
-
-    fn value(&self, field: &str) -> Value {
-        match field {
-            "status" => json!(self.status),
-            "priority" => json!(self.priority),
-            "assignee_id" => json!(self.assignee_id),
-            "assignee_group_id" => json!(self.assignee_group_id),
-            _ => {
-                let key = field.strip_prefix("details.").unwrap_or(field);
-                self.details.get(key).cloned().unwrap_or_default()
-            }
-        }
     }
 }
 
@@ -230,19 +209,21 @@ impl<'a> Runner<'a> {
 
     /// Run a rule on a ticket if its conditions match. Either all of its changes stay in `tx` or none.
     ///
+    /// `ticket` has to be locked and up to date, and `facts` are what conditions see of it. Only a rule
+    /// that [matched](AutomationStatus::Matched) makes them outdated.
+    ///
     /// `cascade_id` and `depth` are those of the event; `is_last_try` turns unexpected errors into
     /// a failure of the rule.
     pub(super) async fn run(
         &self,
         tx: &mut Transaction<'_, Postgres>,
         rule: &Rule,
-        ticket_id: Uuid,
-        comment: Option<&CommentFacts>,
+        ticket: &TicketRow,
+        facts: &Facts,
         (cascade_id, depth): (Uuid, i32),
         is_last_try: bool,
     ) -> Result<Outcome, ApiError> {
-        let ticket = TicketRow::lock(tx, self.user.tenant_id, ticket_id).await?;
-        let conditions = evaluate(&rule.conditions, &ticket.facts(comment));
+        let conditions = evaluate(&rule.conditions, facts);
         let matched = conditions.iter().all(|matched| *matched);
         let outcome = |status, applied, message| Outcome {
             conditions,
@@ -265,7 +246,7 @@ impl<'a> Runner<'a> {
         )
         .bind(cascade_id)
         .bind(rule.id)
-        .bind(ticket_id)
+        .bind(ticket.id)
         .fetch_one(&mut **tx)
         .await?;
         if has_run {
@@ -273,22 +254,17 @@ impl<'a> Runner<'a> {
             return Ok(outcome(skipped, Vec::new(), Some(message)));
         }
 
-        let origin = ChangeOrigin {
-            rule_id: rule.id,
-            cascade_id,
-            depth: depth + 1,
-        };
+        let origin =
+            json!({ "rule_id": rule.id, "cascade_id": cascade_id, "depth": depth + 1 }).to_string();
         let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
-        origin.set(&mut savepoint).await?;
+        set_origin(&mut savepoint, &origin).await?;
         match self
-            .apply(&mut savepoint, &rule.actions, ticket_id, &ticket)
+            .apply(&mut savepoint, &rule.actions, ticket, facts)
             .await
         {
             Ok(applied) => {
                 // What the transaction does next is not the rule's doing.
-                sqlx::query("SELECT set_config('kinet.automation', '', TRUE)")
-                    .execute(&mut *savepoint)
-                    .await?;
+                set_origin(&mut savepoint, "").await?;
                 savepoint.commit().await?;
                 if applied.is_empty() {
                     let message = "the ticket has these values already".to_string();
@@ -318,8 +294,8 @@ impl<'a> Runner<'a> {
         &self,
         tx: &mut Transaction<'_, Postgres>,
         actions: &[AutomationAction],
-        ticket_id: Uuid,
         ticket: &TicketRow,
+        facts: &Facts,
     ) -> Result<Vec<AppliedAction>, ApiError> {
         let mut applied = Vec::new();
         let mut data = Map::new();
@@ -328,7 +304,7 @@ impl<'a> Runner<'a> {
             let AutomationAction::SetField { field, value } = action else {
                 continue;
             };
-            let before = ticket.value(field);
+            let before = facts.get(field).cloned().unwrap_or_default();
             if before == *value {
                 continue;
             }
@@ -348,28 +324,16 @@ impl<'a> Runner<'a> {
 
         let mut ops = Vec::new();
         if !data.is_empty() {
-            ops.push(CrudOp {
-                op: "PATCH".to_string(),
-                table: "tickets".to_string(),
-                id: ticket_id,
-                data: Some(data),
-                previous: None,
-                expected_version: Some(ticket.version),
-            });
+            ops.push(edit_op(ticket.id, ticket.version, data));
         }
         for action in actions {
             let AutomationAction::AddComment { visibility, body } = action else {
                 continue;
             };
-            let data = json!({ "ticket_id": ticket_id, "visibility": visibility, "body": body });
-            ops.push(put_op("ticket_comments", Uuid::now_v7(), &data)?);
-            let body = match truncate_audit_diffs(&json!(body)) {
-                Value::String(body) => body,
-                _ => String::new(),
-            };
+            ops.push(comment_op(ticket.id, *visibility, body)?);
             applied.push(AppliedAction::AddComment {
                 visibility: *visibility,
-                body,
+                body: truncate_audit_text(body),
             });
         }
         apply_ops_with_schema(tx, &self.schema, self.config, self.user, None, &ops).await?;
@@ -466,8 +430,6 @@ async fn process(
     config: &Config,
     event: &Event,
 ) -> Result<(), ApiError> {
-    let triggers = AutomationTrigger::of_audit_action(&event.action);
-    let triggers: Vec<&str> = triggers.iter().map(|trigger| trigger.as_str()).collect();
     let rules: Vec<Rule> = sqlx::query_as(
         "SELECT id, trigger_type, conditions, actions
          FROM automation_rules
@@ -475,22 +437,29 @@ async fn process(
          ORDER BY execution_order, id",
     )
     .bind(event.tenant_id)
-    .bind(&triggers)
+    .bind(AutomationTrigger::of_audit_action(&event.action))
     .fetch_all(&mut **tx)
     .await?;
     if rules.is_empty() {
         return Ok(());
     }
+    let comment = (event.action == "comment_added").then_some(&event.comment);
+    let mut ticket = TicketRow::lock(tx, event.tenant_id, event.ticket_id).await?;
+    let mut facts = ticket.facts(comment);
+    // The first rule to match sees the ticket as it is now, so without one nothing happens.
+    let matches = |rule: &Rule| evaluate(&rule.conditions, &facts).iter().all(|m| *m);
+    if !rules.iter().any(matches) {
+        return Ok(());
+    }
     let runner = Runner::new(tx, config, event.tenant_id).await?;
     let is_last_try = event.attempts + 1 >= MAX_ATTEMPTS;
-    let comment = (event.action == "comment_added").then_some(&event.comment);
     for rule in rules {
         let outcome = runner
             .run(
                 tx,
                 &rule,
-                event.ticket_id,
-                comment,
+                &ticket,
+                &facts,
                 (event.cascade_id, event.depth),
                 is_last_try,
             )
@@ -515,6 +484,10 @@ async fn process(
         .bind(outcome.message)
         .execute(&mut **tx)
         .await?;
+        if status == AutomationStatus::Matched {
+            ticket = TicketRow::lock(tx, event.tenant_id, event.ticket_id).await?;
+            facts = ticket.facts(comment);
+        }
     }
     Ok(())
 }

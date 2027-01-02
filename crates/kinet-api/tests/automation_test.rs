@@ -200,8 +200,8 @@ async fn a_new_ticket_is_assigned_and_commented_by_the_automation_account(pool: 
     let other = w.ticket("incident", json!({ "title": "Printer" })).await;
     assert_eq!(w.field::<Option<Uuid>>(vpn, "assignee_id").await, None);
 
-    // Two new tickets, and the edit and the comment of the rule.
-    assert_eq!(w.run().await, 4);
+    // Two new tickets. No rule reacts to the edit and the comment of the rule.
+    assert_eq!(w.run().await, 2);
 
     assert_eq!(
         w.field::<Option<Uuid>>(vpn, "assignee_id").await,
@@ -409,7 +409,7 @@ async fn conditions_look_at_every_kind_of_field(pool: PgPool) {
             .admin_call(Method::POST, &format!("{RULES}/dry-run"), body)
             .await;
         assert_eq!(status, StatusCode::OK, "{condition} {result}");
-        assert_eq!(result["matched"], expected, "{condition}");
+        assert_eq!(result["status"].is_null(), !expected, "{condition}");
         assert_eq!(result["conditions"], json!([expected]), "{condition}");
     }
 }
@@ -588,13 +588,19 @@ async fn workers_wait_while_another_instance_works(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn changes_are_queued_only_for_tenants_with_enabled_rules(pool: PgPool) {
+async fn changes_are_queued_only_if_an_enabled_rule_reacts_to_them(pool: PgPool) {
     let w = World::new(pool).await;
     w.ticket("incident", json!({})).await;
     assert_eq!(w.queued().await, 0);
     let rule = w
         .rule("ticket_created", json!([]), json!([note("x")]))
         .await;
+    let ticket = w.ticket("incident", json!({})).await;
+    assert_eq!(w.queued().await, 1);
+    w.patch(ticket, json!({ "priority": "low" })).await;
+    w.comment(ticket, "internal", "Looking").await;
+    assert_eq!(w.queued().await, 1);
+    w.run().await;
     let mut off = rule_body("ticket_created", json!([]), json!([note("x")]));
     off["enabled"] = json!(false);
     let uri = format!("{RULES}/{rule}");
@@ -781,7 +787,7 @@ async fn executions_are_listed_and_deleted_after_90_days(pool: PgPool) {
     assert_eq!(entry["actions_applied"].as_array().unwrap().len(), 1);
 
     sqlx::query(
-        "UPDATE automation_executions SET executed_at = NOW() - INTERVAL '91 days'
+        "UPDATE automation_executions SET created_at = NOW() - INTERVAL '91 days'
          WHERE ticket_id = $1",
     )
     .bind(ticket)

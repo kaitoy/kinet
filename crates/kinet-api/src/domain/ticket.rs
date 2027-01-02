@@ -85,6 +85,16 @@ pub enum TicketType {
 }
 
 impl TicketType {
+    /// Every ticket type.
+    pub const ALL: [Self; 6] = [
+        Self::Incident,
+        Self::ChangeRequest,
+        Self::Inquiry,
+        Self::Problem,
+        Self::Release,
+        Self::Request,
+    ];
+
     /// Parse a snake_case ticket type identifier into `TicketType`.
     pub fn parse(s: &str) -> Result<Self, DomainError> {
         match s {
@@ -571,14 +581,7 @@ mod tests {
     #[test]
     fn validates_details_for_all_six_ticket_types() {
         // Empty object is valid for every type
-        for tt in [
-            TicketType::Incident,
-            TicketType::ChangeRequest,
-            TicketType::Inquiry,
-            TicketType::Problem,
-            TicketType::Release,
-            TicketType::Request,
-        ] {
+        for tt in TicketType::ALL {
             assert!(tt.validate_details(&json!({})).is_ok());
             // Non-object details rejected
             for non_obj in [json!(null), json!([]), json!("str"), json!(42), json!(true)] {

@@ -13362,7 +13362,6 @@
             "required": [
               "ticket_id",
               "ticket_key",
-              "matched",
               "conditions",
               "actions_applied"
             ],
@@ -13387,10 +13386,6 @@
                   "null"
                 ],
                 "description": "Why it would do nothing."
-              },
-              "matched": {
-                "type": "boolean",
-                "description": "Whether all conditions match."
               },
               "status": {
                 "oneOf": [
@@ -20648,7 +20643,6 @@
         "required": [
           "ticket_id",
           "ticket_key",
-          "matched",
           "conditions",
           "actions_applied"
         ],
@@ -20673,10 +20667,6 @@
               "null"
             ],
             "description": "Why it would do nothing."
-          },
-          "matched": {
-            "type": "boolean",
-            "description": "Whether all conditions match."
           },
           "status": {
             "oneOf": [

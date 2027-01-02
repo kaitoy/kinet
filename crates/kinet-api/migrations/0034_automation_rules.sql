@@ -60,12 +60,12 @@ CREATE TABLE automation_executions (
     status TEXT NOT NULL CHECK (status IN ('matched', 'skipped', 'failed')),
     actions_applied JSONB NOT NULL,
     error_message TEXT,
-    executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     FOREIGN KEY (tenant_id, rule_id) REFERENCES automation_rules (tenant_id, id) ON DELETE CASCADE,
     FOREIGN KEY (tenant_id, ticket_id) REFERENCES tickets (tenant_id, id) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_automation_executions_tenant ON automation_executions (tenant_id, executed_at DESC);
-CREATE INDEX idx_automation_executions_rule ON automation_executions (rule_id, executed_at DESC);
+CREATE INDEX idx_automation_executions_tenant ON automation_executions (tenant_id, created_at DESC);
+CREATE INDEX idx_automation_executions_rule ON automation_executions (rule_id, created_at DESC);
 CREATE INDEX idx_automation_executions_cascade ON automation_executions (cascade_id, rule_id);
-CREATE INDEX idx_automation_executions_executed ON automation_executions (executed_at);
+CREATE INDEX idx_automation_executions_created ON automation_executions (created_at);

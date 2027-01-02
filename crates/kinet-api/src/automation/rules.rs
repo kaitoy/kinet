@@ -19,14 +19,6 @@ const MAX_CONDITIONS: usize = 20;
 const MAX_VALUES: usize = 50;
 const MAX_VALUE_CHARS: usize = 200;
 const MAX_ACTIONS: usize = 20;
-const TICKET_TYPES: [TicketType; 6] = [
-    TicketType::Incident,
-    TicketType::ChangeRequest,
-    TicketType::Inquiry,
-    TicketType::Problem,
-    TicketType::Release,
-    TicketType::Request,
-];
 
 /// What sets a rule off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
@@ -56,16 +48,17 @@ impl AutomationTrigger {
         }
     }
 
-    /// Triggers that the audit log entry of a change stands for.
-    pub(super) fn of_audit_action(action: &str) -> &'static [Self] {
-        match action {
+    /// Names of the triggers that the audit log entry of a change stands for.
+    pub(crate) fn of_audit_action(action: &str) -> Vec<&'static str> {
+        let triggers: &[Self] = match action {
             "created" => &[Self::TicketCreated],
             "updated" => &[Self::TicketUpdated],
             "status_changed" | "reopened" => &[Self::StatusChanged, Self::TicketUpdated],
             "comment_added" => &[Self::CommentAdded],
             "link_added" => &[Self::LinkAdded],
             _ => &[],
-        }
+        };
+        triggers.iter().map(|trigger| trigger.as_str()).collect()
     }
 }
 
@@ -206,7 +199,7 @@ pub(super) async fn validate(
     }
 
     // Types of the tickets that the rule can match.
-    let ticket_types: Vec<TicketType> = TICKET_TYPES
+    let ticket_types: Vec<TicketType> = TicketType::ALL
         .into_iter()
         .filter(|ticket_type| {
             conditions
@@ -328,20 +321,23 @@ async fn check_change(
     value: &Value,
     check_references: bool,
 ) -> Result<(), ApiError> {
-    let parsed = Field::parse(field);
-    match (parsed, value) {
-        (Some(Field::Status | Field::Priority), Value::String(_))
-        | (Some(Field::Assignee | Field::AssigneeGroup), Value::String(_) | Value::Null)
-        | (Some(Field::Detail(_)), _) => {}
-        (Some(Field::Status | Field::Priority | Field::Assignee | Field::AssigneeGroup), _) => {
-            return invalid(format!("invalid value for '{field}'"));
+    match (Field::parse(field), value) {
+        (Some(Field::Assignee | Field::AssigneeGroup), Value::Null) => Ok(()),
+        (Some(Field::Status | Field::Priority | Field::Assignee | Field::AssigneeGroup), value)
+            if !value.is_string() =>
+        {
+            invalid(format!("invalid value for '{field}'"))
         }
-        _ => return invalid(format!("rules cannot set '{field}'")),
-    }
-    if !check_references {
-        return Ok(());
-    }
-    match (parsed, value) {
+        (
+            Some(
+                Field::Status
+                | Field::Priority
+                | Field::Assignee
+                | Field::AssigneeGroup
+                | Field::Detail(_),
+            ),
+            _,
+        ) if !check_references => Ok(()),
         (Some(Field::Status), Value::String(status)) => any_type(ticket_types, |ticket_type| {
             schema.validate_status(ticket_type, status, None)
         }),
@@ -358,14 +354,11 @@ async fn check_change(
             if schema.active_detail_field(ticket_type, key).is_none() {
                 return invalid(format!("no matching ticket has an active field '{key}'"));
             }
-            // Any value, so that clearing the field counts as a change.
-            let before = Map::from_iter([(key.to_string(), Value::Bool(true))]);
             let after = Map::from_iter([(key.to_string(), value.clone())]);
             let touched = HashSet::from([key.to_string()]);
-            let before = if value.is_null() { before } else { Map::new() };
-            schema.validate_details_for_patch(ticket_type, &before, &after, &touched)
+            schema.validate_details_for_patch(ticket_type, &Map::new(), &after, &touched)
         }),
-        _ => Ok(()),
+        _ => invalid(format!("rules cannot set '{field}'")),
     }
 }
 
@@ -388,11 +381,11 @@ fn parse_uuid(field: &str, value: &str) -> Result<Uuid, ApiError> {
     Uuid::from_str(value).or_else(|_| invalid(format!("'{field}' must be a UUID")))
 }
 
-/// What conditions can look at, by field: texts to compare, none for an empty field.
-pub(super) type Facts = BTreeMap<String, Vec<String>>;
+/// What conditions can look at, by field.
+pub(super) type Facts = BTreeMap<String, Value>;
 
 /// Texts of a JSON value: one per entry of a list, none for an empty value.
-pub(super) fn texts(value: &Value) -> Vec<String> {
+fn texts(value: &Value) -> Vec<String> {
     let values = match value {
         Value::Null => &[],
         Value::Array(items) => items.as_slice(),
@@ -424,8 +417,8 @@ pub(super) fn evaluate(conditions: &[AutomationCondition], facts: &Facts) -> Vec
     conditions
         .iter()
         .map(|condition| {
-            let actual = facts.get(&condition.field);
-            matches(condition, actual.map(Vec::as_slice).unwrap_or_default())
+            let actual = facts.get(&condition.field).map(texts);
+            matches(condition, &actual.unwrap_or_default())
         })
         .collect()
 }

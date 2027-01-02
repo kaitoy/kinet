@@ -1,7 +1,6 @@
 import { Check, Plus, Trash2, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RetryAlert } from '@/components/ui/retry-alert';
@@ -14,10 +13,12 @@ import type {
   DryRunAutomationRuleResponse,
 } from '@/generated/api/types.gen';
 import { apiFetch } from '@/shared/api';
+import type { CommentVisibility } from '@/shared/types';
 import { useAsyncAction } from '@/shared/useAsyncAction';
 import {
   CONDITION_OP_LABELS,
   TRIGGER_LABELS,
+  VISIBILITY_OPTIONS,
   describeApplied,
   describeCondition,
   draftToRequest,
@@ -31,17 +32,9 @@ import {
   type RuleField,
   type RuleFieldSources,
 } from '../automationRules';
-import { OptionSelect } from './OptionSelect';
+import { OptionChecklist, OptionSelect } from './OptionSelect';
 
 const TRIGGER_OPTIONS = Object.entries(TRIGGER_LABELS).map(([value, label]) => ({ value, label }));
-const VISIBILITY_OPTIONS = [
-  { value: 'internal', label: 'Internal' },
-  { value: 'public', label: 'Public' },
-];
-const BOOLEAN_OPTIONS = [
-  { value: 'true', label: 'Yes' },
-  { value: 'false', label: 'No' },
-];
 const COMMENT_FIELDS = ['comment_author', 'comment_visibility'];
 
 /** Props for {@link AutomationRuleForm}. */
@@ -287,7 +280,7 @@ interface ConditionRowProps {
 function ConditionRow({ name, condition, fields, onChange, onRemove }: ConditionRowProps) {
   const id = useId();
   const field = fields.find((candidate) => candidate.key === condition.field);
-  const options = field?.kind === 'boolean' ? BOOLEAN_OPTIONS : (field?.options ?? []);
+  const options = field?.options ?? [];
   const ops = (Object.keys(CONDITION_OP_LABELS) as ConditionOp[]).filter(
     (op) => op !== 'contains' || condition.op === op || field?.searchable,
   );
@@ -333,45 +326,6 @@ function ConditionRow({ name, condition, fields, onChange, onRemove }: Condition
   );
 }
 
-interface OptionChecklistProps {
-  label: string;
-  options: readonly TableHeaderFilterOption[];
-  value: readonly string[];
-  onChange: (next: string[]) => void;
-}
-
-/** Chooses any number of options. Chosen values that are no longer offered stay visible. */
-function OptionChecklist({ label, options, value, onChange }: OptionChecklistProps) {
-  const id = useId();
-  const unknown = value.filter((v) => !options.some((option) => option.value === v));
-  const choices = [...options, ...unknown.map((v) => ({ value: v, label: `${v} (not available)` }))];
-  return (
-    <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
-      <legend className="mb-1 p-0 text-sm font-medium text-foreground">{label}</legend>
-      <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-1.5 overflow-y-auto">
-        {choices.map((option) => (
-          <span key={option.value} className="inline-flex items-center gap-1.5">
-            <Checkbox
-              id={`${id}-${option.value}`}
-              checked={value.includes(option.value)}
-              onCheckedChange={(checked) =>
-                onChange(
-                  checked === true
-                    ? [...value, option.value]
-                    : value.filter((v) => v !== option.value),
-                )
-              }
-            />
-            <Label htmlFor={`${id}-${option.value}`} className="font-normal">
-              {option.label}
-            </Label>
-          </span>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
-
 interface ActionRowProps {
   name: string;
   action: ActionDraft;
@@ -391,7 +345,7 @@ function ActionRow({ name, action, fields, onChange, onRemove }: ActionRowProps)
           value={action.visibility}
           options={VISIBILITY_OPTIONS}
           onChange={(visibility) =>
-            onChange({ ...action, visibility: visibility as 'public' | 'internal' })
+            onChange({ ...action, visibility: visibility as CommentVisibility })
           }
         />
         <div className="flex flex-col gap-1 lg:col-span-2">
@@ -407,7 +361,7 @@ function ActionRow({ name, action, fields, onChange, onRemove }: ActionRowProps)
     );
   }
   const field = fields.find((candidate) => candidate.key === action.field);
-  const options = field?.kind === 'boolean' ? BOOLEAN_OPTIONS : (field?.options ?? []);
+  const options = field?.options ?? [];
   const setValue = (value: string | string[]) => onChange({ ...action, value });
   return (
     <Row name={name} onRemove={onRemove}>

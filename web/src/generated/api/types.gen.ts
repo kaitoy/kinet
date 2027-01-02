@@ -865,10 +865,6 @@ export type ApiResponseDryRunAutomationRuleResponse = {
          * Why it would do nothing.
          */
         error_message?: string | null;
-        /**
-         * Whether all conditions match.
-         */
-        matched: boolean;
         status?: null | AutomationStatus;
         /**
          * Ticket the rule was tried on.
@@ -4881,10 +4877,6 @@ export type DryRunAutomationRuleResponse = {
      * Why it would do nothing.
      */
     error_message?: string | null;
-    /**
-     * Whether all conditions match.
-     */
-    matched: boolean;
     status?: null | AutomationStatus;
     /**
      * Ticket the rule was tried on.

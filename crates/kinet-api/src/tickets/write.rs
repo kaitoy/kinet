@@ -198,6 +198,28 @@ pub(crate) fn put_op(table: &str, id: Uuid, data: &impl Serialize) -> Result<Cru
     })
 }
 
+/// Build the operation that changes a ticket which is at `version`.
+pub(crate) fn edit_op(ticket_id: Uuid, version: i32, data: Map<String, Value>) -> CrudOp {
+    CrudOp {
+        op: "PATCH".to_string(),
+        table: "tickets".to_string(),
+        id: ticket_id,
+        data: Some(data),
+        previous: None,
+        expected_version: Some(version),
+    }
+}
+
+/// Build the operation that adds a new comment to a ticket.
+pub(crate) fn comment_op(
+    ticket_id: Uuid,
+    visibility: CommentVisibility,
+    body: &str,
+) -> Result<CrudOp, ApiError> {
+    let data = json!({ "ticket_id": ticket_id, "visibility": visibility, "body": body });
+    put_op("ticket_comments", Uuid::now_v7(), &data)
+}
+
 /// Create a ticket of any type.
 #[utoipa::path(
     post,
@@ -292,14 +314,7 @@ pub async fn update_ticket(
             "the ticket changed since expected_version; it is now at version {version}"
         )));
     }
-    let op = CrudOp {
-        op: "PATCH".to_string(),
-        table: "tickets".to_string(),
-        id,
-        data: Some(data),
-        previous: None,
-        expected_version: Some(version),
-    };
+    let op = edit_op(id, version, data);
     apply_ops(&mut tx, &state.config, caller, request_id(&headers), &[op]).await?;
     let ticket = fetch_ticket(&mut *tx, caller.tenant_id, id).await?;
     tx.commit().await?;
@@ -331,13 +346,8 @@ pub async fn create_ticket_comment(
     headers: HeaderMap,
     Json(req): Json<CreateTicketCommentRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let id = Uuid::now_v7();
-    let data = json!({
-        "ticket_id": ticket_id,
-        "visibility": req.visibility,
-        "body": req.body,
-    });
-    let op = put_op("ticket_comments", id, &data)?;
+    let op = comment_op(ticket_id, req.visibility, &req.body)?;
+    let id = op.id;
 
     let mut tx = state.pool.begin().await?;
     apply_ops(&mut tx, &state.config, caller, request_id(&headers), &[op]).await?;

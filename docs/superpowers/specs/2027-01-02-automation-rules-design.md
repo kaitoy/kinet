@@ -15,7 +15,7 @@ Delivered in two pull requests: first the event-driven rules with their API, scr
 
 ## Design
 
-- **Source of events:** `insert_ticket_audit_log` also writes an `automation_events` row if the tenant has an enabled rule. Ticket, comment and link changes from the workbench, portal, REST API, MCP and alerts all go through it. The event refers to the audit log entry, which tells what happened and who did it.
+- **Source of events:** `insert_ticket_audit_log` also writes an `automation_events` row if the tenant has an enabled rule with a matching trigger. Ticket, comment and link changes from the workbench, portal, REST API, MCP and alerts all go through it. The event refers to the audit log entry, which tells what happened and who did it.
 - **Worker:** every API instance runs one. Each event is one transaction under `pg_try_advisory_xact_lock`, so only one instance works at a time, and a crash leaves the event in the queue. The event is deleted in the same transaction that stores the changes, so it is applied exactly once.
 - **Isolation of rules:** each rule runs in a savepoint. What the domain rules refuse is logged as `failed` and the next rule runs. Database errors roll back the event, which is tried up to five times.
 - **Order:** by `execution_order`. Every rule sees the ticket as the rules before it left it.

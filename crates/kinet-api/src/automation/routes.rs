@@ -11,9 +11,8 @@ use sqlx::types::Json as SqlJson;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::automation_user;
 use super::rules::{validate, AutomationAction, AutomationCondition, AutomationTrigger};
-use super::worker::{AppliedAction, AutomationStatus, CommentFacts, Rule, Runner};
+use super::worker::{AppliedAction, AutomationStatus, CommentFacts, Rule, Runner, TicketRow};
 use crate::auth::{AdminUser, TenantUser};
 use crate::error::{ApiError, ErrorResponse};
 use crate::groups::{validate_description, validate_name};
@@ -57,7 +56,7 @@ const EXECUTION_LIST: &[ListColumn] = &[
         "e.status",
         ColumnKind::Enum(&["matched", "skipped", "failed"]),
     ),
-    ListColumn::new("executed_at", "e.executed_at", ColumnKind::Timestamp),
+    ListColumn::new("executed_at", "e.created_at", ColumnKind::Timestamp),
 ];
 
 /// Build the router for managing automation rules.
@@ -152,8 +151,6 @@ pub struct DryRunAutomationRuleResponse {
     pub ticket_id: Uuid,
     /// Key of that ticket.
     pub ticket_key: String,
-    /// Whether all conditions match.
-    pub matched: bool,
     /// Whether each condition matches, in the order of the rule.
     pub conditions: Vec<bool>,
     /// What would become of the actions; `null` if the conditions do not match.
@@ -303,7 +300,6 @@ async fn save_rule(
         req.enabled,
     )
     .await?;
-    automation_user(&mut tx, admin.tenant_id).await?;
 
     let sql = if existing.is_some() {
         format!(
@@ -511,15 +507,16 @@ pub async fn dry_run_rule(
         conditions: SqlJson(rule.conditions),
         actions: SqlJson(rule.actions),
     };
+    let ticket = TicketRow::lock(&mut tx, admin.tenant_id, ticket_id).await?;
+    let facts = ticket.facts(comment.as_ref());
     let start = (Uuid::now_v7(), 0);
     let outcome = runner
-        .run(&mut tx, &rule, ticket_id, comment.as_ref(), start, false)
+        .run(&mut tx, &rule, &ticket, &facts, start, false)
         .await?;
     tx.rollback().await?;
     Ok(ApiOk(DryRunAutomationRuleResponse {
         ticket_id,
         ticket_key,
-        matched: outcome.status.is_some(),
         conditions: outcome.conditions,
         status: outcome.status,
         actions_applied: outcome.applied,
@@ -555,7 +552,7 @@ pub async fn list_executions(
         EXECUTION_LIST,
         "-executed_at",
         "e.id, e.rule_id, r.name AS rule_name, e.ticket_id, t.ticket_key, e.trigger_event,
-         e.status, e.actions_applied, e.error_message, e.executed_at",
+         e.status, e.actions_applied, e.error_message, e.created_at AS executed_at",
         |qb| {
             qb.push(
                 " FROM automation_executions e

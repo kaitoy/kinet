@@ -1,7 +1,7 @@
 //! Automation rules: `when <trigger> if <conditions> then <actions>`.
 //!
-//! [`crate::tickets::insert_ticket_audit_log`] queues every ticket change of a tenant with enabled
-//! rules in `automation_events`, and [`worker`] applies the rules shortly after. Changes by rules
+//! [`crate::tickets::insert_ticket_audit_log`] queues the ticket changes that enabled rules of the
+//! tenant react to in `automation_events`, and [`worker`] applies the rules shortly after. Changes by rules
 //! are queued too, so rules can build on each other; see [`worker`] for what ends that.
 
 /// Admin management of rules, dry runs, and the execution log.
@@ -22,42 +22,50 @@ pub use worker::{
     AUTOMATION_ADVISORY_LOCK_ID,
 };
 
+macro_rules! automation_email {
+    () => {
+        "automation@service.invalid"
+    };
+}
+
+/// SQL condition for the user `u` being the service account that rules act as.
+macro_rules! is_automation_sql {
+    () => {
+        concat!(
+            "(u.role = 'service' AND u.email = '",
+            $crate::automation::automation_email!(),
+            "')"
+        )
+    };
+}
+pub(crate) use {automation_email, is_automation_sql};
+
 /// Name of the service account that rules act as. Requesters see it as author of public comments.
 const AUTOMATION_NAME: &str = "Automation";
-const AUTOMATION_EMAIL: &str = "automation@service.invalid";
+const AUTOMATION_EMAIL: &str = automation_email!();
 
-/// Queues the change of an `audit` row (a CTE) for the tenant's rules, if there are any. `origin` is
-/// the [`ChangeOrigin`] of a change by a rule.
+/// Queues the change of an `audit` row (a CTE) if the tenant has rules for it. `$7` are the triggers
+/// it stands for, and `origin` is what [`set_origin`] has set.
 pub(crate) const QUEUE_EVENT_SQL: &str = "
     INSERT INTO automation_events (tenant_id, audit_log_id, cascade_id, depth)
     SELECT a.tenant_id, a.id, COALESCE((origin.value ->> 'cascade_id')::uuid, a.id),
            COALESCE((origin.value ->> 'depth')::int, 0)
     FROM audit a, origin
-    WHERE a.action IN ('created', 'updated', 'status_changed', 'reopened', 'comment_added',
-                       'link_added')
-      AND EXISTS (SELECT 1 FROM automation_rules r WHERE r.tenant_id = a.tenant_id AND r.enabled)";
+    WHERE EXISTS (SELECT 1 FROM automation_rules r
+                  WHERE r.tenant_id = a.tenant_id AND r.enabled AND r.trigger_type = ANY($7))";
 
-/// Which rule makes the changes that follow in the transaction, and what led to it.
-struct ChangeOrigin {
-    rule_id: Uuid,
-    /// Audit log entry of the change by a person or an integration that started it all.
-    cascade_id: Uuid,
-    /// Number of rules that ran one after another since then, including this one.
-    depth: i32,
-}
-
-impl ChangeOrigin {
-    /// Attribute the changes until the end of the transaction or savepoint to the rule.
-    async fn set(&self, conn: &mut PgConnection) -> Result<(), sqlx::Error> {
-        let origin = serde_json::json!({
-            "rule_id": self.rule_id, "cascade_id": self.cascade_id, "depth": self.depth,
-        });
-        sqlx::query("SELECT set_config('kinet.automation', $1, TRUE)")
-            .bind(origin.to_string())
-            .execute(conn)
-            .await?;
-        Ok(())
-    }
+/// Attribute the changes until the end of the transaction or savepoint to a rule. An empty `origin`
+/// ends that.
+///
+/// `origin` is a JSON object with the `rule_id`, the `cascade_id`, which is the audit log entry of
+/// the change by a person or an integration that started it all, and the `depth`, which is the number
+/// of rules that ran one after another since then, including this one.
+async fn set_origin(conn: &mut PgConnection, origin: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT set_config('kinet.automation', $1, TRUE)")
+        .bind(origin)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// ID of the tenant's service account for rules, which is created when first needed.

@@ -28,12 +28,11 @@ pub struct RetentionStats {
     pub deleted_automation_executions: u64,
 }
 
-/// Delete the rows of `table` whose `time_column` is more than `days` ago, in batches that stay below the
+/// Delete the rows of `table` that were created more than `days` ago, in batches that stay below the
 /// statement timeout. Returns how many there were.
 async fn delete_expired(
     conn: &mut PgConnection,
     table: &'static str,
-    time_column: &'static str,
     days: i64,
 ) -> Result<u64, sqlx::Error> {
     let days = i32::try_from(days.max(1)).unwrap_or(i32::MAX);
@@ -42,8 +41,8 @@ async fn delete_expired(
          WHERE id IN (
              SELECT id
              FROM {table}
-             WHERE {time_column} < NOW() - make_interval(days => $1)
-             ORDER BY {time_column} ASC
+             WHERE created_at < NOW() - make_interval(days => $1)
+             ORDER BY created_at ASC
              LIMIT $2
          )"
     );
@@ -84,24 +83,12 @@ pub async fn run_retention_sweep(
         });
     }
 
-    let notifications = delete_expired(
-        &mut conn,
-        "notifications",
-        "created_at",
-        notification_retention_days,
-    )
-    .await;
-    let alert_logs = delete_expired(
-        &mut conn,
-        "alert_ingest_logs",
-        "created_at",
-        ALERT_LOG_RETENTION_DAYS,
-    )
-    .await;
+    let notifications =
+        delete_expired(&mut conn, "notifications", notification_retention_days).await;
+    let alert_logs = delete_expired(&mut conn, "alert_ingest_logs", ALERT_LOG_RETENTION_DAYS).await;
     let automation_executions = delete_expired(
         &mut conn,
         "automation_executions",
-        "executed_at",
         AUTOMATION_LOG_RETENTION_DAYS,
     )
     .await;
