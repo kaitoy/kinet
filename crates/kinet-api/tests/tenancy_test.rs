@@ -1422,3 +1422,74 @@ async fn alert_integrations_stay_in_their_tenant(pool: PgPool) {
         assert_eq!(status, StatusCode::FORBIDDEN, "{list}");
     }
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn automation_rules_stay_in_their_tenant(pool: PgPool) {
+    let (app, state) = common::test_app(pool.clone());
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+    let rules = "/api/v1/automation-rules";
+    let rule = |name: &str, actions: Value| {
+        json!({
+            "name": name, "enabled": true, "trigger_type": "ticket_created", "actions": actions
+        })
+    };
+    let note =
+        |body: &str| json!([{ "type": "add_comment", "visibility": "internal", "body": body }]);
+    let mut ids = Vec::new();
+    for (t, name) in [(&a, "a"), (&b, "b")] {
+        let body = Some(rule(name, note(name)));
+        let (status, new) = call(&app, Method::POST, rules, body, &t.admin_auth).await;
+        assert_eq!(status, StatusCode::CREATED, "{new}");
+        ids.push(uuid_of(&new["id"]));
+    }
+
+    // Each rule runs on the tickets of its own tenant only.
+    let ticket = Uuid::now_v7();
+    create_incident(&app, &b, ticket, "Disk full").await;
+    kinet_api::automation::process_pending(&pool, &state.config)
+        .await
+        .unwrap();
+    let comments: Vec<(String, Uuid)> =
+        sqlx::query_as("SELECT body, tenant_id FROM ticket_comments WHERE ticket_id = $1")
+            .bind(ticket)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(comments, [("b".to_string(), b.id)]);
+
+    for (path, total) in [("", 1), ("/executions", 0)] {
+        let uri = format!("{rules}{path}");
+        let (_, page) = call(&app, Method::GET, &uri, None, &a.admin_auth).await;
+        assert_eq!(page["total"], total, "{uri}");
+    }
+    let uri = format!("{rules}/{}", ids[1]);
+    for (method, body) in [
+        (Method::PUT, Some(rule("x", note("x")))),
+        (Method::DELETE, None),
+    ] {
+        let (status, _) = call(&app, method, &uri, body, &a.admin_auth).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let uri = format!("{rules}/reorder");
+    let body = Some(json!({ "ids": ids }));
+    let (status, _) = call(&app, Method::POST, &uri, body, &a.admin_auth).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Neither users nor tickets of the other tenant are known.
+    let assign = json!([{ "type": "set_field", "field": "assignee_id", "value": b.operator }]);
+    let body = Some(rule("x", assign));
+    let (status, _) = call(&app, Method::POST, rules, body, &a.admin_auth).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let other = Uuid::now_v7();
+    create_incident(&app, &b, other, "Second").await;
+    let key: String = sqlx::query_scalar("SELECT ticket_key FROM tickets WHERE id = $1")
+        .bind(other)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let body = Some(json!({ "ticket_key": key, "rule": rule("x", note("x")) }));
+    let uri = format!("{rules}/dry-run");
+    let (status, _) = call(&app, Method::POST, &uri, body, &a.admin_auth).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

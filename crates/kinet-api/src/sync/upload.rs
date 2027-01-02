@@ -476,13 +476,15 @@ async fn patch_ticket(
 ) -> Result<(), ApiError> {
     let data = require_data(op)?;
 
+    // Not `FOR UPDATE`: adding a comment locks the comment limit and then needs the ticket row to
+    // exist, while edits that come with a comment do it the other way round.
     let row: TicketLockRow = sqlx::query_as(
         "SELECT ticket_key, ticket_type, version, title, description, status, priority,
                 assignee_id, assignee_group_id, requester_id, requester_email, requester_name,
                 details, is_archived, closed_at
          FROM tickets
          WHERE id = $1 AND tenant_id = $2
-         FOR UPDATE",
+         FOR NO KEY UPDATE",
     )
     .bind(op.id)
     .bind(operator.tenant_id)
@@ -1310,7 +1312,7 @@ async fn delete_link(
 }
 
 /// Check that tickets can be assigned to a user: anyone of the tenant but service accounts.
-async fn ensure_assignable(
+pub(crate) async fn ensure_assignable(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     user_id: Uuid,
@@ -1342,7 +1344,7 @@ async fn ensure_user_exists(
         })
 }
 
-async fn ensure_active_group(
+pub(crate) async fn ensure_active_group(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     group_id: Uuid,

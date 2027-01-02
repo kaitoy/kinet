@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUp,
   Ban,
+  Bot,
   Bug,
   Building2,
   Check,
@@ -472,6 +473,18 @@ export function RoleBadge({ role, variant = 'table' }: RoleBadgeProps) {
       className={cn(meta.classes, variant === 'header' && 'gap-1.5')}
       data-role={role}
       title={USER_ROLE_LABELS[role]}
+    />
+  );
+}
+
+/** Marks something that an automation rule did instead of a person. */
+export function AutomationBadge() {
+  return (
+    <DomainBadgeShell
+      icon={renderBadgeLucideIcon(Bot)}
+      label="Automation"
+      className={TONE_CLASSES.info}
+      title="Done by an automation rule"
     />
   );
 }

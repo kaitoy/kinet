@@ -156,6 +156,8 @@ async fn main() -> anyhow::Result<()> {
             );
             let retention_handle =
                 spawn_retention_scheduler(pool.clone(), config.notification_retention_days);
+            let automation_handle =
+                kinet_api::automation::spawn_automation_worker(pool.clone(), Arc::clone(&config));
             let upload_gc_handle = storage.as_ref().map(|store| {
                 kinet_api::attachments::gc::spawn_upload_gc_scheduler(
                     pool.clone(),
@@ -229,6 +231,8 @@ async fn main() -> anyhow::Result<()> {
             let _ = notification_listener.await;
             archive_handle.abort();
             let _ = archive_handle.await;
+            automation_handle.abort();
+            let _ = automation_handle.await;
             retention_handle.abort();
             let _ = retention_handle.await;
             if let Some(handle) = upload_gc_handle {

@@ -17,6 +17,7 @@ use serde_json::Value;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::automation::QUEUE_EVENT_SQL;
 use crate::domain::ticket::TicketType;
 use crate::error::ApiError;
 use crate::AppState;
@@ -254,7 +255,7 @@ pub fn truncate_audit_diffs(diffs: &Value) -> Value {
 }
 
 /// Append one immutable `ticket_audit_logs` row inside an active transaction, bounding long
-/// text excerpts inside `diffs`.
+/// text excerpts inside `diffs`, and queue the change for the tenant's automation rules.
 pub(crate) async fn insert_ticket_audit_log(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ticket_id: Uuid,
@@ -264,10 +265,21 @@ pub(crate) async fn insert_ticket_audit_log(
     request_id: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     let bounded_diffs = truncate_audit_diffs(diffs);
-    sqlx::query(
-        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id, tenant_id)
-         VALUES ($1, $2, $3, $4, $5, $6, (SELECT tenant_id FROM tickets WHERE id = $2))",
-    )
+    sqlx::query(&format!(
+        "WITH origin AS (
+             SELECT NULLIF(current_setting('kinet.automation', TRUE), '')::jsonb AS value
+         ),
+         audit AS (
+             INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id,
+                                            tenant_id, automation_rule_id, automation_rule_name)
+             SELECT $1, $2, $3, $4, $5, $6, (SELECT tenant_id FROM tickets WHERE id = $2),
+                    r.id, r.name
+             FROM origin
+             LEFT JOIN automation_rules r ON r.id = (origin.value ->> 'rule_id')::uuid
+             RETURNING id, tenant_id, action
+         )
+         {QUEUE_EVENT_SQL}"
+    ))
     .bind(Uuid::now_v7())
     .bind(ticket_id)
     .bind(actor_id)

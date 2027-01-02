@@ -71,6 +71,7 @@ import {
 } from '@/shared/types';
 import { TicketSchemaProvider } from './TicketSchemaContext';
 import { ApprovalPoliciesView } from './components/ApprovalPoliciesView';
+import { AutomationRulesView } from './components/AutomationRulesView';
 import { ArchiveSearchView } from './components/ArchiveSearchView';
 import { CommandPalette } from './components/CommandPalette';
 import { ConflictToast } from './components/ConflictToast';
@@ -945,6 +946,13 @@ function OpsWorkspaceShellContent({
                 ) : activeView === 'approvalPolicies' && isAdmin ? (
                   <ApprovalPoliciesView
                     users={users}
+                    groups={groups}
+                    schema={ticketSchema}
+                    onBackToActive={() => navigateToView('tickets')}
+                  />
+                ) : activeView === 'automationRules' && isAdmin ? (
+                  <AutomationRulesView
+                    operators={operators}
                     groups={groups}
                     schema={ticketSchema}
                     onBackToActive={() => navigateToView('tickets')}

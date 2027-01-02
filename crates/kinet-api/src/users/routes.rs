@@ -74,6 +74,8 @@ pub struct ResolvedUserName {
     pub avatar_style: String,
     /// Timestamp when the user's custom avatar image was last updated (`None` when unset).
     pub avatar_updated_at: Option<DateTime<Utc>>,
+    /// Whether this is the account that automation rules act as.
+    pub is_automation: bool,
 }
 
 /// User record returned by admin user management endpoints.
@@ -787,9 +789,10 @@ pub async fn resolve_user_names(
         return Ok(ApiOk(Vec::new()));
     }
     let rows: Vec<ResolvedUserName> = sqlx::query_as(
-        "SELECT id, display_name, avatar_style, avatar_updated_at
-         FROM users
-         WHERE id = ANY($1) AND tenant_id = $2",
+        "SELECT u.id, u.display_name, u.avatar_style, u.avatar_updated_at,
+                (u.role = 'service' AND u.email = 'automation@service.invalid') AS is_automation
+         FROM users u
+         WHERE u.id = ANY($1) AND u.tenant_id = $2",
     )
     .bind(&unique_ids)
     .bind(operator.tenant_id)

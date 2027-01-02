@@ -71,7 +71,7 @@ impl LockedTicket {
                     assignee_id, assignee_group_id, requester_id, is_archived
              FROM tickets
              WHERE id = $1 AND tenant_id = $2
-             FOR UPDATE",
+             FOR NO KEY UPDATE",
         )
         .bind(ticket_id)
         .bind(tenant_id)

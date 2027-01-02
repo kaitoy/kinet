@@ -9,6 +9,8 @@ pub const RETENTION_ADVISORY_LOCK_ID: i64 = 0x6b69_6e65_745f_6e72;
 
 /// Days that entries of the alert ingestion log are kept.
 const ALERT_LOG_RETENTION_DAYS: i64 = 30;
+/// Days that entries of the automation execution log are kept.
+const AUTOMATION_LOG_RETENTION_DAYS: i64 = 90;
 
 const RETENTION_INTERVAL_SECS: u64 = 86_400;
 const DELETE_BATCH_SIZE: u64 = 5_000;
@@ -22,13 +24,16 @@ pub struct RetentionStats {
     pub deleted_notifications: u64,
     /// Number of expired `alert_ingest_logs` rows deleted.
     pub deleted_alert_logs: u64,
+    /// Number of expired `automation_executions` rows deleted.
+    pub deleted_automation_executions: u64,
 }
 
-/// Delete the rows of `table` that were created more than `days` ago, in batches that stay below the
+/// Delete the rows of `table` whose `time_column` is more than `days` ago, in batches that stay below the
 /// statement timeout. Returns how many there were.
 async fn delete_expired(
     conn: &mut PgConnection,
     table: &'static str,
+    time_column: &'static str,
     days: i64,
 ) -> Result<u64, sqlx::Error> {
     let days = i32::try_from(days.max(1)).unwrap_or(i32::MAX);
@@ -37,8 +42,8 @@ async fn delete_expired(
          WHERE id IN (
              SELECT id
              FROM {table}
-             WHERE created_at < NOW() - make_interval(days => $1)
-             ORDER BY created_at ASC
+             WHERE {time_column} < NOW() - make_interval(days => $1)
+             ORDER BY {time_column} ASC
              LIMIT $2
          )"
     );
@@ -58,8 +63,8 @@ async fn delete_expired(
 }
 
 /// Delete in-app notifications older than `notification_retention_days` and old entries of the alert
-/// ingestion log, guarded by a PostgreSQL session advisory lock so multiple API replicas do not
-/// contend. A failure in one table does not keep the other from being cleaned.
+/// ingestion and automation logs, guarded by a PostgreSQL session advisory lock so multiple API replicas do not
+/// contend. A failure in one table does not keep the others from being cleaned.
 pub async fn run_retention_sweep(
     pool: &PgPool,
     notification_retention_days: i64,
@@ -75,12 +80,31 @@ pub async fn run_retention_sweep(
             acquired_lock: false,
             deleted_notifications: 0,
             deleted_alert_logs: 0,
+            deleted_automation_executions: 0,
         });
     }
 
-    let notifications =
-        delete_expired(&mut conn, "notifications", notification_retention_days).await;
-    let alert_logs = delete_expired(&mut conn, "alert_ingest_logs", ALERT_LOG_RETENTION_DAYS).await;
+    let notifications = delete_expired(
+        &mut conn,
+        "notifications",
+        "created_at",
+        notification_retention_days,
+    )
+    .await;
+    let alert_logs = delete_expired(
+        &mut conn,
+        "alert_ingest_logs",
+        "created_at",
+        ALERT_LOG_RETENTION_DAYS,
+    )
+    .await;
+    let automation_executions = delete_expired(
+        &mut conn,
+        "automation_executions",
+        "executed_at",
+        AUTOMATION_LOG_RETENTION_DAYS,
+    )
+    .await;
 
     let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(RETENTION_ADVISORY_LOCK_ID)
@@ -91,6 +115,7 @@ pub async fn run_retention_sweep(
         acquired_lock: true,
         deleted_notifications: notifications?,
         deleted_alert_logs: alert_logs?,
+        deleted_automation_executions: automation_executions?,
     })
 }
 
@@ -111,6 +136,7 @@ pub fn spawn_retention_scheduler(
                         tracing::info!(
                             deleted_notifications = stats.deleted_notifications,
                             deleted_alert_logs = stats.deleted_alert_logs,
+                            deleted_automation_executions = stats.deleted_automation_executions,
                             notification_retention_days,
                             "daily retention sweep completed"
                         );

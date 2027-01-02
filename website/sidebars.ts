@@ -35,6 +35,7 @@ const sidebars: SidebarsConfig = {
         'guides/operator-workbench',
         'guides/tickets',
         'guides/approvals',
+        'guides/automation',
         'guides/archive-search',
         'guides/requester-portal',
         'guides/notifications',

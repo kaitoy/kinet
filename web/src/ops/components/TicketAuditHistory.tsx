@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fromSelectValue, toSelectValue } from '@/lib/utils';
-import { useDelayedPending } from '@/shared/DesignPrimitives';
+import { AutomationBadge, useDelayedPending } from '@/shared/DesignPrimitives';
 import { UserAvatar } from '@/shared/UserAvatar';
 import { apiFetch } from '@/shared/api';
 import type {
@@ -463,6 +463,14 @@ export function TicketAuditHistory({
                       size={20}
                     />
                     <strong className="text-sm font-semibold text-foreground">{actorName}</strong>
+                    {entry.automation_rule_name && (
+                      <>
+                        <AutomationBadge />
+                        <span className="text-xs text-muted-foreground">
+                          Rule: {entry.automation_rule_name}
+                        </span>
+                      </>
+                    )}
                     <time
                       dateTime={entry.created_at}
                       className="font-mono text-xs font-medium text-muted-foreground tabular-nums"

@@ -1,0 +1,302 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AutomationExecutionItem, AutomationRuleResponse } from '@/generated/api/types.gen';
+import { jsonResponse, pageOf } from '@/test-utils/apiResponse';
+import { selectRadixOption } from '@/test-utils/radix';
+import { clearAuthSession, setAccessToken } from '../../shared/api';
+import { DEFAULT_TICKET_SCHEMA } from '../../shared/ticketSchema';
+import type { TicketAuditLogRecord, TicketRecord, UserRecord } from '../../shared/types';
+import { AutomationRulesView } from '../components/AutomationRulesView';
+import { TicketAuditHistory } from '../components/TicketAuditHistory';
+import { resolveUsers } from '../hooks/useResolvedNames';
+import { ReadOnlyProvider } from '../readOnly';
+
+const PATH = '/api/v1/automation-rules';
+const ALICE: UserRecord = {
+  id: '01950000-0000-7000-8000-00000000a11c',
+  display_name: 'Ops Alice',
+  email: 'alice@kinet.local',
+  role: 'operator',
+  is_active: true,
+  avatar_style: 'emblem',
+  updated_at: '2026-12-05T08:00:00Z',
+};
+
+function makeRule(patch: Partial<AutomationRuleResponse> = {}): AutomationRuleResponse {
+  return {
+    id: 'rule-1',
+    name: 'Route VPN',
+    description: 'For the network team',
+    enabled: true,
+    execution_order: 0,
+    trigger_type: 'ticket_created',
+    conditions: [
+      { field: 'ticket_type', op: 'is', values: ['incident'] },
+      { field: 'title', op: 'contains', values: ['vpn', 'wifi'] },
+    ],
+    actions: [
+      { type: 'set_field', field: 'assignee_id', value: ALICE.id },
+      { type: 'add_comment', visibility: 'internal', body: 'Routed.' },
+    ],
+    created_by: 'admin',
+    updated_by: 'admin',
+    created_at: '2027-01-02T08:00:00Z',
+    updated_at: '2027-01-02T08:00:00Z',
+    ...patch,
+  };
+}
+const SECOND = makeRule({ id: 'rule-2', name: 'Escalate', execution_order: 1, enabled: false });
+
+const EXECUTION: AutomationExecutionItem = {
+  id: 'execution-1',
+  rule_id: 'rule-1',
+  rule_name: 'Route VPN',
+  ticket_id: 'ticket-1',
+  ticket_key: 'INC-7',
+  trigger_event: 'ticket_created',
+  status: 'matched',
+  actions_applied: [{ type: 'set_field', field: 'priority', before: 'low', after: 'high' }],
+  error_message: null,
+  executed_at: '2027-01-02T09:00:00Z',
+};
+
+const fetchMock = vi.fn();
+
+/** Requests other than `GET`, with their JSON bodies. */
+function requests(): { call: string; body: unknown }[] {
+  return fetchMock.mock.calls
+    .filter(([, init]) => (init?.method ?? 'GET') !== 'GET')
+    .map(([url, init]) => ({
+      call: `${init.method} ${url}`,
+      body: init.body === undefined ? undefined : JSON.parse(init.body),
+    }));
+}
+
+function renderView(readOnly = false) {
+  return render(
+    <ReadOnlyProvider value={readOnly}>
+      <AutomationRulesView operators={[ALICE]} groups={[]} schema={DEFAULT_TICKET_SCHEMA} />
+    </ReadOnlyProvider>,
+  );
+}
+
+describe('automation rules', () => {
+  beforeEach(() => {
+    setAccessToken('token');
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === `${PATH}/dry-run`) {
+        return jsonResponse({
+          ticket_id: 'ticket-1',
+          ticket_key: 'INC-7',
+          matched: true,
+          conditions: [true],
+          status: 'matched',
+          actions_applied: EXECUTION.actions_applied,
+          error_message: null,
+        });
+      }
+      if (url.startsWith(`${PATH}/executions`)) {
+        return jsonResponse(pageOf([EXECUTION]));
+      }
+      return jsonResponse(
+        (init?.method ?? 'GET') === 'GET' ? pageOf([makeRule(), SECOND]) : makeRule(),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearAuthSession();
+    vi.unstubAllGlobals();
+  });
+
+  it('describes rules and switches, moves, and deletes them', async () => {
+    renderView();
+    const first = await screen.findByLabelText('Rule Route VPN');
+    expect(within(first).getByText('When a ticket is created')).toBeTruthy();
+    expect(within(first).getByText('Ticket type is Incident')).toBeTruthy();
+    expect(within(first).getByText('Title contains vpn or wifi')).toBeTruthy();
+    expect(within(first).getByText('Set Assignee to Ops Alice')).toBeTruthy();
+    expect(within(first).getByText('Add an internal comment: Routed.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable Escalate' }));
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0]).toMatchObject({
+      call: `PUT ${PATH}/rule-2`,
+      body: { name: 'Escalate', enabled: true, conditions: SECOND.conditions },
+    });
+
+    const up = screen.getByRole<HTMLButtonElement>('button', { name: 'Move Route VPN up' });
+    expect(up.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Move Escalate up' }));
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    expect(requests()[1]).toEqual({
+      call: `POST ${PATH}/reorder`,
+      body: { ids: ['rule-2', 'rule-1'] },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Route VPN' }));
+    await waitFor(() => expect(requests()).toHaveLength(3));
+    expect(requests()[2].call).toBe(`DELETE ${PATH}/rule-1`);
+  });
+
+  it('builds a rule from conditions and actions', async () => {
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: 'New Rule' }));
+    const form = screen.getByRole('form', { name: 'New automation rule' });
+    const save = within(form).getByRole<HTMLButtonElement>('button', { name: 'Save Rule' });
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Urgent' } });
+    expect(save.disabled).toBe(true);
+    selectRadixOption('When', 'A comment is added', form);
+
+    fireEvent.click(within(form).getByRole('button', { name: 'Add Condition' }));
+    const first = within(form).getByRole('group', { name: 'Condition 1' });
+    selectRadixOption('Field', 'Ticket type', first);
+    fireEvent.click(within(first).getByRole('checkbox', { name: 'Incident' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Add Condition' }));
+    const second = within(form).getByRole('group', { name: 'Condition 2' });
+    selectRadixOption('Field', 'Title', second);
+    selectRadixOption('Comparison', 'contains', second);
+    fireEvent.change(within(second).getByLabelText('Values, one per line'), {
+      target: { value: 'vpn\n\n wifi ' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add Condition' }));
+    const third = within(form).getByRole('group', { name: 'Condition 3' });
+    selectRadixOption('Field', 'Comment author', third);
+    fireEvent.click(within(third).getByRole('checkbox', { name: 'Requester' }));
+
+    fireEvent.click(within(form).getByRole('button', { name: 'Add Field Change' }));
+    const change = within(form).getByRole('group', { name: 'Action 1' });
+    selectRadixOption('Field', 'Status', change);
+    // Only statuses of the chosen ticket type are offered.
+    fireEvent.click(within(change).getByRole('combobox', { name: 'New value' }));
+    expect(screen.queryByRole('option', { name: 'Answered' })).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: 'In Progress' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Add Comment' }));
+    const comment = within(form).getByRole('group', { name: 'Action 2' });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(within(comment).getByLabelText('Comment'), { target: { value: 'On it' } });
+
+    fireEvent.click(save);
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0]).toEqual({
+      call: `POST ${PATH}`,
+      body: {
+        name: 'Urgent',
+        description: '',
+        enabled: true,
+        trigger_type: 'comment_added',
+        conditions: [
+          { field: 'ticket_type', op: 'is', values: ['incident'] },
+          { field: 'title', op: 'contains', values: ['vpn', 'wifi'] },
+          { field: 'comment_author', op: 'is', values: ['requester'] },
+        ],
+        actions: [
+          { type: 'set_field', field: 'status', value: 'in_progress' },
+          { type: 'add_comment', visibility: 'internal', body: 'On it' },
+        ],
+      },
+    });
+  });
+
+  it('keeps a rule as it is when it is edited and saved', async () => {
+    const rule = makeRule({
+      conditions: [
+        { field: 'assignee_group_id', op: 'is_empty', values: [] },
+        { field: 'details.severity', op: 'is_not', values: ['sev4'] },
+      ],
+      actions: [
+        { type: 'set_field', field: 'assignee_id', value: null },
+        { type: 'set_field', field: 'details.severity', value: 'sev1' },
+      ],
+    });
+    fetchMock.mockImplementation(async (url: string) =>
+      jsonResponse(pageOf<unknown>(url.startsWith(`${PATH}/executions`) ? [] : [rule])),
+    );
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Route VPN' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Rule' }));
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0].body).toMatchObject({
+      description: rule.description,
+      conditions: rule.conditions,
+      actions: rule.actions,
+    });
+  });
+
+  it('tries a rule on a ticket without saving it', async () => {
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Route VPN' }));
+    const form = screen.getByRole('form', { name: 'Edit Route VPN' });
+    fireEvent.change(within(form).getByLabelText('Ticket key'), { target: { value: 'INC-7' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Test' }));
+    const result = await within(form).findByRole('status');
+    expect(result.textContent).toContain('The rule would change INC-7');
+    expect(result.textContent).toContain('Priority: Low → High');
+    expect(requests()).toHaveLength(1);
+    expect(requests()[0]).toMatchObject({
+      call: `POST ${PATH}/dry-run`,
+      body: { ticket_key: 'INC-7', rule: { name: 'Route VPN', trigger_type: 'ticket_created' } },
+    });
+  });
+
+  it('shows what rules did', async () => {
+    renderView();
+    const table = await screen.findByRole('table', { name: 'Recent runs' });
+    expect(await within(table).findByText('INC-7')).toBeTruthy();
+    expect(within(table).getByText('Priority: Low → High')).toBeTruthy();
+    expect(within(table).getByText('Applied')).toBeTruthy();
+  });
+
+  it('offers no changes while the workbench is read-only', async () => {
+    renderView(true);
+    await screen.findByLabelText('Rule Route VPN');
+    for (const name of ['New Rule', 'Edit Route VPN', 'Delete Route VPN', 'Move Escalate up']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.getByText('Disabled')).toBeTruthy();
+  });
+
+  it('marks changes by rules in the history of a ticket', async () => {
+    const entry = (id: string, patch: Partial<TicketAuditLogRecord>): TicketAuditLogRecord => ({
+      id,
+      ticket_id: 'ticket-1',
+      actor_id: ALICE.id,
+      actor_display_name: 'Ops Alice',
+      action: 'updated',
+      diffs: {},
+      request_id: null,
+      created_at: '2027-01-02T08:00:00Z',
+      ...patch,
+    });
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(
+        pageOf([
+          entry('1', { actor_display_name: 'Automation', automation_rule_name: 'Route VPN' }),
+          entry('2', {}),
+        ]),
+      ),
+    );
+    render(
+      <TicketAuditHistory
+        ticket={{ id: 'ticket-1', ticket_type: 'incident' } as TicketRecord}
+        active
+        usersById={new Map()}
+      />,
+    );
+    expect(await screen.findByText('Rule: Route VPN')).toBeTruthy();
+    expect(screen.getAllByText(/^Rule: /)).toHaveLength(1);
+  });
+
+  it('knows which resolved user is the automation account', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse([
+        { id: 'auto', display_name: 'Automation', avatar_style: 'emblem', is_automation: true },
+      ]),
+    );
+    expect((await resolveUsers(['auto'])).get('auto')?.is_automation).toBe(true);
+  });
+});

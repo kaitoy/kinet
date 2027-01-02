@@ -1,11 +1,11 @@
 ---
 title: 管理機能
-description: ユーザー・ロール・パスワード・ユーザーグループ・チケットキュー・承認ポリシー、実行時のカスタムチケット項目、およびメール配信キューの管理。
+description: ユーザー・ロール・パスワード・ユーザーグループ・チケットキュー・承認ポリシー・自動化ルール、実行時のカスタムチケット項目、およびメール配信キューの管理。
 ---
 
 # 管理機能
 
-管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**Security**、**User Groups**、**Queues**、**Approval Policies**、**Ticket Fields**、**API Keys & Alerts**、**Delivery Queue** の 8 つの管理画面を利用できます。管理できるのは自分の[テナント](../concepts/tenants.md)だけです。テナントそのものとメールサーバーの管理は[プラットフォーム管理](./platform-administration.md)で行います。
+管理者（`admin` ロール）は、Operator Workbench 左サイドバーの **Administration** 配下にある **Users**、**Security**、**User Groups**、**Queues**、**Approval Policies**、**Automation Rules**、**Ticket Fields**、**API Keys & Alerts**、**Delivery Queue** の 9 つの管理画面を利用できます。管理できるのは自分の[テナント](../concepts/tenants.md)だけです。テナントそのものとメールサーバーの管理は[プラットフォーム管理](./platform-administration.md)で行います。
 
 ## ユーザー管理 {#user-management}
 
@@ -70,6 +70,10 @@ description: ユーザー・ロール・パスワード・ユーザーグルー�
 ## 承認ポリシー {#approval-policies}
 
 **Administration → Approval Policies**（`POL`）では、Change Request と Request が特定のステータスへ進む前に承認を必須にできます。設定項目は[承認](./approvals.md#policies)を参照してください。
+
+## 自動化ルール {#automation-rules}
+
+**Administration → Automation Rules**（`AUT`）では、チケットの割り当て、変更、コメントを自動化できます。きっかけ、条件、アクションの説明と設定例は[自動化ルール](./automation.md)を参照してください。
 
 ## チケット項目のカスタマイズ {#ticket-fields-customization}
 

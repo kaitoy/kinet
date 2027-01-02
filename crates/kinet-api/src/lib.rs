@@ -8,6 +8,8 @@ pub mod approvals;
 /// Ticket and comment file attachments backed by S3-compatible object storage.
 pub mod attachments;
 pub mod auth;
+/// Automation rules that change tickets by themselves.
+pub mod automation;
 /// Platform-scoped CAPTCHA settings and server-side verification for self-service sign-up.
 pub mod captcha;
 pub mod config;
@@ -162,6 +164,7 @@ pub fn build_router(state: AppState) -> Router {
             state.config.attachment_part_bytes,
         ))
         .merge(auth::routes::router())
+        .merge(automation::router())
         .merge(captcha::router())
         .merge(groups::router())
         .merge(notifications::router())
