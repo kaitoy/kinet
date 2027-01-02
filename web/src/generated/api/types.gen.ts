@@ -4295,6 +4295,11 @@ export type AutomationRuleRequest = {
      * What sets the rule off.
      */
     trigger_type: AutomationTrigger;
+    /**
+     * `updated_at` of the rule that this one was made from. If given, a rule that has changed since
+     * then is not replaced.
+     */
+    updated_at?: string | null;
 };
 
 /**
@@ -9380,6 +9385,10 @@ export type AutomationRulesUpdateErrors = {
      * Rule not found
      */
     404: ErrorResponse;
+    /**
+     * The rule has changed since `updated_at`
+     */
+    409: ErrorResponse;
 };
 
 export type AutomationRulesUpdateError = AutomationRulesUpdateErrors[keyof AutomationRulesUpdateErrors];

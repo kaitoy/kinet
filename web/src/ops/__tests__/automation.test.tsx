@@ -225,6 +225,82 @@ describe('automation rules', () => {
     });
   });
 
+  it('keeps open forms when another rule is switched, moved, or deleted', async () => {
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: 'New Rule' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Route VPN' }));
+    for (const form of ['New automation rule', 'Edit Route VPN']) {
+      const name = within(screen.getByRole('form', { name: form })).getByLabelText('Name');
+      fireEvent.change(name, { target: { value: 'Half-written' } });
+    }
+    const others: [string, string][] = [
+      ['switch', 'Enable Escalate'],
+      ['button', 'Move Escalate up'],
+      ['button', 'Delete Escalate'],
+    ];
+    for (const [index, [role, name]] of others.entries()) {
+      const control = screen.getByRole<HTMLButtonElement>(role, { name });
+      await waitFor(() => expect(control.disabled).toBe(false));
+      const loads = () => fetchMock.mock.calls.filter(([url]) => url.includes('limit=100')).length;
+      const before = loads();
+      fireEvent.click(control);
+      await waitFor(() => expect(loads()).toBe(before + 1));
+      expect(requests()).toHaveLength(index + 1);
+      expect(screen.getAllByDisplayValue('Half-written')).toHaveLength(2);
+    }
+
+    // Saving closes only the form that was saved.
+    const edit = screen.getByRole('form', { name: 'Edit Route VPN' });
+    fireEvent.click(within(edit).getByRole('button', { name: 'Save Rule' }));
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit Route VPN' })).toBeNull());
+    expect(screen.getByRole('form', { name: 'New automation rule' })).toBeTruthy();
+  });
+
+  it('does not overwrite what another admin changed meanwhile', async () => {
+    let rule = SECOND;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse({ code: 'conflict', message: 'the rule has changed meanwhile' }, 409);
+      }
+      return jsonResponse(pageOf<unknown>(url.startsWith(`${PATH}/executions`) ? [] : [rule]));
+    });
+    renderView();
+    const toggle = await screen.findByRole('switch', { name: 'Enable Escalate' });
+    rule = { ...SECOND, name: 'Escalate now', updated_at: '2027-01-02T10:00:00Z' };
+    fireEvent.click(toggle);
+    expect(await screen.findByText(/the rule has changed meanwhile/)).toBeTruthy();
+    expect(requests()[0].body).toMatchObject({ updated_at: SECOND.updated_at });
+
+    // The list shows the newer rule, and the next try is based on it.
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Escalate now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Rule' }));
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    expect(requests()[1].body).toMatchObject({ updated_at: rule.updated_at });
+  });
+
+  it('can set options of a multi-select field that a rule clears', async () => {
+    const schema = {
+      fields: DEFAULT_TICKET_SCHEMA.fields.map((field) =>
+        field.field_key === 'severity' ? { ...field, field_kind: 'multi_select' as const } : field,
+      ),
+    };
+    const rule = makeRule({
+      actions: [{ type: 'set_field', field: 'details.severity', value: null }],
+    });
+    fetchMock.mockImplementation(async (url: string) =>
+      jsonResponse(pageOf<unknown>(url.startsWith(`${PATH}/executions`) ? [] : [rule])),
+    );
+    render(<AutomationRulesView operators={[ALICE]} groups={[]} schema={schema} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Route VPN' }));
+    const action = screen.getByRole('group', { name: 'Action 1' });
+    fireEvent.click(within(action).getByRole('checkbox', { name: /sev1/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Rule' }));
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0].body).toMatchObject({
+      actions: [{ type: 'set_field', field: 'details.severity', value: ['sev1'] }],
+    });
+  });
+
   it('tries a rule on a ticket without saving it', async () => {
     renderView();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Route VPN' }));

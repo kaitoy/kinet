@@ -63,6 +63,8 @@ The changes of a rule can set off other rules. To keep rules from setting each o
 
 Switch a rule off to pause it. A tenant can have up to 100 rules.
 
+If another administrator has changed a rule since you opened it, your change is refused and the list shows the newer rule. Cancel the form if it is open, and start again from there.
+
 ## Seeing what rules did {#history}
 
 - **On a ticket**: Comments by rules carry an **Automation** badge. The [audit history](./tickets.md#inspecting-audit-history) also names the rule, even after it has been deleted.

@@ -296,7 +296,9 @@ async fn check_condition(
                 schema.validate_status(ticket_type, value, None)
             })?,
             Field::Priority => schema.validate_priority(value, None)?,
-            Field::Assignee => ensure_assignable(tx, tenant_id, parse_uuid(name, value)?).await?,
+            Field::Assignee => {
+                ensure_active_assignee(tx, tenant_id, parse_uuid(name, value)?).await?;
+            }
             Field::AssigneeGroup => {
                 ensure_active_group(tx, tenant_id, parse_uuid(name, value)?).await?;
             }
@@ -345,7 +347,7 @@ async fn check_change(
             schema.validate_priority(priority, None)
         }
         (Some(Field::Assignee), Value::String(id)) => {
-            ensure_assignable(tx, tenant_id, parse_uuid(field, id)?).await
+            ensure_active_assignee(tx, tenant_id, parse_uuid(field, id)?).await
         }
         (Some(Field::AssigneeGroup), Value::String(id)) => {
             ensure_active_group(tx, tenant_id, parse_uuid(field, id)?).await
@@ -377,7 +379,27 @@ fn any_type(
     result
 }
 
-fn parse_uuid(field: &str, value: &str) -> Result<Uuid, ApiError> {
+/// Check that rules can assign tickets to a user. Stricter than for people, who may upload a change
+/// that they made offline before the user was deactivated.
+pub(super) async fn ensure_active_assignee(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    ensure_assignable(tx, tenant_id, user_id).await?;
+    let active: bool =
+        sqlx::query_scalar("SELECT is_active FROM users WHERE id = $1 AND tenant_id = $2")
+            .bind(user_id)
+            .bind(tenant_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    if !active {
+        return invalid(format!("referenced assignee_id '{user_id}' is inactive"));
+    }
+    Ok(())
+}
+
+pub(super) fn parse_uuid(field: &str, value: &str) -> Result<Uuid, ApiError> {
     Uuid::from_str(value).or_else(|_| invalid(format!("'{field}' must be a UUID")))
 }
 

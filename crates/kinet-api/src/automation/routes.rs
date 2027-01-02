@@ -124,6 +124,10 @@ pub struct AutomationRuleRequest {
     pub conditions: Vec<AutomationCondition>,
     /// What the rule does (1..=20).
     pub actions: Vec<AutomationAction>,
+    /// `updated_at` of the rule that this one was made from. If given, a rule that has changed since
+    /// then is not replaced.
+    #[serde(default)]
+    pub updated_at: Option<DateTime<Utc>>,
 }
 
 /// Request payload for `POST /api/v1/automation-rules/reorder`.
@@ -266,6 +270,7 @@ pub async fn create_rule(
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Admin role required", body = ErrorResponse),
         (status = 404, description = "Rule not found", body = ErrorResponse),
+        (status = 409, description = "The rule has changed since `updated_at`", body = ErrorResponse),
     )
 )]
 pub async fn update_rule(
@@ -289,6 +294,21 @@ async fn save_rule(
     let name = validate_name(&req.name)?;
     let description = validate_description(&req.description)?;
     let mut tx = state.pool.begin().await?;
+    if let Some(rule_id) = existing {
+        let updated_at: DateTime<Utc> = sqlx::query_scalar(
+            "SELECT updated_at FROM automation_rules WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
+        )
+        .bind(rule_id)
+        .bind(admin.tenant_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+        if req.updated_at.is_some_and(|loaded| loaded != updated_at) {
+            return Err(ApiError::BusinessConflict(
+                "the rule has changed meanwhile; load it again before you change it".to_string(),
+            ));
+        }
+    }
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, admin.tenant_id).await?;
     validate(
         &mut tx,
@@ -341,9 +361,8 @@ async fn save_rule(
         .bind(SqlJson(req.conditions))
         .bind(SqlJson(req.actions))
         .bind(admin.user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+        .fetch_one(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(rule)
 }

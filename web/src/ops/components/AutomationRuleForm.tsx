@@ -363,6 +363,9 @@ function ActionRow({ name, action, fields, onChange, onRemove }: ActionRowProps)
   const field = fields.find((candidate) => candidate.key === action.field);
   const options = field?.options ?? [];
   const setValue = (value: string | string[]) => onChange({ ...action, value });
+  const { value } = action;
+  // A multi-select field that the rule clears has no list of values yet.
+  const isList = Array.isArray(value) || field?.kind === 'multi_select';
   return (
     <Row name={name} onRemove={onRemove}>
       <OptionSelect
@@ -378,11 +381,11 @@ function ActionRow({ name, action, fields, onChange, onRemove }: ActionRowProps)
           })
         }
       />
-      {Array.isArray(action.value) ? (
+      {isList ? (
         <OptionChecklist
           label="New value"
           options={options}
-          value={action.value}
+          value={Array.isArray(value) ? value : []}
           onChange={setValue}
         />
       ) : options.length > 0 ? (
@@ -390,7 +393,7 @@ function ActionRow({ name, action, fields, onChange, onRemove }: ActionRowProps)
           id={`${id}-value`}
           label="New value"
           emptyLabel={field?.clearable ? 'Nothing (clear the field)' : undefined}
-          value={action.value}
+          value={value}
           options={options}
           onChange={setValue}
         />
@@ -403,7 +406,7 @@ function ActionRow({ name, action, fields, onChange, onRemove }: ActionRowProps)
               type={field.kind === 'number' ? 'number' : 'text'}
               step="any"
               placeholder={field.clearable ? 'Empty clears the field' : undefined}
-              value={action.value}
+              value={value}
               onChange={(event) => setValue(event.target.value)}
             />
           </div>

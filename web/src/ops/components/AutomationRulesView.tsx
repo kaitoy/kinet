@@ -7,6 +7,7 @@ import { RetryAlert } from '@/components/ui/retry-alert';
 import { Switch } from '@/components/ui/switch';
 import type {
   AutomationExecutionItem,
+  AutomationRuleRequest,
   AutomationRuleResponse,
   AutomationStatus,
 } from '@/generated/api/types.gen';
@@ -122,11 +123,23 @@ export function AutomationRulesView({
   const columns = useMemo(() => executionColumns(fields), [fields]);
   const rules = list.data?.items ?? [];
 
-  async function save(path: string, method: string, body?: unknown) {
-    if (await run(path, method, body)) {
+  /** Leaves open forms alone, since the change may be about another rule. */
+  async function save(path: string, method: string, body?: unknown): Promise<boolean> {
+    const saved = await run(path, method, body);
+    // Also after a failure, which can mean that someone else has changed the rules.
+    list.reload();
+    return saved;
+  }
+
+  async function create(body: AutomationRuleRequest) {
+    if (await save(PATH, 'POST', body)) {
       setCreating(false);
-      setEditingId(null);
-      list.reload();
+    }
+  }
+
+  async function update(id: string, body: AutomationRuleRequest) {
+    if (await save(`${PATH}/${id}`, 'PUT', body)) {
+      setEditingId((current) => (current === id ? null : current));
     }
   }
 
@@ -137,8 +150,8 @@ export function AutomationRulesView({
   }
 
   function toggle(rule: AutomationRuleResponse, enabled: boolean) {
-    const { name, description, trigger_type, conditions, actions } = rule;
-    const body = { name, description, enabled, trigger_type, conditions, actions };
+    const { name, description, trigger_type, conditions, actions, updated_at } = rule;
+    const body = { name, description, enabled, trigger_type, conditions, actions, updated_at };
     void save(`${PATH}/${rule.id}`, 'PUT', body);
   }
 
@@ -161,7 +174,7 @@ export function AutomationRulesView({
               initial={EMPTY_RULE}
               {...{ schema, operators, groups, pending }}
               onCancel={() => setCreating(false)}
-              onSubmit={(body) => void save(PATH, 'POST', body)}
+              onSubmit={(body) => void create(body)}
             />
           ) : (
             <div>
@@ -192,7 +205,7 @@ export function AutomationRulesView({
                   initial={draftFromRule(rule)}
                   {...{ schema, operators, groups, pending }}
                   onCancel={() => setEditingId(null)}
-                  onSubmit={(body) => void save(`${PATH}/${rule.id}`, 'PUT', body)}
+                  onSubmit={(body) => void update(rule.id, body)}
                 />
               ) : (
                 <div className="flex flex-wrap items-start justify-between gap-2">

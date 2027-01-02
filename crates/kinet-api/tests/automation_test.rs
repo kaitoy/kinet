@@ -833,3 +833,124 @@ async fn unexpected_errors_are_retried_and_then_fail_only_their_rule(pool: PgPoo
     assert_eq!(executions[1].1, "matched");
     assert_eq!(w.field::<String>(ticket, "priority").await, "low");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn nobody_can_take_the_address_of_the_automation_account(pool: PgPool) {
+    let w = World::new(pool).await;
+    let email = " Automation@Service.invalid";
+    let user = json!({
+        "display_name": "Mallory", "email": email, "role": "operator",
+        "password": "Password123!Password",
+    });
+    let (status, body) = w.admin_call(Method::POST, "/api/v1/users", user).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let uri = format!("/api/v1/users/{}", w.operator.id);
+    let (status, body) = w
+        .admin_call(Method::PATCH, &uri, json!({ "email": email }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn rules_do_not_assign_tickets_to_deactivated_users(pool: PgPool) {
+    let w = World::new(pool).await;
+    let actions = json!([set("assignee_id", json!(w.operator.id))]);
+    let rule = w.rule("ticket_created", json!([]), actions.clone()).await;
+    let ticket = w.ticket("incident", json!({})).await;
+    sqlx::query("UPDATE users SET is_active = FALSE WHERE id = $1")
+        .bind(w.operator.id)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    w.run().await;
+    assert_eq!(w.field::<Option<Uuid>>(ticket, "assignee_id").await, None);
+    let executions = w.executions().await;
+    assert_eq!(executions[0].1, "failed");
+    let message = executions[0].2.as_ref().unwrap();
+    assert!(message.contains("inactive"), "{message}");
+
+    // Such a rule can be switched off, but not saved as it is.
+    let uri = format!("{RULES}/{rule}");
+    for conditions in [
+        json!([]),
+        json!([when("assignee_id", "is", json!([w.operator.id]))]),
+    ] {
+        let mut body = rule_body("ticket_created", conditions, actions.clone());
+        let (status, _) = w.admin_call(Method::PUT, &uri, body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        body["enabled"] = json!(false);
+        let (status, _) = w.admin_call(Method::PUT, &uri, body).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_status_changed_by_approvals_is_reported(pool: PgPool) {
+    let w = World::new(pool).await;
+    let policy = json!({
+        "name": "CAB", "ticket_type": "change_request", "criteria": { "risk_level": "high" },
+        "trigger_status": "submitted", "gated_statuses": ["scheduled"],
+        "quorum_mode": "any", "approver_user_ids": [w.admin.id],
+    });
+    let (status, body) = w
+        .admin_call(Method::POST, "/api/v1/approval-policies", policy)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let ticket = w
+        .ticket("change_request", json!({ "status": "scheduled" }))
+        .await;
+    let key: String = w.field(ticket, "ticket_key").await;
+
+    // The policy now applies, so the ticket goes back for approval.
+    let actions = json!([set("details.risk_level", json!("high")), note("Risky")]);
+    let expected = json!([
+        { "type": "set_field", "field": "details.risk_level", "before": null, "after": "high" },
+        { "type": "set_field", "field": "status", "before": "scheduled", "after": "submitted" },
+        { "type": "add_comment", "visibility": "internal", "body": "Risky" },
+    ]);
+    let body = json!({
+        "ticket_key": key, "rule": rule_body("ticket_updated", json!([]), actions.clone()),
+    });
+    let (_, result) = w
+        .admin_call(Method::POST, &format!("{RULES}/dry-run"), body)
+        .await;
+    assert_eq!(result["actions_applied"], expected, "{result}");
+
+    w.rule("ticket_updated", json!([]), actions).await;
+    w.patch(ticket, json!({ "priority": "low" })).await;
+    w.run().await;
+    assert_eq!(w.field::<String>(ticket, "status").await, "submitted");
+    let uri = format!("{RULES}/executions?q=status:eq:matched");
+    let (_, page) = w.admin_call(Method::GET, &uri, Value::Null).await;
+    assert_eq!(page["items"][0]["actions_applied"], expected, "{page}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn an_outdated_copy_of_a_rule_does_not_overwrite_newer_changes(pool: PgPool) {
+    let w = World::new(pool).await;
+    let rule = w
+        .rule("ticket_created", json!([]), json!([note("old")]))
+        .await;
+    let uri = format!("{RULES}/{rule}");
+    let (_, page) = w.admin_call(Method::GET, RULES, Value::Null).await;
+    let loaded = page["items"][0]["updated_at"].clone();
+
+    let mut newer = rule_body("ticket_created", json!([]), json!([note("new")]));
+    newer["updated_at"] = loaded.clone();
+    let (status, saved) = w.admin_call(Method::PUT, &uri, newer.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    let mut outdated = rule_body("ticket_created", json!([]), json!([note("old")]));
+    outdated["updated_at"] = loaded;
+    let (status, body) = w.admin_call(Method::PUT, &uri, outdated).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (_, page) = w.admin_call(Method::GET, RULES, Value::Null).await;
+    assert_eq!(page["items"][0]["actions"], json!([note("new")]));
+
+    newer["updated_at"] = saved["updated_at"].clone();
+    let (status, _) = w.admin_call(Method::PUT, &uri, newer.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let missing = format!("{RULES}/{}", Uuid::now_v7());
+    let (status, _) = w.admin_call(Method::PUT, &missing, newer).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

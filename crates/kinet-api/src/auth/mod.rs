@@ -161,12 +161,19 @@ pub fn normalize_email(email: &str) -> String {
 /// Longest address allowed by RFC 5321.
 const MAX_EMAIL_CHARS: usize = 254;
 
+/// End of the addresses of service accounts, which can never receive mail.
+const SERVICE_EMAIL_SUFFIX: &str = "@service.invalid";
+
 /// Normalize an email address with [`normalize_email`], rejecting one that mail cannot be sent to.
 ///
-/// Strict, because `a<victim@example.com>` would pass a looser check and reach the victim.
+/// Strict, because `a<victim@example.com>` would pass a looser check and reach the victim. Addresses
+/// of service accounts are rejected too, so that nobody can take one before its account exists.
 pub(crate) fn validate_and_normalize_email(raw: &str) -> Result<String, ApiError> {
     let email = normalize_email(raw);
-    if email.len() > MAX_EMAIL_CHARS || email.parse::<lettre::Address>().is_err() {
+    if email.len() > MAX_EMAIL_CHARS
+        || email.ends_with(SERVICE_EMAIL_SUFFIX)
+        || email.parse::<lettre::Address>().is_err()
+    {
         return Err(ApiError::Validation(
             "a valid email address is required".to_string(),
         ));

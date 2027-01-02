@@ -4332,6 +4332,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The rule has changed since `updated_at`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -19764,6 +19774,14 @@
           "trigger_type": {
             "$ref": "#/components/schemas/AutomationTrigger",
             "description": "What sets the rule off."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`updated_at` of the rule that this one was made from. If given, a rule that has changed since\nthen is not replaced."
           }
         },
         "additionalProperties": false

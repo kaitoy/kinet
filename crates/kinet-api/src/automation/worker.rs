@@ -7,6 +7,7 @@
 //! from a change by a person or an integration, a rule runs at most once per ticket, and at most
 //! [`MAX_DEPTH`] rules run one after another.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +18,10 @@ use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::rules::{evaluate, AutomationAction, AutomationCondition, AutomationTrigger, Facts};
+use super::rules::{
+    ensure_active_assignee, evaluate, parse_uuid, AutomationAction, AutomationCondition,
+    AutomationTrigger, Facts,
+};
 use super::{automation_user, set_origin};
 use crate::auth::{Role, TenantUser};
 use crate::config::Config;
@@ -174,6 +178,24 @@ impl TicketRow {
     }
 }
 
+/// What differs between two states of a ticket.
+fn field_changes(before: &TicketRow, after: &TicketRow) -> Vec<AppliedAction> {
+    let (before, after) = (before.facts(None), after.facts(None));
+    let fields: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+    fields
+        .into_iter()
+        .filter_map(|field| {
+            let value = |facts: &Facts| facts.get(field).cloned().unwrap_or_default();
+            let (before, after) = (value(&before), value(&after));
+            (before != after).then(|| AppliedAction::SetField {
+                field: field.clone(),
+                before: truncate_audit_diffs(&before),
+                after: truncate_audit_diffs(&after),
+            })
+        })
+        .collect()
+}
+
 /// Whether the domain rules refused a change, and would again.
 fn is_refusal(err: &ApiError) -> bool {
     matches!(
@@ -297,32 +319,30 @@ impl<'a> Runner<'a> {
         ticket: &TicketRow,
         facts: &Facts,
     ) -> Result<Vec<AppliedAction>, ApiError> {
-        let mut applied = Vec::new();
         let mut data = Map::new();
         let mut details = Map::new();
         for action in actions {
             let AutomationAction::SetField { field, value } = action else {
                 continue;
             };
-            let before = facts.get(field).cloned().unwrap_or_default();
-            if before == *value {
+            if facts.get(field).unwrap_or(&Value::Null) == value {
                 continue;
+            }
+            if let ("assignee_id", Value::String(id)) = (field.as_str(), value) {
+                let user_id = parse_uuid(field, id)?;
+                ensure_active_assignee(tx, self.user.tenant_id, user_id).await?;
             }
             match field.strip_prefix("details.") {
                 Some(key) => details.insert(key.to_string(), value.clone()),
                 None => data.insert(field.clone(), value.clone()),
             };
-            applied.push(AppliedAction::SetField {
-                field: field.clone(),
-                before: truncate_audit_diffs(&before),
-                after: truncate_audit_diffs(value),
-            });
         }
         if !details.is_empty() {
             data.insert("details".to_string(), Value::Object(details));
         }
 
         let mut ops = Vec::new();
+        let mut comments = Vec::new();
         if !data.is_empty() {
             ops.push(edit_op(ticket.id, ticket.version, data));
         }
@@ -331,12 +351,16 @@ impl<'a> Runner<'a> {
                 continue;
             };
             ops.push(comment_op(ticket.id, *visibility, body)?);
-            applied.push(AppliedAction::AddComment {
+            comments.push(AppliedAction::AddComment {
                 visibility: *visibility,
                 body: truncate_audit_text(body),
             });
         }
         apply_ops_with_schema(tx, &self.schema, self.config, self.user, None, &ops).await?;
+        // Not what the rule asked for: an edit can also send the ticket back for approval.
+        let after = TicketRow::lock(tx, self.user.tenant_id, ticket.id).await?;
+        let mut applied = field_changes(ticket, &after);
+        applied.extend(comments);
         Ok(applied)
     }
 }

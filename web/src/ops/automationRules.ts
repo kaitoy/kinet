@@ -259,6 +259,8 @@ export interface RuleDraft {
   trigger_type: AutomationTrigger;
   conditions: ConditionDraft[];
   actions: ActionDraft[];
+  /** Version of the existing rule that is being edited. */
+  updated_at?: string;
 }
 
 /** Form state of a new rule. */
@@ -293,6 +295,7 @@ export function draftFromRule(rule: AutomationRuleResponse): RuleDraft {
         : String(action.value ?? '');
       return { key, type: action.type, field: action.field, value };
     }),
+    updated_at: rule.updated_at,
   };
 }
 
@@ -332,6 +335,7 @@ export function draftToRequest(
       const field = fields.find((candidate) => candidate.key === action.field);
       return { type: action.type, field: action.field, value: toFieldValue(field, action.value) };
     }),
+    updated_at: draft.updated_at,
   };
 }
 
