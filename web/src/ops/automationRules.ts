@@ -61,6 +61,22 @@ export const VISIBILITY_OPTIONS: readonly TableHeaderFilterOption[] = [
   { value: 'public', label: 'Public' },
 ];
 
+/** Ticket types, as choices. */
+export const TICKET_TYPE_OPTIONS: readonly TableHeaderFilterOption[] = TICKET_TYPES.map((type) => ({
+  value: type,
+  label: TICKET_TYPE_LABELS[type],
+}));
+
+/** Users, as choices. */
+export function userOptions(users: readonly UserRecord[]): TableHeaderFilterOption[] {
+  return users.map((user) => ({ value: user.id, label: user.display_name }));
+}
+
+/** User groups, as choices. */
+export function groupOptions(groups: readonly UserGroupRecord[]): TableHeaderFilterOption[] {
+  return groups.map((group) => ({ value: group.id, label: group.name }));
+}
+
 /** Whether conditions with this comparison have values. */
 export function opHasValues(op: ConditionOp): boolean {
   return op !== 'is_empty' && op !== 'is_not_empty';
@@ -113,7 +129,6 @@ export function ruleFields(
 ): RuleField[] {
   const select = { kind: 'select' as const, searchable: false, writable: true, clearable: false };
   const text = { kind: 'text' as const, options: [], searchable: true, writable: false, clearable: false };
-  const all = { includeInactive: true };
   const details = new Map<string, RuleField>();
   for (const type of ticketTypes) {
     for (const field of getDetailFields(schema, type)) {
@@ -143,28 +158,28 @@ export function ruleFields(
       key: 'ticket_type',
       label: 'Ticket type',
       writable: false,
-      options: TICKET_TYPES.map((type) => ({ value: type, label: TICKET_TYPE_LABELS[type] })),
+      options: TICKET_TYPE_OPTIONS,
     },
     { ...select, key: 'status', label: 'Status', options: statusChoices(schema, ticketTypes) },
     {
       ...select,
       key: 'priority',
       label: 'Priority',
-      options: getPriorityOptions(schema, all).map(toOption),
+      options: getPriorityOptions(schema, { includeInactive: true }).map(toOption),
     },
     {
       ...select,
       key: 'assignee_id',
       label: 'Assignee',
       clearable: true,
-      options: operators.map((user) => ({ value: user.id, label: user.display_name })),
+      options: userOptions(operators),
     },
     {
       ...select,
       key: 'assignee_group_id',
       label: 'Group',
       clearable: true,
-      options: groups.map((group) => ({ value: group.id, label: group.name })),
+      options: groupOptions(groups),
     },
     { ...text, key: 'requester_email_domain', label: 'Requester email domain' },
     { ...text, key: 'title', label: 'Title' },
@@ -252,13 +267,17 @@ export function describeAction(fields: readonly RuleField[], action: AutomationA
     case 'update_linked_tickets': {
       const types = (action.ticket_types ?? []).map((type) => TICKET_TYPE_LABELS[type]);
       const links = (action.link_types ?? []).map(formatSnakeLabel);
-      const which = [types.join(' or '), links.length > 0 && `(${links.join(' or ')})`];
+      const target = [
+        'On linked',
+        types.join(' or '),
+        'tickets',
+        links.length > 0 && `(${links.join(' or ')})`,
+      ];
       const changes = [
         action.status && `set Status to ${valueLabel(fields, 'status', action.status)}`,
         action.comment && `add ${describeComment(action.comment)}`,
       ];
-      const target = ['On linked', which[0], 'tickets', which[1]].filter(Boolean).join(' ');
-      return `${target}: ${changes.filter(Boolean).join(', ')}`;
+      return `${target.filter(Boolean).join(' ')}: ${changes.filter(Boolean).join(', ')}`;
     }
     case 'notify': {
       const names = [
@@ -270,7 +289,7 @@ export function describeAction(fields: readonly RuleField[], action: AutomationA
   }
 }
 
-/** Something that a rule did, in words. */
+/** Something that a rule did, in words. `fields` are the same as for {@link describeAction}. */
 export function describeApplied(fields: readonly RuleField[], applied: AppliedAction): string {
   const change = (key: string, before: unknown, after: unknown) =>
     `${ruleFieldLabel(fields, key)}: ${valueLabel(fields, key, before)} → ${valueLabel(fields, key, after)}`;
@@ -300,8 +319,8 @@ export interface ConditionDraft {
   values: string[];
 }
 
-/** Action being edited. Field values are texts, or lists of them for `multi_select` fields. */
-export type ActionDraft = { key: number } & (
+/** What an action being edited does. Field values are texts, or lists for `multi_select` fields. */
+export type ActionFields =
   | { type: 'set_field'; field: string; value: string | string[] }
   | { type: 'add_comment'; visibility: CommentVisibility; body: string }
   | {
@@ -314,8 +333,10 @@ export type ActionDraft = { key: number } & (
       /** `''` adds no comment. */
       body: string;
     }
-  | { type: 'notify'; user_ids: string[]; group_ids: string[]; message: string }
-);
+  | { type: 'notify'; user_ids: string[]; group_ids: string[]; message: string };
+
+/** Action being edited. `key` identifies the row. */
+export type ActionDraft = { key: number } & ActionFields;
 
 /** Form state of a rule. */
 export interface RuleDraft {

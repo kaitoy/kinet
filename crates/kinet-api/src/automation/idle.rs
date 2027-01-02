@@ -7,7 +7,7 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::rules::{evaluate, idle_statuses};
+use super::rules::{all_match, idle_statuses};
 use super::worker::{
     log_outcome, process_pending, AutomationStatus, Rule, Runner, TicketRow,
     AUTOMATION_ADVISORY_LOCK_ID,
@@ -20,70 +20,94 @@ const PAGE_SIZE: usize = 500;
 /// Tickets after which other rules get their turn.
 const TURN_SIZE: usize = 50;
 
-/// IDs of the tickets that a `status_idle` rule has to run on, or of `only` if that is one of them.
-///
-/// `retry_failed` includes the tickets on which the rule failed.
-pub(super) async fn find_idle(
+/// IDs of the tickets that a `status_idle` rule has to run on if its other conditions match, or of
+/// `only` if that is one of them.
+async fn find_due(
     conn: &mut PgConnection,
     rule: &Rule,
     only: Option<Uuid>,
-    retry_failed: bool,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
+    // A statement of its own for one ticket, so that its plan always starts from that ticket.
+    let only_sql = if only.is_some() { "AND t.id = $5" } else { "" };
     let sql = format!(
-        "SELECT {}
+        "SELECT t.id
          FROM tickets t
-         LEFT JOIN users u ON u.id = t.requester_id
          CROSS JOIN LATERAL (
              SELECT GREATEST(
                  t.created_at,
                  (SELECT MAX(a.created_at) FROM ticket_audit_logs a
                   WHERE a.ticket_id = t.id AND a.diffs ? 'status'),
-                 (SELECT MAX(c.created_at)
+                 (SELECT c.created_at
                   FROM ticket_comments c JOIN users author ON author.id = c.author_id
                   WHERE c.ticket_id = t.id AND c.visibility = 'public'
-                    AND (author.role = 'requester' OR author.id = t.requester_id))
+                    AND (author.role = 'requester' OR author.id = t.requester_id)
+                  ORDER BY c.created_at DESC
+                  LIMIT 1)
              ) AS since
          ) idle
          WHERE t.tenant_id = $1 AND NOT t.is_archived AND t.status = ANY($2)
+           -- Implied by the next condition, but spares new tickets the search for `since`.
+           AND t.created_at <= NOW() - make_interval(hours => $3)
            AND idle.since <= NOW() - make_interval(hours => $3)
            AND NOT EXISTS (
                SELECT 1 FROM automation_idle_runs r
-               WHERE r.rule_id = $4 AND r.ticket_id = t.id AND r.ran_at > idle.since
-                 AND NOT (r.failed AND $5))
-           AND ($6::uuid IS NULL OR t.id = $6)
-           AND ($7::uuid IS NULL OR t.id > $7)
-         ORDER BY t.id
-         LIMIT $8",
+               WHERE r.rule_id = $4 AND r.ticket_id = t.id AND r.ran_at > idle.since)
+           {only_sql}
+         ORDER BY t.id"
+    );
+    let mut query = sqlx::query_scalar(&sql)
+        .bind(rule.tenant_id)
+        .bind(idle_statuses(&rule.conditions))
+        .bind(rule.idle_hours)
+        .bind(rule.id);
+    if let Some(ticket_id) = only {
+        query = query.bind(ticket_id);
+    }
+    query.fetch_all(conn).await
+}
+
+/// IDs of the tickets that a `status_idle` rule has to run on.
+pub(super) async fn find_idle(
+    conn: &mut PgConnection,
+    rule: &Rule,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let sql = format!(
+        "SELECT {}
+         FROM tickets t LEFT JOIN users u ON u.id = t.requester_id
+         WHERE t.id = ANY($1)
+         ORDER BY t.id",
         TicketRow::COLUMNS
     );
     let mut found = Vec::new();
-    let mut last: Option<Uuid> = None;
-    loop {
-        let page: Vec<TicketRow> = sqlx::query_as(&sql)
-            .bind(rule.tenant_id)
-            .bind(idle_statuses(&rule.conditions))
-            .bind(rule.idle_hours)
-            .bind(rule.id)
-            .bind(retry_failed)
-            .bind(only)
-            .bind(last)
-            .bind(PAGE_SIZE as i64)
+    for page in find_due(conn, rule, None).await?.chunks(PAGE_SIZE) {
+        let tickets: Vec<TicketRow> = sqlx::query_as(&sql)
+            .bind(page)
             .fetch_all(&mut *conn)
             .await?;
-        last = page.last().map(|ticket| ticket.id);
-        let is_last = page.len() < PAGE_SIZE;
         found.extend(
-            page.into_iter()
-                .filter(|ticket| {
-                    let matches = evaluate(&rule.conditions, &ticket.facts(None));
-                    matches.iter().all(|matches| *matches)
-                })
+            tickets
+                .into_iter()
+                .filter(|ticket| all_match(&rule.conditions, &ticket.facts(None)))
                 .map(|ticket| ticket.id),
         );
-        if is_last {
-            return Ok(found);
-        }
     }
+    Ok(found)
+}
+
+/// Forget on which tickets a rule failed, so that it runs on them again.
+pub(super) async fn forget_failed_runs(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    rule_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM automation_idle_runs WHERE rule_id = $1 AND tenant_id = $2 AND failed",
+    )
+    .bind(rule_id)
+    .bind(tenant_id)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Run all `status_idle` rules on the tickets that are due. Returns on how many they ran.
@@ -101,9 +125,7 @@ pub async fn run_idle_rules(pool: &PgPool, config: &Config) -> Result<usize, Api
     .await?;
     let mut ran = 0;
     for rule in rules {
-        let mut conn = pool.acquire().await?;
-        let tickets = find_idle(&mut conn, &rule, None, false).await?;
-        drop(conn);
+        let tickets = find_idle(&mut *pool.acquire().await?, &rule).await?;
         for turn in tickets.chunks(TURN_SIZE) {
             for ticket_id in turn {
                 match run_on_ticket(pool, config, rule.id, *ticket_id).await {
@@ -145,10 +167,7 @@ async fn run_on_ticket(
         return Ok(false);
     };
     let ticket = TicketRow::lock(&mut tx, rule.tenant_id, ticket_id).await?;
-    if find_idle(&mut tx, &rule, Some(ticket_id), false)
-        .await?
-        .is_empty()
-    {
+    if find_due(&mut tx, &rule, Some(ticket_id)).await?.is_empty() {
         return Ok(false);
     }
 

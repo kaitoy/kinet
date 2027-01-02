@@ -11,7 +11,7 @@ use sqlx::types::Json as SqlJson;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::idle::find_idle;
+use super::idle::{find_idle, forget_failed_runs};
 use super::rules::{validate, AutomationAction, AutomationCondition, AutomationTrigger};
 use super::worker::{AppliedAction, AutomationStatus, CommentFacts, Rule, Runner, TicketRow};
 use crate::auth::{AdminUser, TenantUser};
@@ -391,10 +391,9 @@ async fn save_rule(
         .fetch_one(&mut *tx)
         .await?;
     // The admin may just have fixed what was wrong, so try the tickets again.
-    sqlx::query("DELETE FROM automation_idle_runs WHERE rule_id = $1 AND failed")
-        .bind(existing)
-        .execute(&mut *tx)
-        .await?;
+    if let Some(rule_id) = existing {
+        forget_failed_runs(&mut tx, admin.tenant_id, rule_id).await?;
+    }
     tx.commit().await?;
     Ok(rule)
 }
@@ -591,9 +590,13 @@ pub async fn count_idle(
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, admin.tenant_id).await?;
     validate(&mut tx, &schema, admin.tenant_id, &mut rule, true).await?;
     let mut rule = Rule::unsaved(rule, admin.tenant_id);
-    rule.id = req.rule_id.unwrap_or(rule.id);
-    // Saving the rule forgets its failures.
-    let tickets = find_idle(&mut tx, &rule, None, true).await?.len();
+    if let Some(rule_id) = req.rule_id {
+        rule.id = rule_id;
+        // As saving the rule does.
+        forget_failed_runs(&mut tx, admin.tenant_id, rule_id).await?;
+    }
+    let tickets = find_idle(&mut tx, &rule).await?.len();
+    tx.rollback().await?;
     Ok(ApiOk(CountIdleTicketsResponse { tickets }))
 }
 

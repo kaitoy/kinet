@@ -61,7 +61,11 @@ impl World {
     }
 
     async fn rule(&self, trigger: &str, conditions: Value, actions: Value) -> Uuid {
-        let body = rule_body(trigger, conditions, actions);
+        self.create_rule(rule_body(trigger, conditions, actions))
+            .await
+    }
+
+    async fn create_rule(&self, body: Value) -> Uuid {
         let (status, rule) = self.admin_call(Method::POST, RULES, body).await;
         assert_eq!(status, StatusCode::CREATED, "{rule}");
         rule["id"].as_str().unwrap().parse().unwrap()
@@ -118,9 +122,7 @@ impl World {
     async fn idle_rule(&self, hours: i32, conditions: Value, actions: Value) -> Uuid {
         let mut body = rule_body("status_idle", conditions, actions);
         body["idle_hours"] = json!(hours);
-        let (status, rule) = self.admin_call(Method::POST, RULES, body).await;
-        assert_eq!(status, StatusCode::CREATED, "{rule}");
-        rule["id"].as_str().unwrap().parse().unwrap()
+        self.create_rule(body).await
     }
 
     /// Pretends that everything about the ticket happened `hours` earlier.
@@ -1101,6 +1103,16 @@ async fn a_failed_idle_rule_waits_for_the_ticket_or_an_edit_of_the_rule(pool: Pg
         json!([set("status", json!("in_progress"))]),
     );
     body["idle_hours"] = json!(1);
+    // Counting tells that saving the rule will make it try again, but does not do that itself.
+    let (_, count) = w
+        .admin_call(
+            Method::POST,
+            &format!("{RULES}/count-idle"),
+            json!({ "rule": body, "rule_id": rule }),
+        )
+        .await;
+    assert_eq!(count["tickets"], 1);
+    assert_eq!(w.run_idle().await, 0);
     let uri = format!("{RULES}/{rule}");
     let (status, _) = w.admin_call(Method::PUT, &uri, body).await;
     assert_eq!(status, StatusCode::OK);

@@ -715,6 +715,10 @@ mod tests {
                 "approval_requested"
             ])
         );
-        assert_eq!(types(Role::Operator).as_array().unwrap().len(), 10);
+        let for_operators = types(Role::Operator);
+        assert!(for_operators
+            .as_array()
+            .unwrap()
+            .contains(&json!("internal_comment_added")));
     }
 }

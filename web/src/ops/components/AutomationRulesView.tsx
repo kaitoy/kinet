@@ -138,6 +138,7 @@ export function AutomationRulesView({
   const count = useAsyncAction();
   const [unconfirmed, setUnconfirmed] = useState<UnconfirmedRule | null>(null);
   const pending = saving || count.pending;
+  const failure = error ?? count.error;
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const fields = useMemo(
@@ -155,39 +156,36 @@ export function AutomationRulesView({
     return saved;
   }
 
-  async function create(body: AutomationRuleRequest) {
-    if (await save(PATH, 'POST', body)) {
+  async function store(body: AutomationRuleRequest, id?: string) {
+    const saved = await (id ? save(`${PATH}/${id}`, 'PUT', body) : save(PATH, 'POST', body));
+    if (!saved) {
+      return;
+    }
+    if (id) {
+      setEditingId((current) => (current === id ? null : current));
+    } else {
       setCreating(false);
     }
   }
 
-  async function update(id: string, body: AutomationRuleRequest) {
-    if (await save(`${PATH}/${id}`, 'PUT', body)) {
-      setEditingId((current) => (current === id ? null : current));
-    }
-  }
-
-  function store(body: AutomationRuleRequest, id?: string) {
-    return id ? update(id, body) : create(body);
-  }
-
   /** Saves a rule, but asks first if it would run on overdue tickets right away. */
   async function submit(body: AutomationRuleRequest, id?: string) {
-    if (!body.enabled || body.trigger_type !== 'status_idle') {
-      await store(body, id);
-      return;
-    }
     let tickets = 0;
-    const counted = await count.run(async () => {
-      const response = await apiFetch<CountIdleTicketsResponse>(`${PATH}/count-idle`, {
-        method: 'POST',
-        body: JSON.stringify({ rule: body, rule_id: id ?? null }),
-      });
-      tickets = response.tickets;
-    }, 'The overdue tickets could not be counted.');
-    if (counted && tickets > 0) {
+    if (body.enabled && body.trigger_type === 'status_idle') {
+      const counted = await count.run(async () => {
+        const response = await apiFetch<CountIdleTicketsResponse>(`${PATH}/count-idle`, {
+          method: 'POST',
+          body: JSON.stringify({ rule: body, rule_id: id ?? null }),
+        });
+        tickets = response.tickets;
+      }, 'The overdue tickets could not be counted.');
+      if (!counted) {
+        return;
+      }
+    }
+    if (tickets > 0) {
       setUnconfirmed({ id, body, tickets });
-    } else if (counted) {
+    } else {
       await store(body, id);
     }
   }
@@ -199,11 +197,10 @@ export function AutomationRulesView({
   }
 
   function toggle(rule: AutomationRuleResponse, enabled: boolean) {
-    const { name, description, trigger_type, idle_hours, conditions, actions, updated_at } = rule;
-    void submit(
-      { name, description, enabled, trigger_type, idle_hours, conditions, actions, updated_at },
-      rule.id,
-    );
+    // Saving replaces the whole rule, so this names what to leave out: a field that is forgotten here
+    // is refused by the API instead of lost.
+    const { id, execution_order, created_by, updated_by, created_at, ...body } = rule;
+    void submit({ ...body, enabled }, id);
   }
 
   return (
@@ -238,7 +235,7 @@ export function AutomationRulesView({
         </EditOnly>
       </Card>
 
-      {(error ?? count.error) && <RetryAlert message={error ?? count.error ?? ''} />}
+      {failure && <RetryAlert message={failure} />}
       {list.error && <RetryAlert size="compact" message={list.error} onRetry={list.reload} />}
       {list.data?.total === 0 && (
         <p className="px-1 text-sm text-muted-foreground">

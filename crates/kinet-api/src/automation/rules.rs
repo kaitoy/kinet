@@ -588,6 +588,13 @@ pub(super) fn evaluate(conditions: &[AutomationCondition], facts: &Facts) -> Vec
         .collect()
 }
 
+/// Whether all of the conditions match.
+pub(super) fn all_match(conditions: &[AutomationCondition], facts: &Facts) -> bool {
+    evaluate(conditions, facts)
+        .into_iter()
+        .all(|matches| matches)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

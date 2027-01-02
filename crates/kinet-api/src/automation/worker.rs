@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::idle::run_idle_rules;
 use super::routes::AutomationRuleRequest;
 use super::rules::{
-    ensure_active_assignee, evaluate, parse_uuid, AutomationAction, AutomationCondition,
+    all_match, ensure_active_assignee, evaluate, parse_uuid, AutomationAction, AutomationCondition,
     AutomationTrigger, Facts, LinkedComment,
 };
 use super::{automation_user, set_origin};
@@ -29,10 +29,11 @@ use crate::auth::{Role, TenantUser};
 use crate::config::Config;
 use crate::domain::{CommentVisibility, LinkType, TicketType};
 use crate::error::ApiError;
-use crate::notifications::emit::{emit_direct_notifications, TicketNotificationContext};
+use crate::notifications::emit::emit_direct_notifications;
 use crate::notifications::NotificationType;
 use crate::schema::TicketSchemaSnapshot;
 use crate::sync::upload::{apply_ops_with_schema, CrudOp};
+use crate::tickets::change::{ChangeContext, LockedTicket};
 use crate::tickets::write::{comment_op, edit_op};
 use crate::tickets::{truncate_audit_diffs, truncate_audit_text};
 
@@ -433,11 +434,14 @@ impl<'a> Runner<'a> {
                 body: truncate_audit_text(&body),
             });
         }
-        self.apply_ops(tx, &ops).await?;
-        // Not what the rule asked for: an edit can also send the ticket back for approval.
-        let after = TicketRow::lock(tx, self.user.tenant_id, ticket.id).await?;
-        let mut applied = field_changes(ticket, &after);
-        applied.extend(comments);
+        let mut applied = Vec::new();
+        if !ops.is_empty() {
+            self.apply_ops(tx, &ops).await?;
+            // Not what the rule asked for: an edit can also send the ticket back for approval.
+            let after = TicketRow::lock(tx, self.user.tenant_id, ticket.id).await?;
+            applied = field_changes(ticket, &after);
+            applied.extend(comments);
+        }
 
         for action in actions {
             match action {
@@ -560,33 +564,32 @@ impl<'a> Runner<'a> {
         }
 
         let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
-        let error = match self.apply_ops(&mut savepoint, &ops).await {
+        let (status, comment, error) = match self.apply_ops(&mut savepoint, &ops).await {
             Ok(()) => {
                 savepoint.commit().await?;
-                None
+                let status = status.map(|after| StatusChange {
+                    before: linked.status,
+                    after: after.to_string(),
+                });
+                let comment = comment.map(|(_, body)| truncate_audit_text(&body));
+                (status, comment, None)
             }
             Err(err) if is_refusal(&err) => {
                 savepoint.rollback().await?;
-                Some(err.to_string())
+                (None, None, Some(err.to_string()))
             }
             Err(err) => return Err(err),
         };
-        let done = error.is_none();
         Ok(Some(AppliedAction::UpdateLinkedTicket {
             ticket_id: linked_id,
             ticket_key: linked.ticket_key,
-            status: status.filter(|_| done).map(|status| StatusChange {
-                before: linked.status,
-                after: status.to_string(),
-            }),
-            comment: comment
-                .filter(|_| done)
-                .map(|(_, body)| truncate_audit_text(&body)),
+            status,
+            comment,
             error,
         }))
     }
 
-    /// Send a message about a ticket to users and the members of groups. Returns how many there are.
+    /// Send a message about a ticket to users and the members of groups. Returns how many got it.
     async fn notify(
         &self,
         tx: &mut Transaction<'_, Postgres>,
@@ -609,34 +612,24 @@ impl<'a> Runner<'a> {
         .bind(group_ids)
         .fetch_all(&mut **tx)
         .await?;
+        let ctx = ChangeContext {
+            schema: &self.schema,
+            config: self.config,
+            tenant_id: self.user.tenant_id,
+            actor_id: self.user.user_id,
+            request_id: None,
+        };
         // As it is after the changes of the rule.
-        let ticket = TicketRow::lock(tx, self.user.tenant_id, ticket_id).await?;
+        let ticket = LockedTicket::lock(tx, self.user.tenant_id, ticket_id).await?;
         emit_direct_notifications(
             tx,
             &self.schema,
-            &TicketNotificationContext {
-                ticket_id,
-                tenant_id: self.user.tenant_id,
-                ticket_key: &ticket.ticket_key,
-                ticket_type: TicketType::parse(&ticket.ticket_type)?,
-                title: &ticket.title,
-                description: &ticket.description,
-                actor_id: self.user.user_id,
-                current_assignee_id: ticket.assignee_id,
-                current_assignee_group_id: ticket.assignee_group_id,
-                current_requester_id: ticket.requester_id,
-                app_base_url: self.config.app_base_url.as_deref(),
-                email_config: &self.config.email_worker,
-                max_recipients_per_event: self.config.notification_max_recipients_per_event,
-            },
+            &ticket.notification_context(&ctx)?,
             NotificationType::AutomationAlert,
             &recipients,
             message,
         )
-        .await?;
-        Ok(recipients
-            .len()
-            .min(self.config.notification_max_recipients_per_event))
+        .await
     }
 }
 
@@ -746,8 +739,7 @@ async fn process(
     let mut ticket = TicketRow::lock(tx, event.tenant_id, event.ticket_id).await?;
     let mut facts = ticket.facts(comment);
     // The first rule to match sees the ticket as it is now, so without one nothing happens.
-    let matches = |rule: &Rule| evaluate(&rule.conditions, &facts).iter().all(|m| *m);
-    if !rules.iter().any(matches) {
+    if !rules.iter().any(|rule| all_match(&rule.conditions, &facts)) {
         return Ok(());
     }
     let runner = Runner::new(tx, config, event.tenant_id).await?;

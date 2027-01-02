@@ -289,7 +289,7 @@ pub(crate) struct EmailContentInput<'a> {
     /// `(from_label, to_label)` priority labels for `priority_escalated` (workbench only).
     pub priority_change: Option<(&'a str, &'a str)>,
     /// Raw comment body excerpt for comment notifications (internal notes are workbench only),
-    /// or the approval step summary for approval notifications.
+    /// or the summary of an approval event or automation alert. Other types ignore it.
     pub comment_body: Option<&'a str>,
     /// Optional configured `APP_BASE_URL` origin.
     pub app_base_url: Option<&'a str>,
