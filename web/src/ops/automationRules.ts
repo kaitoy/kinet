@@ -6,6 +6,7 @@ import type {
   AutomationRuleResponse,
   AutomationTrigger,
   ConditionOp,
+  LinkedComment,
 } from '@/generated/api/types.gen';
 import { BOOL_FILTER_OPTIONS } from '@/components/ui/data-table';
 import type { TableHeaderFilterOption } from '@/components/ui/table-header-menu';
@@ -15,12 +16,14 @@ import {
   TICKET_TYPES,
   type CommentVisibility,
   type FieldKind,
+  type LinkType,
   type TicketSchemaBundle,
   type TicketType,
   type UserGroupRecord,
   type UserRecord,
 } from '@/shared/types';
 import { toOption } from './components/ticketColumns';
+import { formatSnakeLabel } from './ticketFieldMeta';
 
 /** What sets a rule off, as a clause after "When". */
 export const TRIGGER_LABELS: Record<AutomationTrigger, string> = {
@@ -29,7 +32,19 @@ export const TRIGGER_LABELS: Record<AutomationTrigger, string> = {
   status_changed: 'The status changes',
   comment_added: 'A comment is added',
   link_added: 'A link is added',
+  status_idle: 'A ticket stays in a status',
 };
+
+/** Longest time in hours that a ticket can stay in a status before a rule runs: a year. */
+export const MAX_IDLE_HOURS = 8760;
+
+/** What sets a rule off, in words. */
+export function describeTrigger(rule: Pick<AutomationRuleResponse, 'trigger_type' | 'idle_hours'>): string {
+  const label = TRIGGER_LABELS[rule.trigger_type];
+  const clause = `When ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+  const hours = rule.idle_hours;
+  return hours ? `${clause} for ${hours} ${hours === 1 ? 'hour' : 'hours'}` : clause;
+}
 
 /** How conditions compare, as a verb after the name of the field. */
 export const CONDITION_OP_LABELS: Record<ConditionOp, string> = {
@@ -83,6 +98,14 @@ function merge(
   return [...existing, ...more.filter((o) => !known.has(o.value))];
 }
 
+/** Statuses that tickets of any of `ticketTypes` can have. */
+export function statusChoices(
+  schema: TicketSchemaBundle,
+  ticketTypes: readonly TicketType[],
+): TableHeaderFilterOption[] {
+  return getAllStatusOptions(schema, { includeInactive: true }, ticketTypes).map(toOption);
+}
+
 /** Fields that rules for tickets of `ticketTypes` can use. */
 export function ruleFields(
   { schema, operators, groups }: RuleFieldSources,
@@ -122,12 +145,7 @@ export function ruleFields(
       writable: false,
       options: TICKET_TYPES.map((type) => ({ value: type, label: TICKET_TYPE_LABELS[type] })),
     },
-    {
-      ...select,
-      key: 'status',
-      label: 'Status',
-      options: getAllStatusOptions(schema, all, ticketTypes).map(toOption),
-    },
+    { ...select, key: 'status', label: 'Status', options: statusChoices(schema, ticketTypes) },
     {
       ...select,
       key: 'priority',
@@ -216,25 +234,62 @@ export function describeCondition(
   return `${ruleFieldLabel(fields, field)} ${CONDITION_OP_LABELS[op]} ${labels}`.trim();
 }
 
-/** One action in words. */
+function describeComment({ visibility, body }: LinkedComment): string {
+  return `${visibility === 'internal' ? 'an internal' : 'a public'} comment: ${body}`;
+}
+
+/** One action in words. `fields` have to be those of all ticket types, as linked tickets differ. */
 export function describeAction(fields: readonly RuleField[], action: AutomationAction): string {
-  if (action.type === 'add_comment') {
-    const article = action.visibility === 'internal' ? 'an internal' : 'a public';
-    return `Add ${article} comment: ${action.body}`;
+  switch (action.type) {
+    case 'add_comment':
+      return `Add ${describeComment(action)}`;
+    case 'set_field': {
+      const label = ruleFieldLabel(fields, action.field);
+      return action.value === null
+        ? `Clear ${label}`
+        : `Set ${label} to ${valueLabel(fields, action.field, action.value)}`;
+    }
+    case 'update_linked_tickets': {
+      const types = (action.ticket_types ?? []).map((type) => TICKET_TYPE_LABELS[type]);
+      const links = (action.link_types ?? []).map(formatSnakeLabel);
+      const which = [types.join(' or '), links.length > 0 && `(${links.join(' or ')})`];
+      const changes = [
+        action.status && `set Status to ${valueLabel(fields, 'status', action.status)}`,
+        action.comment && `add ${describeComment(action.comment)}`,
+      ];
+      const target = ['On linked', which[0], 'tickets', which[1]].filter(Boolean).join(' ');
+      return `${target}: ${changes.filter(Boolean).join(', ')}`;
+    }
+    case 'notify': {
+      const names = [
+        ...(action.group_ids ?? []).map((id) => valueLabel(fields, 'assignee_group_id', id)),
+        ...(action.user_ids ?? []).map((id) => valueLabel(fields, 'assignee_id', id)),
+      ];
+      return `Notify ${names.join(', ')}: ${action.message}`;
+    }
   }
-  const label = ruleFieldLabel(fields, action.field);
-  return action.value === null
-    ? `Clear ${label}`
-    : `Set ${label} to ${valueLabel(fields, action.field, action.value)}`;
 }
 
 /** Something that a rule did, in words. */
 export function describeApplied(fields: readonly RuleField[], applied: AppliedAction): string {
-  if (applied.type === 'add_comment') {
-    return `${applied.visibility === 'internal' ? 'Internal' : 'Public'} comment: ${applied.body}`;
+  const change = (key: string, before: unknown, after: unknown) =>
+    `${ruleFieldLabel(fields, key)}: ${valueLabel(fields, key, before)} → ${valueLabel(fields, key, after)}`;
+  switch (applied.type) {
+    case 'add_comment':
+      return `${applied.visibility === 'internal' ? 'Internal' : 'Public'} comment: ${applied.body}`;
+    case 'set_field':
+      return change(applied.field, applied.before, applied.after);
+    case 'update_linked_ticket': {
+      const changes = [
+        applied.error && `not changed, ${applied.error}`,
+        applied.status && change('status', applied.status.before, applied.status.after),
+        applied.comment && `Comment: ${applied.comment}`,
+      ];
+      return `${applied.ticket_key} - ${changes.filter(Boolean).join(', ')}`;
+    }
+    case 'notify':
+      return `Notified ${applied.recipients} ${applied.recipients === 1 ? 'user' : 'users'}: ${applied.message}`;
   }
-  const value = (raw: unknown) => valueLabel(fields, applied.field, raw);
-  return `${ruleFieldLabel(fields, applied.field)}: ${value(applied.before)} → ${value(applied.after)}`;
 }
 
 /** Condition being edited. `key` identifies the row; texts are kept as typed, one value per line. */
@@ -249,6 +304,17 @@ export interface ConditionDraft {
 export type ActionDraft = { key: number } & (
   | { type: 'set_field'; field: string; value: string | string[] }
   | { type: 'add_comment'; visibility: CommentVisibility; body: string }
+  | {
+      type: 'update_linked_tickets';
+      ticket_types: TicketType[];
+      link_types: LinkType[];
+      /** `''` keeps the status. */
+      status: string;
+      visibility: CommentVisibility;
+      /** `''` adds no comment. */
+      body: string;
+    }
+  | { type: 'notify'; user_ids: string[]; group_ids: string[]; message: string }
 );
 
 /** Form state of a rule. */
@@ -257,6 +323,8 @@ export interface RuleDraft {
   description: string;
   enabled: boolean;
   trigger_type: AutomationTrigger;
+  /** Used by `status_idle` only. */
+  idle_hours: string;
   conditions: ConditionDraft[];
   actions: ActionDraft[];
   /** Version of the existing rule that is being edited. */
@@ -269,6 +337,7 @@ export const EMPTY_RULE: RuleDraft = {
   description: '',
   enabled: true,
   trigger_type: 'ticket_created',
+  idle_hours: '48',
   conditions: [],
   actions: [],
 };
@@ -280,6 +349,7 @@ export function draftFromRule(rule: AutomationRuleResponse): RuleDraft {
     description: rule.description,
     enabled: rule.enabled,
     trigger_type: rule.trigger_type,
+    idle_hours: String(rule.idle_hours ?? EMPTY_RULE.idle_hours),
     conditions: rule.conditions.map((condition, key) => ({
       key,
       field: condition.field,
@@ -287,13 +357,34 @@ export function draftFromRule(rule: AutomationRuleResponse): RuleDraft {
       values: condition.values ?? [],
     })),
     actions: rule.actions.map((action, key): ActionDraft => {
-      if (action.type === 'add_comment') {
-        return { key, type: action.type, visibility: action.visibility, body: action.body };
+      switch (action.type) {
+        case 'add_comment':
+          return { key, type: action.type, visibility: action.visibility, body: action.body };
+        case 'set_field': {
+          const value = Array.isArray(action.value)
+            ? action.value.map(String)
+            : String(action.value ?? '');
+          return { key, type: action.type, field: action.field, value };
+        }
+        case 'update_linked_tickets':
+          return {
+            key,
+            type: action.type,
+            ticket_types: action.ticket_types ?? [],
+            link_types: action.link_types ?? [],
+            status: action.status ?? '',
+            visibility: action.comment?.visibility ?? 'internal',
+            body: action.comment?.body ?? '',
+          };
+        case 'notify':
+          return {
+            key,
+            type: action.type,
+            user_ids: action.user_ids ?? [],
+            group_ids: action.group_ids ?? [],
+            message: action.message,
+          };
       }
-      const value = Array.isArray(action.value)
-        ? action.value.map(String)
-        : String(action.value ?? '');
-      return { key, type: action.type, field: action.field, value };
     }),
     updated_at: rule.updated_at,
   };
@@ -323,20 +414,67 @@ export function draftToRequest(
     description: draft.description,
     enabled: draft.enabled,
     trigger_type: draft.trigger_type,
+    idle_hours: draft.trigger_type === 'status_idle' ? Number(draft.idle_hours) : null,
     conditions: draft.conditions.map(({ field, op, values }) => ({
       field,
       op,
       values: opHasValues(op) ? values.map((v) => v.trim()).filter(Boolean) : [],
     })),
     actions: draft.actions.map((action): AutomationAction => {
-      if (action.type === 'add_comment') {
-        return { type: action.type, visibility: action.visibility, body: action.body };
+      switch (action.type) {
+        case 'add_comment':
+          return { type: action.type, visibility: action.visibility, body: action.body };
+        case 'set_field': {
+          const field = fields.find((candidate) => candidate.key === action.field);
+          return {
+            type: action.type,
+            field: action.field,
+            value: toFieldValue(field, action.value),
+          };
+        }
+        case 'update_linked_tickets':
+          return {
+            type: action.type,
+            ticket_types: action.ticket_types,
+            link_types: action.link_types,
+            status: action.status || null,
+            comment: action.body.trim()
+              ? { visibility: action.visibility, body: action.body }
+              : null,
+          };
+        case 'notify': {
+          const { type, user_ids, group_ids, message } = action;
+          return { type, user_ids, group_ids, message };
+        }
       }
-      const field = fields.find((candidate) => candidate.key === action.field);
-      return { type: action.type, field: action.field, value: toFieldValue(field, action.value) };
     }),
     updated_at: draft.updated_at,
   };
+}
+
+/** Whether a rule for tickets that stay in a status lacks the condition that says which one. */
+export function lacksIdleStatus({ trigger_type, conditions }: RuleDraft): boolean {
+  return (
+    trigger_type === 'status_idle' &&
+    !conditions.some(({ field, op, values }) => field === 'status' && op === 'is' && values.length > 0)
+  );
+}
+
+function isActionIncomplete(action: ActionDraft, fields: readonly RuleField[]): boolean {
+  switch (action.type) {
+    case 'add_comment':
+      return !action.body.trim();
+    case 'set_field':
+      return (
+        !action.field ||
+        (action.value.length === 0 &&
+          fields.find((field) => field.key === action.field)?.clearable === false)
+      );
+    case 'update_linked_tickets':
+      return !action.status && !action.body.trim();
+    case 'notify':
+      return !action.message.trim() || action.user_ids.length + action.group_ids.length === 0;
+  }
 }
 
 /** Whether something that the API requires is still missing. */
@@ -347,12 +485,7 @@ export function isIncomplete(draft: RuleDraft, fields: readonly RuleField[]): bo
     draft.conditions.some(
       ({ field, op, values }) => !field || (opHasValues(op) && !values.some((v) => v.trim())),
     ) ||
-    draft.actions.some((action) =>
-      action.type === 'add_comment'
-        ? !action.body.trim()
-        : !action.field ||
-          (action.value.length === 0 &&
-            fields.find((field) => field.key === action.field)?.clearable === false),
-    )
+    lacksIdleStatus(draft) ||
+    draft.actions.some((action) => isActionIncomplete(action, fields))
   );
 }

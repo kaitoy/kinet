@@ -17,6 +17,7 @@ BEGIN;
 SET LOCAL lock_timeout = '30s';
 LOCK TABLE
   automation_events,
+  automation_idle_runs,
   automation_executions,
   automation_rules,
   ticket_audit_logs,
@@ -58,6 +59,7 @@ IN ACCESS EXCLUSIVE MODE;
 
 -- 1. Delete ticket-scoped rows in FK-safe order
 DELETE FROM automation_events;
+DELETE FROM automation_idle_runs;
 DELETE FROM automation_executions;
 DELETE FROM ticket_audit_logs;
 DELETE FROM ticket_links;

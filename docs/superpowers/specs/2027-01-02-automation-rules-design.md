@@ -27,7 +27,11 @@ Delivered in two pull requests: first the event-driven rules with their API, scr
 - **Dry run:** executes the rule on a ticket in a transaction and rolls it back, so its result includes approval gates and validation. Comment conditions look at the latest comment.
 - **Validation:** an enabled rule may only refer to statuses, fields, users and groups that exist. A disabled one may be outdated, so that it can always be switched off.
 
-## Time-based trigger (second pull request)
+## Second pull request
 
-- **Clock:** the later of the last status change and the last comment by a requester. A rule runs once per stay in the status.
-- **Backlog (decided with the user):** rules also apply to tickets that are overdue when the rule is enabled. The screen shows their number and asks for confirmation first.
+- **Trigger `status_idle`:** the clock starts at the later of the last status change and the last public comment of a requester. A condition has to name the status, which also keeps the search small. Every instance searches every five minutes, and each ticket is checked again under the worker's lock, so a reply in between counts and two instances do not both act.
+- **Once per stay:** `automation_idle_runs` holds the last run per rule and ticket. The execution log cannot serve for this, as it is cleaned after 90 days. Saving the rule forgets failed runs, since the admin may just have fixed the rule.
+- **Backlog (decided with the user):** rules also apply to tickets that are overdue when the rule is enabled. `count-idle` tells their number, and the screen asks for confirmation first.
+- **Linked tickets:** open ones in either direction, limited by type and link, at most 100, always in the same order. Unlike the other actions, each has its own savepoint: one Change Request that still needs approval should not keep ten Incidents from being updated.
+- **Notifications:** a new type `automation_alert` for operators and admins. Its texts do not name the rule, like the texts of comments.
+- **Placeholders:** `{{ticket_key}}` and `{{title}}` only. A comment on a linked ticket makes no sense without saying where it comes from.

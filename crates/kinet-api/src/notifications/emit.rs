@@ -126,10 +126,11 @@ struct NotificationPrefRow {
     email_enabled: bool,
 }
 
-/// Notify `user_ids` (never the actor) of an approval event, described by `summary`.
+/// Notify `user_ids` (never the actor) of an approval event or a message of an automation rule, which
+/// `summary` describes.
 ///
 /// The caller picks recipients whose role allows `kind`.
-pub(crate) async fn emit_approval_notifications(
+pub(crate) async fn emit_direct_notifications(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     ctx: &TicketNotificationContext<'_>,
@@ -417,7 +418,8 @@ async fn deliver_notifications(
                 NotificationType::PublicCommentAdded
                 | NotificationType::InternalCommentAdded
                 | NotificationType::ApprovalRequested
-                | NotificationType::ApprovalDecided => text,
+                | NotificationType::ApprovalDecided
+                | NotificationType::AutomationAlert => text,
                 _ => None,
             };
             format_notification_content(
@@ -578,7 +580,8 @@ async fn deliver_notifications(
         let email_comment_body = match kind {
             NotificationType::PublicCommentAdded
             | NotificationType::ApprovalRequested
-            | NotificationType::ApprovalDecided => text,
+            | NotificationType::ApprovalDecided
+            | NotificationType::AutomationAlert => text,
             NotificationType::InternalCommentAdded if role.is_workbench_role() => text,
             _ => None,
         };

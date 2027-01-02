@@ -1476,6 +1476,27 @@ async fn automation_rules_stay_in_their_tenant(pool: PgPool) {
     let (status, _) = call(&app, Method::POST, &uri, body, &a.admin_auth).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    // The other tenant's tickets do not count as overdue.
+    sqlx::query("UPDATE tickets SET created_at = created_at - INTERVAL '2 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE ticket_audit_logs SET created_at = created_at - INTERVAL '2 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (t, tickets) in [(&a, 0), (&b, 1)] {
+        let mut idle = rule("x", note("x"));
+        idle["trigger_type"] = json!("status_idle");
+        idle["idle_hours"] = json!(1);
+        idle["conditions"] = json!([{ "field": "status", "op": "is", "values": ["new"] }]);
+        let uri = format!("{rules}/count-idle");
+        let body = Some(json!({ "rule": idle }));
+        let (status, count) = call(&app, Method::POST, &uri, body, &t.admin_auth).await;
+        assert_eq!(status, StatusCode::OK, "{count}");
+        assert_eq!(count["tickets"], tickets);
+    }
+
     // Neither users nor tickets of the other tenant are known.
     let assign = json!([{ "type": "set_field", "field": "assignee_id", "value": b.operator }]);
     let body = Some(rule("x", assign));

@@ -971,6 +971,7 @@ export const NOTIFICATION_TYPES = [
   'priority_escalated',
   'approval_requested',
   'approval_decided',
+  'automation_alert',
 ] as const;
 
 /** Event category describing why a system notification was emitted. */

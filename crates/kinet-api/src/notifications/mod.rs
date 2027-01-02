@@ -50,7 +50,7 @@ const MAX_EMAIL_COMMENT_CHARS: usize = 2000;
 const EMAIL_FOOTER: &str =
     "Manage your email notification preferences in your kinet profile settings.";
 
-const ALL_NOTIFICATION_TYPES: [NotificationType; 9] = [
+const ALL_NOTIFICATION_TYPES: [NotificationType; 10] = [
     NotificationType::TicketCreated,
     NotificationType::TicketAssigned,
     NotificationType::TicketGroupAssigned,
@@ -60,6 +60,7 @@ const ALL_NOTIFICATION_TYPES: [NotificationType; 9] = [
     NotificationType::PriorityEscalated,
     NotificationType::ApprovalRequested,
     NotificationType::ApprovalDecided,
+    NotificationType::AutomationAlert,
 ];
 
 /// Condition a [`Role::Requester`] recipient must satisfy to receive a [`NotificationType`].
@@ -93,6 +94,8 @@ pub enum NotificationType {
     ApprovalRequested,
     /// An approval step of a ticket was approved or rejected.
     ApprovalDecided,
+    /// An automation rule sent a message about a ticket.
+    AutomationAlert,
 }
 
 impl NotificationType {
@@ -108,6 +111,7 @@ impl NotificationType {
             "priority_escalated" => Ok(Self::PriorityEscalated),
             "approval_requested" => Ok(Self::ApprovalRequested),
             "approval_decided" => Ok(Self::ApprovalDecided),
+            "automation_alert" => Ok(Self::AutomationAlert),
             other => Err(ApiError::Validation(format!(
                 "invalid notification_type '{other}'"
             ))),
@@ -126,6 +130,7 @@ impl NotificationType {
             Self::PriorityEscalated => "priority_escalated",
             Self::ApprovalRequested => "approval_requested",
             Self::ApprovalDecided => "approval_decided",
+            Self::AutomationAlert => "automation_alert",
         }
     }
 
@@ -141,7 +146,8 @@ impl NotificationType {
             | Self::TicketGroupAssigned
             | Self::InternalCommentAdded
             | Self::PriorityEscalated
-            | Self::ApprovalDecided => None,
+            | Self::ApprovalDecided
+            | Self::AutomationAlert => None,
         }
     }
 
@@ -439,11 +445,15 @@ pub(crate) fn format_notification_content(
                 .or(default_body);
             (format!("New internal note on {ticket_key}"), body, payload)
         }
-        NotificationType::ApprovalRequested | NotificationType::ApprovalDecided => {
-            let title = if kind == NotificationType::ApprovalRequested {
-                format!("Your approval is requested on {ticket_key}")
-            } else {
-                format!("Approval decided on {ticket_key}")
+        NotificationType::ApprovalRequested
+        | NotificationType::ApprovalDecided
+        | NotificationType::AutomationAlert => {
+            let title = match kind {
+                NotificationType::ApprovalRequested => {
+                    format!("Your approval is requested on {ticket_key}")
+                }
+                NotificationType::ApprovalDecided => format!("Approval decided on {ticket_key}"),
+                _ => format!("Automation alert on {ticket_key}"),
             };
             let body = comment_body
                 .map(|s| truncate_chars(s, MAX_BODY_CHARS))
@@ -526,6 +536,7 @@ pub(crate) fn format_email_content(input: &EmailContentInput<'_>) -> RenderedEma
         NotificationType::InternalCommentAdded => "New internal note".to_string(),
         NotificationType::ApprovalRequested => "Approval requested".to_string(),
         NotificationType::ApprovalDecided => "Approval decided".to_string(),
+        NotificationType::AutomationAlert => "Automation alert".to_string(),
         NotificationType::PriorityEscalated => {
             if is_workbench {
                 match input.priority_change {
@@ -574,6 +585,9 @@ pub(crate) fn format_email_content(input: &EmailContentInput<'_>) -> RenderedEma
         NotificationType::ApprovalDecided => {
             format!("Approval decided on {clean_key}{by_actor}{summary_title_suffix}")
         }
+        NotificationType::AutomationAlert => {
+            format!("Automation alert on {clean_key}{summary_title_suffix}")
+        }
         NotificationType::InternalCommentAdded => {
             if is_workbench {
                 format!("New internal note on {clean_key}{by_actor}{summary_title_suffix}")
@@ -612,7 +626,8 @@ pub(crate) fn format_email_content(input: &EmailContentInput<'_>) -> RenderedEma
         }
         NotificationType::PublicCommentAdded
         | NotificationType::ApprovalRequested
-        | NotificationType::ApprovalDecided => {
+        | NotificationType::ApprovalDecided
+        | NotificationType::AutomationAlert => {
             if let Some(comment) = input.comment_body.map(str::trim).filter(|s| !s.is_empty()) {
                 sections.push(truncate_chars(comment, MAX_EMAIL_COMMENT_CHARS));
             }
@@ -865,6 +880,7 @@ mod tests {
             NotificationType::PriorityEscalated,
             NotificationType::ApprovalRequested,
             NotificationType::ApprovalDecided,
+            NotificationType::AutomationAlert,
         ];
         assert_eq!(allowed(Role::Operator), all_types);
         assert_eq!(allowed(Role::Admin), all_types);

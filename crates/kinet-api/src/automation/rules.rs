@@ -9,8 +9,9 @@ use sqlx::{Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::routes::AutomationRuleRequest;
 use crate::approvals::comparable_text;
-use crate::domain::{validate_comment_body, CommentVisibility, TicketType};
+use crate::domain::{validate_comment_body, CommentVisibility, LinkType, TicketType};
 use crate::error::ApiError;
 use crate::schema::TicketSchemaSnapshot;
 use crate::sync::upload::{ensure_active_group, ensure_assignable};
@@ -19,6 +20,10 @@ const MAX_CONDITIONS: usize = 20;
 const MAX_VALUES: usize = 50;
 const MAX_VALUE_CHARS: usize = 200;
 const MAX_ACTIONS: usize = 20;
+const MAX_RECIPIENTS: usize = 100;
+const MAX_MESSAGE_CHARS: usize = 2000;
+/// A year.
+const MAX_IDLE_HOURS: i32 = 8760;
 
 /// What sets a rule off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
@@ -35,6 +40,10 @@ pub enum AutomationTrigger {
     CommentAdded,
     /// A ticket was linked to another one. The rule looks at the ticket the link starts from.
     LinkAdded,
+    /// A ticket has been in a status for `idle_hours`, and the requester has not commented in that
+    /// time. A condition has to name the status. The rule runs once until the status changes or the
+    /// requester comments.
+    StatusIdle,
 }
 
 impl AutomationTrigger {
@@ -45,6 +54,7 @@ impl AutomationTrigger {
             Self::StatusChanged => "status_changed",
             Self::CommentAdded => "comment_added",
             Self::LinkAdded => "link_added",
+            Self::StatusIdle => "status_idle",
         }
     }
 
@@ -108,9 +118,46 @@ pub enum AutomationAction {
     AddComment {
         /// Who can see the comment.
         visibility: CommentVisibility,
-        /// Text of the comment.
+        /// Text of the comment. `{{ticket_key}}` and `{{title}}` stand for those of the ticket.
         body: String,
     },
+    /// Change the open tickets that are linked with the ticket, in either direction.
+    UpdateLinkedTickets {
+        /// Only tickets of these types; all if empty.
+        #[serde(default)]
+        ticket_types: Vec<TicketType>,
+        /// Only tickets with one of these links; any if empty.
+        #[serde(default)]
+        link_types: Vec<LinkType>,
+        /// Status to move them to.
+        #[serde(default)]
+        status: Option<String>,
+        /// Comment to add to them.
+        #[serde(default)]
+        comment: Option<LinkedComment>,
+    },
+    /// Notify operators and admins, in the app and by email as they prefer.
+    Notify {
+        /// Users to notify.
+        #[serde(default)]
+        user_ids: Vec<Uuid>,
+        /// User groups whose members to notify.
+        #[serde(default)]
+        group_ids: Vec<Uuid>,
+        /// What to tell them, with the same placeholders as comments.
+        message: String,
+    },
+}
+
+/// Comment that a rule adds to linked tickets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LinkedComment {
+    /// Who can see the comment.
+    pub visibility: CommentVisibility,
+    /// Text of the comment. `{{ticket_key}}` and `{{title}}` stand for those of the ticket that set
+    /// the rule off.
+    pub body: String,
 }
 
 /// A parsed `field` of a condition.
@@ -158,42 +205,73 @@ fn invalid<T>(message: impl Into<String>) -> Result<T, ApiError> {
     Err(ApiError::Validation(message.into()))
 }
 
-/// Check the conditions and actions of a rule and tidy up their texts.
+/// Check what a rule consists of, and tidy up its texts.
 ///
-/// With `check_references`, everything they refer to has to exist and be active, which a disabled
+/// With `check_references`, everything it refers to has to exist and be active, which a disabled
 /// rule does not need.
 pub(super) async fn validate(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     tenant_id: Uuid,
-    trigger: AutomationTrigger,
-    conditions: &mut [AutomationCondition],
-    actions: &mut [AutomationAction],
+    rule: &mut AutomationRuleRequest,
     check_references: bool,
 ) -> Result<(), ApiError> {
-    if conditions.len() > MAX_CONDITIONS {
+    if rule.conditions.len() > MAX_CONDITIONS {
         return invalid(format!("at most {MAX_CONDITIONS} conditions are allowed"));
     }
-    if actions.is_empty() || actions.len() > MAX_ACTIONS {
+    if rule.actions.is_empty() || rule.actions.len() > MAX_ACTIONS {
         return invalid(format!("1..={MAX_ACTIONS} actions are required"));
     }
-    for condition in conditions.iter_mut() {
-        tidy_condition(trigger, condition)?;
+    for condition in &mut rule.conditions {
+        tidy_condition(rule.trigger_type, condition)?;
+    }
+    match (rule.trigger_type, rule.idle_hours) {
+        (AutomationTrigger::StatusIdle, Some(1..=MAX_IDLE_HOURS)) => {
+            if idle_statuses(&rule.conditions).is_empty() {
+                return invalid("the trigger 'status_idle' needs a condition 'status' 'is'");
+            }
+        }
+        (AutomationTrigger::StatusIdle, _) => {
+            return invalid(format!("idle_hours must be 1..={MAX_IDLE_HOURS}"));
+        }
+        (_, None) => {}
+        (_, Some(_)) => return invalid("idle_hours needs the trigger 'status_idle'"),
     }
     let mut fields = HashSet::new();
-    for action in actions.iter_mut() {
+    for action in &mut rule.actions {
         match action {
             AutomationAction::SetField { field, .. } => {
                 if !fields.insert(field.clone()) {
                     return invalid(format!("'{field}' is set twice"));
                 }
             }
-            AutomationAction::AddComment { body, .. } => {
-                *body = body.trim().to_string();
-                if body.is_empty() {
-                    return invalid("the comment must not be empty");
+            AutomationAction::AddComment { body, .. } => tidy_comment(body)?,
+            AutomationAction::UpdateLinkedTickets {
+                status, comment, ..
+            } => {
+                if status.is_none() && comment.is_none() {
+                    return invalid("linked tickets need a status or a comment");
                 }
-                validate_comment_body(body)?;
+                if let Some(comment) = comment {
+                    tidy_comment(&mut comment.body)?;
+                }
+            }
+            AutomationAction::Notify {
+                user_ids,
+                group_ids,
+                message,
+            } => {
+                *message = message.trim().to_string();
+                if message.is_empty() || message.chars().count() > MAX_MESSAGE_CHARS {
+                    return invalid(format!(
+                        "the message must be 1..={MAX_MESSAGE_CHARS} characters"
+                    ));
+                }
+                if !(1..=MAX_RECIPIENTS).contains(&(user_ids.len() + group_ids.len())) {
+                    return invalid(format!(
+                        "1..={MAX_RECIPIENTS} users and groups to notify are required"
+                    ));
+                }
             }
         }
     }
@@ -202,32 +280,97 @@ pub(super) async fn validate(
     let ticket_types: Vec<TicketType> = TicketType::ALL
         .into_iter()
         .filter(|ticket_type| {
-            conditions
+            rule.conditions
                 .iter()
                 .filter(|condition| condition.field == "ticket_type")
                 .all(|condition| matches(condition, &[ticket_type.as_str().to_string()]))
         })
         .collect();
-    for condition in conditions.iter() {
-        if check_references {
+    if check_references {
+        for condition in &rule.conditions {
             check_condition(tx, schema, tenant_id, &ticket_types, condition).await?;
         }
     }
-    for action in actions.iter() {
-        if let AutomationAction::SetField { field, value } = action {
-            check_change(
-                tx,
-                schema,
-                tenant_id,
-                &ticket_types,
-                field,
-                value,
-                check_references,
-            )
-            .await?;
+    for action in &rule.actions {
+        match action {
+            AutomationAction::SetField { field, value } => {
+                check_change(
+                    tx,
+                    schema,
+                    tenant_id,
+                    &ticket_types,
+                    field,
+                    value,
+                    check_references,
+                )
+                .await?;
+            }
+            AutomationAction::UpdateLinkedTickets {
+                ticket_types,
+                status: Some(status),
+                ..
+            } if check_references => {
+                let all = ticket_types.is_empty();
+                let types = if all {
+                    &TicketType::ALL[..]
+                } else {
+                    ticket_types
+                };
+                any_type(types, |ticket_type| {
+                    schema.validate_status(ticket_type, status, None)
+                })?;
+            }
+            AutomationAction::Notify {
+                user_ids,
+                group_ids,
+                ..
+            } if check_references => {
+                check_recipients(tx, tenant_id, user_ids).await?;
+                for group_id in group_ids {
+                    ensure_active_group(tx, tenant_id, *group_id).await?;
+                }
+            }
+            _ => {}
         }
     }
     Ok(())
+}
+
+/// Statuses that a `status_idle` rule watches.
+pub(super) fn idle_statuses(conditions: &[AutomationCondition]) -> &[String] {
+    conditions
+        .iter()
+        .find(|condition| condition.field == "status" && condition.op == ConditionOp::Is)
+        .map(|condition| condition.values.as_slice())
+        .unwrap_or_default()
+}
+
+fn tidy_comment(body: &mut String) -> Result<(), ApiError> {
+    *body = body.trim().to_string();
+    if body.is_empty() {
+        return invalid("the comment must not be empty");
+    }
+    validate_comment_body(body)
+}
+
+/// Check that all users can get notifications of rules: active operators and admins.
+async fn check_recipients(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    user_ids: &[Uuid],
+) -> Result<(), ApiError> {
+    let known: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users
+         WHERE id = ANY($1) AND tenant_id = $2 AND is_active AND role IN ('operator', 'admin')",
+    )
+    .bind(user_ids)
+    .bind(tenant_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    match user_ids.iter().find(|id| !known.contains(id)) {
+        Some(id) => invalid(format!("'{id}' is not an active operator or admin")),
+        None => Ok(()),
+    }
 }
 
 fn tidy_condition(

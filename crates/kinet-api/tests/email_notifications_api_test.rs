@@ -695,7 +695,7 @@ async fn user_notification_preferences_role_scoping_defaults_and_validation(pool
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["email_delivery_enabled"], true);
     let op_items = body["items"].as_array().unwrap();
-    assert_eq!(op_items.len(), 9);
+    assert_eq!(op_items.len(), 10);
     let op_types: Vec<&str> = op_items
         .iter()
         .map(|v| v["notification_type"].as_str().unwrap())
@@ -712,6 +712,7 @@ async fn user_notification_preferences_role_scoping_defaults_and_validation(pool
             "priority_escalated",
             "approval_requested",
             "approval_decided",
+            "automation_alert",
         ]
     );
 

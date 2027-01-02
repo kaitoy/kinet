@@ -18,17 +18,21 @@ use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::idle::run_idle_rules;
+use super::routes::AutomationRuleRequest;
 use super::rules::{
     ensure_active_assignee, evaluate, parse_uuid, AutomationAction, AutomationCondition,
-    AutomationTrigger, Facts,
+    AutomationTrigger, Facts, LinkedComment,
 };
 use super::{automation_user, set_origin};
 use crate::auth::{Role, TenantUser};
 use crate::config::Config;
-use crate::domain::CommentVisibility;
+use crate::domain::{CommentVisibility, LinkType, TicketType};
 use crate::error::ApiError;
+use crate::notifications::emit::{emit_direct_notifications, TicketNotificationContext};
+use crate::notifications::NotificationType;
 use crate::schema::TicketSchemaSnapshot;
-use crate::sync::upload::apply_ops_with_schema;
+use crate::sync::upload::{apply_ops_with_schema, CrudOp};
 use crate::tickets::write::{comment_op, edit_op};
 use crate::tickets::{truncate_audit_diffs, truncate_audit_text};
 
@@ -36,9 +40,12 @@ use crate::tickets::{truncate_audit_diffs, truncate_audit_text};
 pub const AUTOMATION_ADVISORY_LOCK_ID: i64 = 0x6b69_6e65_745f_6175;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+const IDLE_INTERVAL: Duration = Duration::from_secs(300);
 /// How often an event is tried when something else than the rules themselves goes wrong.
 const MAX_ATTEMPTS: i32 = 5;
 const MAX_DEPTH: i32 = 5;
+/// Linked tickets that one action changes at most.
+const MAX_LINKED_TICKETS: usize = 100;
 
 /// What became of a rule whose conditions matched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
@@ -73,15 +80,62 @@ pub enum AppliedAction {
         /// Its text, which may be shortened.
         body: String,
     },
+    /// A linked ticket was changed, or refused to be.
+    UpdateLinkedTicket {
+        /// The linked ticket.
+        ticket_id: Uuid,
+        /// Its key.
+        ticket_key: String,
+        /// Its new status, if that changed.
+        status: Option<StatusChange>,
+        /// Text of the comment it got, which may be shortened.
+        comment: Option<String>,
+        /// Why it was not changed at all.
+        error: Option<String>,
+    },
+    /// Users were notified.
+    Notify {
+        /// Number of users.
+        recipients: usize,
+        /// What they were told.
+        message: String,
+    },
+}
+
+/// Status of a linked ticket before and after a rule changed it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct StatusChange {
+    /// Status before.
+    pub before: String,
+    /// Status after.
+    pub after: String,
 }
 
 /// A rule as far as running it is concerned.
 #[derive(sqlx::FromRow)]
 pub(super) struct Rule {
     pub(super) id: Uuid,
+    pub(super) tenant_id: Uuid,
     pub(super) trigger_type: AutomationTrigger,
+    pub(super) idle_hours: Option<i32>,
     pub(super) conditions: SqlJson<Vec<AutomationCondition>>,
     pub(super) actions: SqlJson<Vec<AutomationAction>>,
+}
+
+impl Rule {
+    pub(super) const COLUMNS: &str = "id, tenant_id, trigger_type, idle_hours, conditions, actions";
+
+    /// A valid rule that is only tried out.
+    pub(super) fn unsaved(rule: AutomationRuleRequest, tenant_id: Uuid) -> Self {
+        Self {
+            id: Uuid::now_v7(),
+            tenant_id,
+            trigger_type: rule.trigger_type,
+            idle_hours: rule.idle_hours,
+            conditions: SqlJson(rule.conditions),
+            actions: SqlJson(rule.actions),
+        }
+    }
 }
 
 /// Comment that set a rule off.
@@ -111,7 +165,8 @@ pub(super) struct Outcome {
 
 #[derive(sqlx::FromRow)]
 pub(super) struct TicketRow {
-    id: Uuid,
+    pub(super) id: Uuid,
+    ticket_key: String,
     ticket_type: String,
     status: String,
     priority: String,
@@ -126,19 +181,24 @@ pub(super) struct TicketRow {
 }
 
 impl TicketRow {
+    /// Select list over a ticket `t` and the user `u` who requested it, if they have an account.
+    pub(super) const COLUMNS: &str =
+        "t.id, t.ticket_key, t.ticket_type, t.status, t.priority, t.title, t.description,
+         t.assignee_id, t.assignee_group_id, t.requester_id,
+         COALESCE(t.requester_email, u.email) AS requester_email, t.details, t.version";
+
     pub(super) async fn lock(
         tx: &mut Transaction<'_, Postgres>,
         tenant_id: Uuid,
         ticket_id: Uuid,
     ) -> Result<Self, ApiError> {
-        sqlx::query_as(
-            "SELECT t.id, t.ticket_type, t.status, t.priority, t.title, t.description,
-                    t.assignee_id, t.assignee_group_id, t.requester_id,
-                    COALESCE(t.requester_email, u.email) AS requester_email, t.details, t.version
+        sqlx::query_as(&format!(
+            "SELECT {}
              FROM tickets t LEFT JOIN users u ON u.id = t.requester_id
              WHERE t.id = $1 AND t.tenant_id = $2
              FOR NO KEY UPDATE OF t",
-        )
+            Self::COLUMNS
+        ))
         .bind(ticket_id)
         .bind(tenant_id)
         .fetch_optional(&mut **tx)
@@ -194,6 +254,14 @@ fn field_changes(before: &TicketRow, after: &TicketRow) -> Vec<AppliedAction> {
             })
         })
         .collect()
+}
+
+/// Fill in the placeholders of a comment or message.
+fn render(template: &str, ticket: &TicketRow) -> String {
+    // The title last, so that it is not searched for placeholders.
+    template
+        .replace("{{ticket_key}}", &ticket.ticket_key)
+        .replace("{{title}}", &ticket.title)
 }
 
 /// Whether the domain rules refused a change, and would again.
@@ -289,8 +357,16 @@ impl<'a> Runner<'a> {
                 set_origin(&mut savepoint, "").await?;
                 savepoint.commit().await?;
                 if applied.is_empty() {
-                    let message = "the ticket has these values already".to_string();
+                    let message = "there was nothing to change".to_string();
                     return Ok(outcome(skipped, applied, Some(message)));
+                }
+                let refusal = |action: &AppliedAction| match action {
+                    AppliedAction::UpdateLinkedTicket { error, .. } => error.clone(),
+                    _ => None,
+                };
+                if applied.iter().all(|action| refusal(action).is_some()) {
+                    let message = applied.first().and_then(refusal);
+                    return Ok(outcome(Some(AutomationStatus::Failed), applied, message));
                 }
                 Ok(outcome(Some(AutomationStatus::Matched), applied, None))
             }
@@ -350,18 +426,217 @@ impl<'a> Runner<'a> {
             let AutomationAction::AddComment { visibility, body } = action else {
                 continue;
             };
-            ops.push(comment_op(ticket.id, *visibility, body)?);
+            let body = render(body, ticket);
+            ops.push(comment_op(ticket.id, *visibility, &body)?);
             comments.push(AppliedAction::AddComment {
                 visibility: *visibility,
-                body: truncate_audit_text(body),
+                body: truncate_audit_text(&body),
             });
         }
-        apply_ops_with_schema(tx, &self.schema, self.config, self.user, None, &ops).await?;
+        self.apply_ops(tx, &ops).await?;
         // Not what the rule asked for: an edit can also send the ticket back for approval.
         let after = TicketRow::lock(tx, self.user.tenant_id, ticket.id).await?;
         let mut applied = field_changes(ticket, &after);
         applied.extend(comments);
+
+        for action in actions {
+            match action {
+                AutomationAction::UpdateLinkedTickets {
+                    ticket_types,
+                    link_types,
+                    status,
+                    comment,
+                } => {
+                    let linked = self
+                        .linked_tickets(tx, ticket.id, ticket_types, link_types)
+                        .await?;
+                    for linked_id in linked {
+                        applied.extend(
+                            self.update_linked(tx, ticket, linked_id, status.as_deref(), comment)
+                                .await?,
+                        );
+                    }
+                }
+                AutomationAction::Notify {
+                    user_ids,
+                    group_ids,
+                    message,
+                } => {
+                    let message = render(message, ticket);
+                    let recipients = self
+                        .notify(tx, ticket.id, user_ids, group_ids, &message)
+                        .await?;
+                    if recipients > 0 {
+                        applied.push(AppliedAction::Notify {
+                            recipients,
+                            message: truncate_audit_text(&message),
+                        });
+                    }
+                }
+                AutomationAction::SetField { .. } | AutomationAction::AddComment { .. } => {}
+            }
+        }
         Ok(applied)
+    }
+
+    async fn apply_ops(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        ops: &[CrudOp],
+    ) -> Result<(), ApiError> {
+        apply_ops_with_schema(tx, &self.schema, self.config, self.user, None, ops).await?;
+        Ok(())
+    }
+
+    /// Open tickets that are linked with a ticket in either direction. Always in the same order, so
+    /// that changes of several tickets do not block each other.
+    async fn linked_tickets(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        ticket_id: Uuid,
+        ticket_types: &[TicketType],
+        link_types: &[LinkType],
+    ) -> Result<Vec<Uuid>, ApiError> {
+        let ticket_types: Vec<&str> = ticket_types.iter().map(TicketType::as_str).collect();
+        let link_types: Vec<&str> = link_types.iter().map(LinkType::as_str).collect();
+        let linked: Vec<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT DISTINCT t.id, t.ticket_type, t.status
+             FROM ticket_links l
+             JOIN tickets t ON t.id = CASE WHEN l.source_ticket_id = $1
+                                           THEN l.target_ticket_id ELSE l.source_ticket_id END
+             WHERE (l.source_ticket_id = $1 OR l.target_ticket_id = $1)
+               AND l.tenant_id = $2 AND t.tenant_id = $2 AND NOT t.is_archived
+               AND (cardinality($3::text[]) = 0 OR t.ticket_type = ANY($3))
+               AND (cardinality($4::text[]) = 0 OR l.link_type = ANY($4))
+             ORDER BY t.id",
+        )
+        .bind(ticket_id)
+        .bind(self.user.tenant_id)
+        .bind(ticket_types)
+        .bind(link_types)
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut open = Vec::new();
+        for (id, ticket_type, status) in linked {
+            if !self
+                .schema
+                .is_closed_status(TicketType::parse(&ticket_type)?, &status)
+            {
+                open.push(id);
+            }
+        }
+        if open.len() > MAX_LINKED_TICKETS {
+            tracing::warn!(%ticket_id, linked = open.len(), "too many linked tickets for a rule");
+            open.truncate(MAX_LINKED_TICKETS);
+        }
+        Ok(open)
+    }
+
+    /// Change a ticket that is linked with `source`. If it refuses, it stays as it is, and the result
+    /// says why. Returns `None` if there is nothing to change.
+    async fn update_linked(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        source: &TicketRow,
+        linked_id: Uuid,
+        status: Option<&str>,
+        comment: &Option<LinkedComment>,
+    ) -> Result<Option<AppliedAction>, ApiError> {
+        let linked = TicketRow::lock(tx, self.user.tenant_id, linked_id).await?;
+        let status = status.filter(|status| *status != linked.status);
+        let mut ops = Vec::new();
+        if let Some(status) = status {
+            let data = Map::from_iter([("status".to_string(), json!(status))]);
+            ops.push(edit_op(linked_id, linked.version, data));
+        }
+        let comment = comment
+            .as_ref()
+            .map(|comment| (comment.visibility, render(&comment.body, source)));
+        if let Some((visibility, body)) = &comment {
+            ops.push(comment_op(linked_id, *visibility, body)?);
+        }
+        if ops.is_empty() {
+            return Ok(None);
+        }
+
+        let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
+        let error = match self.apply_ops(&mut savepoint, &ops).await {
+            Ok(()) => {
+                savepoint.commit().await?;
+                None
+            }
+            Err(err) if is_refusal(&err) => {
+                savepoint.rollback().await?;
+                Some(err.to_string())
+            }
+            Err(err) => return Err(err),
+        };
+        let done = error.is_none();
+        Ok(Some(AppliedAction::UpdateLinkedTicket {
+            ticket_id: linked_id,
+            ticket_key: linked.ticket_key,
+            status: status.filter(|_| done).map(|status| StatusChange {
+                before: linked.status,
+                after: status.to_string(),
+            }),
+            comment: comment
+                .filter(|_| done)
+                .map(|(_, body)| truncate_audit_text(&body)),
+            error,
+        }))
+    }
+
+    /// Send a message about a ticket to users and the members of groups. Returns how many there are.
+    async fn notify(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        ticket_id: Uuid,
+        user_ids: &[Uuid],
+        group_ids: &[Uuid],
+        message: &str,
+    ) -> Result<usize, ApiError> {
+        let recipients: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM users
+             WHERE tenant_id = $1 AND is_active AND role IN ('operator', 'admin')
+               AND (id = ANY($2) OR id IN (
+                   SELECT m.user_id
+                   FROM user_group_members m JOIN user_groups g ON g.id = m.group_id
+                   WHERE m.group_id = ANY($3) AND g.is_active))
+             ORDER BY id",
+        )
+        .bind(self.user.tenant_id)
+        .bind(user_ids)
+        .bind(group_ids)
+        .fetch_all(&mut **tx)
+        .await?;
+        // As it is after the changes of the rule.
+        let ticket = TicketRow::lock(tx, self.user.tenant_id, ticket_id).await?;
+        emit_direct_notifications(
+            tx,
+            &self.schema,
+            &TicketNotificationContext {
+                ticket_id,
+                tenant_id: self.user.tenant_id,
+                ticket_key: &ticket.ticket_key,
+                ticket_type: TicketType::parse(&ticket.ticket_type)?,
+                title: &ticket.title,
+                description: &ticket.description,
+                actor_id: self.user.user_id,
+                current_assignee_id: ticket.assignee_id,
+                current_assignee_group_id: ticket.assignee_group_id,
+                current_requester_id: ticket.requester_id,
+                app_base_url: self.config.app_base_url.as_deref(),
+                email_config: &self.config.email_worker,
+                max_recipients_per_event: self.config.notification_max_recipients_per_event,
+            },
+            NotificationType::AutomationAlert,
+            &recipients,
+            message,
+        )
+        .await?;
+        Ok(recipients
+            .len()
+            .min(self.config.notification_max_recipients_per_event))
     }
 }
 
@@ -454,12 +729,12 @@ async fn process(
     config: &Config,
     event: &Event,
 ) -> Result<(), ApiError> {
-    let rules: Vec<Rule> = sqlx::query_as(
-        "SELECT id, trigger_type, conditions, actions
-         FROM automation_rules
+    let rules: Vec<Rule> = sqlx::query_as(&format!(
+        "SELECT {} FROM automation_rules
          WHERE tenant_id = $1 AND enabled AND trigger_type = ANY($2)
          ORDER BY execution_order, id",
-    )
+        Rule::COLUMNS
+    ))
     .bind(event.tenant_id)
     .bind(AutomationTrigger::of_audit_action(&event.action))
     .fetch_all(&mut **tx)
@@ -488,27 +763,8 @@ async fn process(
                 is_last_try,
             )
             .await?;
-        let Some(status) = outcome.status else {
-            continue;
-        };
-        sqlx::query(
-            "INSERT INTO automation_executions
-                 (id, tenant_id, rule_id, ticket_id, trigger_event, cascade_id, status,
-                  actions_applied, error_message)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(event.tenant_id)
-        .bind(rule.id)
-        .bind(event.ticket_id)
-        .bind(rule.trigger_type.as_str())
-        .bind(event.cascade_id)
-        .bind(status)
-        .bind(SqlJson(outcome.applied))
-        .bind(outcome.message)
-        .execute(&mut **tx)
-        .await?;
-        if status == AutomationStatus::Matched {
+        let status = log_outcome(tx, &rule, event.ticket_id, event.cascade_id, outcome).await?;
+        if status == Some(AutomationStatus::Matched) {
             ticket = TicketRow::lock(tx, event.tenant_id, event.ticket_id).await?;
             facts = ticket.facts(comment);
         }
@@ -516,11 +772,48 @@ async fn process(
     Ok(())
 }
 
+/// Store what became of a rule, unless its conditions did not match. Returns its status.
+pub(super) async fn log_outcome(
+    tx: &mut Transaction<'_, Postgres>,
+    rule: &Rule,
+    ticket_id: Uuid,
+    cascade_id: Uuid,
+    outcome: Outcome,
+) -> Result<Option<AutomationStatus>, sqlx::Error> {
+    let Some(status) = outcome.status else {
+        return Ok(None);
+    };
+    sqlx::query(
+        "INSERT INTO automation_executions
+             (id, tenant_id, rule_id, ticket_id, trigger_event, cascade_id, status,
+              actions_applied, error_message)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(rule.tenant_id)
+    .bind(rule.id)
+    .bind(ticket_id)
+    .bind(rule.trigger_type.as_str())
+    .bind(cascade_id)
+    .bind(status)
+    .bind(SqlJson(outcome.applied))
+    .bind(outcome.message)
+    .execute(&mut **tx)
+    .await?;
+    Ok(Some(status))
+}
+
 /// Spawn the background task that applies the rules for as long as the API runs.
 pub fn spawn_automation_worker(pool: PgPool, config: Arc<Config>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        let mut next_idle_run = tokio::time::Instant::now();
         loop {
-            if let Err(err) = process_pending(&pool, &config).await {
+            let mut result = process_pending(&pool, &config).await;
+            if result.is_ok() && tokio::time::Instant::now() >= next_idle_run {
+                next_idle_run = tokio::time::Instant::now() + IDLE_INTERVAL;
+                result = run_idle_rules(&pool, &config).await;
+            }
+            if let Err(err) = result {
                 if pool.is_closed() {
                     return;
                 }

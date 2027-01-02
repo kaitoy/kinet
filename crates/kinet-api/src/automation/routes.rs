@@ -11,6 +11,7 @@ use sqlx::types::Json as SqlJson;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::idle::find_idle;
 use super::rules::{validate, AutomationAction, AutomationCondition, AutomationTrigger};
 use super::worker::{AppliedAction, AutomationStatus, CommentFacts, Rule, Runner, TicketRow};
 use crate::auth::{AdminUser, TenantUser};
@@ -25,7 +26,7 @@ use crate::AppState;
 const MAX_RULES: i64 = 100;
 
 const RULE_COLUMNS: &str = "id, name, description, enabled, execution_order, trigger_type,
-     conditions, actions, created_by, updated_by, created_at, updated_at";
+     idle_hours, conditions, actions, created_by, updated_by, created_at, updated_at";
 
 const TRIGGERS: &[&str] = &[
     "ticket_created",
@@ -33,6 +34,7 @@ const TRIGGERS: &[&str] = &[
     "status_changed",
     "comment_added",
     "link_added",
+    "status_idle",
 ];
 
 /// Rule fields clients can filter and sort by.
@@ -68,6 +70,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/automation-rules/reorder", post(reorder_rules))
         .route("/api/v1/automation-rules/dry-run", post(dry_run_rule))
+        .route("/api/v1/automation-rules/count-idle", post(count_idle))
         .route("/api/v1/automation-rules/executions", get(list_executions))
         .route(
             "/api/v1/automation-rules/{id}",
@@ -90,6 +93,8 @@ pub struct AutomationRuleResponse {
     pub execution_order: i32,
     /// What sets the rule off.
     pub trigger_type: AutomationTrigger,
+    /// Hours after which `status_idle` sets the rule off; `null` for other triggers.
+    pub idle_hours: Option<i32>,
     /// Conditions, all of which have to match.
     #[schema(value_type = Vec<AutomationCondition>)]
     pub conditions: SqlJson<Vec<AutomationCondition>>,
@@ -119,6 +124,10 @@ pub struct AutomationRuleRequest {
     pub enabled: bool,
     /// What sets the rule off.
     pub trigger_type: AutomationTrigger,
+    /// Hours after which `status_idle` sets the rule off (1..=8760). Required with, and only allowed
+    /// with, that trigger.
+    #[serde(default)]
+    pub idle_hours: Option<i32>,
     /// Conditions, all of which have to match; none matches every ticket.
     #[serde(default)]
     pub conditions: Vec<AutomationCondition>,
@@ -146,6 +155,24 @@ pub struct DryRunAutomationRuleRequest {
     pub ticket_key: String,
     /// The rule, which does not need to be saved.
     pub rule: AutomationRuleRequest,
+}
+
+/// Request payload for `POST /api/v1/automation-rules/count-idle`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CountIdleTicketsRequest {
+    /// A rule with the trigger `status_idle`, as it is about to be saved.
+    pub rule: AutomationRuleRequest,
+    /// ID of the rule if it exists already, to leave out the tickets that it has handled.
+    #[serde(default)]
+    pub rule_id: Option<Uuid>,
+}
+
+/// How many tickets a `status_idle` rule would run on right away.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CountIdleTicketsResponse {
+    /// Number of tickets that are overdue and match all conditions.
+    pub tickets: usize,
 }
 
 /// What a rule would do to a ticket.
@@ -310,14 +337,13 @@ async fn save_rule(
         }
     }
     let schema = TicketSchemaSnapshot::load_tx(&mut tx, admin.tenant_id).await?;
+    let check_references = req.enabled;
     validate(
         &mut tx,
         &schema,
         admin.tenant_id,
-        req.trigger_type,
-        &mut req.conditions,
-        &mut req.actions,
-        req.enabled,
+        &mut req,
+        check_references,
     )
     .await?;
 
@@ -325,7 +351,7 @@ async fn save_rule(
         format!(
             "UPDATE automation_rules
              SET name = $3, description = $4, enabled = $5, trigger_type = $6, conditions = $7,
-                 actions = $8, updated_by = $9, updated_at = NOW()
+                 actions = $8, updated_by = $9, idle_hours = $10, updated_at = NOW()
              WHERE id = $1 AND tenant_id = $2
              RETURNING {RULE_COLUMNS}"
         )
@@ -344,8 +370,8 @@ async fn save_rule(
         format!(
             "INSERT INTO automation_rules
                  (id, tenant_id, name, description, enabled, trigger_type, conditions, actions,
-                  created_by, updated_by, execution_order)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9,
+                  created_by, updated_by, idle_hours, execution_order)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10,
                      (SELECT COALESCE(MAX(execution_order) + 1, 0)
                       FROM automation_rules WHERE tenant_id = $2))
              RETURNING {RULE_COLUMNS}"
@@ -361,7 +387,13 @@ async fn save_rule(
         .bind(SqlJson(req.conditions))
         .bind(SqlJson(req.actions))
         .bind(admin.user_id)
+        .bind(req.idle_hours)
         .fetch_one(&mut *tx)
+        .await?;
+    // The admin may just have fixed what was wrong, so try the tickets again.
+    sqlx::query("DELETE FROM automation_idle_runs WHERE rule_id = $1 AND failed")
+        .bind(existing)
+        .execute(&mut *tx)
         .await?;
     tx.commit().await?;
     Ok(rule)
@@ -463,7 +495,7 @@ pub async fn reorder_rules(
 /// Tell what a rule would do to a ticket, without changing anything.
 ///
 /// The rule is run for real and then rolled back, so the result covers validation and approvals.
-/// Its trigger is taken for granted, and conditions on a comment look at the latest one.
+/// Its trigger is taken for granted, also the hours of `status_idle`, and conditions on a comment look at the latest one.
 #[utoipa::path(
     post,
     path = "/api/v1/automation-rules/dry-run",
@@ -495,16 +527,7 @@ pub async fn dry_run_rule(
     .await?
     .ok_or(ApiError::NotFound)?;
     let runner = Runner::new(&mut tx, &state.config, admin.tenant_id).await?;
-    validate(
-        &mut tx,
-        runner.schema(),
-        admin.tenant_id,
-        rule.trigger_type,
-        &mut rule.conditions,
-        &mut rule.actions,
-        true,
-    )
-    .await?;
+    validate(&mut tx, runner.schema(), admin.tenant_id, &mut rule, true).await?;
     let comment: Option<CommentFacts> = if rule.trigger_type == AutomationTrigger::CommentAdded {
         sqlx::query_as(
             "SELECT c.visibility, c.author_id, u.role AS author_role
@@ -520,12 +543,7 @@ pub async fn dry_run_rule(
     } else {
         None
     };
-    let rule = Rule {
-        id: Uuid::now_v7(),
-        trigger_type: rule.trigger_type,
-        conditions: SqlJson(rule.conditions),
-        actions: SqlJson(rule.actions),
-    };
+    let rule = Rule::unsaved(rule, admin.tenant_id);
     let ticket = TicketRow::lock(&mut tx, admin.tenant_id, ticket_id).await?;
     let facts = ticket.facts(comment.as_ref());
     let start = (Uuid::now_v7(), 0);
@@ -541,6 +559,42 @@ pub async fn dry_run_rule(
         actions_applied: outcome.applied,
         error_message: outcome.message,
     }))
+}
+
+/// Count the tickets on which a `status_idle` rule would run within minutes of being saved.
+#[utoipa::path(
+    post,
+    path = "/api/v1/automation-rules/count-idle",
+    operation_id = "automation_rules_count_idle",
+    tag = "automation",
+    security(("bearer_auth" = [])),
+    request_body = CountIdleTicketsRequest,
+    responses(
+        (status = 200, description = "Number of tickets", body = ApiResponse<CountIdleTicketsResponse>),
+        (status = 400, description = "The rule is not valid", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Admin role required", body = ErrorResponse),
+    )
+)]
+pub async fn count_idle(
+    State(state): State<AppState>,
+    AdminUser(admin): AdminUser,
+    Json(req): Json<CountIdleTicketsRequest>,
+) -> Result<ApiOk<CountIdleTicketsResponse>, ApiError> {
+    let mut rule = req.rule;
+    if rule.trigger_type != AutomationTrigger::StatusIdle {
+        return Err(ApiError::Validation(
+            "the rule must have the trigger 'status_idle'".to_string(),
+        ));
+    }
+    let mut tx = state.pool.begin().await?;
+    let schema = TicketSchemaSnapshot::load_tx(&mut tx, admin.tenant_id).await?;
+    validate(&mut tx, &schema, admin.tenant_id, &mut rule, true).await?;
+    let mut rule = Rule::unsaved(rule, admin.tenant_id);
+    rule.id = req.rule_id.unwrap_or(rule.id);
+    // Saving the rule forgets its failures.
+    let tickets = find_idle(&mut tx, &rule, None, true).await?.len();
+    Ok(ApiOk(CountIdleTicketsResponse { tickets }))
 }
 
 /// List what rules did, newest first by default. Entries are kept for 90 days.

@@ -6,7 +6,7 @@ use axum::http::{Method, StatusCode};
 use axum::Router;
 use common::{call, upload};
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
-use kinet_api::automation::process_pending;
+use kinet_api::automation::{process_pending, run_idle_rules};
 use kinet_api::retention::run_retention_sweep;
 use kinet_api::AppState;
 use serde_json::{json, Value};
@@ -107,6 +107,57 @@ impl World {
         process_pending(&self.pool, &self.state.config)
             .await
             .unwrap()
+    }
+
+    async fn run_idle(&self) -> usize {
+        run_idle_rules(&self.pool, &self.state.config)
+            .await
+            .unwrap()
+    }
+
+    async fn idle_rule(&self, hours: i32, conditions: Value, actions: Value) -> Uuid {
+        let mut body = rule_body("status_idle", conditions, actions);
+        body["idle_hours"] = json!(hours);
+        let (status, rule) = self.admin_call(Method::POST, RULES, body).await;
+        assert_eq!(status, StatusCode::CREATED, "{rule}");
+        rule["id"].as_str().unwrap().parse().unwrap()
+    }
+
+    /// Pretends that everything about the ticket happened `hours` earlier.
+    async fn age(&self, ticket: Uuid, hours: i32) {
+        for (table, column, key) in [
+            ("tickets", "created_at", "id"),
+            ("ticket_audit_logs", "created_at", "ticket_id"),
+            ("ticket_comments", "created_at", "ticket_id"),
+            ("automation_idle_runs", "ran_at", "ticket_id"),
+        ] {
+            sqlx::query(&format!(
+                "UPDATE {table} SET {column} = {column} - make_interval(hours => $2)
+                 WHERE {key} = $1"
+            ))
+            .bind(ticket)
+            .bind(hours)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    async fn portal_reply(&self, ticket: Uuid, body: &str) {
+        let uri = format!("/api/v1/portal/tickets/{ticket}/comments");
+        let body = Some(json!({ "body": body }));
+        let (status, _) = call(&self.app, Method::POST, &uri, body, &self.requester.auth).await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+
+    async fn link(&self, source: Uuid, target: Uuid, link_type: &str) {
+        self.upload(json!({
+            "op": "PUT", "table": "ticket_links", "id": Uuid::now_v7(),
+            "data": {
+                "source_ticket_id": source, "target_ticket_id": target, "link_type": link_type
+            }
+        }))
+        .await;
     }
 
     async fn field<T>(&self, id: Uuid, column: &str) -> T
@@ -953,4 +1004,392 @@ async fn an_outdated_copy_of_a_rule_does_not_overwrite_newer_changes(pool: PgPoo
     let missing = format!("{RULES}/{}", Uuid::now_v7());
     let (status, _) = w.admin_call(Method::PUT, &missing, newer).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn answered_inquiries_without_a_reply_are_closed(pool: PgPool) {
+    let w = World::new(pool).await;
+    let answered = json!({ "status": "answered" });
+    let stale = w.ticket("inquiry", answered.clone()).await;
+    let replied = w.ticket("inquiry", answered.clone()).await;
+    let edited = w.ticket("inquiry", answered.clone()).await;
+    let recent = w.ticket("inquiry", answered).await;
+    let open = w.ticket("inquiry", json!({})).await;
+    for ticket in [stale, replied, edited, open] {
+        w.age(ticket, 49).await;
+    }
+    w.age(recent, 47).await;
+    w.portal_reply(replied, "Not solved").await;
+    // Neither edits nor comments by staff count as a reply.
+    w.patch(edited, json!({ "priority": "low" })).await;
+    w.comment(edited, "public", "Any news?").await;
+
+    // Tickets that were due before the rule existed are closed, too.
+    w.idle_rule(
+        48,
+        json!([when("status", "is", json!(["answered"]))]),
+        json!([
+            set("status", json!("closed")),
+            { "type": "add_comment", "visibility": "public", "body": "Closed without a reply." },
+        ]),
+    )
+    .await;
+    assert_eq!(w.run_idle().await, 2);
+    for (ticket, status) in [
+        (stale, "closed"),
+        (edited, "closed"),
+        (replied, "answered"),
+        (recent, "answered"),
+        (open, "new"),
+    ] {
+        assert_eq!(w.field::<String>(ticket, "status").await, status);
+    }
+    assert_eq!(w.statuses().await, ["matched", "matched"]);
+
+    w.age(replied, 48).await;
+    assert_eq!(w.run_idle().await, 1);
+    assert_eq!(w.field::<String>(replied, "status").await, "closed");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn an_idle_rule_runs_once_until_the_ticket_moves_again(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.idle_rule(
+        24,
+        json!([when("status", "is", json!(["in_progress"]))]),
+        json!([note("Still working on it?")]),
+    )
+    .await;
+    let ticket = w
+        .ticket("incident", json!({ "status": "in_progress" }))
+        .await;
+    w.age(ticket, 30).await;
+    assert_eq!(w.run_idle().await, 1);
+    assert_eq!(w.run_idle().await, 0);
+    // Deleting old log entries does not make it run again.
+    sqlx::query("DELETE FROM automation_executions")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    w.age(ticket, 3000).await;
+    assert_eq!(w.run_idle().await, 0);
+
+    w.patch(ticket, json!({ "status": "mitigated" })).await;
+    w.patch(ticket, json!({ "status": "in_progress" })).await;
+    assert_eq!(w.run_idle().await, 0);
+    w.age(ticket, 25).await;
+    assert_eq!(w.run_idle().await, 1);
+    assert_eq!(w.comments(ticket).await.len(), 2);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_failed_idle_rule_waits_for_the_ticket_or_an_edit_of_the_rule(pool: PgPool) {
+    let w = World::new(pool).await;
+    let conditions = json!([when("status", "is", json!(["new"]))]);
+    // `mitigated` exists for incidents only.
+    let actions = json!([set("status", json!("mitigated"))]);
+    let rule = w.idle_rule(1, conditions.clone(), actions).await;
+    let inquiry = w.ticket("inquiry", json!({})).await;
+    w.age(inquiry, 2).await;
+    assert_eq!(w.run_idle().await, 1);
+    assert_eq!(w.run_idle().await, 0);
+    assert_eq!(w.statuses().await, ["failed"]);
+
+    let mut body = rule_body(
+        "status_idle",
+        conditions,
+        json!([set("status", json!("in_progress"))]),
+    );
+    body["idle_hours"] = json!(1);
+    let uri = format!("{RULES}/{rule}");
+    let (status, _) = w.admin_call(Method::PUT, &uri, body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(w.run_idle().await, 1);
+    assert_eq!(w.field::<String>(inquiry, "status").await, "in_progress");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn several_instances_run_an_idle_rule_once_per_ticket(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.idle_rule(
+        1,
+        json!([when("status", "is", json!(["new"]))]),
+        json!([note("Once")]),
+    )
+    .await;
+    let mut tickets = Vec::new();
+    for _ in 0..10 {
+        let ticket = w.ticket("incident", json!({})).await;
+        w.age(ticket, 2).await;
+        tickets.push(ticket);
+    }
+    let (a, b, c) = tokio::join!(w.run_idle(), w.run_idle(), w.run_idle());
+    assert_eq!(a + b + c, 10);
+    for ticket in tickets {
+        assert_eq!(w.comments(ticket).await.len(), 1);
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_number_of_overdue_tickets_is_known_before_saving(pool: PgPool) {
+    let w = World::new(pool).await;
+    for (title, hours) in [("VPN", 30), ("VPN", 30), ("VPN", 1), ("Printer", 30)] {
+        let ticket = w.ticket("incident", json!({ "title": title })).await;
+        w.age(ticket, hours).await;
+    }
+    let conditions = json!([
+        when("status", "is", json!(["new"])),
+        when("title", "contains", json!(["vpn"])),
+    ]);
+    let mut rule = rule_body("status_idle", conditions.clone(), json!([note("x")]));
+    rule["idle_hours"] = json!(24);
+    let uri = format!("{RULES}/count-idle");
+    let (status, count) = w
+        .admin_call(Method::POST, &uri, json!({ "rule": rule }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{count}");
+    assert_eq!(count["tickets"], 2);
+
+    // A rule does not run again on the tickets it has handled.
+    let id = w.idle_rule(24, conditions, json!([note("x")])).await;
+    w.run_idle().await;
+    let body = json!({ "rule": rule, "rule_id": id });
+    let (_, count) = w.admin_call(Method::POST, &uri, body).await;
+    assert_eq!(count["tickets"], 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_resolved_problem_updates_its_open_incidents(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.rule(
+        "status_changed",
+        json!([
+            when("ticket_type", "is", json!(["problem"])),
+            when("status", "is", json!(["resolved"])),
+        ]),
+        json!([{
+            "type": "update_linked_tickets",
+            "ticket_types": ["incident"],
+            "link_types": ["caused_by"],
+            "status": "resolved",
+            "comment": { "visibility": "internal", "body": "{{ticket_key}} ({{title}}) is resolved." },
+        }]),
+    )
+    .await;
+    let problem = w.ticket("problem", json!({ "title": "Bad router" })).await;
+    let incident = w.ticket("incident", json!({})).await;
+    let reverse = w.ticket("incident", json!({})).await;
+    let related = w.ticket("incident", json!({})).await;
+    let closed = w.ticket("incident", json!({ "status": "closed" })).await;
+    let change = w.ticket("change_request", json!({})).await;
+    w.link(incident, problem, "caused_by").await;
+    w.link(problem, reverse, "caused_by").await;
+    w.link(related, problem, "related_to").await;
+    w.link(closed, problem, "caused_by").await;
+    w.link(change, problem, "caused_by").await;
+    w.run().await;
+    w.patch(problem, json!({ "status": "resolved" })).await;
+    w.run().await;
+
+    let key: String = w.field(problem, "ticket_key").await;
+    for ticket in [incident, reverse] {
+        assert_eq!(w.field::<String>(ticket, "status").await, "resolved");
+        let comments = w.comments(ticket).await;
+        assert_eq!(comments.len(), 1);
+        assert_eq!(comments[0].1, format!("{key} (Bad router) is resolved."));
+    }
+    for ticket in [related, closed, change, problem] {
+        assert!(w.comments(ticket).await.is_empty());
+    }
+    let applied: Value = sqlx::query_scalar("SELECT actions_applied FROM automation_executions")
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(applied.as_array().unwrap().len(), 2, "{applied}");
+    assert_eq!(applied[0]["type"], "update_linked_ticket");
+    assert_eq!(
+        applied[0]["status"],
+        json!({ "before": "new", "after": "resolved" })
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_linked_ticket_that_refuses_the_update_does_not_stop_the_others(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.rule(
+        "ticket_updated",
+        json!([when("ticket_type", "is", json!(["problem"]))]),
+        json!([{ "type": "update_linked_tickets", "status": "mitigated" }]),
+    )
+    .await;
+    let problem = w.ticket("problem", json!({})).await;
+    let incident = w.ticket("incident", json!({})).await;
+    let inquiry = w.ticket("inquiry", json!({})).await;
+    w.link(problem, incident, "related_to").await;
+    w.link(problem, inquiry, "related_to").await;
+    w.patch(problem, json!({ "priority": "low" })).await;
+    w.run().await;
+    assert_eq!(w.field::<String>(incident, "status").await, "mitigated");
+    assert_eq!(w.field::<String>(inquiry, "status").await, "new");
+    assert_eq!(w.statuses().await, ["matched"]);
+    let applied: Value = sqlx::query_scalar("SELECT actions_applied FROM automation_executions")
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(applied[0]["error"], Value::Null);
+    assert!(applied[1]["error"].as_str().unwrap().contains("mitigated"));
+
+    // With nothing but refusals, the rule failed.
+    w.patch(incident, json!({ "status": "closed" })).await;
+    w.run().await;
+    w.patch(problem, json!({ "priority": "high" })).await;
+    w.run().await;
+    assert_eq!(w.statuses().await, ["matched", "failed"]);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn rules_that_update_each_others_tickets_stop(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.rule(
+        "comment_added",
+        json!([]),
+        json!([{
+            "type": "update_linked_tickets",
+            "comment": { "visibility": "internal", "body": "From {{ticket_key}}" },
+        }]),
+    )
+    .await;
+    let a = w.ticket("incident", json!({})).await;
+    let b = w.ticket("incident", json!({})).await;
+    w.link(a, b, "related_to").await;
+    w.run().await;
+    w.comment(a, "internal", "Start").await;
+    w.run().await;
+    assert_eq!(w.queued().await, 0);
+    // a -> b -> a, where the rule has run already.
+    assert_eq!(w.comments(a).await.len(), 2);
+    assert_eq!(w.comments(b).await.len(), 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn rules_notify_users_and_groups(pool: PgPool) {
+    let w = World::new(pool).await;
+    common::enable_smtp(&w.pool).await;
+    let (_, group) = w
+        .admin_call(
+            Method::POST,
+            "/api/v1/user-groups",
+            json!({ "name": "Infra", "slug": "infra" }),
+        )
+        .await;
+    let group = group["id"].as_str().unwrap();
+    let uri = format!("/api/v1/user-groups/{group}/members/{}", w.operator.id);
+    let (status, _) = w.admin_call(Method::PUT, &uri, Value::Null).await;
+    assert!(status.is_success(), "{status}");
+    let notify = |users: Value, groups: Value| {
+        json!([{
+            "type": "notify", "user_ids": users, "group_ids": groups,
+            "message": "Please check {{ticket_key}}",
+        }])
+    };
+    w.rule(
+        "ticket_created",
+        json!([when("priority", "is", json!(["urgent"]))]),
+        notify(json!([w.admin.id, w.operator.id]), json!([group])),
+    )
+    .await;
+    let ticket = w.ticket("incident", json!({ "priority": "urgent" })).await;
+    w.run().await;
+
+    let key: String = w.field(ticket, "ticket_key").await;
+    let sent: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT user_id, title, body FROM notifications
+         WHERE notification_type = 'automation_alert' ORDER BY user_id",
+    )
+    .fetch_all(&w.pool)
+    .await
+    .unwrap();
+    let message = format!("Please check {key}");
+    let title = format!("Automation alert on {key}");
+    let mut expected = [w.admin.id, w.operator.id].map(|id| (id, title.clone(), message.clone()));
+    expected.sort();
+    assert_eq!(sent, expected);
+    let emails: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notification_outbox WHERE notification_type = 'automation_alert'",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(emails, 2);
+    assert_eq!(w.statuses().await, ["matched"]);
+
+    // Requesters cannot be notified, and somebody has to be.
+    for actions in [
+        notify(json!([w.requester.id]), json!([])),
+        notify(json!([]), json!([])),
+    ] {
+        let body = rule_body("ticket_created", json!([]), actions);
+        let (status, _) = w.admin_call(Method::POST, RULES, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn idle_rules_and_linked_updates_are_validated(pool: PgPool) {
+    let w = World::new(pool).await;
+    let in_status = json!([when("status", "is", json!(["new"]))]);
+    for (trigger, hours, conditions, actions) in [
+        (
+            "status_idle",
+            json!(null),
+            in_status.clone(),
+            json!([note("x")]),
+        ),
+        (
+            "status_idle",
+            json!(0),
+            in_status.clone(),
+            json!([note("x")]),
+        ),
+        (
+            "status_idle",
+            json!(9000),
+            in_status.clone(),
+            json!([note("x")]),
+        ),
+        // The rule has to name the status.
+        ("status_idle", json!(1), json!([]), json!([note("x")])),
+        (
+            "status_idle",
+            json!(1),
+            json!([when("status", "is_not", json!(["new"]))]),
+            json!([note("x")]),
+        ),
+        ("ticket_created", json!(1), json!([]), json!([note("x")])),
+        (
+            "link_added",
+            json!(null),
+            json!([]),
+            json!([{ "type": "update_linked_tickets" }]),
+        ),
+        (
+            "link_added",
+            json!(null),
+            json!([]),
+            json!([{ "type": "update_linked_tickets", "status": "nope" }]),
+        ),
+        (
+            "link_added",
+            json!(null),
+            json!([]),
+            json!([{
+                "type": "update_linked_tickets", "ticket_types": ["inquiry"], "status": "mitigated"
+            }]),
+        ),
+    ] {
+        let mut body = rule_body(trigger, conditions, actions);
+        body["idle_hours"] = hours;
+        let (status, _) = w.admin_call(Method::POST, RULES, body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
 }

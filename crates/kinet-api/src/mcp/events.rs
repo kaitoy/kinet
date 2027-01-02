@@ -715,6 +715,6 @@ mod tests {
                 "approval_requested"
             ])
         );
-        assert_eq!(types(Role::Operator).as_array().unwrap().len(), 9);
+        assert_eq!(types(Role::Operator).as_array().unwrap().len(), 10);
     }
 }

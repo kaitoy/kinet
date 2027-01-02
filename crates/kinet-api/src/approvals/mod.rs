@@ -22,7 +22,7 @@ use uuid::Uuid;
 use self::routes::ApprovalVote;
 use crate::domain::TicketType;
 use crate::error::ApiError;
-use crate::notifications::emit::emit_approval_notifications;
+use crate::notifications::emit::emit_direct_notifications;
 use crate::notifications::NotificationType;
 use crate::schema::TicketSchemaSnapshot;
 use crate::tickets::change::{ChangeContext, LockedTicket};
@@ -760,7 +760,7 @@ async fn notify_current_approvers(
         .bind(step.id)
         .fetch_all(&mut **tx)
         .await?;
-        emit_approval_notifications(
+        emit_direct_notifications(
             tx,
             ctx.schema,
             &ticket.notification_context(ctx)?,
@@ -885,7 +885,7 @@ async fn resolve_step(
     if let Some(comment) = comment {
         summary = format!("{summary} - {comment}");
     }
-    emit_approval_notifications(
+    emit_direct_notifications(
         tx,
         ctx.schema,
         &ticket.notification_context(ctx)?,
