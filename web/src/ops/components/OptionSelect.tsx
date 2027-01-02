@@ -1,3 +1,5 @@
+import { useId } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -55,5 +57,45 @@ export function OptionSelect({
         </SelectContent>
       </Select>
     </div>
+  );
+}
+
+/** Props for {@link OptionChecklist}. */
+export interface OptionChecklistProps {
+  label: string;
+  options: readonly TableHeaderFilterOption[];
+  value: readonly string[];
+  onChange: (next: string[]) => void;
+}
+
+/** Chooses any number of options. Chosen values that are no longer offered stay visible. */
+export function OptionChecklist({ label, options, value, onChange }: OptionChecklistProps) {
+  const id = useId();
+  const unknown = value.filter((v) => !options.some((option) => option.value === v));
+  const choices = [...options, ...unknown.map((v) => ({ value: v, label: `${v} (not available)` }))];
+  return (
+    <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+      <legend className="mb-1 p-0 text-sm font-medium text-foreground">{label}</legend>
+      <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-1.5 overflow-y-auto">
+        {choices.map((option) => (
+          <span key={option.value} className="inline-flex items-center gap-1.5">
+            <Checkbox
+              id={`${id}-${option.value}`}
+              checked={value.includes(option.value)}
+              onCheckedChange={(checked) =>
+                onChange(
+                  checked === true
+                    ? [...value, option.value]
+                    : value.filter((v) => v !== option.value),
+                )
+              }
+            />
+            <Label htmlFor={`${id}-${option.value}`} className="font-normal">
+              {option.label}
+            </Label>
+          </span>
+        ))}
+      </div>
+    </fieldset>
   );
 }

@@ -328,14 +328,15 @@ export function getStatusOptions(
   return field ? selectOptionsWithCurrent(field.options, opts) : [];
 }
 
-/** Return deduplicated status options across all ticket types for "All Tickets" filters. */
+/** Return deduplicated status options across `ticketTypes`, by default all ("All Tickets" filters). */
 export function getAllStatusOptions(
   schema: TicketSchemaBundle,
   opts?: { includeInactive?: boolean },
+  ticketTypes: readonly TicketType[] = TICKET_TYPES,
 ): TicketFieldOption[] {
   const seen = new Set<string>();
   const result: TicketFieldOption[] = [];
-  for (const ticketType of TICKET_TYPES) {
+  for (const ticketType of ticketTypes) {
     for (const opt of getStatusOptions(schema, ticketType, opts)) {
       if (!seen.has(opt.option_key)) {
         seen.add(opt.option_key);

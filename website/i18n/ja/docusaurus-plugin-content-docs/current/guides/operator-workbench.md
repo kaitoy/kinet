@@ -63,6 +63,7 @@ description: Operator Workbench のキュー、タブ、ローカルフィルタ
   - `GRP` **User Groups** — チケットの割り当てに使うオペレーターグループの管理。
   - `QUE` **Queues** — **Views** に表示するカスタムキューの管理。
   - `POL` **Approval Policies** — 承認が必要な Change Request・Request の条件と承認者の管理。
+  - `AUT` **Automation Rules** — チケットを自動で変更するルールと、その動作の記録。
   - `FLD` **Ticket Fields** — カスタム項目、ステータスワークフロー、優先度選択肢の管理。
 
 ## ワークスペースタブ {#workspace-tabs}

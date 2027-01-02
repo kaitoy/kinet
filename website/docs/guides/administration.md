@@ -1,11 +1,11 @@
 ---
 title: Administration
-description: Manage users, roles, password resets, user groups, ticket queues, approval policies, custom ticket fields, and the outbound email delivery queue.
+description: Manage users, roles, password resets, user groups, ticket queues, approval policies, automation rules, custom ticket fields, and the outbound email delivery queue.
 ---
 
 # Administration
 
-Administrators (`admin` role) have access to eight management views under **Administration** in the Operator Workbench sidebar: **Users**, **Security**, **User Groups**, **Queues**, **Approval Policies**, **Ticket Fields**, **API Keys & Alerts**, and **Delivery Queue**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and the mail server belong to [Platform administration](./platform-administration.md).
+Administrators (`admin` role) have access to nine management views under **Administration** in the Operator Workbench sidebar: **Users**, **Security**, **User Groups**, **Queues**, **Approval Policies**, **Automation Rules**, **Ticket Fields**, **API Keys & Alerts**, and **Delivery Queue**. They manage their own [tenant](../concepts/tenants.md) only. Tenants themselves and the mail server belong to [Platform administration](./platform-administration.md).
 
 ## User management
 
@@ -70,6 +70,10 @@ Changes appear in every connected workbench as soon as they sync.
 ## Approval policies
 
 Open **Administration → Approval Policies** (`POL`) to require approval of Change Requests and Requests before they reach certain statuses. See [Approvals](./approvals.md#policies) for every setting.
+
+## Automation rules
+
+Open **Administration → Automation Rules** (`AUT`) to assign, update, and comment on tickets automatically. See [Automation rules](./automation.md) for triggers, conditions, actions, and examples.
 
 ## Ticket fields customization
 

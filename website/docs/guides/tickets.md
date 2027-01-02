@@ -77,4 +77,5 @@ Switch to the **Audit History** tab inside any Ticket Detail view (including rea
 - **Readable diffs**: Each entry displays a formatted action badge, actor name, timestamp, and field-level `before → after` diffs. Field labels follow your configured ticket schema, status and priority values show display labels, and referenced users (including deactivated accounts) and linked tickets (including archived tickets) resolve automatically to display names and ticket keys.
 - **Filtering & ordering**: Narrow long histories using the **Action** dropdown, filter by changed **Field** (such as `status`, `assignee_id`, or `details.severity`), switch **Order** between **Newest first** and **Oldest first**, click **Refresh** to reload the latest entries, or click **Reset** to clear active filters.
 - **Incremental loading**: Entries load 20 at a time—click **Load more** at the bottom of the timeline to append older entries without blocking ticket opening.
+- **Automation**: Changes by an [automation rule](./automation.md) carry an **Automation** badge and the name of the rule.
 - Audit entries are append-only and never modified or deleted.

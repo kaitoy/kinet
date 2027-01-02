@@ -3843,6 +3843,573 @@
         }
       }
     },
+    "/api/v1/automation-rules": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "List the tenant's automation rules, in the order in which they run by default.",
+        "description": "Fields: `id`, `name`, `enabled`, `execution_order`, `trigger_type`, `updated_at`.",
+        "operationId": "automation_rules_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_AutomationRuleResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Create an automation rule, which runs after the existing ones.",
+        "operationId": "automation_rules_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AutomationRuleResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, or unknown status, field, option, user, or group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant has the maximum number of rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/automation-rules/dry-run": {
+      "post": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Tell what a rule would do to a ticket, without changing anything.",
+        "description": "The rule is run for real and then rolled back, so the result covers validation and approvals.\nIts trigger is taken for granted, and conditions on a comment look at the latest one.",
+        "operationId": "automation_rules_dry_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DryRunAutomationRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the rule would do",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_DryRunAutomationRuleResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The rule is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/automation-rules/executions": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "List what rules did, newest first by default. Entries are kept for 90 days.",
+        "description": "Fields: `id`, `rule_id`, `ticket_id`, `ticket_key`, `status`, `executed_at`.",
+        "operationId": "automation_rules_list_executions",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (`1..=1000`, defaults to `20`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of matching records to skip (`>= 0`, defaults to `0`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "s",
+            "in": "query",
+            "description": "Comma-separated sort fields; prefix `-` for descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,\n`lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_Page_AutomationExecutionItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/automation-rules/reorder": {
+      "post": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Set the order in which the tenant's rules run.",
+        "operationId": "automation_rules_reorder",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderAutomationRulesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Order changed"
+          },
+          "400": {
+            "description": "The IDs are not those of all rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/automation-rules/{id}": {
+      "put": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Replace an automation rule. Its place in the order stays the same.",
+        "operationId": "automation_rules_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Rule UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Replaced rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_AutomationRuleResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, or unknown status, field, option, user, or group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rule not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The rule has changed since `updated_at`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Delete an automation rule with its execution log. The history of tickets keeps its name.",
+        "operationId": "automation_rules_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Rule UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Rule deleted"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rule not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/integrations/alerts": {
       "post": {
         "tags": [
@@ -12615,6 +13182,110 @@
           }
         }
       },
+      "ApiResponse_AutomationRuleResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Automation rule of the tenant.",
+            "required": [
+              "id",
+              "name",
+              "description",
+              "enabled",
+              "execution_order",
+              "trigger_type",
+              "conditions",
+              "actions",
+              "created_by",
+              "updated_by",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AutomationAction"
+                },
+                "description": "What the rule does."
+              },
+              "conditions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AutomationCondition"
+                },
+                "description": "Conditions, all of which have to match."
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Creation timestamp."
+              },
+              "created_by": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Admin who created the rule."
+              },
+              "description": {
+                "type": "string",
+                "description": "What the rule is for."
+              },
+              "enabled": {
+                "type": "boolean",
+                "description": "Whether the rule runs."
+              },
+              "execution_order": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Rules run in ascending order."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Rule UUID."
+              },
+              "name": {
+                "type": "string",
+                "description": "Name, which the history of tickets shows."
+              },
+              "trigger_type": {
+                "$ref": "#/components/schemas/AutomationTrigger",
+                "description": "What sets the rule off."
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Last update timestamp."
+              },
+              "updated_by": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Admin who changed the rule last."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
       "ApiResponse_CaptchaSettingsResponse": {
         "type": "object",
         "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
@@ -12668,6 +13339,83 @@
                 "type": "string",
                 "format": "date-time",
                 "description": "Timestamp when the singleton CAPTCHA settings row was last updated."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_DryRunAutomationRuleResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "What a rule would do to a ticket.",
+            "required": [
+              "ticket_id",
+              "ticket_key",
+              "conditions",
+              "actions_applied"
+            ],
+            "properties": {
+              "actions_applied": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AppliedAction"
+                },
+                "description": "What the rule would do."
+              },
+              "conditions": {
+                "type": "array",
+                "items": {
+                  "type": "boolean"
+                },
+                "description": "Whether each condition matches, in the order of the rule."
+              },
+              "error_message": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why it would do nothing."
+              },
+              "status": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AutomationStatus",
+                    "description": "What would become of the actions; `null` if the conditions do not match."
+                  }
+                ]
+              },
+              "ticket_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Ticket the rule was tried on."
+              },
+              "ticket_key": {
+                "type": "string",
+                "description": "Key of that ticket."
               }
             }
           },
@@ -14237,6 +14985,21 @@
                       "type": "string",
                       "format": "uuid"
                     },
+                    "automation_rule_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid",
+                      "description": "Automation rule that made the change; `null` for other changes and once it is deleted."
+                    },
+                    "automation_rule_name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Name that the automation rule had when it made the change."
+                    },
                     "created_at": {
                       "type": "string",
                       "format": "date-time"
@@ -14257,6 +15020,257 @@
                     "ticket_id": {
                       "type": "string",
                       "format": "uuid"
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_AutomationExecutionItem": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Entry of the execution log: a rule whose conditions matched.",
+                  "required": [
+                    "id",
+                    "rule_id",
+                    "rule_name",
+                    "ticket_id",
+                    "ticket_key",
+                    "trigger_event",
+                    "status",
+                    "actions_applied",
+                    "executed_at"
+                  ],
+                  "properties": {
+                    "actions_applied": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AppliedAction"
+                      },
+                      "description": "What it did."
+                    },
+                    "error_message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Why it did nothing."
+                    },
+                    "executed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When it ran."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Entry UUID."
+                    },
+                    "rule_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Rule that ran."
+                    },
+                    "rule_name": {
+                      "type": "string",
+                      "description": "Name of that rule."
+                    },
+                    "status": {
+                      "$ref": "#/components/schemas/AutomationStatus",
+                      "description": "What became of it."
+                    },
+                    "ticket_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Ticket it ran on."
+                    },
+                    "ticket_key": {
+                      "type": "string",
+                      "description": "Key of that ticket."
+                    },
+                    "trigger_event": {
+                      "type": "string",
+                      "description": "Trigger that set it off."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Number of rows matching the filters, over all pages."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_Page_AutomationRuleResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "One page of a list, returned by every list endpoint.",
+            "required": [
+              "items",
+              "total",
+              "limit",
+              "offset"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "Automation rule of the tenant.",
+                  "required": [
+                    "id",
+                    "name",
+                    "description",
+                    "enabled",
+                    "execution_order",
+                    "trigger_type",
+                    "conditions",
+                    "actions",
+                    "created_by",
+                    "updated_by",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AutomationAction"
+                      },
+                      "description": "What the rule does."
+                    },
+                    "conditions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AutomationCondition"
+                      },
+                      "description": "Conditions, all of which have to match."
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Creation timestamp."
+                    },
+                    "created_by": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Admin who created the rule."
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "What the rule is for."
+                    },
+                    "enabled": {
+                      "type": "boolean",
+                      "description": "Whether the rule runs."
+                    },
+                    "execution_order": {
+                      "type": "integer",
+                      "format": "int32",
+                      "description": "Rules run in ascending order."
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Rule UUID."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Name, which the history of tickets shows."
+                    },
+                    "trigger_type": {
+                      "$ref": "#/components/schemas/AutomationTrigger",
+                      "description": "What sets the rule off."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Last update timestamp."
+                    },
+                    "updated_by": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Admin who changed the rule last."
                     }
                   }
                 }
@@ -15557,6 +16571,7 @@
                     "author_id",
                     "author_display_name",
                     "author_avatar_style",
+                    "author_is_automation",
                     "visibility",
                     "body",
                     "is_archived",
@@ -15582,6 +16597,10 @@
                     "author_id": {
                       "type": "string",
                       "format": "uuid"
+                    },
+                    "author_is_automation": {
+                      "type": "boolean",
+                      "description": "Whether an automation rule wrote the comment."
                     },
                     "body": {
                       "type": "string"
@@ -16990,6 +18009,7 @@
               "author_id",
               "author_display_name",
               "author_avatar_style",
+              "author_is_automation",
               "visibility",
               "body",
               "is_archived",
@@ -17015,6 +18035,10 @@
               "author_id": {
                 "type": "string",
                 "format": "uuid"
+              },
+              "author_is_automation": {
+                "type": "boolean",
+                "description": "Whether an automation rule wrote the comment."
               },
               "body": {
                 "type": "string"
@@ -17693,7 +18717,8 @@
               "required": [
                 "id",
                 "display_name",
-                "avatar_style"
+                "avatar_style",
+                "is_automation"
               ],
               "properties": {
                 "avatar_style": {
@@ -17716,6 +18741,10 @@
                   "type": "string",
                   "format": "uuid",
                   "description": "User UUID."
+                },
+                "is_automation": {
+                  "type": "boolean",
+                  "description": "Whether this is the account that automation rules act as."
                 }
               }
             }
@@ -17816,6 +18845,64 @@
             "description": "Per-request timing and correlation metadata."
           }
         }
+      },
+      "AppliedAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A field got another value.",
+            "required": [
+              "field",
+              "before",
+              "after",
+              "type"
+            ],
+            "properties": {
+              "after": {
+                "description": "Value after."
+              },
+              "before": {
+                "description": "Value before."
+              },
+              "field": {
+                "type": "string",
+                "description": "Name of the field, as in the rule."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "set_field"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A comment was added.",
+            "required": [
+              "visibility",
+              "body",
+              "type"
+            ],
+            "properties": {
+              "body": {
+                "type": "string",
+                "description": "Its text, which may be shortened."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "add_comment"
+                ]
+              },
+              "visibility": {
+                "$ref": "#/components/schemas/CommentVisibility",
+                "description": "Who can see it."
+              }
+            }
+          }
+        ],
+        "description": "Something that a rule did."
       },
       "ApprovalDecisionItem": {
         "type": "object",
@@ -18170,6 +19257,21 @@
             "type": "string",
             "format": "uuid"
           },
+          "automation_rule_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Automation rule that made the change; `null` for other changes and once it is deleted."
+          },
+          "automation_rule_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name that the automation rule had when it made the change."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -18486,6 +19588,304 @@
           }
         }
       },
+      "AutomationAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Change a field of the ticket.",
+            "required": [
+              "field",
+              "value",
+              "type"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "description": "`status`, `priority`, `assignee_id`, `assignee_group_id`, or `details.<field key>`."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "set_field"
+                ]
+              },
+              "value": {
+                "description": "New value; `null` clears the field."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Comment on the ticket.",
+            "required": [
+              "visibility",
+              "body",
+              "type"
+            ],
+            "properties": {
+              "body": {
+                "type": "string",
+                "description": "Text of the comment."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "add_comment"
+                ]
+              },
+              "visibility": {
+                "$ref": "#/components/schemas/CommentVisibility",
+                "description": "Who can see the comment."
+              }
+            }
+          }
+        ],
+        "description": "One thing that a rule does. All field changes together are one edit, and comments follow it."
+      },
+      "AutomationCondition": {
+        "type": "object",
+        "description": "One condition of a rule; all of them have to match.",
+        "required": [
+          "field",
+          "op"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "`ticket_type`, `status`, `priority`, `assignee_id`, `assignee_group_id`,\n`requester_email_domain`, `title`, `description`, `details.<field key>`, or, with the\n`comment_added` trigger, `comment_visibility` and `comment_author` (`requester`, `staff`)."
+          },
+          "op": {
+            "$ref": "#/components/schemas/ConditionOp",
+            "description": "How to compare."
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Values to compare with; none for `is_empty` and `is_not_empty`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AutomationExecutionItem": {
+        "type": "object",
+        "description": "Entry of the execution log: a rule whose conditions matched.",
+        "required": [
+          "id",
+          "rule_id",
+          "rule_name",
+          "ticket_id",
+          "ticket_key",
+          "trigger_event",
+          "status",
+          "actions_applied",
+          "executed_at"
+        ],
+        "properties": {
+          "actions_applied": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppliedAction"
+            },
+            "description": "What it did."
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it did nothing."
+          },
+          "executed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ran."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Entry UUID."
+          },
+          "rule_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Rule that ran."
+          },
+          "rule_name": {
+            "type": "string",
+            "description": "Name of that rule."
+          },
+          "status": {
+            "$ref": "#/components/schemas/AutomationStatus",
+            "description": "What became of it."
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Ticket it ran on."
+          },
+          "ticket_key": {
+            "type": "string",
+            "description": "Key of that ticket."
+          },
+          "trigger_event": {
+            "type": "string",
+            "description": "Trigger that set it off."
+          }
+        }
+      },
+      "AutomationRuleRequest": {
+        "type": "object",
+        "description": "Request payload for creating, replacing, or trying out an automation rule.",
+        "required": [
+          "name",
+          "enabled",
+          "trigger_type",
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationAction"
+            },
+            "description": "What the rule does (1..=20)."
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationCondition"
+            },
+            "description": "Conditions, all of which have to match; none matches every ticket."
+          },
+          "description": {
+            "type": "string",
+            "description": "What the rule is for (up to 2000 characters)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the rule runs. A disabled rule may refer to things that no longer exist."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name (trimmed, 1..=200 characters)."
+          },
+          "trigger_type": {
+            "$ref": "#/components/schemas/AutomationTrigger",
+            "description": "What sets the rule off."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`updated_at` of the rule that this one was made from. If given, a rule that has changed since\nthen is not replaced."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AutomationRuleResponse": {
+        "type": "object",
+        "description": "Automation rule of the tenant.",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "enabled",
+          "execution_order",
+          "trigger_type",
+          "conditions",
+          "actions",
+          "created_by",
+          "updated_by",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationAction"
+            },
+            "description": "What the rule does."
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationCondition"
+            },
+            "description": "Conditions, all of which have to match."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Creation timestamp."
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Admin who created the rule."
+          },
+          "description": {
+            "type": "string",
+            "description": "What the rule is for."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the rule runs."
+          },
+          "execution_order": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rules run in ascending order."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Rule UUID."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name, which the history of tickets shows."
+          },
+          "trigger_type": {
+            "$ref": "#/components/schemas/AutomationTrigger",
+            "description": "What sets the rule off."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last update timestamp."
+          },
+          "updated_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Admin who changed the rule last."
+          }
+        }
+      },
+      "AutomationStatus": {
+        "type": "string",
+        "description": "What became of a rule whose conditions matched.",
+        "enum": [
+          "matched",
+          "skipped",
+          "failed"
+        ]
+      },
+      "AutomationTrigger": {
+        "type": "string",
+        "description": "What sets a rule off.",
+        "enum": [
+          "ticket_created",
+          "ticket_updated",
+          "status_changed",
+          "comment_added",
+          "link_added"
+        ]
+      },
       "AvatarStyle": {
         "type": "string",
         "description": "Visual seed-avatar variant persisted per user account (`\"emblem\"` default or `\"critter\"`).",
@@ -18610,6 +20010,17 @@
             "description": "Token from the confirmation link."
           }
         }
+      },
+      "ConditionOp": {
+        "type": "string",
+        "description": "How a condition compares the field with its values. Text is compared without regard to case.",
+        "enum": [
+          "is",
+          "is_not",
+          "contains",
+          "is_empty",
+          "is_not_empty"
+        ]
       },
       "CreateAlertIntegrationRequest": {
         "type": "object",
@@ -19222,6 +20633,78 @@
           "value": {
             "type": "string",
             "description": "Suggested enum option value (e.g., `\"sev1\"`)."
+          }
+        }
+      },
+      "DryRunAutomationRuleRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/automation-rules/dry-run`.",
+        "required": [
+          "ticket_key",
+          "rule"
+        ],
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/AutomationRuleRequest",
+            "description": "The rule, which does not need to be saved."
+          },
+          "ticket_key": {
+            "type": "string",
+            "description": "Key of the ticket to try the rule on, such as `INC-42`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DryRunAutomationRuleResponse": {
+        "type": "object",
+        "description": "What a rule would do to a ticket.",
+        "required": [
+          "ticket_id",
+          "ticket_key",
+          "conditions",
+          "actions_applied"
+        ],
+        "properties": {
+          "actions_applied": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppliedAction"
+            },
+            "description": "What the rule would do."
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "type": "boolean"
+            },
+            "description": "Whether each condition matches, in the order of the rule."
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it would do nothing."
+          },
+          "status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AutomationStatus",
+                "description": "What would become of the actions; `null` if the conditions do not match."
+              }
+            ]
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Ticket the rule was tried on."
+          },
+          "ticket_key": {
+            "type": "string",
+            "description": "Key of that ticket."
           }
         }
       },
@@ -20619,6 +22102,24 @@
           "score"
         ]
       },
+      "ReorderAutomationRulesRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/automation-rules/reorder`.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "IDs of all rules of the tenant, in the order in which they shall run."
+          }
+        },
+        "additionalProperties": false
+      },
       "ReorderFieldsRequest": {
         "type": "object",
         "description": "Request payload for `POST /api/v1/schema/fields/reorder`.",
@@ -20746,7 +22247,8 @@
         "required": [
           "id",
           "display_name",
-          "avatar_style"
+          "avatar_style",
+          "is_automation"
         ],
         "properties": {
           "avatar_style": {
@@ -20769,6 +22271,10 @@
             "type": "string",
             "format": "uuid",
             "description": "User UUID."
+          },
+          "is_automation": {
+            "type": "boolean",
+            "description": "Whether this is the account that automation rules act as."
           }
         }
       },
@@ -21345,6 +22851,7 @@
           "author_id",
           "author_display_name",
           "author_avatar_style",
+          "author_is_automation",
           "visibility",
           "body",
           "is_archived",
@@ -21370,6 +22877,10 @@
           "author_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "author_is_automation": {
+            "type": "boolean",
+            "description": "Whether an automation rule wrote the comment."
           },
           "body": {
             "type": "string"
@@ -22860,6 +24371,10 @@
     {
       "name": "approvals",
       "description": "Approval policies, approval steps of tickets, and decisions"
+    },
+    {
+      "name": "automation",
+      "description": "Automation rules that change tickets by themselves, and what they did"
     },
     {
       "name": "alerts",

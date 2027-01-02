@@ -16,6 +16,9 @@ BEGIN;
 -- racing between DELETE statements and rolling back the reset on a foreign-key violation.
 SET LOCAL lock_timeout = '30s';
 LOCK TABLE
+  automation_events,
+  automation_executions,
+  automation_rules,
   ticket_audit_logs,
   ticket_links,
   ticket_watchers,
@@ -54,11 +57,15 @@ LOCK TABLE
 IN ACCESS EXCLUSIVE MODE;
 
 -- 1. Delete ticket-scoped rows in FK-safe order
+DELETE FROM automation_events;
+DELETE FROM automation_executions;
 DELETE FROM ticket_audit_logs;
 DELETE FROM ticket_links;
 DELETE FROM ticket_watchers;
 DELETE FROM ticket_approval_decisions;
 DELETE FROM ticket_approvals;
+-- Visitor-created rules would change the demo tickets.
+DELETE FROM automation_rules;
 -- Visitor-created policies would gate the demo tickets; their approvers go with them.
 DELETE FROM approval_policies;
 DELETE FROM attachment_upload_sessions;

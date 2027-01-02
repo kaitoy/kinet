@@ -482,7 +482,7 @@ async fn patch_ticket(
                 details, is_archived, closed_at
          FROM tickets
          WHERE id = $1 AND tenant_id = $2
-         FOR UPDATE",
+         FOR NO KEY UPDATE",
     )
     .bind(op.id)
     .bind(operator.tenant_id)
@@ -1310,7 +1310,7 @@ async fn delete_link(
 }
 
 /// Check that tickets can be assigned to a user: anyone of the tenant but service accounts.
-async fn ensure_assignable(
+pub(crate) async fn ensure_assignable(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     user_id: Uuid,
@@ -1342,7 +1342,7 @@ async fn ensure_user_exists(
         })
 }
 
-async fn ensure_active_group(
+pub(crate) async fn ensure_active_group(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
     group_id: Uuid,

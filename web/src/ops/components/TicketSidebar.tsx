@@ -24,6 +24,7 @@ export type OpsView =
   | 'groups'
   | 'queues'
   | 'approvalPolicies'
+  | 'automationRules'
   | 'fields'
   | 'integrations'
   | 'deliveryQueue';
@@ -34,6 +35,7 @@ const ADMIN_ITEMS: readonly { view: OpsView; prefix: string; label: string }[] =
   { view: 'groups', prefix: 'GRP', label: 'User Groups' },
   { view: 'queues', prefix: 'QUE', label: 'Queues' },
   { view: 'approvalPolicies', prefix: 'POL', label: 'Approval Policies' },
+  { view: 'automationRules', prefix: 'AUT', label: 'Automation Rules' },
   { view: 'fields', prefix: 'FLD', label: 'Ticket Fields' },
   { view: 'integrations', prefix: 'API', label: 'API Keys & Alerts' },
   { view: 'deliveryQueue', prefix: 'EML', label: 'Delivery Queue' },

@@ -33,6 +33,7 @@ export async function resolveUsers(
         display_name: entry.display_name,
         avatar_style: normalizeAvatarStyle(entry.avatar_style),
         avatar_updated_at: entry.avatar_updated_at ?? null,
+        is_automation: entry.is_automation ?? false,
       },
     ]),
   );

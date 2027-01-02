@@ -71,6 +71,9 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         "users_reset_totp",
         "tenant_get_settings",
         "tenant_update_settings",
+        "automation_rules_list",
+        "automation_rules_dry_run",
+        "automation_rules_list_executions",
     ] {
         assert!(
             op_ids.contains(required_op),
@@ -78,8 +81,8 @@ fn checked_in_openapi_json_matches_generated_spec_without_drift() {
         );
     }
     assert_eq!(
-        op_count, 144,
-        "expected all 144 REST operations in OpenAPI spec"
+        op_count, 151,
+        "expected all 151 REST operations in OpenAPI spec"
     );
 
     // PortalTicketRecord must omit internal operator assignment fields.

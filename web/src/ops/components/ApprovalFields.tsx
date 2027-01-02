@@ -1,7 +1,6 @@
 import { X } from 'lucide-react';
 import { useId } from 'react';
 import { Badge } from '@/components/ui/badge';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -12,6 +11,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { ApprovalQuorumMode, TicketFieldOption, UserGroupRecord, UserRecord } from '@/shared/types';
+import { OptionChecklist, toOptions } from './OptionSelect';
 
 /** Human-readable labels of the quorum rules. */
 export const QUORUM_LABELS: Record<ApprovalQuorumMode, string> = {
@@ -167,32 +167,12 @@ export interface GatedStatusesFieldProps {
 
 /** Chooses the statuses a ticket cannot enter before approval. */
 export function GatedStatusesField({ options, value, onChange }: GatedStatusesFieldProps) {
-  const id = useId();
   return (
-    <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
-      <legend className="mb-1 p-0 text-sm font-medium text-foreground">
-        Blocked until approved
-      </legend>
-      <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-        {options.map((option) => (
-          <span key={option.option_key} className="inline-flex items-center gap-1.5">
-            <Checkbox
-              id={`${id}-${option.option_key}`}
-              checked={value.includes(option.option_key)}
-              onCheckedChange={(checked) =>
-                onChange(
-                  checked === true
-                    ? [...value, option.option_key]
-                    : value.filter((status) => status !== option.option_key),
-                )
-              }
-            />
-            <Label htmlFor={`${id}-${option.option_key}`} className="font-normal">
-              {option.label}
-            </Label>
-          </span>
-        ))}
-      </div>
-    </fieldset>
+    <OptionChecklist
+      label="Blocked until approved"
+      options={toOptions(options)}
+      value={value}
+      onChange={onChange}
+    />
   );
 }

@@ -734,6 +734,73 @@ export type ApiResponseAuthorizationPreview = {
  * Successful responses are produced by [`ApiOk`]; error responses by
  * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
  */
+export type ApiResponseAutomationRuleResponse = {
+    /**
+     * Automation rule of the tenant.
+     */
+    data?: {
+        /**
+         * What the rule does.
+         */
+        actions: Array<AutomationAction>;
+        /**
+         * Conditions, all of which have to match.
+         */
+        conditions: Array<AutomationCondition>;
+        /**
+         * Creation timestamp.
+         */
+        created_at: string;
+        /**
+         * Admin who created the rule.
+         */
+        created_by: string;
+        /**
+         * What the rule is for.
+         */
+        description: string;
+        /**
+         * Whether the rule runs.
+         */
+        enabled: boolean;
+        /**
+         * Rules run in ascending order.
+         */
+        execution_order: number;
+        /**
+         * Rule UUID.
+         */
+        id: string;
+        /**
+         * Name, which the history of tickets shows.
+         */
+        name: string;
+        /**
+         * What sets the rule off.
+         */
+        trigger_type: AutomationTrigger;
+        /**
+         * Last update timestamp.
+         */
+        updated_at: string;
+        /**
+         * Admin who changed the rule last.
+         */
+        updated_by: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
 export type ApiResponseCaptchaSettingsResponse = {
     /**
      * Platform CAPTCHA configuration returned to super administrators (secret key is never exposed).
@@ -767,6 +834,46 @@ export type ApiResponseCaptchaSettingsResponse = {
          * Timestamp when the singleton CAPTCHA settings row was last updated.
          */
         updated_at: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseDryRunAutomationRuleResponse = {
+    /**
+     * What a rule would do to a ticket.
+     */
+    data?: {
+        /**
+         * What the rule would do.
+         */
+        actions_applied: Array<AppliedAction>;
+        /**
+         * Whether each condition matches, in the order of the rule.
+         */
+        conditions: Array<boolean>;
+        /**
+         * Why it would do nothing.
+         */
+        error_message?: string | null;
+        status?: null | AutomationStatus;
+        /**
+         * Ticket the rule was tried on.
+         */
+        ticket_id: string;
+        /**
+         * Key of that ticket.
+         */
+        ticket_key: string;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -1652,6 +1759,14 @@ export type ApiResponsePageAuditLogItem = {
             actor_avatar_updated_at?: string | null;
             actor_display_name: string;
             actor_id: string;
+            /**
+             * Automation rule that made the change; `null` for other changes and once it is deleted.
+             */
+            automation_rule_id?: string | null;
+            /**
+             * Name that the automation rule had when it made the change.
+             */
+            automation_rule_name?: string | null;
             created_at: string;
             diffs: {
                 [key: string]: unknown;
@@ -1659,6 +1774,148 @@ export type ApiResponsePageAuditLogItem = {
             id: string;
             request_id?: string | null;
             ticket_id: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageAutomationExecutionItem = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * What it did.
+             */
+            actions_applied: Array<AppliedAction>;
+            /**
+             * Why it did nothing.
+             */
+            error_message?: string | null;
+            /**
+             * When it ran.
+             */
+            executed_at: string;
+            /**
+             * Entry UUID.
+             */
+            id: string;
+            /**
+             * Rule that ran.
+             */
+            rule_id: string;
+            /**
+             * Name of that rule.
+             */
+            rule_name: string;
+            /**
+             * What became of it.
+             */
+            status: AutomationStatus;
+            /**
+             * Ticket it ran on.
+             */
+            ticket_id: string;
+            /**
+             * Key of that ticket.
+             */
+            ticket_key: string;
+            /**
+             * Trigger that set it off.
+             */
+            trigger_event: string;
+        }>;
+        limit: number;
+        offset: number;
+        /**
+         * Number of rows matching the filters, over all pages.
+         */
+        total: number;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponsePageAutomationRuleResponse = {
+    /**
+     * One page of a list, returned by every list endpoint.
+     */
+    data?: {
+        items: Array<{
+            /**
+             * What the rule does.
+             */
+            actions: Array<AutomationAction>;
+            /**
+             * Conditions, all of which have to match.
+             */
+            conditions: Array<AutomationCondition>;
+            /**
+             * Creation timestamp.
+             */
+            created_at: string;
+            /**
+             * Admin who created the rule.
+             */
+            created_by: string;
+            /**
+             * What the rule is for.
+             */
+            description: string;
+            /**
+             * Whether the rule runs.
+             */
+            enabled: boolean;
+            /**
+             * Rules run in ascending order.
+             */
+            execution_order: number;
+            /**
+             * Rule UUID.
+             */
+            id: string;
+            /**
+             * Name, which the history of tickets shows.
+             */
+            name: string;
+            /**
+             * What sets the rule off.
+             */
+            trigger_type: AutomationTrigger;
+            /**
+             * Last update timestamp.
+             */
+            updated_at: string;
+            /**
+             * Admin who changed the rule last.
+             */
+            updated_by: string;
         }>;
         limit: number;
         offset: number;
@@ -2299,6 +2556,10 @@ export type ApiResponsePageTicketCommentItem = {
             author_avatar_updated_at?: string | null;
             author_display_name: string;
             author_id: string;
+            /**
+             * Whether an automation rule wrote the comment.
+             */
+            author_is_automation: boolean;
             body: string;
             created_at: string;
             id: string;
@@ -3039,6 +3300,10 @@ export type ApiResponseTicketCommentItem = {
         author_avatar_updated_at?: string | null;
         author_display_name: string;
         author_id: string;
+        /**
+         * Whether an automation rule wrote the comment.
+         */
+        author_is_automation: boolean;
         body: string;
         created_at: string;
         id: string;
@@ -3449,6 +3714,10 @@ export type ApiResponseVecResolvedUserName = {
          * User UUID.
          */
         id: string;
+        /**
+         * Whether this is the account that automation rules act as.
+         */
+        is_automation: boolean;
     }>;
     error?: null | ApiEnvelopeError;
     /**
@@ -3501,6 +3770,35 @@ export type ApiResponseWrittenTicket = {
      * Per-request timing and correlation metadata.
      */
     meta: ApiMeta;
+};
+
+/**
+ * Something that a rule did.
+ */
+export type AppliedAction = {
+    /**
+     * Value after.
+     */
+    after: unknown;
+    /**
+     * Value before.
+     */
+    before: unknown;
+    /**
+     * Name of the field, as in the rule.
+     */
+    field: string;
+    type: 'set_field';
+} | {
+    /**
+     * Its text, which may be shortened.
+     */
+    body: string;
+    type: 'add_comment';
+    /**
+     * Who can see it.
+     */
+    visibility: CommentVisibility;
 };
 
 /**
@@ -3713,6 +4011,14 @@ export type AuditLogItem = {
     actor_avatar_updated_at?: string | null;
     actor_display_name: string;
     actor_id: string;
+    /**
+     * Automation rule that made the change; `null` for other changes and once it is deleted.
+     */
+    automation_rule_id?: string | null;
+    /**
+     * Name that the automation rule had when it made the change.
+     */
+    automation_rule_name?: string | null;
     created_at: string;
     diffs: {
         [key: string]: unknown;
@@ -3871,6 +4177,216 @@ export type AuthorizationServerMetadata = {
 };
 
 /**
+ * One thing that a rule does. All field changes together are one edit, and comments follow it.
+ */
+export type AutomationAction = {
+    /**
+     * `status`, `priority`, `assignee_id`, `assignee_group_id`, or `details.<field key>`.
+     */
+    field: string;
+    type: 'set_field';
+    /**
+     * New value; `null` clears the field.
+     */
+    value: unknown;
+} | {
+    /**
+     * Text of the comment.
+     */
+    body: string;
+    type: 'add_comment';
+    /**
+     * Who can see the comment.
+     */
+    visibility: CommentVisibility;
+};
+
+/**
+ * One condition of a rule; all of them have to match.
+ */
+export type AutomationCondition = {
+    /**
+     * `ticket_type`, `status`, `priority`, `assignee_id`, `assignee_group_id`,
+     * `requester_email_domain`, `title`, `description`, `details.<field key>`, or, with the
+     * `comment_added` trigger, `comment_visibility` and `comment_author` (`requester`, `staff`).
+     */
+    field: string;
+    /**
+     * How to compare.
+     */
+    op: ConditionOp;
+    /**
+     * Values to compare with; none for `is_empty` and `is_not_empty`.
+     */
+    values?: Array<string>;
+};
+
+/**
+ * Entry of the execution log: a rule whose conditions matched.
+ */
+export type AutomationExecutionItem = {
+    /**
+     * What it did.
+     */
+    actions_applied: Array<AppliedAction>;
+    /**
+     * Why it did nothing.
+     */
+    error_message?: string | null;
+    /**
+     * When it ran.
+     */
+    executed_at: string;
+    /**
+     * Entry UUID.
+     */
+    id: string;
+    /**
+     * Rule that ran.
+     */
+    rule_id: string;
+    /**
+     * Name of that rule.
+     */
+    rule_name: string;
+    /**
+     * What became of it.
+     */
+    status: AutomationStatus;
+    /**
+     * Ticket it ran on.
+     */
+    ticket_id: string;
+    /**
+     * Key of that ticket.
+     */
+    ticket_key: string;
+    /**
+     * Trigger that set it off.
+     */
+    trigger_event: string;
+};
+
+/**
+ * Request payload for creating, replacing, or trying out an automation rule.
+ */
+export type AutomationRuleRequest = {
+    /**
+     * What the rule does (1..=20).
+     */
+    actions: Array<AutomationAction>;
+    /**
+     * Conditions, all of which have to match; none matches every ticket.
+     */
+    conditions?: Array<AutomationCondition>;
+    /**
+     * What the rule is for (up to 2000 characters).
+     */
+    description?: string;
+    /**
+     * Whether the rule runs. A disabled rule may refer to things that no longer exist.
+     */
+    enabled: boolean;
+    /**
+     * Name (trimmed, 1..=200 characters).
+     */
+    name: string;
+    /**
+     * What sets the rule off.
+     */
+    trigger_type: AutomationTrigger;
+    /**
+     * `updated_at` of the rule that this one was made from. If given, a rule that has changed since
+     * then is not replaced.
+     */
+    updated_at?: string | null;
+};
+
+/**
+ * Automation rule of the tenant.
+ */
+export type AutomationRuleResponse = {
+    /**
+     * What the rule does.
+     */
+    actions: Array<AutomationAction>;
+    /**
+     * Conditions, all of which have to match.
+     */
+    conditions: Array<AutomationCondition>;
+    /**
+     * Creation timestamp.
+     */
+    created_at: string;
+    /**
+     * Admin who created the rule.
+     */
+    created_by: string;
+    /**
+     * What the rule is for.
+     */
+    description: string;
+    /**
+     * Whether the rule runs.
+     */
+    enabled: boolean;
+    /**
+     * Rules run in ascending order.
+     */
+    execution_order: number;
+    /**
+     * Rule UUID.
+     */
+    id: string;
+    /**
+     * Name, which the history of tickets shows.
+     */
+    name: string;
+    /**
+     * What sets the rule off.
+     */
+    trigger_type: AutomationTrigger;
+    /**
+     * Last update timestamp.
+     */
+    updated_at: string;
+    /**
+     * Admin who changed the rule last.
+     */
+    updated_by: string;
+};
+
+/**
+ * What became of a rule whose conditions matched.
+ */
+export const AutomationStatus = {
+    MATCHED: 'matched',
+    SKIPPED: 'skipped',
+    FAILED: 'failed'
+} as const;
+
+/**
+ * What became of a rule whose conditions matched.
+ */
+export type AutomationStatus = typeof AutomationStatus[keyof typeof AutomationStatus];
+
+/**
+ * What sets a rule off.
+ */
+export const AutomationTrigger = {
+    TICKET_CREATED: 'ticket_created',
+    TICKET_UPDATED: 'ticket_updated',
+    STATUS_CHANGED: 'status_changed',
+    COMMENT_ADDED: 'comment_added',
+    LINK_ADDED: 'link_added'
+} as const;
+
+/**
+ * What sets a rule off.
+ */
+export type AutomationTrigger = typeof AutomationTrigger[keyof typeof AutomationTrigger];
+
+/**
  * Visual seed-avatar variant persisted per user account (`"emblem"` default or `"critter"`).
  */
 export const AvatarStyle = { EMBLEM: 'emblem', CRITTER: 'critter' } as const;
@@ -3976,6 +4492,22 @@ export type CompleteSignupRequest = {
      */
     token: string;
 };
+
+/**
+ * How a condition compares the field with its values. Text is compared without regard to case.
+ */
+export const ConditionOp = {
+    IS: 'is',
+    IS_NOT: 'is_not',
+    CONTAINS: 'contains',
+    IS_EMPTY: 'is_empty',
+    IS_NOT_EMPTY: 'is_not_empty'
+} as const;
+
+/**
+ * How a condition compares the field with its values. Text is compared without regard to case.
+ */
+export type ConditionOp = typeof ConditionOp[keyof typeof ConditionOp];
 
 /**
  * Request payload for `POST /api/v1/alert-integrations`.
@@ -4318,6 +4850,47 @@ export type DetailFieldSuggestion = {
      * Suggested enum option value (e.g., `"sev1"`).
      */
     value: string;
+};
+
+/**
+ * Request payload for `POST /api/v1/automation-rules/dry-run`.
+ */
+export type DryRunAutomationRuleRequest = {
+    /**
+     * The rule, which does not need to be saved.
+     */
+    rule: AutomationRuleRequest;
+    /**
+     * Key of the ticket to try the rule on, such as `INC-42`.
+     */
+    ticket_key: string;
+};
+
+/**
+ * What a rule would do to a ticket.
+ */
+export type DryRunAutomationRuleResponse = {
+    /**
+     * What the rule would do.
+     */
+    actions_applied: Array<AppliedAction>;
+    /**
+     * Whether each condition matches, in the order of the rule.
+     */
+    conditions: Array<boolean>;
+    /**
+     * Why it would do nothing.
+     */
+    error_message?: string | null;
+    status?: null | AutomationStatus;
+    /**
+     * Ticket the rule was tried on.
+     */
+    ticket_id: string;
+    /**
+     * Key of that ticket.
+     */
+    ticket_key: string;
 };
 
 /**
@@ -5210,6 +5783,16 @@ export const RecaptchaMode = { CHECKBOX: 'checkbox', SCORE: 'score' } as const;
 export type RecaptchaMode = typeof RecaptchaMode[keyof typeof RecaptchaMode];
 
 /**
+ * Request payload for `POST /api/v1/automation-rules/reorder`.
+ */
+export type ReorderAutomationRulesRequest = {
+    /**
+     * IDs of all rules of the tenant, in the order in which they shall run.
+     */
+    ids: Array<string>;
+};
+
+/**
  * Request payload for `POST /api/v1/schema/fields/reorder`.
  */
 export type ReorderFieldsRequest = {
@@ -5310,6 +5893,10 @@ export type ResolvedUserName = {
      * User UUID.
      */
     id: string;
+    /**
+     * Whether this is the account that automation rules act as.
+     */
+    is_automation: boolean;
 };
 
 /**
@@ -5662,6 +6249,10 @@ export type TicketCommentItem = {
     author_avatar_updated_at?: string | null;
     author_display_name: string;
     author_id: string;
+    /**
+     * Whether an automation rule wrote the comment.
+     */
+    author_is_automation: boolean;
     body: string;
     created_at: string;
     id: string;
@@ -8517,6 +9108,299 @@ export type AuthVerifyEmailResponses = {
 };
 
 export type AuthVerifyEmailResponse = AuthVerifyEmailResponses[keyof AuthVerifyEmailResponses];
+
+export type AutomationRulesListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/automation-rules';
+};
+
+export type AutomationRulesListErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type AutomationRulesListError = AutomationRulesListErrors[keyof AutomationRulesListErrors];
+
+export type AutomationRulesListResponses = {
+    /**
+     * One page of the list
+     */
+    200: ApiResponsePageAutomationRuleResponse;
+};
+
+export type AutomationRulesListResponse = AutomationRulesListResponses[keyof AutomationRulesListResponses];
+
+export type AutomationRulesCreateData = {
+    body: AutomationRuleRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/automation-rules';
+};
+
+export type AutomationRulesCreateErrors = {
+    /**
+     * Validation error, or unknown status, field, option, user, or group
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * The tenant has the maximum number of rules
+     */
+    409: ErrorResponse;
+};
+
+export type AutomationRulesCreateError = AutomationRulesCreateErrors[keyof AutomationRulesCreateErrors];
+
+export type AutomationRulesCreateResponses = {
+    /**
+     * Created rule
+     */
+    201: ApiResponseAutomationRuleResponse;
+};
+
+export type AutomationRulesCreateResponse = AutomationRulesCreateResponses[keyof AutomationRulesCreateResponses];
+
+export type AutomationRulesDryRunData = {
+    body: DryRunAutomationRuleRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/automation-rules/dry-run';
+};
+
+export type AutomationRulesDryRunErrors = {
+    /**
+     * The rule is not valid
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Ticket not found
+     */
+    404: ErrorResponse;
+};
+
+export type AutomationRulesDryRunError = AutomationRulesDryRunErrors[keyof AutomationRulesDryRunErrors];
+
+export type AutomationRulesDryRunResponses = {
+    /**
+     * What the rule would do
+     */
+    200: ApiResponseDryRunAutomationRuleResponse;
+};
+
+export type AutomationRulesDryRunResponse = AutomationRulesDryRunResponses[keyof AutomationRulesDryRunResponses];
+
+export type AutomationRulesListExecutionsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Page size (`1..=1000`, defaults to `20`).
+         */
+        limit?: number;
+        /**
+         * Number of matching records to skip (`>= 0`, defaults to `0`).
+         */
+        offset?: number;
+        /**
+         * Comma-separated sort fields; prefix `-` for descending.
+         */
+        s?: string;
+        /**
+         * Repeatable `field:op:value` filters, all of which must match. Operators: `eq`, `ne`, `lt`,
+         * `lte`, `gt`, `gte`, `like` (case-insensitive substring) and `in` (comma-separated).
+         */
+        q?: Array<string>;
+    };
+    url: '/api/v1/automation-rules/executions';
+};
+
+export type AutomationRulesListExecutionsErrors = {
+    /**
+     * Invalid query parameter
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type AutomationRulesListExecutionsError = AutomationRulesListExecutionsErrors[keyof AutomationRulesListExecutionsErrors];
+
+export type AutomationRulesListExecutionsResponses = {
+    /**
+     * One page of the list
+     */
+    200: ApiResponsePageAutomationExecutionItem;
+};
+
+export type AutomationRulesListExecutionsResponse = AutomationRulesListExecutionsResponses[keyof AutomationRulesListExecutionsResponses];
+
+export type AutomationRulesReorderData = {
+    body: ReorderAutomationRulesRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/automation-rules/reorder';
+};
+
+export type AutomationRulesReorderErrors = {
+    /**
+     * The IDs are not those of all rules
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type AutomationRulesReorderError = AutomationRulesReorderErrors[keyof AutomationRulesReorderErrors];
+
+export type AutomationRulesReorderResponses = {
+    /**
+     * Order changed
+     */
+    204: void;
+};
+
+export type AutomationRulesReorderResponse = AutomationRulesReorderResponses[keyof AutomationRulesReorderResponses];
+
+export type AutomationRulesDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Rule UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/automation-rules/{id}';
+};
+
+export type AutomationRulesDeleteErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Rule not found
+     */
+    404: ErrorResponse;
+};
+
+export type AutomationRulesDeleteError = AutomationRulesDeleteErrors[keyof AutomationRulesDeleteErrors];
+
+export type AutomationRulesDeleteResponses = {
+    /**
+     * Rule deleted
+     */
+    204: void;
+};
+
+export type AutomationRulesDeleteResponse = AutomationRulesDeleteResponses[keyof AutomationRulesDeleteResponses];
+
+export type AutomationRulesUpdateData = {
+    body: AutomationRuleRequest;
+    path: {
+        /**
+         * Rule UUID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/automation-rules/{id}';
+};
+
+export type AutomationRulesUpdateErrors = {
+    /**
+     * Validation error, or unknown status, field, option, user, or group
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+    /**
+     * Rule not found
+     */
+    404: ErrorResponse;
+    /**
+     * The rule has changed since `updated_at`
+     */
+    409: ErrorResponse;
+};
+
+export type AutomationRulesUpdateError = AutomationRulesUpdateErrors[keyof AutomationRulesUpdateErrors];
+
+export type AutomationRulesUpdateResponses = {
+    /**
+     * Replaced rule
+     */
+    200: ApiResponseAutomationRuleResponse;
+};
+
+export type AutomationRulesUpdateResponse = AutomationRulesUpdateResponses[keyof AutomationRulesUpdateResponses];
 
 export type AlertsIngestData = {
     body: {

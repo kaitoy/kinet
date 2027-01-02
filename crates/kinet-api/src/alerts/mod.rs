@@ -25,7 +25,8 @@ use uuid::Uuid;
 use self::payload::Alert;
 use crate::auth::{OperatorUser, TenantUser};
 use crate::domain::{
-    TicketType, MAX_DETAIL_TEXT_CHARS, MAX_TICKET_DESCRIPTION_CHARS, MAX_TICKET_TITLE_CHARS,
+    CommentVisibility, TicketType, MAX_DETAIL_TEXT_CHARS, MAX_TICKET_DESCRIPTION_CHARS,
+    MAX_TICKET_TITLE_CHARS,
 };
 use crate::error::{ApiError, ErrorResponse};
 use crate::response::{request_id, ApiOk, ApiResponse};
@@ -34,7 +35,7 @@ use crate::sync::upload::apply_ops_with_schema;
 use crate::tickets::change::{ChangeContext, LockedTicket};
 use crate::tickets::search::ensure_ticket_exists;
 use crate::tickets::status::{try_transition, Transition};
-use crate::tickets::write::{put_op, CreateTicketRequest};
+use crate::tickets::write::{comment_op, put_op, CreateTicketRequest};
 use crate::AppState;
 
 pub use routes::router;
@@ -401,8 +402,7 @@ async fn add_comment(
     ticket_id: Uuid,
     body: &str,
 ) -> Result<(), ApiError> {
-    let data = json!({ "ticket_id": ticket_id, "visibility": "internal", "body": body });
-    let op = put_op("ticket_comments", Uuid::now_v7(), &data)?;
+    let op = comment_op(ticket_id, CommentVisibility::Internal, body)?;
     apply_ops_with_schema(tx, ctx.schema, ctx.config, caller, ctx.request_id, &[op]).await?;
     Ok(())
 }

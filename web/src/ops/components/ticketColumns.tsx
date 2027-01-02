@@ -54,7 +54,7 @@ import { InlineEditCell } from './InlineEditCell';
 const INLINE_DETAIL_KINDS = new Set(['select', 'boolean', 'text', 'number', 'datetime']);
 
 /** Maps a schema option to a filter/editor option, marking inactive ones. */
-function toOption(opt: TicketFieldOption): TableHeaderFilterOption {
+export function toOption(opt: TicketFieldOption): TableHeaderFilterOption {
   return { value: opt.option_key, label: opt.is_active ? opt.label : `${opt.label} (Inactive)` };
 }
 

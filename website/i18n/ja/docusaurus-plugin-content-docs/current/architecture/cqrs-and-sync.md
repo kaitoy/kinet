@@ -44,6 +44,7 @@ PowerSync は JWT の `kinet_role` クレーム（`operator` または `admin`�
 | `ticket_watchers` | アクティブ行のみ | `is_archived = false`。ウォッチャー（オペレーターと管理者）と参加者（チケットを共有されたメールアドレス）です。ウォッチャーを外すと行を削除し、チケットをアーカイブすると行もアーカイブします。 |
 | `ticket_approvals`、`ticket_approval_decisions` | アクティブ行のみ | `is_archived = false`。Workbench では読み取り専用です。判定などの変更は REST で送るため、サーバーが受け付けた承認だけが表示されます。 |
 | `ticket_external_refs` | アクティブ行のみ | `is_archived = false`。Incident を開いた監視アラートです。Workbench では読み取り専用です。 |
+| `automation_rules`、`automation_executions` | 同期しない | 管理者が REST で管理します。ルールは `kinet-api` が適用し、チケットの変更は通常どおり同期されます。 |
 | `approval_policies` | 同期しない | 管理者が REST で管理し、`kinet-api` が適用します。 |
 | `ticket_attachments` | アクティブ行のメタデータのみ | `is_archived = false`。ファイル本体はオブジェクトストレージに残り、必要なときに `kinet-api` 経由でダウンロードします。 |
 | `users` | ディレクトリ項目のみ | 非機密カラム（`id`、`display_name`、`email`、`role`、`is_active`、`updated_at`）のみ。パスワードハッシュは同期されません。 |

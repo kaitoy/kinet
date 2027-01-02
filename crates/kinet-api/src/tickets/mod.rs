@@ -17,6 +17,7 @@ use serde_json::Value;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::automation::{AutomationTrigger, QUEUE_EVENT_SQL};
 use crate::domain::ticket::TicketType;
 use crate::error::ApiError;
 use crate::AppState;
@@ -203,18 +204,20 @@ pub(crate) async fn enforce_tenant_ticket_quota(
 }
 
 /// Enforce the per-ticket maximum comment count inside an active transaction.
+///
+/// This locks the ticket row, like edits do, and not something of its own: the order of two locks
+/// would depend on whether an edit or a comment comes first in a transaction.
 pub(crate) async fn enforce_ticket_comment_quota(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tenant_id: Uuid,
     ticket_id: Uuid,
     max_comments: i64,
 ) -> Result<(), ApiError> {
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('ticket_comments:quota:' || $1::text, 0))",
-    )
-    .bind(ticket_id)
-    .execute(&mut **tx)
-    .await?;
+    sqlx::query("SELECT 1 FROM tickets WHERE id = $1 AND tenant_id = $2 FOR NO KEY UPDATE")
+        .bind(ticket_id)
+        .bind(tenant_id)
+        .execute(&mut **tx)
+        .await?;
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM ticket_comments WHERE tenant_id = $1 AND ticket_id = $2",
     )
@@ -230,19 +233,21 @@ pub(crate) async fn enforce_ticket_comment_quota(
     Ok(())
 }
 
+/// Shorten a long text to an excerpt for `ticket_audit_logs` and similar logs.
+pub(crate) fn truncate_audit_text(raw: &str) -> String {
+    let mut chars = raw.chars();
+    let mut excerpt: String = chars.by_ref().take(MAX_AUDIT_DIFF_TEXT_CHARS).collect();
+    if chars.next().is_some() {
+        excerpt.push('…');
+    }
+    excerpt
+}
+
 /// Recursively truncate long string values inside an audit diff JSON tree so repeated edits to
 /// large text fields cannot amplify storage or response sizes in `ticket_audit_logs`.
 pub fn truncate_audit_diffs(diffs: &Value) -> Value {
     match diffs {
-        Value::String(raw) => {
-            let mut chars = raw.chars();
-            let prefix: String = chars.by_ref().take(MAX_AUDIT_DIFF_TEXT_CHARS).collect();
-            if chars.next().is_some() {
-                Value::String(format!("{prefix}…"))
-            } else {
-                Value::String(prefix)
-            }
-        }
+        Value::String(raw) => Value::String(truncate_audit_text(raw)),
         Value::Array(items) => Value::Array(items.iter().map(truncate_audit_diffs).collect()),
         Value::Object(map) => Value::Object(
             map.iter()
@@ -254,7 +259,7 @@ pub fn truncate_audit_diffs(diffs: &Value) -> Value {
 }
 
 /// Append one immutable `ticket_audit_logs` row inside an active transaction, bounding long
-/// text excerpts inside `diffs`.
+/// text excerpts inside `diffs`, and queue the change if automation rules react to it.
 pub(crate) async fn insert_ticket_audit_log(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ticket_id: Uuid,
@@ -264,16 +269,28 @@ pub(crate) async fn insert_ticket_audit_log(
     request_id: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     let bounded_diffs = truncate_audit_diffs(diffs);
-    sqlx::query(
-        "INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id, tenant_id)
-         VALUES ($1, $2, $3, $4, $5, $6, (SELECT tenant_id FROM tickets WHERE id = $2))",
-    )
+    sqlx::query(&format!(
+        "WITH origin AS (
+             SELECT NULLIF(current_setting('kinet.automation', TRUE), '')::jsonb AS value
+         ),
+         audit AS (
+             INSERT INTO ticket_audit_logs (id, ticket_id, actor_id, action, diffs, request_id,
+                                            tenant_id, automation_rule_id, automation_rule_name)
+             SELECT $1, $2, $3, $4, $5, $6, (SELECT tenant_id FROM tickets WHERE id = $2),
+                    r.id, r.name
+             FROM origin
+             LEFT JOIN automation_rules r ON r.id = (origin.value ->> 'rule_id')::uuid
+             RETURNING id, tenant_id
+         )
+         {QUEUE_EVENT_SQL}"
+    ))
     .bind(Uuid::now_v7())
     .bind(ticket_id)
     .bind(actor_id)
     .bind(action)
     .bind(bounded_diffs)
     .bind(request_id)
+    .bind(AutomationTrigger::of_audit_action(action))
     .execute(&mut **tx)
     .await?;
     Ok(())

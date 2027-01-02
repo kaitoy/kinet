@@ -63,6 +63,7 @@ Each badge pairs a monochrome status icon with an explicit text label so connect
   - `GRP` **User Groups** — Operator groups used for ticket assignment.
   - `QUE` **Queues** — Custom queues shown under **Views**.
   - `POL` **Approval Policies** — Which Change Requests and Requests need approval, and by whom.
+  - `AUT` **Automation Rules** — Rules that change tickets automatically, and what they did.
   - `FLD` **Ticket Fields** — Custom fields, status workflows, and priority options.
 
 ## Workspace tabs

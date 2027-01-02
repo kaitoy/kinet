@@ -50,6 +50,7 @@ import {
 import { apiFetch } from '@/shared/api';
 import type { GrowingListStatus } from '@/shared/useGrowingList';
 import {
+  AutomationBadge,
   PriorityBadge,
   StatusPill,
   TicketTypeBadge,
@@ -1920,6 +1921,9 @@ export function TicketDetail({
                       comment.author_display_name ??
                       commentAuthors.get(comment.author_id)?.display_name ??
                       'Operator';
+                    const isAutomation =
+                      comment.author_is_automation ??
+                      commentAuthors.get(comment.author_id)?.is_automation;
                     const isAuthor = comment.author_id === currentUserId;
                     const isEditing = editingCommentId === comment.id;
                     const isInternal = comment.visibility === 'internal';
@@ -1953,6 +1957,7 @@ export function TicketDetail({
                             <strong className="text-sm font-semibold text-foreground">
                               {authorName}
                             </strong>
+                            {isAutomation && <AutomationBadge />}
                             <VisibilityBadge
                               visibility={comment.visibility}
                               data-comment-visibility={comment.visibility}

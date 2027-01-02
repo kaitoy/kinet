@@ -104,10 +104,14 @@ const WATCHER_LIST: &[ListColumn] = &[
 const DETAILS_PREFIX: &str = "details.";
 
 /// Select list of [`TicketCommentItem`] over a comment `c` and its author `u`.
-pub(crate) const COMMENT_COLUMNS: &str =
+pub(crate) const COMMENT_COLUMNS: &str = concat!(
     "c.id, c.ticket_id, c.author_id, u.display_name AS author_display_name,
          u.avatar_style AS author_avatar_style, u.avatar_updated_at AS author_avatar_updated_at,
-         c.visibility, c.body, c.is_archived, c.created_at, c.updated_at";
+         ",
+    crate::automation::is_automation_sql!(),
+    " AS author_is_automation,
+         c.visibility, c.body, c.is_archived, c.created_at, c.updated_at"
+);
 
 /// Comment record returned by the operator and portal comment endpoints.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
@@ -120,6 +124,8 @@ pub struct TicketCommentItem {
     pub author_avatar_style: String,
     /// Timestamp when the comment author's custom avatar image was last updated (`None` when unset).
     pub author_avatar_updated_at: Option<DateTime<Utc>>,
+    /// Whether an automation rule wrote the comment.
+    pub author_is_automation: bool,
     pub visibility: String,
     pub body: String,
     pub is_archived: bool,
@@ -182,6 +188,10 @@ pub struct AuditLogItem {
     #[schema(value_type = Object)]
     pub diffs: Value,
     pub request_id: Option<String>,
+    /// Automation rule that made the change; `null` for other changes and once it is deleted.
+    pub automation_rule_id: Option<Uuid>,
+    /// Name that the automation rule had when it made the change.
+    pub automation_rule_name: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -642,6 +652,8 @@ async fn query_ticket_audit_logs(
              a.action,
              a.diffs,
              a.request_id,
+             a.automation_rule_id,
+             a.automation_rule_name,
              a.created_at",
     );
     push_from(&mut qb)?;

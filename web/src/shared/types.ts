@@ -254,6 +254,8 @@ export interface TicketCommentRecord {
   author_avatar_style?: AvatarStyle;
   /** Timestamp when the author's custom avatar image was last updated (`null` when unset). */
   author_avatar_updated_at?: string | null;
+  /** Whether an automation rule wrote the comment (REST responses only). */
+  author_is_automation?: boolean;
   visibility: CommentVisibility;
   body: string;
   is_archived: boolean;
@@ -367,6 +369,10 @@ export interface TicketAuditLogRecord {
   action: string;
   diffs: Record<string, AuditFieldDiff>;
   request_id: string | null;
+  /** Automation rule that made the change, unless it is deleted. */
+  automation_rule_id?: string | null;
+  /** Name that this rule had at the time. */
+  automation_rule_name?: string | null;
   created_at: string;
 }
 
@@ -399,6 +405,8 @@ export interface ResolvedUserName {
   avatar_style: AvatarStyle;
   /** Timestamp when the user's custom avatar image was last updated (`null` when unset). */
   avatar_updated_at?: string | null;
+  /** Whether this is the account that automation rules act as. */
+  is_automation?: boolean;
 }
 
 /** Resolved ticket key and title returned by `POST /api/v1/tickets/resolve-names`. */

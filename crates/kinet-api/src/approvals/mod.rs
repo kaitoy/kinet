@@ -122,7 +122,7 @@ fn is_emergency_change(ticket_type: TicketType, details: &Map<String, Value>) ->
 
 /// Text of a criterion or detail value for a loose comparison, so `Access ` cannot dodge a policy
 /// for `access`.
-fn comparable_text(value: &Value) -> String {
+pub(crate) fn comparable_text(value: &Value) -> String {
     match value {
         Value::String(s) => s.trim().to_lowercase(),
         other => other.to_string(),
