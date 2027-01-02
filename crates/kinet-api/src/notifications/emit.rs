@@ -126,23 +126,26 @@ struct NotificationPrefRow {
     email_enabled: bool,
 }
 
-/// Notify `user_ids` (never the actor) of an approval event, described by `summary`.
+/// Notify `user_ids` (never the actor) of an approval event or a message of an automation rule, which
+/// `summary` describes. Returns how many users were notified.
 ///
 /// The caller picks recipients whose role allows `kind`.
-pub(crate) async fn emit_approval_notifications(
+pub(crate) async fn emit_direct_notifications(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
     ctx: &TicketNotificationContext<'_>,
     kind: NotificationType,
     user_ids: &[Uuid],
     summary: &str,
-) -> Result<(), ApiError> {
+) -> Result<usize, ApiError> {
     let mut recipients = RecipientSet::new(ctx.max_recipients_per_event);
     for &user_id in user_ids.iter().filter(|&&id| id != ctx.actor_id) {
         recipients.insert(user_id, kind);
     }
+    let notified = recipients.entries.len();
     let change = TicketNotificationChange::default();
-    deliver_notifications(tx, schema, ctx, &change, recipients, None, Some(summary)).await
+    deliver_notifications(tx, schema, ctx, &change, recipients, None, Some(summary)).await?;
+    Ok(notified)
 }
 
 /// Emit deduplicated in-app notifications and matching transactional `notification_outbox`
@@ -343,7 +346,8 @@ pub(crate) async fn emit_ticket_notifications(
 
 /// Store the in-app notifications of `recipients` and queue their emails.
 ///
-/// `text` is the comment body, or the summary of an approval event.
+/// `text` is the comment body, or the summary of a direct notification. The formatters use it only for
+/// the types that it belongs to.
 async fn deliver_notifications(
     tx: &mut Transaction<'_, Postgres>,
     schema: &TicketSchemaSnapshot,
@@ -413,13 +417,6 @@ async fn deliver_notifications(
                 }
                 _ => None,
             };
-            let comment_ref = match kind {
-                NotificationType::PublicCommentAdded
-                | NotificationType::InternalCommentAdded
-                | NotificationType::ApprovalRequested
-                | NotificationType::ApprovalDecided => text,
-                _ => None,
-            };
             format_notification_content(
                 kind,
                 ctx.ticket_key,
@@ -428,7 +425,7 @@ async fn deliver_notifications(
                 group_ref,
                 status_ref,
                 priority_ref,
-                comment_ref,
+                text,
             )
         });
     }
@@ -575,13 +572,6 @@ async fn deliver_notifications(
             } else {
                 None
             };
-        let email_comment_body = match kind {
-            NotificationType::PublicCommentAdded
-            | NotificationType::ApprovalRequested
-            | NotificationType::ApprovalDecided => text,
-            NotificationType::InternalCommentAdded if role.is_workbench_role() => text,
-            _ => None,
-        };
 
         let rendered = format_email_content(&EmailContentInput {
             outbox_id,
@@ -596,7 +586,7 @@ async fn deliver_notifications(
             group_name,
             status_change: status_label_pair,
             priority_change: priority_label_pair,
-            comment_body: email_comment_body,
+            comment_body: text,
             app_base_url: ctx.app_base_url,
             smtp_from_email: from_email,
         });

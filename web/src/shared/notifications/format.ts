@@ -28,6 +28,7 @@ export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
   priority_escalated: 'Priority escalated',
   approval_requested: 'Approval requested',
   approval_decided: 'Approval decided',
+  automation_alert: 'Automation alert',
 };
 
 /** Concise human-readable descriptions shown alongside email preference switches. */
@@ -41,6 +42,7 @@ export const NOTIFICATION_TYPE_DESCRIPTIONS: Record<NotificationType, string> = 
   priority_escalated: 'When a ticket priority is raised to a higher urgency level.',
   approval_requested: 'When a ticket is waiting for your approval.',
   approval_decided: 'When an approval you requested, or one on your ticket, is decided.',
+  automation_alert: 'When an automation rule sends you a message about a ticket.',
 };
 
 /** Returns the human-readable display label for a notification event type. */

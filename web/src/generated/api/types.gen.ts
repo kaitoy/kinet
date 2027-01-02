@@ -772,6 +772,10 @@ export type ApiResponseAutomationRuleResponse = {
          */
         id: string;
         /**
+         * Hours after which `status_idle` sets the rule off; `null` for other triggers.
+         */
+        idle_hours?: number | null;
+        /**
          * Name, which the history of tickets shows.
          */
         name: string;
@@ -834,6 +838,29 @@ export type ApiResponseCaptchaSettingsResponse = {
          * Timestamp when the singleton CAPTCHA settings row was last updated.
          */
         updated_at: string;
+    };
+    error?: null | ApiEnvelopeError;
+    /**
+     * Per-request timing and correlation metadata.
+     */
+    meta: ApiMeta;
+};
+
+/**
+ * Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.
+ *
+ * Successful responses are produced by [`ApiOk`]; error responses by
+ * [`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).
+ */
+export type ApiResponseCountIdleTicketsResponse = {
+    /**
+     * How many tickets a `status_idle` rule would run on right away.
+     */
+    data?: {
+        /**
+         * Number of tickets that are overdue and match all conditions.
+         */
+        tickets: number;
     };
     error?: null | ApiEnvelopeError;
     /**
@@ -1900,6 +1927,10 @@ export type ApiResponsePageAutomationRuleResponse = {
              * Rule UUID.
              */
             id: string;
+            /**
+             * Hours after which `status_idle` sets the rule off; `null` for other triggers.
+             */
+            idle_hours?: number | null;
             /**
              * Name, which the history of tickets shows.
              */
@@ -3799,6 +3830,35 @@ export type AppliedAction = {
      * Who can see it.
      */
     visibility: CommentVisibility;
+} | {
+    /**
+     * Text of the comment it got, which may be shortened.
+     */
+    comment?: string | null;
+    /**
+     * Why it was not changed at all.
+     */
+    error?: string | null;
+    status?: null | StatusChange;
+    /**
+     * The linked ticket.
+     */
+    ticket_id: string;
+    /**
+     * Its key.
+     */
+    ticket_key: string;
+    type: 'update_linked_ticket';
+} | {
+    /**
+     * What they were told.
+     */
+    message: string;
+    /**
+     * Number of users.
+     */
+    recipients: number;
+    type: 'notify';
 };
 
 /**
@@ -4191,7 +4251,7 @@ export type AutomationAction = {
     value: unknown;
 } | {
     /**
-     * Text of the comment.
+     * Text of the comment. `{{ticket_key}}` and `{{title}}` stand for those of the ticket.
      */
     body: string;
     type: 'add_comment';
@@ -4199,6 +4259,35 @@ export type AutomationAction = {
      * Who can see the comment.
      */
     visibility: CommentVisibility;
+} | {
+    comment?: null | LinkedComment;
+    /**
+     * Only tickets with one of these links; any if empty.
+     */
+    link_types?: Array<LinkType>;
+    /**
+     * Status to move them to.
+     */
+    status?: string | null;
+    /**
+     * Only tickets of these types; all if empty.
+     */
+    ticket_types?: Array<TicketType>;
+    type: 'update_linked_tickets';
+} | {
+    /**
+     * User groups whose members to notify.
+     */
+    group_ids?: Array<string>;
+    /**
+     * What to tell them, with the same placeholders as comments.
+     */
+    message: string;
+    type: 'notify';
+    /**
+     * Users to notify.
+     */
+    user_ids?: Array<string>;
 };
 
 /**
@@ -4288,6 +4377,11 @@ export type AutomationRuleRequest = {
      */
     enabled: boolean;
     /**
+     * Hours after which `status_idle` sets the rule off (1..=8760). Required with, and only allowed
+     * with, that trigger.
+     */
+    idle_hours?: number | null;
+    /**
      * Name (trimmed, 1..=200 characters).
      */
     name: string;
@@ -4339,6 +4433,10 @@ export type AutomationRuleResponse = {
      */
     id: string;
     /**
+     * Hours after which `status_idle` sets the rule off; `null` for other triggers.
+     */
+    idle_hours?: number | null;
+    /**
      * Name, which the history of tickets shows.
      */
     name: string;
@@ -4378,7 +4476,8 @@ export const AutomationTrigger = {
     TICKET_UPDATED: 'ticket_updated',
     STATUS_CHANGED: 'status_changed',
     COMMENT_ADDED: 'comment_added',
-    LINK_ADDED: 'link_added'
+    LINK_ADDED: 'link_added',
+    STATUS_IDLE: 'status_idle'
 } as const;
 
 /**
@@ -4508,6 +4607,30 @@ export const ConditionOp = {
  * How a condition compares the field with its values. Text is compared without regard to case.
  */
 export type ConditionOp = typeof ConditionOp[keyof typeof ConditionOp];
+
+/**
+ * Request payload for `POST /api/v1/automation-rules/count-idle`.
+ */
+export type CountIdleTicketsRequest = {
+    /**
+     * A rule with the trigger `status_idle`, as it is about to be saved.
+     */
+    rule: AutomationRuleRequest;
+    /**
+     * ID of the rule if it exists already, to leave out the tickets that it has handled.
+     */
+    rule_id?: string | null;
+};
+
+/**
+ * How many tickets a `status_idle` rule would run on right away.
+ */
+export type CountIdleTicketsResponse = {
+    /**
+     * Number of tickets that are overdue and match all conditions.
+     */
+    tickets: number;
+};
 
 /**
  * Request payload for `POST /api/v1/alert-integrations`.
@@ -5113,6 +5236,21 @@ export const LinkType = {
 export type LinkType = typeof LinkType[keyof typeof LinkType];
 
 /**
+ * Comment that a rule adds to linked tickets.
+ */
+export type LinkedComment = {
+    /**
+     * Text of the comment. `{{ticket_key}}` and `{{title}}` stand for those of the ticket that set
+     * the rule off.
+     */
+    body: string;
+    /**
+     * Who can see the comment.
+     */
+    visibility: CommentVisibility;
+};
+
+/**
  * Suggested linked ticket candidate with proposed `LinkType` and confidence.
  */
 export type LinkedTicketSuggestion = {
@@ -5494,7 +5632,8 @@ export const NotificationType = {
     INTERNAL_COMMENT_ADDED: 'internal_comment_added',
     PRIORITY_ESCALATED: 'priority_escalated',
     APPROVAL_REQUESTED: 'approval_requested',
-    APPROVAL_DECIDED: 'approval_decided'
+    APPROVAL_DECIDED: 'approval_decided',
+    AUTOMATION_ALERT: 'automation_alert'
 } as const;
 
 /**
@@ -6052,6 +6191,20 @@ export type SmtpSettingsResponse = {
      * Optional SMTP AUTH username.
      */
     username?: string | null;
+};
+
+/**
+ * Status of a linked ticket before and after a rule changed it.
+ */
+export type StatusChange = {
+    /**
+     * Status after.
+     */
+    after: string;
+    /**
+     * Status before.
+     */
+    before: string;
 };
 
 /**
@@ -9196,6 +9349,39 @@ export type AutomationRulesCreateResponses = {
 };
 
 export type AutomationRulesCreateResponse = AutomationRulesCreateResponses[keyof AutomationRulesCreateResponses];
+
+export type AutomationRulesCountIdleData = {
+    body: CountIdleTicketsRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/automation-rules/count-idle';
+};
+
+export type AutomationRulesCountIdleErrors = {
+    /**
+     * The rule is not valid
+     */
+    400: ErrorResponse;
+    /**
+     * Unauthorized
+     */
+    401: ErrorResponse;
+    /**
+     * Admin role required
+     */
+    403: ErrorResponse;
+};
+
+export type AutomationRulesCountIdleError = AutomationRulesCountIdleErrors[keyof AutomationRulesCountIdleErrors];
+
+export type AutomationRulesCountIdleResponses = {
+    /**
+     * Number of tickets
+     */
+    200: ApiResponseCountIdleTicketsResponse;
+};
+
+export type AutomationRulesCountIdleResponse = AutomationRulesCountIdleResponses[keyof AutomationRulesCountIdleResponses];
 
 export type AutomationRulesDryRunData = {
     body: DryRunAutomationRuleRequest;

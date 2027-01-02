@@ -9,11 +9,11 @@ description: アプリ内通知、メール送信、メールスレッド化、�
 
 ## 通知が届く条件 {#when-you-receive-notifications}
 
-アプリ内通知と送信メールは同じ 9 種類のイベントを使用し、ロールとチケットの公開範囲によって厳密にフィルタされます。
+アプリ内通知と送信メールは同じ 10 種類のイベントを使用し、ロールとチケットの公開範囲によって厳密にフィルタされます。
 
 ### Operator Workbench {#operator-workbench}
 
-`Admin` および `Operator` アカウントは次の 9 種類のイベントを受信できます。
+`Admin` および `Operator` アカウントは次の 10 種類のイベントを受信できます。
 
 | イベント | イベントキー | 発生する条件 |
 |---|---|---|
@@ -26,6 +26,7 @@ description: アプリ内通知、メール送信、メールスレッド化、�
 | **Priority escalated** | `priority_escalated` | 自分が担当しているチケット、所属グループに割り当てられているチケット、またはウォッチしているチケットの優先度がより高い緊急度へ引き上げられたとき（例: `Medium` から `High`、`High` から `Urgent`）。 |
 | **Approval requested** | `approval_requested` | チケットが自分の[承認](./approvals.md)を待っているとき。 |
 | **Approval decided** | `approval_decided` | 自分が担当している、または自分が承認を申請したチケットの承認ステップが承認または却下されたとき。 |
+| **Automation alert** | `automation_alert` | [自動化ルール](./automation.md)が、自分または自分のユーザーグループにメッセージを送ったとき。 |
 
 ### Requester Portal {#requester-portal}
 
@@ -74,7 +75,7 @@ description: アプリ内通知、メール送信、メールスレッド化、�
 
 1. **Profile**（Operator Workbench は `/ops/profile`、Requester Portal は `/portal/profile`）を開くか、[通知履歴](#notification-history) のツールバーから **Email Preferences** をクリックします。
 2. **Email Notifications** カードで各イベントのスイッチを切り替えます。
-   - `Admin`・`Operator` アカウントには 9 種類すべてのイベントが表示されます。
+   - `Admin`・`Operator` アカウントには 10 種類すべてのイベントが表示されます。
    - `Requester` アカウントにはポータル対象の 4 種類（`Ticket created`、`Status changed`、`Public comment`、`Approval requested`）だけが表示されます。
 3. 変更は即座に保存されます。初期状態では許可された全イベントが**有効**です。
 

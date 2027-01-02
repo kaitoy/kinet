@@ -4017,13 +4017,79 @@
         ]
       }
     },
+    "/api/v1/automation-rules/count-idle": {
+      "post": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "Count the tickets on which a `status_idle` rule would run within minutes of being saved.",
+        "operationId": "automation_rules_count_idle",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountIdleTicketsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Number of tickets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponse_CountIdleTicketsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The rule is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/automation-rules/dry-run": {
       "post": {
         "tags": [
           "automation"
         ],
         "summary": "Tell what a rule would do to a ticket, without changing anything.",
-        "description": "The rule is run for real and then rolled back, so the result covers validation and approvals.\nIts trigger is taken for granted, and conditions on a comment look at the latest one.",
+        "description": "The rule is run for real and then rolled back, so the result covers validation and approvals.\nIts trigger is taken for granted, also the hours of `status_idle`, and conditions on a comment look at the latest one.",
         "operationId": "automation_rules_dry_run",
         "requestBody": {
           "content": {
@@ -13249,6 +13315,14 @@
                 "format": "uuid",
                 "description": "Rule UUID."
               },
+              "idle_hours": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Hours after which `status_idle` sets the rule off; `null` for other triggers."
+              },
               "name": {
                 "type": "string",
                 "description": "Name, which the history of tickets shows."
@@ -13339,6 +13413,44 @@
                 "type": "string",
                 "format": "date-time",
                 "description": "Timestamp when the singleton CAPTCHA settings row was last updated."
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiEnvelopeError",
+                "description": "Structured error details when the request failed, or `null` on success."
+              }
+            ]
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta",
+            "description": "Per-request timing and correlation metadata."
+          }
+        }
+      },
+      "ApiResponse_CountIdleTicketsResponse": {
+        "type": "object",
+        "description": "Generic `{ meta, data, error }` API response envelope modeled after `a2flow`.\n\nSuccessful responses are produced by [`ApiOk`]; error responses by\n[`ApiError`]'s `IntoResponse` impl (see [`crate::error::ErrorResponse`]).",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "How many tickets a `status_idle` rule would run on right away.",
+            "required": [
+              "tickets"
+            ],
+            "properties": {
+              "tickets": {
+                "type": "integer",
+                "description": "Number of tickets that are overdue and match all conditions.",
+                "minimum": 0
               }
             }
           },
@@ -15253,6 +15365,14 @@
                       "type": "string",
                       "format": "uuid",
                       "description": "Rule UUID."
+                    },
+                    "idle_hours": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int32",
+                      "description": "Hours after which `status_idle` sets the rule off; `null` for other triggers."
                     },
                     "name": {
                       "type": "string",
@@ -18900,6 +19020,83 @@
                 "description": "Who can see it."
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A linked ticket was changed, or refused to be.",
+            "required": [
+              "ticket_id",
+              "ticket_key",
+              "type"
+            ],
+            "properties": {
+              "comment": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Text of the comment it got, which may be shortened."
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why it was not changed at all."
+              },
+              "status": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StatusChange",
+                    "description": "Its new status, if that changed."
+                  }
+                ]
+              },
+              "ticket_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The linked ticket."
+              },
+              "ticket_key": {
+                "type": "string",
+                "description": "Its key."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "update_linked_ticket"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Users were notified.",
+            "required": [
+              "recipients",
+              "message",
+              "type"
+            ],
+            "properties": {
+              "message": {
+                "type": "string",
+                "description": "What they were told."
+              },
+              "recipients": {
+                "type": "integer",
+                "description": "Number of users.",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "notify"
+                ]
+              }
+            }
           }
         ],
         "description": "Something that a rule did."
@@ -19625,7 +19822,7 @@
             "properties": {
               "body": {
                 "type": "string",
-                "description": "Text of the comment."
+                "description": "Text of the comment. `{{ticket_key}}` and `{{title}}` stand for those of the ticket."
               },
               "type": {
                 "type": "string",
@@ -19636,6 +19833,89 @@
               "visibility": {
                 "$ref": "#/components/schemas/CommentVisibility",
                 "description": "Who can see the comment."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Change the open tickets that are linked with the ticket, in either direction.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "comment": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LinkedComment",
+                    "description": "Comment to add to them."
+                  }
+                ]
+              },
+              "link_types": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LinkType"
+                },
+                "description": "Only tickets with one of these links; any if empty."
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Status to move them to."
+              },
+              "ticket_types": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketType"
+                },
+                "description": "Only tickets of these types; all if empty."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "update_linked_tickets"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Notify operators and admins, in the app and by email as they prefer.",
+            "required": [
+              "message",
+              "type"
+            ],
+            "properties": {
+              "group_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "User groups whose members to notify."
+              },
+              "message": {
+                "type": "string",
+                "description": "What to tell them, with the same placeholders as comments."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "notify"
+                ]
+              },
+              "user_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Users to notify."
               }
             }
           }
@@ -19767,6 +20047,14 @@
             "type": "boolean",
             "description": "Whether the rule runs. A disabled rule may refer to things that no longer exist."
           },
+          "idle_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Hours after which `status_idle` sets the rule off (1..=8760). Required with, and only allowed\nwith, that trigger."
+          },
           "name": {
             "type": "string",
             "description": "Name (trimmed, 1..=200 characters)."
@@ -19846,6 +20134,14 @@
             "format": "uuid",
             "description": "Rule UUID."
           },
+          "idle_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Hours after which `status_idle` sets the rule off; `null` for other triggers."
+          },
           "name": {
             "type": "string",
             "description": "Name, which the history of tickets shows."
@@ -19883,7 +20179,8 @@
           "ticket_updated",
           "status_changed",
           "comment_added",
-          "link_added"
+          "link_added",
+          "status_idle"
         ]
       },
       "AvatarStyle": {
@@ -20021,6 +20318,42 @@
           "is_empty",
           "is_not_empty"
         ]
+      },
+      "CountIdleTicketsRequest": {
+        "type": "object",
+        "description": "Request payload for `POST /api/v1/automation-rules/count-idle`.",
+        "required": [
+          "rule"
+        ],
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/AutomationRuleRequest",
+            "description": "A rule with the trigger `status_idle`, as it is about to be saved."
+          },
+          "rule_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "ID of the rule if it exists already, to leave out the tickets that it has handled."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CountIdleTicketsResponse": {
+        "type": "object",
+        "description": "How many tickets a `status_idle` rule would run on right away.",
+        "required": [
+          "tickets"
+        ],
+        "properties": {
+          "tickets": {
+            "type": "integer",
+            "description": "Number of tickets that are overdue and match all conditions.",
+            "minimum": 0
+          }
+        }
       },
       "CreateAlertIntegrationRequest": {
         "type": "object",
@@ -21119,6 +21452,25 @@
           "related_to"
         ]
       },
+      "LinkedComment": {
+        "type": "object",
+        "description": "Comment that a rule adds to linked tickets.",
+        "required": [
+          "visibility",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Text of the comment. `{{ticket_key}}` and `{{title}}` stand for those of the ticket that set\nthe rule off."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/CommentVisibility",
+            "description": "Who can see the comment."
+          }
+        },
+        "additionalProperties": false
+      },
       "LinkedTicketSuggestion": {
         "type": "object",
         "description": "Suggested linked ticket candidate with proposed `LinkType` and confidence.",
@@ -21675,7 +22027,8 @@
           "internal_comment_added",
           "priority_escalated",
           "approval_requested",
-          "approval_decided"
+          "approval_decided",
+          "automation_alert"
         ]
       },
       "OauthConnection": {
@@ -22504,6 +22857,24 @@
               "null"
             ],
             "description": "Optional SMTP AUTH username."
+          }
+        }
+      },
+      "StatusChange": {
+        "type": "object",
+        "description": "Status of a linked ticket before and after a rule changed it.",
+        "required": [
+          "before",
+          "after"
+        ],
+        "properties": {
+          "after": {
+            "type": "string",
+            "description": "Status after."
+          },
+          "before": {
+            "type": "string",
+            "description": "Status before."
           }
         }
       },

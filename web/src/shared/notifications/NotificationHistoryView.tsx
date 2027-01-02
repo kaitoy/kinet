@@ -90,6 +90,8 @@ const NOTIFICATION_TYPE_BADGE_CLASSES: Record<NotificationType, string> = {
     TONE_CLASSES.waiting,
   approval_decided:
     TONE_CLASSES.resolved,
+  automation_alert:
+    TONE_CLASSES.info,
 };
 
 function isAbortError(error: unknown): boolean {

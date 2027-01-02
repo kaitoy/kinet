@@ -9,11 +9,11 @@ Notifications alert you in both the [Operator Workbench](./operator-workbench.md
 
 ## When you receive notifications
 
-Both in-app notifications and outbound emails use the same nine event types, filtered strictly by your role and ticket visibility.
+Both in-app notifications and outbound emails use the same ten event types, filtered strictly by your role and ticket visibility.
 
 ### Operator Workbench
 
-`Admin` and `Operator` accounts can receive all nine event types:
+`Admin` and `Operator` accounts can receive all ten event types:
 
 | Event | Event Key | When it triggers |
 |---|---|---|
@@ -26,6 +26,7 @@ Both in-app notifications and outbound emails use the same nine event types, fil
 | **Priority escalated** | `priority_escalated` | A ticket you are assigned to, assigned through your group, or watching has its priority raised to a higher urgency level (for example, `Medium` to `High`, or `High` to `Urgent`). |
 | **Approval requested** | `approval_requested` | A ticket is waiting for your [approval](./approvals.md). |
 | **Approval decided** | `approval_decided` | An approval step is approved or rejected on a ticket you are assigned to, or that you requested approval for. |
+| **Automation alert** | `automation_alert` | An [automation rule](./automation.md) sends a message to you or one of your user groups. |
 
 ### Requester Portal
 
@@ -74,7 +75,7 @@ Every user controls which role-eligible event types send email notifications:
 
 1. Open **Profile** (`/ops/profile` in the Operator Workbench or `/portal/profile` in the Requester Portal), or click **Email Preferences** in the [Notification history](#notification-history) toolbar.
 2. Under the **Email Notifications** card, toggle individual event switches on or off:
-   - `Admin` and `Operator` accounts see all 9 event types.
+   - `Admin` and `Operator` accounts see all 10 event types.
    - `Requester` accounts see the 4 portal event types (`Ticket created`, `Status changed`, `Public comment`, and `Approval requested`).
 3. Changes save immediately. All role-eligible event types default to **enabled**.
 

@@ -2,11 +2,13 @@
 //!
 //! [`crate::tickets::insert_ticket_audit_log`] queues the ticket changes that enabled rules of the
 //! tenant react to in `automation_events`, and [`worker`] applies the rules shortly after. Changes by rules
-//! are queued too, so rules can build on each other; see [`worker`] for what ends that.
+//! are queued too, so rules can build on each other; see [`worker`] for what ends that. Rules for
+//! tickets that stay in a status are not set off by a change, but by [`idle`].
 
 /// Admin management of rules, dry runs, and the execution log.
 pub mod routes;
 
+mod idle;
 mod rules;
 mod worker;
 
@@ -15,10 +17,13 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 
+pub use idle::run_idle_rules;
 pub use routes::router;
-pub use rules::{AutomationAction, AutomationCondition, AutomationTrigger, ConditionOp};
+pub use rules::{
+    AutomationAction, AutomationCondition, AutomationTrigger, ConditionOp, LinkedComment,
+};
 pub use worker::{
-    process_pending, spawn_automation_worker, AppliedAction, AutomationStatus,
+    process_pending, spawn_automation_worker, AppliedAction, AutomationStatus, StatusChange,
     AUTOMATION_ADVISORY_LOCK_ID,
 };
 

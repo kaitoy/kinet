@@ -187,6 +187,7 @@ describe('automation rules', () => {
         description: '',
         enabled: true,
         trigger_type: 'comment_added',
+        idle_hours: null,
         conditions: [
           { field: 'ticket_type', op: 'is', values: ['incident'] },
           { field: 'title', op: 'contains', values: ['vpn', 'wifi'] },
@@ -301,6 +302,102 @@ describe('automation rules', () => {
     });
   });
 
+  it('updates linked tickets and notifies people', async () => {
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: 'New Rule' }));
+    const form = screen.getByRole('form', { name: 'New automation rule' });
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Tell' } });
+
+    fireEvent.click(within(form).getByRole('button', { name: 'Add Linked Ticket Update' }));
+    const linked = within(form).getByRole('group', { name: 'Action 1' });
+    fireEvent.click(within(linked).getByRole('checkbox', { name: 'Incident' }));
+    fireEvent.click(within(linked).getByRole('checkbox', { name: 'Caused By' }));
+    selectRadixOption('New status', 'Resolved', linked);
+    fireEvent.click(within(form).getByRole('button', { name: 'Add Notification' }));
+    const notify = within(form).getByRole('group', { name: 'Action 2' });
+    fireEvent.click(within(notify).getByRole('checkbox', { name: 'Ops Alice' }));
+    const save = within(form).getByRole<HTMLButtonElement>('button', { name: 'Save Rule' });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(within(notify).getByLabelText('Message'), { target: { value: 'Look' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0].body).toMatchObject({
+      actions: [
+        {
+          type: 'update_linked_tickets',
+          ticket_types: ['incident'],
+          link_types: ['caused_by'],
+          status: 'resolved',
+          comment: null,
+        },
+        { type: 'notify', user_ids: [ALICE.id], group_ids: [], message: 'Look' },
+      ],
+    });
+  });
+
+  it('asks before a rule runs on tickets that are overdue already', async () => {
+    const idle = makeRule({
+      name: 'Close stale',
+      enabled: false,
+      trigger_type: 'status_idle',
+      idle_hours: 48,
+      conditions: [{ field: 'status', op: 'is', values: ['answered'] }],
+      actions: [
+        { type: 'update_linked_tickets', status: null, comment: { visibility: 'internal', body: 'Hi' } },
+        { type: 'notify', user_ids: [ALICE.id], group_ids: [], message: 'Look' },
+      ],
+    });
+    let tickets = 12;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === `${PATH}/count-idle`) {
+        return jsonResponse({ tickets });
+      }
+      return jsonResponse(pageOf<unknown>(url.startsWith(`${PATH}/executions`) ? [] : [idle]));
+    });
+    renderView();
+    expect(await screen.findByText('When a ticket stays in a status for 48 hours')).toBeTruthy();
+    expect(screen.getByText('On linked tickets: add an internal comment: Hi')).toBeTruthy();
+    expect(screen.getByText('Notify Ops Alice: Look')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable Close stale' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Run on 12 overdue tickets?' });
+    expect(requests()).toEqual([
+      {
+        call: `POST ${PATH}/count-idle`,
+        body: { rule_id: 'rule-1', rule: expect.objectContaining({ enabled: true, idle_hours: 48 }) },
+      },
+    ]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(requests()).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable Close stale' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable Rule' }));
+    await waitFor(() => expect(requests()).toHaveLength(3));
+    expect(requests()[2]).toMatchObject({ call: `PUT ${PATH}/rule-1`, body: { enabled: true } });
+
+    // Nothing to ask when no ticket is overdue.
+    tickets = 0;
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable Close stale' }));
+    await waitFor(() => expect(requests()).toHaveLength(5));
+    expect(requests()[4].call).toBe(`PUT ${PATH}/rule-1`);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('wants to know which status to watch', async () => {
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: 'New Rule' }));
+    const form = screen.getByRole('form', { name: 'New automation rule' });
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Close' } });
+    selectRadixOption('When', 'A ticket stays in a status', form);
+    fireEvent.click(within(form).getByRole('button', { name: 'Add Comment' }));
+    fireEvent.change(within(form).getByLabelText('Comment'), { target: { value: 'Bye' } });
+    const save = within(form).getByRole<HTMLButtonElement>('button', { name: 'Save Rule' });
+    expect(save.disabled).toBe(true);
+    const status = within(form).getByRole('group', { name: 'Condition 1' });
+    fireEvent.click(within(status).getByRole('checkbox', { name: 'Answered' }));
+    expect(save.disabled).toBe(false);
+  });
+
   it('tries a rule on a ticket without saving it', async () => {
     renderView();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Route VPN' }));
@@ -308,7 +405,7 @@ describe('automation rules', () => {
     fireEvent.change(within(form).getByLabelText('Ticket key'), { target: { value: 'INC-7' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Test' }));
     const result = await within(form).findByRole('status');
-    expect(result.textContent).toContain('The rule would change INC-7');
+    expect(result.textContent).toContain('The rule would run on INC-7');
     expect(result.textContent).toContain('Priority: Low → High');
     expect(requests()).toHaveLength(1);
     expect(requests()[0]).toMatchObject({

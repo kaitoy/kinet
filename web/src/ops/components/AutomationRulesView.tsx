@@ -1,5 +1,15 @@
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -10,21 +20,24 @@ import type {
   AutomationRuleRequest,
   AutomationRuleResponse,
   AutomationStatus,
+  CountIdleTicketsResponse,
 } from '@/generated/api/types.gen';
 import { type Tone, TONE_CLASSES } from '@/lib/tones';
 import { WorkspaceViewHeader } from '@/shared/DesignPrimitives';
+import { apiFetch } from '@/shared/api';
 import { formatTimestamp } from '@/shared/formatTimestamp';
 import { type PlatformColumn, PlatformTable } from '@/shared/PlatformTable';
 import type { Page } from '@/shared/types';
 import { useAdminRequest } from '@/shared/useAdminRequest';
 import { useApiResource } from '@/shared/useApiResource';
+import { useAsyncAction } from '@/shared/useAsyncAction';
 import { usePlatformList } from '@/shared/usePlatformList';
 import {
   EMPTY_RULE,
-  TRIGGER_LABELS,
   describeAction,
   describeApplied,
   describeCondition,
+  describeTrigger,
   draftFromRule,
   ruleFields,
   type RuleField,
@@ -95,6 +108,14 @@ function executionColumns(
   ];
 }
 
+/** A rule that waits for the admin to confirm how many tickets it will run on right away. */
+interface UnconfirmedRule {
+  /** ID of an existing rule. */
+  id?: string;
+  body: AutomationRuleRequest;
+  tickets: number;
+}
+
 /** Props for {@link AutomationRulesView}. */
 export interface AutomationRulesViewProps extends RuleFieldSources {
   /** Returns to the ticket list. */
@@ -113,7 +134,11 @@ export function AutomationRulesView({
 }: AutomationRulesViewProps) {
   const list = useApiResource<Page<AutomationRuleResponse>>(ALL_RULES_PATH);
   const executions = usePlatformList<AutomationExecutionItem>(`${PATH}/executions`);
-  const { run, pending, error } = useAdminRequest();
+  const { run, pending: saving, error } = useAdminRequest();
+  const count = useAsyncAction();
+  const [unconfirmed, setUnconfirmed] = useState<UnconfirmedRule | null>(null);
+  const pending = saving || count.pending;
+  const failure = error ?? count.error;
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const fields = useMemo(
@@ -131,15 +156,37 @@ export function AutomationRulesView({
     return saved;
   }
 
-  async function create(body: AutomationRuleRequest) {
-    if (await save(PATH, 'POST', body)) {
+  async function store(body: AutomationRuleRequest, id?: string) {
+    const saved = await (id ? save(`${PATH}/${id}`, 'PUT', body) : save(PATH, 'POST', body));
+    if (!saved) {
+      return;
+    }
+    if (id) {
+      setEditingId((current) => (current === id ? null : current));
+    } else {
       setCreating(false);
     }
   }
 
-  async function update(id: string, body: AutomationRuleRequest) {
-    if (await save(`${PATH}/${id}`, 'PUT', body)) {
-      setEditingId((current) => (current === id ? null : current));
+  /** Saves a rule, but asks first if it would run on overdue tickets right away. */
+  async function submit(body: AutomationRuleRequest, id?: string) {
+    let tickets = 0;
+    if (body.enabled && body.trigger_type === 'status_idle') {
+      const counted = await count.run(async () => {
+        const response = await apiFetch<CountIdleTicketsResponse>(`${PATH}/count-idle`, {
+          method: 'POST',
+          body: JSON.stringify({ rule: body, rule_id: id ?? null }),
+        });
+        tickets = response.tickets;
+      }, 'The overdue tickets could not be counted.');
+      if (!counted) {
+        return;
+      }
+    }
+    if (tickets > 0) {
+      setUnconfirmed({ id, body, tickets });
+    } else {
+      await store(body, id);
     }
   }
 
@@ -150,9 +197,10 @@ export function AutomationRulesView({
   }
 
   function toggle(rule: AutomationRuleResponse, enabled: boolean) {
-    const { name, description, trigger_type, conditions, actions, updated_at } = rule;
-    const body = { name, description, enabled, trigger_type, conditions, actions, updated_at };
-    void save(`${PATH}/${rule.id}`, 'PUT', body);
+    // Saving replaces the whole rule, so this names what to leave out: a field that is forgotten here
+    // is refused by the API instead of lost.
+    const { id, execution_order, created_by, updated_by, created_at, ...body } = rule;
+    void submit({ ...body, enabled }, id);
   }
 
   return (
@@ -174,7 +222,7 @@ export function AutomationRulesView({
               initial={EMPTY_RULE}
               {...{ schema, operators, groups, pending }}
               onCancel={() => setCreating(false)}
-              onSubmit={(body) => void create(body)}
+              onSubmit={(body) => void submit(body)}
             />
           ) : (
             <div>
@@ -187,7 +235,7 @@ export function AutomationRulesView({
         </EditOnly>
       </Card>
 
-      {error && <RetryAlert message={error} />}
+      {failure && <RetryAlert message={failure} />}
       {list.error && <RetryAlert size="compact" message={list.error} onRetry={list.reload} />}
       {list.data?.total === 0 && (
         <p className="px-1 text-sm text-muted-foreground">
@@ -205,7 +253,7 @@ export function AutomationRulesView({
                   initial={draftFromRule(rule)}
                   {...{ schema, operators, groups, pending }}
                   onCancel={() => setEditingId(null)}
-                  onSubmit={(body) => void update(rule.id, body)}
+                  onSubmit={(body) => void submit(body, rule.id)}
                 />
               ) : (
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -292,6 +340,43 @@ export function AutomationRulesView({
           emptyMessage="No rule has run yet."
         />
       </Card>
+
+      <AlertDialog
+        open={unconfirmed !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setUnconfirmed(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Run on {unconfirmed?.tickets} overdue{' '}
+              {unconfirmed?.tickets === 1 ? 'ticket' : 'tickets'}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {unconfirmed?.tickets === 1 ? 'This ticket has' : 'These tickets have'} been in the
+              status for long enough already. The rule “{unconfirmed?.body.name}” will run on{' '}
+              {unconfirmed?.tickets === 1 ? 'it' : 'all of them'} within a few minutes. Switching it
+              off later does not undo what it did.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel type="button">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              type="button"
+              onClick={() => {
+                if (unconfirmed) {
+                  void store(unconfirmed.body, unconfirmed.id);
+                }
+              }}
+            >
+              Enable Rule
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }
@@ -302,9 +387,8 @@ interface RuleSummaryProps {
 }
 
 function RuleSummary({ rule, fields }: RuleSummaryProps) {
-  const trigger = TRIGGER_LABELS[rule.trigger_type];
   const parts = [
-    `When ${trigger.charAt(0).toLowerCase()}${trigger.slice(1)}`,
+    describeTrigger(rule),
     ...rule.conditions.map((condition) => describeCondition(fields, condition)),
   ];
   return (

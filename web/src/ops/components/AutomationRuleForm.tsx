@@ -12,29 +12,45 @@ import type {
   ConditionOp,
   DryRunAutomationRuleResponse,
 } from '@/generated/api/types.gen';
+import { cn } from '@/lib/utils';
 import { apiFetch } from '@/shared/api';
-import type { CommentVisibility } from '@/shared/types';
+import {
+  LINK_TYPES,
+  TICKET_TYPES,
+  type CommentVisibility,
+  type LinkType,
+  type TicketType,
+} from '@/shared/types';
 import { useAsyncAction } from '@/shared/useAsyncAction';
 import {
   CONDITION_OP_LABELS,
+  MAX_IDLE_HOURS,
+  TICKET_TYPE_OPTIONS,
   TRIGGER_LABELS,
   VISIBILITY_OPTIONS,
   describeApplied,
   describeCondition,
   draftToRequest,
+  groupOptions,
   isIncomplete,
+  lacksIdleStatus,
   matchingTicketTypes,
   opHasValues,
   ruleFields,
+  statusChoices,
+  userOptions,
   type ActionDraft,
+  type ActionFields,
   type ConditionDraft,
   type RuleDraft,
   type RuleField,
   type RuleFieldSources,
 } from '../automationRules';
+import { formatSnakeLabel } from '../ticketFieldMeta';
 import { OptionChecklist, OptionSelect } from './OptionSelect';
 
 const TRIGGER_OPTIONS = Object.entries(TRIGGER_LABELS).map(([value, label]) => ({ value, label }));
+const LINK_TYPE_OPTIONS = LINK_TYPES.map((value) => ({ value, label: formatSnakeLabel(value) }));
 const COMMENT_FIELDS = ['comment_author', 'comment_visibility'];
 
 /** Props for {@link AutomationRuleForm}. */
@@ -70,6 +86,11 @@ export function AutomationRuleForm({
     () => ruleFields({ schema, operators, groups }, matchingTicketTypes(draft.conditions)),
     [schema, operators, groups, draft.conditions],
   );
+  // Linked tickets can be of types that the conditions rule out.
+  const allFields = useMemo(
+    () => ruleFields({ schema, operators, groups }),
+    [schema, operators, groups],
+  );
   const conditionFields = fields.filter(
     (field) => draft.trigger_type === 'comment_added' || !COMMENT_FIELDS.includes(field.key),
   );
@@ -79,6 +100,20 @@ export function AutomationRuleForm({
     change({ conditions: draft.conditions.map((row) => (row.key === next.key ? next : row)) });
   const setAction = (next: ActionDraft) =>
     change({ actions: draft.actions.map((row) => (row.key === next.key ? next : row)) });
+
+  function changeTrigger(trigger: AutomationTrigger) {
+    const conditions = draft.conditions.filter(
+      ({ field }) => trigger === 'comment_added' || !COMMENT_FIELDS.includes(field),
+    );
+    if (trigger === 'status_idle' && !conditions.some(({ field }) => field === 'status')) {
+      conditions.push({ key: nextKey(conditions), field: 'status', op: 'is', values: [] });
+    }
+    change({ trigger_type: trigger, conditions });
+  }
+
+  function addAction(action: ActionFields) {
+    change({ actions: [...draft.actions, { ...action, key: nextKey(draft.actions) }] });
+  }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -112,21 +147,37 @@ export function AutomationRuleForm({
           label="When"
           value={draft.trigger_type}
           options={TRIGGER_OPTIONS}
-          onChange={(trigger) =>
-            change({
-              trigger_type: trigger as AutomationTrigger,
-              conditions: draft.conditions.filter(
-                ({ field }) => trigger === 'comment_added' || !COMMENT_FIELDS.includes(field),
-              ),
-            })
-          }
+          onChange={(trigger) => changeTrigger(trigger as AutomationTrigger)}
         />
+        {draft.trigger_type === 'status_idle' && (
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`${id}-hours`}>For at least (hours)</Label>
+            <Input
+              id={`${id}-hours`}
+              type="number"
+              required
+              min={1}
+              max={MAX_IDLE_HOURS}
+              step={1}
+              value={draft.idle_hours}
+              onChange={(event) => change({ idle_hours: event.target.value })}
+            />
+            <p className="text-[0.8125rem] text-muted-foreground">
+              Counts from the last change of the status or the last public comment of a requester.
+            </p>
+          </div>
+        )}
       </div>
 
       <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
         <legend className="mb-1 p-0 text-sm font-medium text-foreground">If all of these match</legend>
         {draft.conditions.length === 0 && (
           <p className="text-[0.8125rem] text-muted-foreground">Every ticket</p>
+        )}
+        {lacksIdleStatus(draft) && (
+          <p className="text-[0.8125rem] text-muted-foreground">
+            Choose the status to watch in a condition “Status is”.
+          </p>
         )}
         {draft.conditions.map((condition, index) => (
           <ConditionRow
@@ -157,11 +208,16 @@ export function AutomationRuleForm({
 
       <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
         <legend className="mb-1 p-0 text-sm font-medium text-foreground">Then</legend>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          In comments and messages, <code>{'{{ticket_key}}'}</code> and <code>{'{{title}}'}</code>{' '}
+          stand for the key and title of this ticket.
+        </p>
         {draft.actions.map((action, index) => (
           <ActionRow
             key={action.key}
             name={`Action ${index + 1}`}
             action={action}
+            sources={{ schema, operators, groups }}
             fields={fields.filter(
               (field) =>
                 field.writable &&
@@ -181,35 +237,33 @@ export function AutomationRuleForm({
         <div className="flex flex-wrap gap-2">
           <AddButton
             label="Add Field Change"
+            onClick={() => addAction({ type: 'set_field', field: '', value: '' })}
+          />
+          <AddButton
+            label="Add Comment"
+            onClick={() => addAction({ type: 'add_comment', visibility: 'internal', body: '' })}
+          />
+          <AddButton
+            label="Add Linked Ticket Update"
             onClick={() =>
-              change({
-                actions: [
-                  ...draft.actions,
-                  { key: nextKey(draft.actions), type: 'set_field', field: '', value: '' },
-                ],
+              addAction({
+                type: 'update_linked_tickets',
+                ticket_types: [],
+                link_types: [],
+                status: '',
+                visibility: 'internal',
+                body: '',
               })
             }
           />
           <AddButton
-            label="Add Comment"
-            onClick={() =>
-              change({
-                actions: [
-                  ...draft.actions,
-                  {
-                    key: nextKey(draft.actions),
-                    type: 'add_comment',
-                    visibility: 'internal',
-                    body: '',
-                  },
-                ],
-              })
-            }
+            label="Add Notification"
+            onClick={() => addAction({ type: 'notify', user_ids: [], group_ids: [], message: '' })}
           />
         </div>
       </fieldset>
 
-      <DryRun disabled={incomplete} body={draftToRequest(draft, fields)} fields={fields} />
+      <DryRun disabled={incomplete} body={draftToRequest(draft, fields)} fields={allFields} />
 
       <div className="flex gap-2">
         <Button type="submit" size="compact" disabled={pending || incomplete}>
@@ -257,6 +311,30 @@ function Row({ name, children, onRemove }: RowProps) {
       >
         <Trash2 className="size-3.5" aria-hidden="true" focusable="false" />
       </Button>
+    </div>
+  );
+}
+
+interface TextareaFieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  maxLength?: number;
+  className?: string;
+}
+
+function TextareaField({ label, value, onChange, maxLength, className }: TextareaFieldProps) {
+  const id = useId();
+  return (
+    <div className={cn('flex flex-col gap-1', className)}>
+      <Label htmlFor={id}>{label}</Label>
+      <Textarea
+        id={id}
+        rows={2}
+        maxLength={maxLength}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
     </div>
   );
 }
@@ -310,17 +388,11 @@ function ConditionRow({ name, condition, fields, onChange, onRemove }: Condition
             onChange={(values) => onChange({ ...condition, values })}
           />
         ) : (
-          <div className="flex flex-col gap-1">
-            <Label htmlFor={`${id}-values`}>Values, one per line</Label>
-            <Textarea
-              id={`${id}-values`}
-              rows={2}
-              value={condition.values.join('\n')}
-              onChange={(event) =>
-                onChange({ ...condition, values: event.target.value.split('\n') })
-              }
-            />
-          </div>
+          <TextareaField
+            label="Values, one per line"
+            value={condition.values.join('\n')}
+            onChange={(text) => onChange({ ...condition, values: text.split('\n') })}
+          />
         ))}
     </Row>
   );
@@ -329,13 +401,80 @@ function ConditionRow({ name, condition, fields, onChange, onRemove }: Condition
 interface ActionRowProps {
   name: string;
   action: ActionDraft;
+  sources: RuleFieldSources;
   fields: readonly RuleField[];
   onChange: (next: ActionDraft) => void;
   onRemove: () => void;
 }
 
-function ActionRow({ name, action, fields, onChange, onRemove }: ActionRowProps) {
+function ActionRow({ name, action, sources, fields, onChange, onRemove }: ActionRowProps) {
   const id = useId();
+  if (action.type === 'update_linked_tickets') {
+    const types = action.ticket_types.length > 0 ? action.ticket_types : TICKET_TYPES;
+    return (
+      <Row name={name} onRemove={onRemove}>
+        <OptionChecklist
+          label="Linked tickets of type (any if none)"
+          options={TICKET_TYPE_OPTIONS}
+          value={action.ticket_types}
+          onChange={(next) => onChange({ ...action, ticket_types: next as TicketType[] })}
+        />
+        <OptionChecklist
+          label="With link (any if none)"
+          options={LINK_TYPE_OPTIONS}
+          value={action.link_types}
+          onChange={(next) => onChange({ ...action, link_types: next as LinkType[] })}
+        />
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+          <OptionSelect
+            id={`${id}-status`}
+            label="New status"
+            emptyLabel="Keep"
+            value={action.status}
+            options={statusChoices(sources.schema, types)}
+            onChange={(status) => onChange({ ...action, status })}
+          />
+          <OptionSelect
+            id={`${id}-visibility`}
+            label="Visibility"
+            value={action.visibility}
+            options={VISIBILITY_OPTIONS}
+            onChange={(next) => onChange({ ...action, visibility: next as CommentVisibility })}
+          />
+          <TextareaField
+            label="Comment (optional)"
+            className="sm:col-span-2"
+            value={action.body}
+            onChange={(body) => onChange({ ...action, body })}
+          />
+        </div>
+      </Row>
+    );
+  }
+  if (action.type === 'notify') {
+    return (
+      <Row name={name} onRemove={onRemove}>
+        <OptionChecklist
+          label="Users"
+          options={userOptions(sources.operators)}
+          value={action.user_ids}
+          onChange={(user_ids) => onChange({ ...action, user_ids })}
+        />
+        <OptionChecklist
+          label="User groups"
+          options={groupOptions(sources.groups)}
+          value={action.group_ids}
+          onChange={(group_ids) => onChange({ ...action, group_ids })}
+        />
+        <TextareaField
+          label="Message"
+          maxLength={2000}
+          value={action.message}
+          onChange={(message) => onChange({ ...action, message })}
+        />
+      </Row>
+    );
+  }
   if (action.type === 'add_comment') {
     return (
       <Row name={name} onRemove={onRemove}>
@@ -348,15 +487,12 @@ function ActionRow({ name, action, fields, onChange, onRemove }: ActionRowProps)
             onChange({ ...action, visibility: visibility as CommentVisibility })
           }
         />
-        <div className="flex flex-col gap-1 lg:col-span-2">
-          <Label htmlFor={`${id}-body`}>Comment</Label>
-          <Textarea
-            id={`${id}-body`}
-            rows={2}
-            value={action.body}
-            onChange={(event) => onChange({ ...action, body: event.target.value })}
-          />
-        </div>
+        <TextareaField
+          label="Comment"
+          className="lg:col-span-2"
+          value={action.body}
+          onChange={(body) => onChange({ ...action, body })}
+        />
       </Row>
     );
   }
@@ -448,7 +584,8 @@ function DryRun({ disabled, body, fields }: DryRunProps) {
     <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
       <legend className="mb-1 p-0 text-sm font-medium text-foreground">Test on a ticket</legend>
       <p className="text-[0.8125rem] text-muted-foreground">
-        Shows what the rule would do now. The ticket is not changed and nobody is notified.
+        Shows what the rule would do now, whatever sets it off. Nothing is changed and nobody is
+        notified.
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1">
@@ -492,8 +629,8 @@ interface DryRunResultProps {
 
 function DryRunResult({ rule, result, fields }: DryRunResultProps) {
   const summary = {
-    matched: `The rule would change ${result.ticket_key}:`,
-    skipped: `The rule matches ${result.ticket_key} but would not change it:`,
+    matched: `The rule would run on ${result.ticket_key}:`,
+    skipped: `The rule matches ${result.ticket_key} but would do nothing:`,
     failed: `The rule matches ${result.ticket_key} but would fail:`,
   };
   return (
