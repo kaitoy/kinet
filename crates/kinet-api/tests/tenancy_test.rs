@@ -7,7 +7,6 @@ use axum::http::{header, Method, StatusCode};
 use axum::Router;
 use common::{call, upload, Session};
 use kinet_api::auth::{Role, DEFAULT_TENANT_ID};
-use kinet_api::config::Config;
 use kinet_api::notifications::worker::is_outbox_recipient_eligible;
 use kinet_api::AppState;
 use serde_json::{json, Value};
@@ -679,9 +678,7 @@ async fn equal_emails_do_not_connect_tenants(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn a_subdomain_signs_in_to_its_own_tenant_only(pool: PgPool) {
-    let mut config = kinet_api::config::Config::for_test("postgres://unused");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
-    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let (app, state) = common::test_app_with_public_url(pool.clone());
     let a = tenant(&pool, &state, "default").await;
     let b = tenant(&pool, &state, "acme").await;
 
@@ -773,8 +770,7 @@ async fn outgoing_emails_stay_inside_the_tenant(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn email_verification_tokens_stay_scoped_to_their_tenant(pool: PgPool) {
-    let mut config = kinet_api::config::Config::for_test("postgres://unused");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let config = common::config_with_public_url();
     let mail = std::sync::Arc::new(common::MockEmailSender::new());
     let (app, state) = common::test_app_with_email_sender(pool.clone(), config, mail.clone());
     common::enable_smtp(&pool).await;
@@ -1073,38 +1069,14 @@ async fn platform_captcha_settings_are_restricted_to_super_admins(pool: PgPool) 
 
 #[sqlx::test(migrations = "./migrations")]
 async fn mcp_agents_stay_inside_their_users_tenant(pool: PgPool) {
-    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
-    let (app, state) = common::test_app_with_config(pool.clone(), config);
+    let (app, state) = common::test_app_with_public_url(pool.clone());
     let a = tenant(&pool, &state, "default").await;
     let b = tenant(&pool, &state, "acme").await;
     let ticket_a = Uuid::now_v7();
     assert_eq!(create_incident(&app, &a, ticket_a, "A one").await, "INC-1");
 
     // An app connected to the account of B's operator.
-    let connection = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO oauth_connections
-             (id, tenant_id, user_id, client_id, client_name, code_hash, redirect_uri,
-              code_challenge, last_used_at)
-         VALUES ($1, $2, $3, 'https://claude.ai/x', 'Claude', 'x', 'x', 'x', NOW())",
-    )
-    .bind(connection)
-    .bind(b.id)
-    .bind(b.operator)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO oauth_tokens (token_hash, connection_id, kind, expires_at)
-         SELECT encode(sha256(convert_to(kind || '-secret', 'UTF8')), 'hex'), $1, kind,
-                NOW() + INTERVAL '1 hour'
-         FROM unnest(ARRAY['access', 'refresh']) AS kind",
-    )
-    .bind(connection)
-    .execute(&pool)
-    .await
-    .unwrap();
+    let connection = common::connect_mcp_app(&pool, b.operator, "access-secret").await;
 
     // What the agent sees, be it a result or an error.
     let tool = |name: &'static str, arguments: Value| {
@@ -1195,6 +1167,54 @@ async fn mcp_agents_stay_inside_their_users_tenant(pool: PgPool) {
     let resp =
         common::send_request_with_headers(&app, Method::POST, "/mcp", Some(json!({})), auth).await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn mcp_events_stay_inside_their_users_tenant(pool: PgPool) {
+    let (app, state) = common::test_app_with_public_url(pool.clone());
+    let a = tenant(&pool, &state, "default").await;
+    let b = tenant(&pool, &state, "acme").await;
+    common::connect_mcp_app(&pool, a.admin, "a-secret").await;
+    common::connect_mcp_app(&pool, b.admin, "b-secret").await;
+    let poll = |token, params| common::mcp_poll(&app, token, params);
+    let from_a = poll("a-secret", json!({})).await.unwrap()["cursor"].take();
+    let from_b = poll("b-secret", json!({})).await.unwrap()["cursor"].take();
+
+    // Nobody is assigned, so each ticket notifies the admin of its own tenant.
+    let (ticket_a, ticket_b) = (Uuid::now_v7(), Uuid::now_v7());
+    create_incident(&app, &a, ticket_a, "A one").await;
+    create_incident(&app, &b, ticket_b, "B one").await;
+    for (token, cursor, ticket) in [
+        ("a-secret", &from_a, ticket_a),
+        ("b-secret", &from_b, ticket_b),
+        // Cursors give no access either.
+        ("b-secret", &from_a, ticket_b),
+    ] {
+        let page = common::mcp_events(&app, token, cursor, json!({}), 1).await;
+        let event = &page["events"][0];
+        assert_eq!(event["data"]["ticket_id"], json!(ticket), "{token}");
+    }
+
+    for ticket in [json!(ticket_a), json!("INC-404")] {
+        let arguments = json!({ "arguments": { "ticket": ticket } });
+        let refused = poll("b-secret", arguments).await.unwrap_err();
+        assert_eq!(refused["code"], -32602, "{refused}");
+    }
+
+    let list = common::mcp_tool(&app, "b-secret", "list_notifications", json!({})).await;
+    let list = list.unwrap();
+    assert_eq!(list["total"], 1, "{list}");
+    let id_a: Uuid = sqlx::query_scalar("SELECT id FROM notifications WHERE user_id = $1")
+        .bind(a.admin)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let ids = json!({ "notification_ids": [id_a] });
+    let marked = common::mcp_tool(&app, "b-secret", "mark_notifications_read", ids).await;
+    assert_eq!(
+        marked.unwrap(),
+        json!({ "marked_read": [], "not_found": [id_a] })
+    );
 }
 
 #[sqlx::test(migrations = "./migrations")]

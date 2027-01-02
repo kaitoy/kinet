@@ -271,6 +271,19 @@ pub fn test_app_with_config(pool: PgPool, config: Config) -> (Router, AppState) 
     test_app_with_email_sender(pool, config, Arc::new(MockEmailSender::new()))
 }
 
+/// Configuration of an app at the public URL `https://kinet.example.com`, which MCP and links in
+/// emails need.
+pub fn config_with_public_url() -> Config {
+    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
+    config.app_base_url = Some("https://kinet.example.com".to_string());
+    config
+}
+
+/// Like [`test_app`], with [`config_with_public_url`].
+pub fn test_app_with_public_url(pool: PgPool) -> (Router, AppState) {
+    test_app_with_config(pool, config_with_public_url())
+}
+
 pub fn test_app_with_email_sender(
     pool: PgPool,
     config: Config,
@@ -668,4 +681,173 @@ pub fn extract_cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         let first_pair = cookie.split(';').next()?.trim();
         first_pair.strip_prefix(&prefix).map(ToString::to_string)
     })
+}
+
+/// Connects an app to the user's account, without the browser part, with `token` as access token.
+/// Returns the ID of the connection.
+pub async fn connect_mcp_app(pool: &PgPool, user_id: Uuid, token: &str) -> Uuid {
+    let connection = Uuid::now_v7();
+    sqlx::query(
+        "WITH connection AS (
+             INSERT INTO oauth_connections
+                 (id, tenant_id, user_id, client_id, client_name, code_hash, redirect_uri,
+                  code_challenge, last_used_at)
+             SELECT $1, tenant_id, id, 'https://claude.ai/x', 'Claude', $2, 'x', 'x', NOW()
+             FROM users WHERE id = $3
+         )
+         INSERT INTO oauth_tokens (token_hash, connection_id, kind, expires_at)
+         SELECT encode(sha256(convert_to(prefix || $2, 'UTF8')), 'hex'), $1, kind,
+                NOW() + INTERVAL '1 hour'
+         FROM (VALUES ('access', ''), ('refresh', 'refresh-')) AS token (kind, prefix)",
+    )
+    .bind(connection)
+    .bind(token)
+    .bind(user_id)
+    .execute(pool)
+    .await
+    .expect("connect app");
+    connection
+}
+
+/// Sends an `events/*` request the way clients of the 2026-07-28 protocol do.
+pub async fn mcp_event_request(app: &Router, token: &str, method: &str, params: Value) -> Response {
+    let name = params["name"].as_str().unwrap_or_default().to_string();
+    mcp_event_request_named(app, token, method, &name, params).await
+}
+
+/// Like [`mcp_event_request`], with `name` in the `Mcp-Name` header whatever `params` say.
+pub async fn mcp_event_request_named(
+    app: &Router,
+    token: &str,
+    method: &str,
+    name: &str,
+    mut params: Value,
+) -> Response {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    let body = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+    let auth = format!("Bearer {token}");
+    let header = header::HeaderName::from_static;
+    let headers = [
+        (header::ACCEPT, "application/json, text/event-stream"),
+        (header("mcp-protocol-version"), "2026-07-28"),
+        (header::HOST, "kinet.example.com"),
+        (header("mcp-method"), method),
+        (header("mcp-name"), name),
+        (header::AUTHORIZATION, auth.as_str()),
+    ];
+    let headers = headers.into_iter().filter(|(_, value)| !value.is_empty());
+    send_request_with_headers(app, Method::POST, "/mcp", Some(body), headers).await
+}
+
+/// Like [`mcp_event_request`], for requests with a single answer: `Ok` with the result, or `Err`
+/// with the JSON-RPC error.
+pub async fn mcp_event_rpc(
+    app: &Router,
+    token: &str,
+    method: &str,
+    params: Value,
+) -> Result<Value, Value> {
+    let response = mcp_event_request(app, token, method, params).await;
+    let (_, _, mut body) = read_raw_json(response).await;
+    if body["error"].is_object() {
+        Err(body["error"].take())
+    } else {
+        assert!(body["result"].is_object(), "{body}");
+        Ok(body["result"].take())
+    }
+}
+
+/// Polls for `notification.created` events.
+pub async fn mcp_poll(app: &Router, token: &str, mut params: Value) -> Result<Value, Value> {
+    params["name"] = json!("notification.created");
+    mcp_event_rpc(app, token, "events/poll", params).await
+}
+
+/// Polls until `count` events followed `cursor`: transactions of tests that run at the same time
+/// may delay them for a moment.
+pub async fn mcp_events(
+    app: &Router,
+    token: &str,
+    cursor: &Value,
+    arguments: Value,
+    count: usize,
+) -> Value {
+    let params = json!({ "cursor": cursor, "arguments": arguments });
+    let mut page = Value::Null;
+    for _ in 0..100 {
+        page = mcp_poll(app, token, params.clone()).await.unwrap();
+        if page["events"].as_array().unwrap().len() >= count {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(page["events"].as_array().unwrap().len(), count, "{page}");
+    page
+}
+
+/// An open `events/stream` of an agent.
+pub struct McpEventStream {
+    body: Body,
+    buffer: String,
+}
+
+impl McpEventStream {
+    /// Opens a stream of `notification.created` and returns it with its confirmation.
+    pub async fn open(app: &Router, token: &str, mut params: Value) -> (Self, Value) {
+        params["name"] = json!("notification.created");
+        let response = mcp_event_request(app, token, "events/stream", params).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/event-stream"
+        );
+        let mut stream = Self {
+            body: response.into_body(),
+            buffer: String::new(),
+        };
+        let active = stream.next().await;
+        assert_eq!(active["method"], "notifications/events/active", "{active}");
+        (stream, active["params"].clone())
+    }
+
+    /// The next message, which has to arrive within ten seconds.
+    pub async fn next(&mut self) -> Value {
+        self.next_within(10_000)
+            .await
+            .expect("a message in the stream")
+    }
+
+    /// The next message, or `None` if there is none within `millis`.
+    pub async fn next_within(&mut self, millis: u64) -> Option<Value> {
+        let read = async {
+            loop {
+                while let Some((line, rest)) = self.buffer.split_once('\n') {
+                    let data = line
+                        .strip_prefix("data:")
+                        .map(|data| data.trim().to_owned());
+                    self.buffer = rest.to_owned();
+                    if let Some(data) = data.filter(|data| !data.is_empty()) {
+                        return serde_json::from_str(&data).expect("JSON message");
+                    }
+                }
+                let frame = self.body.frame().await.expect("open stream").unwrap();
+                let bytes = frame.into_data().expect("data frame");
+                self.buffer.push_str(std::str::from_utf8(&bytes).unwrap());
+            }
+        };
+        let limit = std::time::Duration::from_millis(millis);
+        tokio::time::timeout(limit, read).await.ok()
+    }
+
+    /// The next message, which has to be an event.
+    pub async fn event(&mut self) -> Value {
+        let mut message = self.next().await;
+        let method = &message["method"];
+        assert_eq!(method, "notifications/events/event", "{message}");
+        message["params"].take()
+    }
 }

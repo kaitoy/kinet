@@ -22,8 +22,7 @@ fn extract_verify_token(body: &str) -> String {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn f6_admin_created_user_must_verify_email_before_receiving_notification_mail(pool: PgPool) {
-    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let config = common::config_with_public_url();
     let mail = Arc::new(common::MockEmailSender::new());
     let (app, state) = common::test_app_with_email_sender(pool.clone(), config, mail.clone());
     common::enable_smtp(&pool).await;
@@ -415,8 +414,7 @@ async fn f6_daily_and_pending_email_quotas_skip_excess_outbox_while_keeping_in_a
 async fn f36_changing_user_email_purges_pending_outbox_and_blocks_retry_to_old_address(
     pool: PgPool,
 ) {
-    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let config = common::config_with_public_url();
     let mail = Arc::new(common::MockEmailSender::new());
     let (app, state) = common::test_app_with_email_sender(pool.clone(), config, mail.clone());
     common::enable_smtp(&pool).await;
@@ -657,8 +655,7 @@ async fn f40_smtp_update_rejects_target_or_security_downgrade_without_password_r
 async fn unverified_user_sees_status_in_auth_session_and_can_resend_once_smtp_is_enabled(
     pool: PgPool,
 ) {
-    let mut config = Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let config = common::config_with_public_url();
     let mail = Arc::new(common::MockEmailSender::new());
     let (app, state) = common::test_app_with_email_sender(pool.clone(), config, mail.clone());
 

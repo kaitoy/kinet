@@ -2,6 +2,7 @@
 
 pub mod admin_routes;
 pub(crate) mod emit;
+pub mod hub;
 pub mod preferences;
 pub mod routes;
 pub mod smtp;
@@ -12,6 +13,7 @@ use axum::Router;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -25,6 +27,20 @@ pub fn router() -> Router<AppState> {
     routes::router()
         .merge(preferences::router())
         .merge(admin_routes::router())
+}
+
+/// Move notifications with a transaction ID that this PostgreSQL cluster has not reached yet before
+/// all others, and return how many there were.
+///
+/// They come from a dump of a cluster that had counted further. Event streams would hold them back,
+/// and send them to agents again once this cluster gets there. Run this before serving requests.
+pub async fn reset_restored_positions(conn: &mut PgConnection) -> Result<u64, sqlx::Error> {
+    // Never matches a notification that another instance is adding: the statement does not see it.
+    let reset = sqlx::query(
+        "UPDATE notifications SET xact_id = '0'
+         WHERE xact_id >= pg_snapshot_xmax(pg_current_snapshot())",
+    );
+    Ok(reset.execute(conn).await?.rows_affected())
 }
 
 const MAX_BODY_CHARS: usize = 200;

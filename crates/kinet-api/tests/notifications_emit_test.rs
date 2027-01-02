@@ -1287,10 +1287,8 @@ async fn fetch_ticket_outbox(pool: &PgPool, ticket_id: Uuid) -> Vec<OutboxRow> {
     .expect("fetch outbox rows")
 }
 
-fn test_app_with_base_url(pool: PgPool, base_url: &str) -> (axum::Router, kinet_api::AppState) {
-    let mut cfg =
-        kinet_api::config::Config::for_test("postgres://kinet:kinet@localhost:5432/kinet");
-    cfg.app_base_url = Some(base_url.to_string());
+fn test_app_with_base_url(pool: PgPool) -> (axum::Router, kinet_api::AppState) {
+    let mut cfg = common::config_with_public_url();
     cfg.email_worker.max_attempts = 7;
     common::test_app_with_config(pool, cfg)
 }
@@ -1298,7 +1296,7 @@ fn test_app_with_base_url(pool: PgPool, base_url: &str) -> (axum::Router, kinet_
 #[sqlx::test(migrations = "./migrations")]
 async fn emits_ticket_created_and_enqueues_email_for_unassigned_vs_assigned_tickets(pool: PgPool) {
     common::enable_smtp(&pool).await;
-    let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
+    let (app, state) = test_app_with_base_url(pool.clone());
 
     let actor_id = common::create_local_user(
         &pool,
@@ -1497,7 +1495,7 @@ async fn emits_ticket_created_and_enqueues_email_for_unassigned_vs_assigned_tick
 #[sqlx::test(migrations = "./migrations")]
 async fn emits_public_and_internal_comments_with_strict_requester_isolation(pool: PgPool) {
     common::enable_smtp(&pool).await;
-    let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
+    let (app, state) = test_app_with_base_url(pool.clone());
 
     let actor_id = common::create_local_user(
         &pool,
@@ -1706,7 +1704,7 @@ async fn emits_public_and_internal_comments_with_strict_requester_isolation(pool
 #[sqlx::test(migrations = "./migrations")]
 async fn portal_comment_auto_resume_deduplicates_to_single_comment_notification(pool: PgPool) {
     common::enable_smtp(&pool).await;
-    let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
+    let (app, state) = test_app_with_base_url(pool.clone());
 
     let actor_id = common::create_local_user(
         &pool,
@@ -1839,7 +1837,7 @@ async fn emits_priority_escalated_only_when_display_order_decreases_and_never_to
     pool: PgPool,
 ) {
     common::enable_smtp(&pool).await;
-    let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
+    let (app, state) = test_app_with_base_url(pool.clone());
 
     let actor_id = common::create_local_user(
         &pool,
@@ -2034,7 +2032,7 @@ async fn emits_priority_escalated_only_when_display_order_decreases_and_never_to
 
 #[sqlx::test(migrations = "./migrations")]
 async fn skips_outbox_when_smtp_disabled_or_user_opted_out(pool: PgPool) {
-    let (app, state) = test_app_with_base_url(pool.clone(), "https://kinet.example.com");
+    let (app, state) = test_app_with_base_url(pool.clone());
 
     let actor_id = common::create_local_user(
         &pool,

@@ -13,8 +13,8 @@ use crate::domain::{CommentVisibility, TicketType};
 use crate::error::ApiError;
 use crate::notifications::smtp::SMTP_SETTINGS_SINGLETON_ID;
 use crate::notifications::{
-    format_email_content, format_notification_content, sanitize_header_value, EmailContentInput,
-    NotificationType, RequesterRequirement, ALL_NOTIFICATION_TYPES,
+    format_email_content, format_notification_content, hub, sanitize_header_value,
+    EmailContentInput, NotificationType, RequesterRequirement, ALL_NOTIFICATION_TYPES,
 };
 use crate::schema::TicketSchemaSnapshot;
 
@@ -459,6 +459,10 @@ async fn deliver_notifications(
                 .push_bind(ctx.tenant_id);
         },
     );
+    notif_qb
+        .push(" RETURNING pg_notify(")
+        .push_bind(hub::CHANNEL)
+        .push(", user_id::text)");
     notif_qb.build().execute(&mut **tx).await?;
 
     let smtp_row: Option<SmtpEnqueueSettingsRow> = sqlx::query_as(

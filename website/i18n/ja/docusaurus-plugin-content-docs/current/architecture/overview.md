@@ -31,7 +31,7 @@ kinet は、IT オペレーター向けのローカルファースト **CQRS（�
 | `/healthz`, `/readyz` | `kinet-api:8080` | ライブネスおよび PostgreSQL レディネスプローブ。 |
 | `/openapi.json`, `/api-doc`, `/api-doc/scalar.js` | `kinet-api:8080` | オペレーター・管理者限定の OpenAPI 仕様とセルフホスト Scalar API リファレンス。 |
 | `/.well-known/` | `kinet-api:8080` | 公開 RFC 7517 JWKS エンドポイント（`/.well-known/jwks.json`）と、MCP クライアント向けの OAuth ディスカバリー。 |
-| `/mcp`, `/oauth/token` | `kinet-api:8080` | AI エージェント向けの [MCP サーバー](../guides/ai-agents.md)と、その OAuth フローの[トークンエンドポイント](./authentication.md#mcp-oauth)。 |
+| `/mcp`, `/oauth/token` | `kinet-api:8080` | AI エージェント向けの [MCP サーバー](../guides/ai-agents.md)（バッファリングなしのイベントストリームを含む）と、その OAuth フローの[トークンエンドポイント](./authentication.md#mcp-oauth)。 |
 | `/api/` | `kinet-api:8080` | REST エンドポイント（認証、同期アップロード、アーカイブ検索、ポータル、管理、AI 提案、添付ファイル。リクエストボディは最大 `30m`）。 |
 | `/powersync/` | `powersync:8080/` | バッファリング無効・タイムアウト `3600s` のストリーミング NDJSON / WebSocket プロキシ。 |
 | `/` | 静的 SPA フォールバック | クライアントサイドルート（`/login`、`/ops/*`、`/portal/*`）向けに `/index.html` を配信。 |

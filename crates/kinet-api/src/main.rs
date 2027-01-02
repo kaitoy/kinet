@@ -10,6 +10,8 @@ use kinet_api::captcha::{apply_captcha_env_overrides, rotate_captcha_secret_key,
 use kinet_api::config::{build_pg_connect_options, Config};
 use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
+use kinet_api::notifications::hub::NotificationHub;
+use kinet_api::notifications::reset_restored_positions;
 use kinet_api::notifications::smtp::{
     apply_smtp_env_overrides, rotate_smtp_password_key, EmailSender, LettreEmailSender,
 };
@@ -183,6 +185,8 @@ async fn main() -> anyhow::Result<()> {
             let suggestions_rate_limiter = Arc::new(SuggestionsRateLimiter::new(
                 config.suggestions_max_per_tenant_per_minute,
             ));
+            let notification_hub = Arc::new(NotificationHub::default());
+            let notification_listener = notification_hub.spawn_listener(pool.clone());
             let app = build_router(AppState {
                 pool,
                 config,
@@ -197,6 +201,7 @@ async fn main() -> anyhow::Result<()> {
                 email_sender,
                 captcha_verifier,
                 oauth_clients,
+                notification_hub: Arc::clone(&notification_hub),
             });
             let listener = TcpListener::bind(addr)
                 .await
@@ -208,7 +213,11 @@ async fn main() -> anyhow::Result<()> {
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
-            .with_graceful_shutdown(shutdown_signal())
+            .with_graceful_shutdown(async move {
+                shutdown_signal().await;
+                // Otherwise the server would wait for the event streams, which never end.
+                notification_hub.close();
+            })
             .await
             .context("server terminated with error");
 
@@ -216,6 +225,8 @@ async fn main() -> anyhow::Result<()> {
                 let _ = shutdown_tx.send(true);
                 let _ = handle.await;
             }
+            notification_listener.abort();
+            let _ = notification_listener.await;
             archive_handle.abort();
             let _ = archive_handle.await;
             retention_handle.abort();
@@ -238,6 +249,16 @@ async fn run_migrations(database_url: &str) -> anyhow::Result<()> {
         .run(&mut conn)
         .await
         .context("failed to run database migrations")?;
+    // On this connection, as those of the pool have a statement timeout.
+    let reset = reset_restored_positions(&mut conn)
+        .await
+        .context("failed to reset the positions of restored notifications")?;
+    if reset > 0 {
+        tracing::info!(
+            reset,
+            "database was restored from another cluster; its notifications are not sent to agents again"
+        );
+    }
     Ok(())
 }
 

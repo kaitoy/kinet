@@ -31,7 +31,7 @@ Serving everything through one origin keeps cookie authentication (`SameSite=Lax
 | `/healthz`, `/readyz` | `kinet-api:8080` | Liveness and PostgreSQL readiness probes. |
 | `/openapi.json`, `/api-doc`, `/api-doc/scalar.js` | `kinet-api:8080` | Operator/admin-gated OpenAPI spec and self-hosted Scalar API reference. |
 | `/.well-known/` | `kinet-api:8080` | Public RFC 7517 JWKS endpoint (`/.well-known/jwks.json`) and OAuth discovery for MCP clients. |
-| `/mcp`, `/oauth/token` | `kinet-api:8080` | [MCP server](../guides/ai-agents.md) for AI agents and the [token endpoint](./authentication.md#mcp-oauth) of its OAuth flow. |
+| `/mcp`, `/oauth/token` | `kinet-api:8080` | [MCP server](../guides/ai-agents.md) for AI agents, including their unbuffered event streams, and the [token endpoint](./authentication.md#mcp-oauth) of its OAuth flow. |
 | `/api/` | `kinet-api:8080` | REST endpoints (auth, sync upload, archive search, portal, admin, suggestions, attachments; request bodies up to `30m`). |
 | `/powersync/` | `powersync:8080/` | Streaming NDJSON/WebSocket proxy with buffering disabled and `3600s` read/send timeouts. |
 | `/` | Static SPA fallback | Serves `/index.html` for client-side routes (`/login`, `/ops/*`, `/portal/*`). |

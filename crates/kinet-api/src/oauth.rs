@@ -498,15 +498,12 @@ async fn create_connection(
         .await?
         .ok_or(ApiError::Unauthorized)?;
     // Connections that were never completed, or whose app stayed away until its token expired.
-    sqlx::query(
+    sqlx::query(&format!(
         "DELETE FROM oauth_connections c
          WHERE c.tenant_id = $1 AND c.user_id = $2
            AND c.created_at < NOW() - INTERVAL '10 minutes'
-           AND NOT EXISTS (
-               SELECT 1 FROM oauth_tokens t
-               WHERE t.connection_id = c.id AND t.kind = 'refresh' AND t.expires_at > NOW()
-           )",
-    )
+           AND NOT {IS_RENEWABLE}"
+    ))
     .bind(user.tenant_id)
     .bind(user.user_id)
     .execute(&mut *tx)
@@ -810,29 +807,63 @@ async fn issue_tokens(
     })
 }
 
+/// Whether the app of connection `c` can still get access tokens. If not, it has to be connected
+/// again.
+const IS_RENEWABLE: &str = "EXISTS (
+     SELECT 1 FROM oauth_tokens t
+     WHERE t.connection_id = c.id AND t.kind = 'refresh' AND t.expires_at > NOW()
+ )";
+
+/// The connections that may be used: neither their user nor their tenant is disabled.
+const USABLE_CONNECTIONS: &str = "oauth_connections c
+     JOIN users u ON u.id = c.user_id AND u.is_active
+     JOIN tenants t ON t.id = c.tenant_id AND t.is_active";
+
 /// Return the user an MCP access token acts as, with their current role, or
 /// [`ApiError::Unauthorized`].
-pub(crate) async fn authenticate(state: &AppState, token: &str) -> Result<AuthUser, ApiError> {
-    let row: Option<(Uuid, Uuid, String, i64)> = sqlx::query_as(
-        "SELECT u.id, c.tenant_id, u.role, u.token_version
-         FROM oauth_tokens k
-         JOIN oauth_connections c ON c.id = k.connection_id
-         JOIN users u ON u.id = c.user_id
-         JOIN tenants t ON t.id = c.tenant_id
-         WHERE k.token_hash = $1 AND k.kind = 'access' AND k.expires_at > NOW()
-           AND u.is_active AND t.is_active",
-    )
-    .bind(hash_token(token))
-    .fetch_optional(&state.pool)
-    .await?;
-    let (user_id, tenant_id, role, token_version) = row.ok_or(ApiError::Unauthorized)?;
-    Ok(AuthUser {
+pub(crate) async fn authenticate(
+    state: &AppState,
+    token: &str,
+) -> Result<(AuthUser, ConnectionId), ApiError> {
+    let sql = format!(
+        "SELECT u.id, c.tenant_id, u.role, u.token_version, c.id
+         FROM {USABLE_CONNECTIONS}
+         JOIN oauth_tokens k ON k.connection_id = c.id
+         WHERE k.token_hash = $1 AND k.kind = 'access' AND k.expires_at > NOW()"
+    );
+    let row: Option<(Uuid, Uuid, String, i64, Uuid)> = sqlx::query_as(&sql)
+        .bind(hash_token(token))
+        .fetch_optional(&state.pool)
+        .await?;
+    let (user_id, tenant_id, role, token_version, connection) =
+        row.ok_or(ApiError::Unauthorized)?;
+    let user = AuthUser {
         user_id,
         role: Role::parse(&role)?,
         tenant_id: Some(tenant_id),
         impersonation_event_id: None,
         token_version,
-    })
+    };
+    Ok((user, ConnectionId(connection)))
+}
+
+/// The app connection that an access token belongs to.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ConnectionId(Uuid);
+
+/// The current role of the user an app is connected to, or `None` if the app was disconnected or
+/// stayed unused for too long, or the user or tenant disabled. For requests that outlive the check
+/// of their access token.
+pub(crate) async fn connected_role(
+    state: &AppState,
+    connection: ConnectionId,
+) -> Result<Option<Role>, ApiError> {
+    let sql = format!("SELECT u.role FROM {USABLE_CONNECTIONS} WHERE c.id = $1 AND {IS_RENEWABLE}");
+    let role: Option<String> = sqlx::query_scalar(&sql)
+        .bind(connection.0)
+        .fetch_optional(&state.pool)
+        .await?;
+    role.as_deref().map(Role::parse).transpose()
 }
 
 /// An app that may act as the user at the MCP endpoint.
@@ -876,10 +907,7 @@ pub async fn list_connections(
         |qb| {
             qb.push(" FROM oauth_connections c WHERE c.user_id = ");
             qb.push_bind(auth.user_id);
-            qb.push(
-                " AND EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.connection_id = c.id
-                              AND t.kind = 'refresh' AND t.expires_at > NOW())",
-            );
+            qb.push(" AND ").push(IS_RENEWABLE);
         },
     )
     .await

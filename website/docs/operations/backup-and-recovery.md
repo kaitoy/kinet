@@ -35,7 +35,7 @@ When restoring `kinet` from a backup or performing a Point-in-Time Recovery:
 2. **Restore the `kinet` database** into PostgreSQL 17 (with `wal_level=logical` and `pg_trgm` enabled).
 3. **Verify the `powersync` publication**: Starting `kinet-api` runs migrations idempotently, or you can verify `SELECT pubname FROM pg_publication WHERE pubname = 'powersync';`.
 4. **Reset `powersync_storage`**: Because the restored primary has a new WAL timeline, clear or recreate the `powersync_storage` database and drop any stale replication slot on the primary so PowerSync performs a clean initial snapshot from the restored database.
-5. **Start `kinet-api`, wait for `/readyz` (`200 OK`), then start `powersync` and `kinet-web`**.
+5. **Start `kinet-api`, wait for `/readyz` (`200 OK`), then start `powersync` and `kinet-web`**. If you restored a `pg_dump` into a new PostgreSQL cluster, this start also makes sure that the restored notifications are not sent to connected AI agents again, so do not restore while `kinet-api` is running.
 6. **Verify client reconciliation**: Connected Operator Workbench browsers automatically reconcile their local OPFS SQLite state against the fresh PowerSync stream.
 
 :::warning

@@ -32,8 +32,7 @@ struct Env {
 /// An app offering sign-up, after `adjust` changed its configuration.
 async fn setup(pool: &PgPool, adjust: impl FnOnce(&mut Config)) -> Env {
     common::enable_smtp(pool).await;
-    let mut config = Config::for_test("postgres://unused");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let mut config = common::config_with_public_url();
     config.signup_enabled = true;
     adjust(&mut config);
     let mail = Arc::new(MockEmailSender::new());
@@ -868,8 +867,7 @@ async fn signup_captcha_enforces_fail_closed_verification_and_login_options(pool
     use kinet_api::crypto::SecretCipher;
 
     common::enable_smtp(&pool).await;
-    let mut config = Config::for_test("postgres://unused");
-    config.app_base_url = Some("https://kinet.example.com".to_string());
+    let mut config = common::config_with_public_url();
     config.signup_enabled = true;
     let mail = Arc::new(MockEmailSender::new());
     let captcha = Arc::new(common::MockCaptchaVerifier::new());

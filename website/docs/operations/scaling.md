@@ -15,13 +15,15 @@ kinet is architected so each tier can scale independently without introducing st
 - **No sticky sessions required**: Access tokens are verified locally via RSA public keys, refresh tokens are validated in PostgreSQL, and optimistic locking + 3-way conflict merging execute inside PostgreSQL transactions.
 - **Coordinated background archive job**: Every replica schedules the 24-hour archive task, but execution is guarded by a PostgreSQL transaction advisory lock (`pg_try_advisory_xact_lock`) so only one replica archives tickets per cycle.
 - **Connection pooling**: Each `kinet-api` replica opens up to 20 PostgreSQL connections. Size `max_connections` (or place PgBouncer in transaction mode in front of non-replication traffic) accordingly when running many replicas.
+- **Events for AI agents**: [Event streams](../guides/ai-agents.md#events) can be open on any replica and continue on another one. Replicas tell each other about new notifications through PostgreSQL `LISTEN`/`NOTIFY`, for which each keeps one of its connections. `LISTEN` does not work through PgBouncer in transaction mode; agents then get events up to 30 seconds late, but none are lost.
 
 ## Scaling `kinet-web` and reverse proxies
 
-`kinet-web` serves immutable static assets and proxies `/api/*`, `/.well-known/*`, and `/powersync/*`:
+`kinet-web` serves immutable static assets and proxies `/api/*`, `/mcp`, `/.well-known/*`, and `/powersync/*`:
 
 - Run multiple `kinet-web` replicas behind your load balancer with standard health checks against `/healthz` and `/readyz`.
 - Ensure your outer load balancer / ingress controller supports long-lived streaming connections for `/powersync/*` (idle timeout >= 3600s, response buffering disabled, HTTP/1.1 WebSocket upgrade headers preserved).
+- Event streams of AI agents on `/mcp` are long-lived too. Disable response buffering and keep the idle timeout at 60 seconds or more; kinet sends something at least every 30 seconds.
 
 ## PostgreSQL 17 HA and logical replication failover
 
