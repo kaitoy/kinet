@@ -11,6 +11,7 @@ use kinet_api::config::{build_pg_connect_options, Config};
 use kinet_api::crypto::SecretCipher;
 use kinet_api::decision::DecisionClient;
 use kinet_api::notifications::hub::NotificationHub;
+use kinet_api::notifications::reset_restored_positions;
 use kinet_api::notifications::smtp::{
     apply_smtp_env_overrides, rotate_smtp_password_key, EmailSender, LettreEmailSender,
 };
@@ -248,6 +249,16 @@ async fn run_migrations(database_url: &str) -> anyhow::Result<()> {
         .run(&mut conn)
         .await
         .context("failed to run database migrations")?;
+    // On this connection, as those of the pool have a statement timeout.
+    let reset = reset_restored_positions(&mut conn)
+        .await
+        .context("failed to reset the positions of restored notifications")?;
+    if reset > 0 {
+        tracing::info!(
+            reset,
+            "database was restored from another cluster; its notifications are not sent to agents again"
+        );
+    }
     Ok(())
 }
 

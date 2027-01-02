@@ -134,7 +134,7 @@ One user can have 5 push subscriptions open at a time and one tenant 50, on each
 
 ## Disconnecting an app {#disconnecting}
 
-Open your **Profile** page. **Connected apps** lists every app that can act as you, and **Disconnect** ends its access immediately. The only exception is an upload link the app has already received: it still accepts its one file until it expires, at most 10 minutes after it was created. Changing your password disconnects all apps, as does an administrator who resets your password, moves you to a lower role, or deactivates your account. An app that stays unused for 30 days (`REFRESH_TTL_DAYS`) has to be connected again.
+Open your **Profile** page. **Connected apps** lists every app that can act as you, and **Disconnect** ends its access immediately. The only exception is an upload link the app has already received: it still accepts its one file until it expires, at most 10 minutes after it was created. Changing your password disconnects all apps, as does an administrator who resets your password, moves you to a lower role, or deactivates your account. An app that stays unused for 30 days (`REFRESH_TTL_DAYS`) has to be connected again, and its push subscriptions end.
 
 Platform administrators cannot connect apps, and nobody can while impersonating another user.
 

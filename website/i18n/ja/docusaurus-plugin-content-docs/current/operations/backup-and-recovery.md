@@ -35,7 +35,7 @@ pg_dump --format=custom --no-owner --no-acl "$DATABASE_URL" > kinet-$(date -u +%
 2. **`kinet` データベースをリストアする**: `wal_level=logical` と `pg_trgm` が有効な PostgreSQL 17 環境へ復元します。
 3. **`powersync` パブリケーションを確認する**: `kinet-api` 起動時にマイグレーションが冪等に実行されるか、`SELECT pubname FROM pg_publication WHERE pubname = 'powersync';` で確認します。
 4. **`powersync_storage` を初期化する**: リストア後のプライマリは新しい WAL タイムラインになるため、`powersync_storage` データベースを初期化（または再作成）し、プライマリ上に残っている古いレプリケーションスロットを削除して PowerSync がクリーンな初期スナップショットを取得できるようにします。
-5. **`kinet-api` を起動し、`/readyz`（`200 OK`）を確認してから `powersync` と `kinet-web` を起動する**。
+5. **`kinet-api` を起動し、`/readyz`（`200 OK`）を確認してから `powersync` と `kinet-web` を起動する**。`pg_dump` のバックアップを新しい PostgreSQL クラスターにリストアした場合は、この起動時に、復元した通知が接続中の AI エージェントへ再送されないよう調整されます。そのため、`kinet-api` の稼働中にはリストアしないでください。
 6. **クライアント整合を確認する**: 接続中の Operator Workbench ブラウザは新しい PowerSync ストリームとローカル OPFS SQLite を自動的に再整合します。
 
 :::warning

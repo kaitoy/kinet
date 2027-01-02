@@ -498,15 +498,12 @@ async fn create_connection(
         .await?
         .ok_or(ApiError::Unauthorized)?;
     // Connections that were never completed, or whose app stayed away until its token expired.
-    sqlx::query(
+    sqlx::query(&format!(
         "DELETE FROM oauth_connections c
          WHERE c.tenant_id = $1 AND c.user_id = $2
            AND c.created_at < NOW() - INTERVAL '10 minutes'
-           AND NOT EXISTS (
-               SELECT 1 FROM oauth_tokens t
-               WHERE t.connection_id = c.id AND t.kind = 'refresh' AND t.expires_at > NOW()
-           )",
-    )
+           AND NOT {IS_RENEWABLE}"
+    ))
     .bind(user.tenant_id)
     .bind(user.user_id)
     .execute(&mut *tx)
@@ -810,6 +807,13 @@ async fn issue_tokens(
     })
 }
 
+/// Whether the app of connection `c` can still get access tokens. If not, it has to be connected
+/// again.
+const IS_RENEWABLE: &str = "EXISTS (
+     SELECT 1 FROM oauth_tokens t
+     WHERE t.connection_id = c.id AND t.kind = 'refresh' AND t.expires_at > NOW()
+ )";
+
 /// The connections that may be used: neither their user nor their tenant is disabled.
 const USABLE_CONNECTIONS: &str = "oauth_connections c
      JOIN users u ON u.id = c.user_id AND u.is_active
@@ -848,12 +852,13 @@ pub(crate) async fn authenticate(
 pub(crate) struct ConnectionId(Uuid);
 
 /// The current role of the user an app is connected to, or `None` if the app was disconnected or
-/// the user or tenant disabled. For requests that outlive the check of their access token.
+/// stayed unused for too long, or the user or tenant disabled. For requests that outlive the check
+/// of their access token.
 pub(crate) async fn connected_role(
     state: &AppState,
     connection: ConnectionId,
 ) -> Result<Option<Role>, ApiError> {
-    let sql = format!("SELECT u.role FROM {USABLE_CONNECTIONS} WHERE c.id = $1");
+    let sql = format!("SELECT u.role FROM {USABLE_CONNECTIONS} WHERE c.id = $1 AND {IS_RENEWABLE}");
     let role: Option<String> = sqlx::query_scalar(&sql)
         .bind(connection.0)
         .fetch_optional(&state.pool)
@@ -902,10 +907,7 @@ pub async fn list_connections(
         |qb| {
             qb.push(" FROM oauth_connections c WHERE c.user_id = ");
             qb.push_bind(auth.user_id);
-            qb.push(
-                " AND EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.connection_id = c.id
-                              AND t.kind = 'refresh' AND t.expires_at > NOW())",
-            );
+            qb.push(" AND ").push(IS_RENEWABLE);
         },
     )
     .await

@@ -9,8 +9,10 @@ use axum::Router;
 use common::{call, mcp_event_rpc as rpc, mcp_tool as tool, upload, McpEventStream};
 use kinet_api::auth::Role;
 use kinet_api::notifications::hub::MAX_STREAMS_PER_USER;
+use kinet_api::notifications::reset_restored_positions;
 use kinet_api::AppState;
 use serde_json::{json, Value};
+use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -280,6 +282,82 @@ async fn subscriptions_are_filtered(pool: PgPool) {
         let refused = w.poll(ALICE, params).await.unwrap_err();
         assert_eq!(refused["code"], -32602, "{refused}");
     }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_ticket_that_cannot_be_looked_up_is_not_reported_as_missing(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ticket = w.ticket("incident", "One").await;
+    let options = (*w.pool.connect_options()).clone();
+    let impatient = PgPoolOptions::new()
+        .connect_with(options.options([("statement_timeout", "300")]))
+        .await
+        .unwrap();
+    let (app, _) = common::test_app_with_public_url(impatient);
+
+    let mut lock = w.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE tickets IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    for ticket in [json!("INC-1"), json!(ticket)] {
+        let params = json!({ "arguments": { "ticket": ticket } });
+        let failed = common::mcp_poll(&app, ALICE, params).await.unwrap_err();
+        assert_eq!(failed["code"], -32603, "{failed}");
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn notifications_restored_into_a_new_cluster_are_not_sent_again(pool: PgPool) {
+    let w = World::new(pool).await;
+    let start = w.now(ALICE).await;
+    w.ticket("incident", "Restored").await;
+    w.ticket("incident", "Recent").await;
+    // As in a dump from a cluster that had counted further than this one.
+    sqlx::query(
+        "UPDATE notifications
+         SET xact_id = (pg_current_xact_id()::text::bigint + 1000000)::text::xid8
+         WHERE user_id = $1 AND body = 'Restored'",
+    )
+    .bind(w.alice)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+
+    let mut conn = w.pool.acquire().await.unwrap();
+    assert_eq!(reset_restored_positions(&mut conn).await.unwrap(), 1);
+    assert_eq!(reset_restored_positions(&mut conn).await.unwrap(), 0);
+    let page = w.events(ALICE, &start, json!({}), 1).await;
+    assert_eq!(page["events"][0]["data"]["body"], "Recent");
+    let position: String = sqlx::query_scalar(
+        "SELECT xact_id::text FROM notifications WHERE body = 'Restored' AND user_id = $1",
+    )
+    .bind(w.alice)
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(position, "0");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn streams_end_when_the_connection_has_expired(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (mut stream, _) = McpEventStream::open(&w.app, ALICE, json!({})).await;
+    let expire = |kind: &'static str| {
+        sqlx::query("UPDATE oauth_tokens SET expires_at = NOW() WHERE kind = $1")
+            .bind(kind)
+            .execute(&w.pool)
+    };
+    // The app gets a new access token when it needs one.
+    expire("access").await.unwrap();
+    w.ticket("incident", "One").await;
+    assert_eq!(stream.event().await["data"]["body"], "One");
+
+    expire("refresh").await.unwrap();
+    w.ticket("incident", "Secret").await;
+    let terminated = stream.next().await;
+    assert_eq!(terminated["method"], "notifications/events/terminated");
+    assert_eq!(terminated["params"]["error"]["code"], -32024);
 }
 
 #[sqlx::test(migrations = "./migrations")]

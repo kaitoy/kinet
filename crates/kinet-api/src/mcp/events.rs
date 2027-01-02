@@ -327,10 +327,13 @@ impl<'a> Subscription<'a> {
                     }
                 };
                 Some(found.await.map_err(|ToolError(error)| {
-                    if error["code"] == "internal_error" {
-                        return ErrorData::internal_error("internal server error", None);
+                    match error["code"].as_str() {
+                        Some("not_found" | "validation_error") => {
+                            ErrorData::invalid_params(format!("no ticket '{ticket}'"), None)
+                        }
+                        // Such as a timeout: the client should try again.
+                        _ => ErrorData::internal_error("internal server error", None),
                     }
-                    ErrorData::invalid_params(format!("no ticket '{ticket}'"), None)
                 })?)
             }
         };
